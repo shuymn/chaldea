@@ -366,7 +366,6 @@ export class AttachController {
   setOperate(on: boolean): void {
     const a = this.attempt;
     if (on && (a === null || a.ended || a.launch === null)) return;
-    this.staged = [];
     this.update({ operate: on });
     if (on) this.emulator?.focus();
   }
@@ -444,7 +443,6 @@ export class AttachController {
       sent: null,
     };
     this.attempt = a;
-    this.staged = [];
     this.update({
       attempt: a.id,
       phase: this.emulator === null ? "loading" : "connecting",
@@ -839,6 +837,9 @@ export class AttachController {
       this.boundId = bound?.approvalId ?? null;
       this.staged = [];
     }
+    // Staged keys live only while the bar may act: Operate turning off for any reason (the
+    // switch, a failed resize, the attempt ending) drops them.
+    if (!enabled) this.staged = [];
     const mode =
       bound === null ? "plain" : cards?.memory.isUnbound(bound.approvalId) ? "unbound" : copy.current ? "card" : "stale";
     const cmd = cards?.port.slot() ?? null;

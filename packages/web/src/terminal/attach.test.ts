@@ -1447,3 +1447,21 @@ describe("keybar.refused", () => {
     expect([t.port.sent.length, t.latches.state(THREAD, LAUNCH).kind]).toEqual([1, "open"]);
   });
 });
+
+describe("keybar.staged", () => {
+  test("a failed resize or a disconnect that turns Operate off drops the staged arrows", async () => {
+    const t = await carded();
+    t.ctl.barKey("down", 0);
+    t.ws.msg({ type: "size", cols: 80, rows: 24, ok: false });
+    t.ctl.setOperate(true);
+    expect(t.ctl.getState().bar.staged).toEqual([]);
+    t.ctl.barKey("down", 0);
+    t.ws.end(1006);
+    expect(t.ctl.getState().bar.staged).toEqual([]);
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets[1]!.msg(ATTACHED());
+    t.ctl.setOperate(true);
+    expect(t.ctl.getState().bar.staged).toEqual([]);
+  });
+});
