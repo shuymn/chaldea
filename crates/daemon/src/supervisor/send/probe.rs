@@ -12,6 +12,7 @@ use super::super::live::LaunchObservation;
 use super::{SendLaunch, SendSide, SendState, fence_advance, fence_release};
 use crate::deadline::Backoff;
 use crate::hook::{IntakeFacts, IntakeGuard, IntakeProbe, TurnMark};
+use crate::store::CountedClasses;
 
 /// The facts at a hook's intake, version 1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,9 +54,13 @@ impl IntakeFactsV1 {
         self.last_started[c.index()]
     }
 
-    /// `last_started` over every class (the basis of `ClassSet::ALL`).
-    pub(crate) fn position(&self) -> u64 {
-        self.last_started.iter().copied().max().unwrap_or(0)
+    /// `last_started` over the classes of `counted` (a readiness basis of that mask).
+    pub(crate) fn position(&self, counted: CountedClasses) -> u64 {
+        super::driver::classes(counted)
+            .iter()
+            .map(|c| self.at(c))
+            .max()
+            .unwrap_or(0)
     }
 }
 

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
+use chaldea_core::adapter::Capabilities;
 use chaldea_core::event::TypedEvent;
 use chaldea_core::ids::{IdempotencyKey, InputId, StreamId};
 use chaldea_core::input::encode::{Purpose, encode};
@@ -28,7 +29,9 @@ use super::{
     ACK_WINDOW, DISPATCH_WAIT, Dispatch, Fired, GATE_TIMEOUT, LeaseKind, READ_WAIT, RunningUnit,
     SAMPLE_WAIT, SETTLE, SendLaunch, WRITE_STALL, fence_quiet, lock,
 };
-use crate::store::{CountedClass, CountedClasses, EventAnnex, InputRow, LaunchRow, ThreadRow};
+use crate::store::{
+    CountedClass, CountedClasses, EventAnnex, InputRow, LaunchRow, ThreadRow, WriteBasis,
+};
 
 /// Wakes the workers: a commit naming a thread wakes its launches, a tick or a lag wakes
 /// every launch.
@@ -385,10 +388,13 @@ async fn settle(sup: &Arc<Supervisor>, sl: &Arc<SendLaunch>, view: &View, now: I
         return;
     }
     // One attempt with no lock: a publication or a removal in progress skips this pass.
+    let mask = counted(sl.caps);
     let position = match sl.entry.observe(None) {
-        LaunchObservation::Started { last_started, .. } => {
-            last_started.iter().copied().max().unwrap_or(0)
-        }
+        LaunchObservation::Started { last_started, .. } => classes(mask)
+            .iter()
+            .map(|c| last_started[c.index()])
+            .max()
+            .unwrap_or(0),
         LaunchObservation::Reserved | LaunchObservation::Unobservable => return,
     };
     let me = sl.clone();
@@ -434,15 +440,20 @@ async fn settle(sup: &Arc<Supervisor>, sl: &Arc<SendLaunch>, view: &View, now: I
             launch,
             &key,
             ReadinessEvidence::StopSettled,
-            position,
+            WriteBasis {
+                launch_id: launch,
+                position,
+                counted: mask,
+            },
             None,
         )
     });
     let _ = record(sup, job, false).await;
 }
 
-/// `readiness_observed` with its write basis and the `status_changed` the reducer returns;
-/// `command` names the command that recorded it (`ready`, by the human), else the daemon did.
+/// `readiness_observed` with its write basis (`position` = `last_started` over the row's
+/// counted classes, [`counted`]) and the `status_changed` the reducer returns; `command` names
+/// the command that recorded it (`ready`, by the human), else the daemon did.
 ///
 /// # Errors
 ///
@@ -453,7 +464,7 @@ pub(crate) fn readiness_in(
     launch: chaldea_core::ids::LaunchId,
     key: &IdempotencyKey,
     kind: ReadinessEvidence,
-    position: u64,
+    basis: WriteBasis,
     command: Option<chaldea_core::ids::CommandId>,
 ) -> Result<(), crate::store::JobError> {
     let (source, by) = if command.is_some() {
@@ -470,11 +481,7 @@ pub(crate) fn readiness_in(
             by,
         }),
         Some(launch),
-        EventAnnex::Readiness(crate::store::WriteBasis {
-            launch_id: launch,
-            position,
-            counted: CountedClasses::ALL,
-        }),
+        EventAnnex::Readiness(basis),
     );
     job.apply(
         key,
@@ -491,7 +498,8 @@ pub(crate) fn readiness_in(
 /// What the open job committed.
 #[derive(Debug, Clone)]
 pub(crate) struct Opened {
-    pub basis: u64,
+    /// The stored basis the open compared with, for the writer's guard.
+    pub basis: Basis,
     pub epoch: u64,
     pub word: u64,
     pub competing: bool,
@@ -499,8 +507,19 @@ pub(crate) struct Opened {
     pub text: String,
 }
 
+/// The classes a row counts against a readiness basis and an input's ack
+/// (`docs/design/claude-replies.md` §2.1): `Input` and `Human`, and `Reply` where the row
+/// counts replies.
+pub(crate) fn counted(caps: &Capabilities) -> CountedClasses {
+    if caps.counts_replies() {
+        CountedClasses::ALL
+    } else {
+        CountedClasses::of(&[CountedClass::Input, CountedClass::Human])
+    }
+}
+
 /// The classes of a stored basis.
-fn classes(c: CountedClasses) -> ClassSet {
+pub(crate) fn classes(c: CountedClasses) -> ClassSet {
     let all: Vec<OriginClass> = c
         .iter()
         .map(|k| match k {
@@ -629,7 +648,10 @@ fn open_job(
         )?;
         job.flush(tx)?;
         Ok(Some(Opened {
-            basis: basis.position,
+            basis: Basis {
+                seq: basis.position,
+                counted,
+            },
             epoch: modes.bracketed_paste_epoch,
             word,
             competing,
@@ -754,10 +776,7 @@ async fn submit(
     let now = sup.now();
     let guard = Guard {
         not_after: sup.real(now + DISPATCH_WAIT),
-        basis: Some(Basis {
-            seq: o.basis,
-            counted: ClassSet::ALL,
-        }),
+        basis: Some(o.basis),
         bracketed_paste: o.needs_paste.then_some(o.epoch),
         recheck: None,
         fence: Some(Fence {

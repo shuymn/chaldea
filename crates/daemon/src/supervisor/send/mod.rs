@@ -275,6 +275,10 @@ pub(crate) struct SendHooks {
     /// Runs inside a unit's completion (on the writer thread, after its last write call)
     /// before `written` is set and the record is handed to the worker.
     pub completion: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Given each unit's record at its completion (on the thread that settles the unit),
+    /// before [`SendHooks::completion`]; it stays set.
+    #[allow(clippy::type_complexity, reason = "a test point")]
+    pub records: Mutex<Option<Box<dyn Fn(&WriteRecord) + Send>>>,
     /// Runs between the open job's commit and the unit's submission (async-free).
     pub before_submit: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs in an attach resize's blocking task right after it released the lease.
@@ -459,6 +463,10 @@ impl SendLaunch {
             let Some(me) = Weak::upgrade(&me) else {
                 return;
             };
+            #[cfg(test)]
+            if let Some(f) = lock(&me.hooks.records).as_ref() {
+                f(r);
+            }
             #[cfg(test)]
             run_hook(&me.hooks.completion);
             #[cfg(test)]

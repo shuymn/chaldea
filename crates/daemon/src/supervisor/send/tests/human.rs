@@ -911,3 +911,133 @@ async fn same_turn_evidence_beside_parked_writer() {
     rig.until_input(id, InputState::Sent).await;
     rig.stop().await;
 }
+
+/// The gate's decision for a bracketed-paste input of `live` now, from the store's rows with
+/// DECSET 2004 on and nothing else in flight.
+fn gate_now(rig: &SRig, live: &Live) -> chaldea_core::input::GateDecision {
+    let (t, l) = (rig.thread(live.t), rig.launch(live.l));
+    chaldea_core::input::gate(&chaldea_core::input::GateView {
+        bound: l.session_id.is_some(),
+        process: t.state.process,
+        turn: t.state.turn,
+        readiness: l.readiness,
+        last_write: l.last_write_seq,
+        last_human_write: l.last_human_write_seq,
+        last_turn_start: l.last_turn_start_seq,
+        in_flight: false,
+        needs_bracketed_paste: true,
+        bracketed_paste_on: true,
+    })
+}
+
+/// `last_started` of `live`'s session now.
+fn last_started(rig: &SRig, live: &Live) -> [u64; 3] {
+    rig.sup
+        .entry(live.l)
+        .unwrap()
+        .published()
+        .unwrap()
+        .observer
+        .last_started_each()
+}
+
+/// CR-8 (the open job's mask): on (Claude, macOS), an attach write started after the binding
+/// `SessionStart`'s intake facts and recorded before its job commits leaves the projection
+/// open (the `human_write` precedes the evidence) with no human unit unsettled; the open job
+/// still keeps the send `queued` with zero bytes, since `Human` is in the stored mask and its
+/// position is above the basis.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn human_after_intake_before_commit() {
+    use chaldea_pty_runtime::OriginClass;
+    let rig = SRig::new().await;
+    let (live, _) = rig.spawn(chaldea_core::ids::Agent::Claude, None).await;
+    rig.paste(&live, true).await;
+    let sl = rig.sl(&live);
+    let (sampled_tx, sampled) = tokio::sync::oneshot::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    *crate::supervisor::send::lock(&sl.hooks.sampled) = Some(Box::new(move |_| {
+        let _ = sampled_tx.send(());
+        let _ = wait.recv_timeout(Duration::from_secs(30));
+    }));
+    let h = rig.hook_of(&live, "SessionStart", &json!({}));
+    let reply = crate::supervisor::tests::support::http::spawn_send(&rig.srv, &h.req(&rig.srv));
+    sampled.await.unwrap();
+    let (recorded_tx, recorded) = tokio::sync::oneshot::channel();
+    set(&sl.hooks.after_human_record, move || {
+        let _ = recorded_tx.send(());
+    });
+    let report = rig.attach(&live, b"typed").await;
+    recorded.await.unwrap();
+    let _ = report.await;
+    assert_eq!(human_writes(&rig, &live), ["attach"]);
+    go.send(()).unwrap();
+    assert_eq!(reply.await.unwrap().status, 200);
+    let basis = rig
+        .launch(live.l)
+        .write_basis
+        .expect("session_start evidence");
+    assert_eq!(
+        gate_now(&rig, &live),
+        chaldea_core::input::GateDecision::Open,
+        "the human write precedes the evidence"
+    );
+    assert_eq!(sl.state().human_unsettled, 0);
+    assert!(
+        last_started(&rig, &live)[OriginClass::Human.index()] > basis.position,
+        "{basis:?}"
+    );
+    super::gate::stays_queued(&rig, &live, "a human write after the intake").await;
+    rig.stop().await;
+}
+
+/// CR-12 (the late trust-key record, a limit): the trust prompt's key is written before the
+/// binding `SessionStart`'s intake, and its `human_write` commits after `readiness_observed`.
+/// The send stays `queued` (`WriteAfterEvidence`); after `ready` it is written, and the
+/// matching hook leaves it `unconfirmed` (the key competes with the turn).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn trust_key_recorded_after_session_start() {
+    use chaldea_core::input::{GateClosedReason, GateDecision};
+    let rig = SRig::new().await;
+    let (live, _) = rig.spawn(chaldea_core::ids::Agent::Claude, None).await;
+    rig.paste(&live, true).await;
+    let sl = rig.sl(&live);
+    let (entered, go, point) = gate_point();
+    set(&sl.hooks.record_job, point);
+    let at = live.child.input().len();
+    let rest = async {
+        rig.until("the key's bytes at the child", || {
+            live.child.input().len() > at
+        })
+        .await;
+        entered.await.unwrap();
+        rig.hook(&live, "SessionStart", &json!({})).await;
+        assert!(
+            rig.launch(live.l).readiness.is_some(),
+            "session_start evidence"
+        );
+        assert!(
+            human_writes(&rig, &live).is_empty(),
+            "the key not yet recorded"
+        );
+        go.send(()).unwrap();
+    };
+    let (k, ()) = tokio::join!(key(&rig, &live, &["enter"], None), rest);
+    assert_eq!(k.0, 200, "{k:?}");
+    assert_eq!(k.1["outcome"], json!("written"), "{k:?}");
+    assert_eq!(human_writes(&rig, &live), ["key"]);
+    assert_eq!(
+        gate_now(&rig, &live),
+        GateDecision::Closed(GateClosedReason::WriteAfterEvidence)
+    );
+    let id = rig.send(&live, "first").await;
+    rig.pass(&live).await;
+    rig.pass(&live).await;
+    assert_eq!(rig.input(id).state, InputState::Queued);
+    rig.cmd_ok("ready", &json!({ "thread_id": live.t }), 200)
+        .await;
+    rig.until_input(id, InputState::Sent).await;
+    rig.hook(&live, "UserPromptSubmit", &json!({ "prompt": "first" }))
+        .await;
+    assert_eq!(rig.input(id).state, InputState::Unconfirmed);
+    rig.stop().await;
+}
