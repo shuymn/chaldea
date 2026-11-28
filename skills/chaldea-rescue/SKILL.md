@@ -24,8 +24,8 @@ Run a command only when the human asked for that action on that thread, and only
 - After the command, confirm it with what it printed (a resume's new `launch_id`). Any further action on a new launch needs the human's fresh request.
 - Pass each value as exactly one literal argument, with no shell expansion: `<text>` after `--`, and `<path>` as an absolute path in `--cwd=<path>`. Use one of these ways, and hand back if none of them passes the value exactly:
   - Start the `chaldea` executable itself (`chaldea.exe` on Windows, never a `.cmd` or `.bat` wrapper) with an argument array, one element per argument, through a process API that passes each element unchanged. Not `Start-Process -ArgumentList`, which joins the elements into one command line.
-  - In a POSIX shell, quote with single quotes, writing an embedded `'` as `'\''`.
-  - Never on a PowerShell or `cmd.exe` command line: how they pass a native argument depends on version, mode, and the value. On Windows without an argument array, hand back.
+  - On macOS, in a POSIX shell, quote with single quotes, writing an embedded `'` as `'\''`.
+  - On Windows, only the argument array above: never a PowerShell, `cmd.exe`, or MSYS2/Git Bash command line, which can rewrite a value (by version, mode, or path conversion). Without an argument array, hand back.
 - A value containing a NUL character cannot be passed as an argument: hand back.
 
 | Command | Pinned form | Confirm |
