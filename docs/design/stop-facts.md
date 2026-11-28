@@ -40,14 +40,14 @@ Also rejected: unbounded waits, test retries, worker-side repair (SB15).
 - **In time:** the intake runs to its end; a request dropped before its write observer registers finishes it once with no marks; after the registration the observer owns the intake (supervisor-send P2).
 - The ticket is owned from the reservation and fence cleanup armed at the advance: an unwind after it finishes once with no marks; one before releases only the ordinal.
 
-**Steps.** (1) entry check; (2) async `intake` lock; (3) dispatch check; (4) start point, ordinal; (5) publication wait; (6) `SendState`; (7) observation; (8) `now()` (pid-wait origin). Without `SendState`: store `latest_intake`, advance the fence, `None`. Without observation: `None`.
+**Steps.** (1) entry check; (2) async `intake` lock; (3) dispatch check; (4) start point, ordinal; (5) publication wait, then the cutoff (a per-class lower bound of the published positions, no wait; supervisor-send §2.5); (6) `SendState`; (7) observation; (8) `now()` (pid-wait origin). Without `SendState`: store `latest_intake`, advance the fence, `None`. Without observation: `None`.
 
 **Ordering.**
 - **The intake point is step 6's section**; the ordinal orders the launch's hooks; a permission, completion, or record commit during steps 4–6 precedes it.
 - `set_running`, `written`, human registration, and the open job's recheck run under `SendState`; a record committing after the read leaves its unit running.
 - **A write permitted before an intake's first counter read is in its facts**: permission and publication share the odd section, and the reader retries while it is odd.
   - A later permission cannot have caused the hook: a hook-fenced write is refused (the fence moved), an attach write is fenced by its socket grant instead and its bytes follow the intake, and a reply's bytes follow publication.
-  - `attribution::written_alone`, SB3's basis, and `human_at` miss no earlier write.
+  - `attribution::written_alone` and `human_at` miss no earlier write. SB3's basis comes from the cutoff read in step 5, a lower bound that can leave out a write being published or permitted before the advance; such a write is above the basis and fails closed (supervisor-send L-12), and none started after the advance is below it.
 
 ## 4. Hook Kinds M1 Needs
 
