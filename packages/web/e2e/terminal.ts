@@ -5,7 +5,18 @@
 
 import type { Page, WebSocketRoute } from "@playwright/test";
 
-import { expect } from "./harness";
+import type { ScreenRead } from "../src/terminal/ghostty";
+import type { Daemon } from "./daemon";
+import { echoOf, expect } from "./harness";
+import type { Reports } from "./reports";
+
+/** A thread whose CLI ran `@fake <words>` (its first prompt), each word known and written. */
+export async function drawn(daemon: Daemon, reports: Reports, words: string) {
+  const { thread } = await daemon.spawnThread({ prompt: `@fake ${words}` });
+  const echo = await echoOf(daemon, reports, thread);
+  await expect.poll(() => echo.directives(), { message: "the CLI never ran the directives" }).toEqual(words.split(" "));
+  return { thread, echo };
+}
 
 /** One frame on an attach socket: text frames parsed, binary frames as bytes. */
 export type Frame =
@@ -95,19 +106,6 @@ export const terminalButton = (page: Page) => page.getByRole("button", { name: /
 export async function openTerminal(page: Page): Promise<void> {
   await terminalButton(page).click();
   await expect(view(page)).toHaveAttribute("data-phase", "live", { timeout: 20_000 });
-}
-
-/** The emulator as the test build's handle reads it (null in the release build). */
-export interface ScreenRead {
-  cols: number;
-  rows: number;
-  grid: string[][];
-  cursor: { row: number; col: number; visible: boolean };
-  modes: Record<string, boolean>;
-  kittyFlags: number | null;
-  replay: string;
-  viewportY: number;
-  scrollback: number;
 }
 
 export const readScreen = (page: Page) =>

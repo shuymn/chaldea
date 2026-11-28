@@ -223,7 +223,7 @@ export async function echoOf(daemon: Daemon, reports: Reports, thread: string): 
   const pid = es.filter((e) => e.kind === "launch_started").at(-1)!.payload.pid;
   let found: Stream | undefined;
   await expect
-    .poll(() => (found = reports.echoes().find((s) => s.hello?.pid === pid)) !== undefined, {
+    .poll(() => (found = reports.echo(pid)) !== undefined, {
       message: "the launch's echo CLI never reported",
     })
     .toBe(true);

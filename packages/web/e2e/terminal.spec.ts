@@ -16,6 +16,7 @@ import type { Stream } from "./reports";
 import {
   attachTap,
   continueButton,
+  drawn,
   type Frame,
   latchOf,
   openTerminal,
@@ -38,11 +39,28 @@ const pasteIdOf = (f: Frame | undefined) => (f?.kind === "text" ? String(f.msg.p
 /** What the CLI read, as text. */
 const received = (echo: Stream) => echo.input().toString("utf8");
 
-/** A promise and its resolver. */
-function gate<T = void>(): { promise: Promise<T>; open: (v: T) => void } {
-  let open: (v: T) => void = () => {};
-  const promise = new Promise<T>((ok) => (open = ok));
-  return { promise, open };
+/** Holds every request `pattern` matches until `release()`; `requested` resolves at the first. */
+async function holdRequests(page: Page, pattern: RegExp) {
+  const requested = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(pattern, async (route) => {
+    requested.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  return { requested: requested.promise, release: () => release.resolve() };
+}
+
+/** Holds the attach-ticket POSTs (other tickets pass) in `held`; `asked` resolves at the first. */
+async function holdAttachTickets(page: Page) {
+  const held: Route[] = [];
+  const asked = Promise.withResolvers<void>();
+  await page.route("**/api/ws-ticket", async (route) => {
+    if (!String(route.request().postData()).includes("attach:")) return route.continue();
+    held.push(route);
+    asked.resolve();
+  });
+  return { held, asked: asked.promise };
 }
 
 /** A thread ready for input, the page on it with its terminal view attached. */
@@ -116,9 +134,7 @@ for (const failing of ["chunk", "wasm"] as const) {
 
 test("read_only_writes_nothing", async ({ daemon, reports, page }) => {
   // On the alternate screen, where ghostty-web would turn a wheel into arrow keys.
-  const { thread } = await daemon.spawnThread({ prompt: "@fake alt" });
-  const echo = await echoOf(daemon, reports, thread);
-  await expect.poll(() => echo.directives()).toEqual(["alt"]);
+  const { thread, echo } = await drawn(daemon, reports, "alt");
   const keyPosts: string[] = [];
   page.on("request", (r) => {
     if (new URL(r.url()).pathname === "/api/commands/key") keyPosts.push(r.url());
@@ -158,9 +174,7 @@ test("read_only_writes_nothing", async ({ daemon, reports, page }) => {
 test("paste_one_frame", async ({ daemon, reports, page }) => {
   // 2004 on (FakeCli's start), then a thread whose CLI turned it off.
   const on = await openGate(daemon);
-  const { thread: off } = await daemon.spawnThread({ prompt: "@fake paste-off" });
-  const offEcho = await echoOf(daemon, reports, off);
-  await expect.poll(() => offEcho.directives()).toEqual(["paste-off"]);
+  const { thread: off, echo: offEcho } = await drawn(daemon, reports, "paste-off");
   const tap = await attachTap(page);
   await openThread(page, daemon, on);
   const onEcho = await echoOf(daemon, reports, on);
@@ -202,8 +216,8 @@ function holdPasteResults(tap: Awaited<ReturnType<typeof attachTap>>) {
   const held: { msg: Record<string, unknown>; open: (m: Record<string, unknown>) => void }[] = [];
   tap.rewrite = (msg) => {
     if (msg.type !== "paste_result") return msg;
-    const g = gate<Record<string, unknown>>();
-    held.push({ msg, open: g.open });
+    const g = Promise.withResolvers<Record<string, unknown>>();
+    held.push({ msg, open: g.resolve });
     return g.promise;
   };
   return {
@@ -343,17 +357,11 @@ test("lost_reply_redraw", async ({ daemon, reports, page }) => {
 test("late_ticket", async ({ daemon, page }) => {
   const a = await openGate(daemon);
   const b = await openGate(daemon);
-  const held: Route[] = [];
-  const asked = gate();
-  await page.route("**/api/ws-ticket", async (route) => {
-    if (!String(route.request().postData()).includes("attach:")) return route.continue();
-    held.push(route);
-    asked.open();
-  });
+  const { held, asked } = await holdAttachTickets(page);
   const tap = await attachTap(page);
   await openThread(page, daemon, a);
   await terminalButton(page).click();
-  await asked.promise;
+  await asked;
   await expect(view(page)).toHaveAttribute("data-phase", "connecting");
   // The thread switch ends the attempt while its ticket is out; the late reply opens nothing.
   await selectThread(page, b);
@@ -528,17 +536,11 @@ test("terminal_ime_enter", async ({ daemon, reports, page }) => {
 test("terminal_ime_enter_delayed_load", async ({ daemon, page, browserName }) => {
   // The terminal chunk held while the composer has an active composition: when it loads, the
   // composition goes on and focus stays in the composer.
-  const release = gate();
-  const requested = gate();
-  await page.route(/\/assets\/TerminalView-.*\.js$/, async (route) => {
-    requested.open();
-    await release.promise;
-    await route.continue();
-  });
+  const hold = await holdRequests(page, /\/assets\/TerminalView-.*\.js$/);
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
   await terminalButton(page).click();
-  await requested.promise;
+  await hold.requested;
   await composer(page).focus();
   const cdp = browserName === "chromium" ? await page.context().newCDPSession(page) : null;
   if (cdp) {
@@ -546,7 +548,7 @@ test("terminal_ime_enter_delayed_load", async ({ daemon, page, browserName }) =>
   } else {
     await composer(page).evaluate((ta) => ta.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })));
   }
-  release.open();
+  hold.release();
   await expect(view(page)).toHaveAttribute("data-phase", "live", { timeout: 20_000 });
   await page.waitForTimeout(SILENCE_MS);
   const focused = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.id ?? "");
@@ -644,14 +646,14 @@ test("failed_resize_operating", async ({ daemon, reports, page }) => {
 
 /** Resolves once `page` uses a credential other than the one its first events ticket used. */
 function nextCredential(page: Page): Promise<void> {
-  const g = gate();
+  const g = Promise.withResolvers<void>();
   let first: string | null = null;
   page.on("request", (r) => {
     if (new URL(r.url()).pathname !== "/api/ws-ticket") return;
     if ((r.postDataJSON() as { purpose?: unknown }).purpose !== "events") return;
     const auth = r.headers().authorization ?? "";
     first ??= auth;
-    if (auth !== first) g.open();
+    if (auth !== first) g.resolve();
   });
   return g.promise;
 }
@@ -663,22 +665,16 @@ for (const held of ["chunk", "wasm"] as const) {
     page.on("request", (r) => {
       if (new URL(r.url()).pathname === "/api/ws-ticket") tickets.push(String((r.postDataJSON() as { purpose?: unknown }).purpose));
     });
-    const release = gate();
-    const requested = gate();
-    await page.route(held === "chunk" ? /\/assets\/TerminalView-.*\.js$/ : /\/assets\/ghostty-vt-.*\.wasm$/, async (route) => {
-      requested.open();
-      await release.promise;
-      await route.continue();
-    });
+    const hold = await holdRequests(page, held === "chunk" ? /\/assets\/TerminalView-.*\.js$/ : /\/assets\/ghostty-vt-.*\.wasm$/);
     const thread = await openGate(daemon);
     await openThread(page, daemon, thread);
     await terminalButton(page).click();
-    await requested.promise;
+    await hold.requested;
     // Re-pairing in another tab while the view loads: the open gesture's generation is retired.
     const second = await context.newPage();
     await openLink(second, await daemon.pairUrl());
     await changed;
-    release.open();
+    hold.release();
     await expect(view(page).locator("[data-terminal-status]")).toHaveText("Disconnected · last screen (the pairing changed)", {
       timeout: 20_000,
     });
@@ -697,21 +693,15 @@ test("close_while_loading", async ({ daemon, page }) => {
   page.on("request", (r) => {
     if (new URL(r.url()).pathname === "/api/ws-ticket") tickets.push(String((r.postDataJSON() as { purpose?: unknown }).purpose));
   });
-  const release = gate();
-  const requested = gate();
-  await page.route(/\/assets\/TerminalView-.*\.js$/, async (route) => {
-    requested.open();
-    await release.promise;
-    await route.continue();
-  });
+  const hold = await holdRequests(page, /\/assets\/TerminalView-.*\.js$/);
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
-  const summary = terminalButton(page);
-  await summary.click();
-  await requested.promise;
+  const button = terminalButton(page);
+  await button.click();
+  await hold.requested;
   // Closed before the chunk arrives: the view mounts and starts nothing.
-  await summary.click();
-  release.open();
+  await button.click();
+  hold.release();
   // Hidden while the terminal is closed, so not by its role.
   await expect(page.locator('section[aria-label="Terminal view"]')).toHaveAttribute("data-phase", "loading");
   await page.waitForTimeout(SILENCE_MS);
@@ -905,18 +895,12 @@ test("redraw_while_closed", async ({ daemon, page }) => {
 
 test("close_before_ticket", async ({ daemon, page }) => {
   // Closing through the button while the ticket is out: its answer opens no socket.
-  const held: Route[] = [];
-  const asked = gate();
-  await page.route("**/api/ws-ticket", async (route) => {
-    if (!String(route.request().postData()).includes("attach:")) return route.continue();
-    held.push(route);
-    asked.open();
-  });
+  const { held, asked } = await holdAttachTickets(page);
   const tap = await attachTap(page);
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
   await terminalButton(page).click();
-  await asked.promise;
+  await asked;
   await terminalButton(page).click();
   await expect(terminalButton(page)).toHaveText("Open terminal");
   for (const r of held.splice(0)) await r.continue();

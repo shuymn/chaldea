@@ -6,6 +6,7 @@
 import { echoOf, expect, openGate, openThread, SILENCE_MS, test } from "./harness";
 import {
   attachTap,
+  drawn,
   openTerminal,
   pointAtTerminal,
   operate,
@@ -18,15 +19,6 @@ import {
 } from "./terminal";
 
 test.use({ testBuild: true });
-
-/** A thread whose CLI ran `@fake <words>` (its first prompt) before the page attaches. */
-async function drawn(daemon: Parameters<typeof openGate>[0], reports: Parameters<typeof echoOf>[1], words: string) {
-  const { thread } = await daemon.spawnThread({ prompt: `@fake ${words}` });
-  const echo = await echoOf(daemon, reports, thread);
-  const want = words.split(" ");
-  await expect.poll(() => echo.directives(), { message: "the CLI never ran the directives" }).toEqual(want);
-  return { thread, echo };
-}
 
 test("initial_screen", async ({ daemon, reports, page }) => {
   // CJK, a wide emoji, decomposed text, the alternate screen, and every mode FakeCli can set.

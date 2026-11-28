@@ -10,8 +10,6 @@ import { type Fetch, READ_TIMEOUT_MS, REQUEST_POLICY } from "../http";
 
 /** Reused: 0.4.0 reads `scrollback` as a byte capacity, not lines; a fixed 1 MB budget. */
 export const SCROLLBACK_BYTES = 1_000_000;
-/** Reused: container resizes are debounced like FitAddon.observeResize (attach.ts owns the timer). */
-export const RESIZE_DEBOUNCE_MS = 100;
 /** Not needed from kastty: a system stack needs no quoting and no web font to load first. */
 export const FONT_FAMILY = "ui-monospace, Menlo, monospace";
 export const FONT_SIZE = 14;
@@ -114,7 +112,7 @@ export function clampSize(s: Size): Size {
  * scrollback boundary off by one). It claims every wheel event, so ghostty-web never turns a
  * wheel on the alternate screen into arrow keys.
  */
-export function installWheel(terminal: GhosttyTerminal, mount: HTMLElement): void {
+function installWheel(terminal: GhosttyTerminal, mount: HTMLElement): void {
   let pixels = 0;
   terminal.attachCustomWheelEventHandler((event) => {
     let lines: number;
@@ -146,7 +144,7 @@ interface ResetInternals {
  * Reused: `reset()` frees the WASM terminal and makes a new one, but the selection manager
  * keeps the freed one; point it at the new one and drop the old selection.
  */
-export function resetTerminal(terminal: GhosttyTerminal): void {
+function resetTerminal(terminal: GhosttyTerminal): void {
   terminal.reset();
   const t = terminal as unknown as ResetInternals;
   if (t.selectionManager) t.selectionManager.wasmTerm = t.wasmTerm;
@@ -166,7 +164,7 @@ type Listener = [string, EventListenerOrEventListenerObject, boolean | AddEventL
  *   `dispose()` skips because it clears `isOpen` first. Every document listener added during
  *   `open()` is recorded, and the returned function removes them all.
  */
-export function openWithoutFocus(terminal: GhosttyTerminal, mount: HTMLElement): () => void {
+function openWithoutFocus(terminal: GhosttyTerminal, mount: HTMLElement): () => void {
   const doc = mount.ownerDocument;
   const added: Listener[] = [];
   const own = Object.prototype.hasOwnProperty.call(doc, "addEventListener");
@@ -269,7 +267,7 @@ export function createEmulator(
     },
     focus: () => terminal.focus(),
     recordReplay: (bytes) => {
-      replay = bytes;
+      if (__CHALDEA_TEST_BUILD__) replay = bytes;
     },
     dispose: () => {
       observer?.disconnect();

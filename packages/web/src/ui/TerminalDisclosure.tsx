@@ -1,6 +1,6 @@
 // The selected thread's terminal control (docs/design/t2-terminal.md §2.1): a button, closed
-// by default, with no native disclosure (`<details>`), so nothing but this button's click
-// opens or closes the view: no queued `toggle`, no find-in-page reveal. Opening loads the
+// by default. Its click is the only thing that opens or closes the view, and the only place
+// that records the credential generation and opens or retires the attempt. Opening loads the
 // terminal chunk behind a `lazy()` boundary, so first paint fetches neither its JS nor its
 // WASM. Closing hides the view (`hidden`), which ends its attempt and keeps the last screen;
 // opening again does not reattach (only Redraw does, D5). A thread switch unmounts it. A

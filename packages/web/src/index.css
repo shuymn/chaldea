@@ -99,10 +99,6 @@ dialog.confirm::backdrop {
 
 /* The terminal view (docs/design/t2-terminal.md): the emulator sizes its canvas to the
    host's grid; a larger grid scrolls inside the view, never the page. */
-summary {
-  min-block-size: var(--target-size);
-  cursor: pointer;
-}
 label:has(input[type="checkbox"]) {
   min-block-size: var(--target-size);
 }

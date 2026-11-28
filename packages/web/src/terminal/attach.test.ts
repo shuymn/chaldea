@@ -8,8 +8,8 @@ import type { AttachServerMessage } from "@chaldea/contracts/generated/AttachSer
 import type { Ghostty } from "ghostty-web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { AttachController, type AttachSocket, closeReason, type CredentialView } from "./attach";
-import { type Emulator, RESIZE_DEBOUNCE_MS, type Size } from "./ghostty";
+import { AttachController, type AttachSocket, closeReason, type CredentialView, RESIZE_DEBOUNCE_MS } from "./attach";
+import type { Emulator, Size } from "./ghostty";
 import { Latches } from "./latch";
 
 const THREAD = "00000000-0000-4000-8000-000000000001";
@@ -279,6 +279,20 @@ describe("attach.initial", () => {
     ws.bin("hello");
     expect(t.emulators[0]!.written.at(-1)).toBe("hello");
   });
+
+  test("a failed resize while operating turns Operate off; nothing is written until it is on again", async () => {
+    const t = setup();
+    const ws = await t.live();
+    t.ctl.setOperate(true);
+    ws.msg({ type: "size", cols: 50, rows: 10, ok: false });
+    expect(t.ctl.getState()).toMatchObject({ degraded: true, operate: false });
+    expect(t.emulators[0]!.calls.at(-1)).toBe("resize 50x10");
+    t.emulators[0]!.type("x");
+    expect(ws.inputs()).toEqual([]);
+    t.ctl.setOperate(true);
+    t.emulators[0]!.type("y");
+    expect(ws.inputs()).toEqual([{ binary: "y" }]);
+  });
 });
 
 describe("latch.gate", () => {
@@ -331,6 +345,39 @@ describe("latch.gate", () => {
     t.ctl.setOperate(true);
     t.setGeneration("g2");
     t.emulators[0]!.type("x");
+    expect(ws.inputs()).toEqual([]);
+  });
+
+  test("read-only, no key reaches the emulator (native Tab); the exact exit chord leaves while operating, outside a composition", async () => {
+    const t = setup();
+    const ws = await t.live();
+    const target = document.createElement("div");
+    t.wrapper.append(target);
+    const reaches = (init: KeyboardEventInit) => {
+      let reached = false;
+      target.addEventListener("keydown", () => (reached = true), { once: true });
+      const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(e);
+      return { reached, prevented: e.defaultPrevented };
+    };
+    const chord = { key: "Enter", code: "Enter", ctrlKey: true, shiftKey: true };
+    expect(reaches({ key: "Tab", code: "Tab" })).toEqual({ reached: false, prevented: false });
+    // Read-only, the chord is the page's like any key.
+    expect(reaches(chord)).toEqual({ reached: false, prevented: false });
+    t.ctl.setOperate(true);
+    expect(reaches({ key: "Tab", code: "Tab" })).toEqual({ reached: true, prevented: false });
+    // Another modifier makes it another key.
+    expect(reaches({ ...chord, altKey: true })).toEqual({ reached: true, prevented: false });
+    expect(reaches({ ...chord, metaKey: true })).toEqual({ reached: true, prevented: false });
+    // During a composition it stays the IME's: nothing happens here.
+    t.wrapper.dispatchEvent(new CompositionEvent("compositionstart"));
+    expect(reaches(chord)).toEqual({ reached: true, prevented: false });
+    t.wrapper.dispatchEvent(new CompositionEvent("compositionend", { data: "" }));
+    expect(t.exits).toHaveLength(0);
+    // Outside the composition window, the exact chord exits.
+    await new Promise((ok) => setTimeout(ok, 60));
+    expect(reaches(chord)).toEqual({ reached: false, prevented: true });
+    expect(t.exits).toHaveLength(1);
     expect(ws.inputs()).toEqual([]);
   });
 });
@@ -419,6 +466,88 @@ describe("attach.paste", () => {
     t.paste("");
     expect(ws.inputs()).toEqual([]);
   });
+
+  test("socket loss settles a held, unreplied paste as uncertain: Continue after the Redraw", async () => {
+    const t = setup();
+    const ws = await t.live();
+    t.ctl.setOperate(true);
+    t.paste("x");
+    t.emulators[0]!.type("\r");
+    expect(t.ctl.getState().latch).toMatchObject({ kind: "held", why: "refused", replied: false });
+    ws.end(1006);
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets[1]!.msg(ATTACHED());
+    expect(t.ctl.getState()).toMatchObject({
+      latch: { kind: "held", why: "refused", req: { id: "p1" }, replied: true, uncertain: true },
+      canContinue: true,
+    });
+  });
+
+  test("a stale paste reply changes neither the newer paste nor the notice", async () => {
+    const t = setup();
+    const ws = await t.live();
+    t.ctl.setOperate(true);
+    t.paste("a");
+    ws.msg({ type: "paste_result", paste_id: "p1", outcome: "rejected", bytes_written: 0, reason: "bracketed_paste_off" });
+    expect(t.ctl.getState().notice).toBe("Paste rejected: bracketed_paste_off.");
+    t.paste("b");
+    ws.msg({ type: "paste_result", paste_id: "p1", outcome: "written", bytes_written: 1, reason: null });
+    expect(t.ctl.getState()).toMatchObject({
+      notice: "Paste rejected: bracketed_paste_off.",
+      latch: { kind: "busy", req: { id: "p2" } },
+    });
+  });
+
+  test("a refused gesture's key repeats send nothing after Continue, until key-up or a fresh keydown", async () => {
+    const { t, ws, keydown, keyup } = await operatingWithKeys();
+    t.paste("x");
+    keydown({ key: "Enter", code: "Enter", bytes: "\r" });
+    ws.msg({ type: "paste_result", paste_id: "p1", outcome: "written", bytes_written: 1, reason: null });
+    t.ctl.continueWrites();
+    expect(t.ctl.getState().latch).toEqual({ kind: "open" });
+    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
+    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
+    expect(ws.inputs()).toHaveLength(1);
+    keyup("Enter");
+    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
+    expect(ws.inputs()).toHaveLength(2);
+    // A fresh keydown of the refused key ends the suppression too.
+    t.paste("y");
+    keydown({ key: "a", code: "KeyA", bytes: "a" });
+    ws.msg({ type: "paste_result", paste_id: "p2", outcome: "written", bytes_written: 1, reason: null });
+    t.ctl.continueWrites();
+    keydown({ key: "a", code: "KeyA", bytes: "a" });
+    keydown({ key: "a", code: "KeyA", repeat: true, bytes: "a" });
+    expect(ws.inputs().slice(3)).toEqual([{ binary: "a" }, { binary: "a" }]);
+  });
+
+  test("a paste on the mount (ghostty-web's input handler) is taken like one on its textarea", async () => {
+    const t = setup();
+    const ws = await t.live();
+    t.ctl.setOperate(true);
+    expect(t.paste("on the mount", "div")).toEqual({ prevented: true, reachedTarget: false });
+    expect(ws.inputs()).toEqual([{ type: "paste", paste_id: "p1", text: "on the mount" }]);
+  });
+
+  test("two refused keys: each one's repeats stay refused until its own key-up", async () => {
+    const { t, ws, keydown, keyup } = await operatingWithKeys();
+    t.paste("x");
+    keydown({ key: "Enter", code: "Enter", bytes: "\r" });
+    keydown({ key: "a", code: "KeyA", bytes: "a" });
+    ws.msg({ type: "paste_result", paste_id: "p1", outcome: "written", bytes_written: 1, reason: null });
+    t.ctl.continueWrites();
+    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
+    keydown({ key: "a", code: "KeyA", repeat: true, bytes: "a" });
+    expect(ws.inputs()).toHaveLength(1);
+    keyup("KeyA");
+    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
+    keydown({ key: "a", code: "KeyA", repeat: true, bytes: "a" });
+    expect(ws.inputs().slice(1)).toEqual([{ binary: "a" }]);
+    keyup("Enter");
+    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
+    expect(ws.inputs().slice(1)).toEqual([{ binary: "a" }, { binary: "\r" }]);
+  });
 });
 
 describe("attach.replies", () => {
@@ -447,6 +576,18 @@ describe("attach.replies", () => {
     await t.grant();
     t.sockets[0]!.msg(ATTACHED());
     expect(t.sockets[0]!.inputs()).toEqual([]);
+  });
+
+  test("output calls no state-facing callback", async () => {
+    const t = setup();
+    const ws = await t.live();
+    t.ctl.setOperate(true);
+    ws.bin("output");
+    ws.msg({ type: "size", cols: 70, rows: 20, ok: true });
+    t.paste("x");
+    ws.msg({ type: "paste_result", paste_id: "p1", outcome: "written", bytes_written: 1, reason: null });
+    ws.msg({ type: "input_dropped", bytes: 3, reason: "busy" });
+    expect(t.unauthorized).toEqual([]);
   });
 });
 
@@ -684,6 +825,75 @@ describe("attempt.lifecycle", () => {
     t.ctl.continueWrites();
     expect(t.latches.state(THREAD, LAUNCH).kind).toBe("held");
   });
+
+  test("an open gesture under an older generation starts nothing", async () => {
+    const t = setup();
+    t.setGeneration("g2");
+    t.start("g1");
+    await t.flush();
+    expect(t.tickets).toHaveLength(0);
+    expect(t.ctl.getState()).toMatchObject({ phase: "ended", reason: "the pairing changed" });
+    // A Redraw is a fresh gesture, scoped to the generation in use then.
+    t.ctl.redraw();
+    await t.flush();
+    expect(t.tickets).toHaveLength(1);
+  });
+
+  test("a generation change while the WASM loads retires the attempt: no ticket after the load", async () => {
+    let resolve: (g: Ghostty) => void = () => {};
+    const t = setup({ load: () => new Promise((ok) => (resolve = ok)) });
+    t.start();
+    t.setGeneration("g2");
+    expect(t.ctl.getState()).toMatchObject({ phase: "ended", reason: "the pairing changed" });
+    resolve({} as Ghostty);
+    await t.flush();
+    expect(t.tickets).toHaveLength(0);
+  });
+
+  test("a throw while starting the emulator releases everything acquired so far", async () => {
+    const t = setup();
+    let em: FakeEmulator | null = null;
+    t.deps.createEmulator = (() => {
+      em = new FakeEmulator();
+      em.onContainerResize = () => {
+        throw new Error("no ResizeObserver");
+      };
+      return em;
+    }) as never;
+    t.start();
+    expect(t.listenerCount()).toBe(1);
+    await t.flush();
+    expect(t.ctl.getState().phase).toBe("load_failed");
+    expect(em!.disposed).toBe(true);
+    expect(t.listenerCount()).toBe(0);
+    expect(t.paste("x")).toEqual({ prevented: false, reachedTarget: true });
+    expect(t.tickets).toHaveLength(0);
+  });
+
+  test("a rejected load releases the wrapper listeners and the credential subscription", async () => {
+    const t = setup({ load: () => Promise.reject(new Error("wasm")) });
+    t.start();
+    await t.flush();
+    expect(t.listenerCount()).toBe(0);
+    expect(t.paste("x")).toEqual({ prevented: false, reachedTarget: true });
+  });
+
+  test("a ticket that succeeds after its attempt ended opens nothing", async () => {
+    const t = setup();
+    // A fetch that ignores the abort and answers anyway.
+    const late: ((r: Response) => void)[] = [];
+    t.deps.fetch = () => new Promise<Response>((ok) => late.push(ok));
+    t.start();
+    await t.flush();
+    t.ctl.redraw();
+    late[0]!(new Response(JSON.stringify({ ticket: "old", expires_in: 30 }), { status: 200 }));
+    await t.flush();
+    expect(t.sockets).toHaveLength(0);
+    t.ctl.dispose();
+    late[1]!(new Response(JSON.stringify({ ticket: "new", expires_in: 30 }), { status: 200 }));
+    await t.flush();
+    expect(t.sockets).toHaveLength(0);
+  });
 });
 
 describe("the IME guard", () => {
@@ -734,162 +944,6 @@ describe("the IME guard", () => {
     t.wrapper.dispatchEvent(new FocusEvent("focusin"));
     expect(swallow(enter({ keyCode: 13, timeStamp: 1010 }))).toBe(false);
   });
-});
-
-/** A live, operating view whose emulator exposes the key hook ghostty-web would call. */
-async function operatingWithKeys() {
-  let swallow: (e: KeyboardEvent) => boolean = () => false;
-  const t = setup();
-  t.deps.createEmulator = ((_w: HTMLElement, _g: Ghostty, s: (e: KeyboardEvent) => boolean) => {
-    swallow = s;
-    const e = new FakeEmulator();
-    t.emulators.push(e);
-    return e;
-  }) as never;
-  const ws = await t.live();
-  t.ctl.setOperate(true);
-  const em = t.emulators[0]!;
-  const target = document.createElement("div");
-  t.wrapper.append(target);
-  /** One keydown as the browser delivers it: through the wrapper, then ghostty-web's hook and encoding. */
-  const keydown = (init: KeyboardEventInit & { code: string; bytes: string }) => {
-    const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
-    let reached = false;
-    target.addEventListener("keydown", () => (reached = true), { once: true });
-    target.dispatchEvent(e);
-    if (reached && !swallow(e)) em.type(init.bytes);
-    return reached;
-  };
-  const keyup = (code: string) => target.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, code }));
-  return { t, ws, em, keydown, keyup, target };
-}
-
-describe("review r1", () => {
-  test("a failed resize while operating turns Operate off; nothing is written until it is on again", async () => {
-    const t = setup();
-    const ws = await t.live();
-    t.ctl.setOperate(true);
-    ws.msg({ type: "size", cols: 50, rows: 10, ok: false });
-    expect(t.ctl.getState()).toMatchObject({ degraded: true, operate: false });
-    expect(t.emulators[0]!.calls.at(-1)).toBe("resize 50x10");
-    t.emulators[0]!.type("x");
-    expect(ws.inputs()).toEqual([]);
-    t.ctl.setOperate(true);
-    t.emulators[0]!.type("y");
-    expect(ws.inputs()).toEqual([{ binary: "y" }]);
-  });
-
-  test("an open gesture under an older generation starts nothing", async () => {
-    const t = setup();
-    t.setGeneration("g2");
-    t.start("g1");
-    await t.flush();
-    expect(t.tickets).toHaveLength(0);
-    expect(t.ctl.getState()).toMatchObject({ phase: "ended", reason: "the pairing changed" });
-    // A Redraw is a fresh gesture, scoped to the generation in use then.
-    t.ctl.redraw();
-    await t.flush();
-    expect(t.tickets).toHaveLength(1);
-  });
-
-  test("a generation change while the WASM loads retires the attempt: no ticket after the load", async () => {
-    let resolve: (g: Ghostty) => void = () => {};
-    const t = setup({ load: () => new Promise((ok) => (resolve = ok)) });
-    t.start();
-    t.setGeneration("g2");
-    expect(t.ctl.getState()).toMatchObject({ phase: "ended", reason: "the pairing changed" });
-    resolve({} as Ghostty);
-    await t.flush();
-    expect(t.tickets).toHaveLength(0);
-  });
-
-  test("socket loss settles a held, unreplied paste as uncertain: Continue after the Redraw", async () => {
-    const t = setup();
-    const ws = await t.live();
-    t.ctl.setOperate(true);
-    t.paste("x");
-    t.emulators[0]!.type("\r");
-    expect(t.ctl.getState().latch).toMatchObject({ kind: "held", why: "refused", replied: false });
-    ws.end(1006);
-    t.ctl.redraw();
-    await t.grant();
-    t.sockets[1]!.msg(ATTACHED());
-    expect(t.ctl.getState()).toMatchObject({
-      latch: { kind: "held", why: "refused", req: { id: "p1" }, replied: true, uncertain: true },
-      canContinue: true,
-    });
-  });
-
-  test("a stale paste reply changes neither the newer paste nor the notice", async () => {
-    const t = setup();
-    const ws = await t.live();
-    t.ctl.setOperate(true);
-    t.paste("a");
-    ws.msg({ type: "paste_result", paste_id: "p1", outcome: "rejected", bytes_written: 0, reason: "bracketed_paste_off" });
-    expect(t.ctl.getState().notice).toBe("Paste rejected: bracketed_paste_off.");
-    t.paste("b");
-    ws.msg({ type: "paste_result", paste_id: "p1", outcome: "written", bytes_written: 1, reason: null });
-    expect(t.ctl.getState()).toMatchObject({
-      notice: "Paste rejected: bracketed_paste_off.",
-      latch: { kind: "busy", req: { id: "p2" } },
-    });
-  });
-
-  test("a refused gesture's key repeats send nothing after Continue, until key-up or a fresh keydown", async () => {
-    const { t, ws, keydown, keyup } = await operatingWithKeys();
-    t.paste("x");
-    keydown({ key: "Enter", code: "Enter", bytes: "\r" });
-    ws.msg({ type: "paste_result", paste_id: "p1", outcome: "written", bytes_written: 1, reason: null });
-    t.ctl.continueWrites();
-    expect(t.ctl.getState().latch).toEqual({ kind: "open" });
-    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
-    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
-    expect(ws.inputs()).toHaveLength(1);
-    keyup("Enter");
-    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
-    expect(ws.inputs()).toHaveLength(2);
-    // A fresh keydown of the refused key ends the suppression too.
-    t.paste("y");
-    keydown({ key: "a", code: "KeyA", bytes: "a" });
-    ws.msg({ type: "paste_result", paste_id: "p2", outcome: "written", bytes_written: 1, reason: null });
-    t.ctl.continueWrites();
-    keydown({ key: "a", code: "KeyA", bytes: "a" });
-    keydown({ key: "a", code: "KeyA", repeat: true, bytes: "a" });
-    expect(ws.inputs().slice(3)).toEqual([{ binary: "a" }, { binary: "a" }]);
-  });
-
-  test("read-only, no key reaches the emulator (native Tab); the exact exit chord leaves while operating, outside a composition", async () => {
-    const t = setup();
-    const ws = await t.live();
-    const target = document.createElement("div");
-    t.wrapper.append(target);
-    const reaches = (init: KeyboardEventInit) => {
-      let reached = false;
-      target.addEventListener("keydown", () => (reached = true), { once: true });
-      const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
-      target.dispatchEvent(e);
-      return { reached, prevented: e.defaultPrevented };
-    };
-    const chord = { key: "Enter", code: "Enter", ctrlKey: true, shiftKey: true };
-    expect(reaches({ key: "Tab", code: "Tab" })).toEqual({ reached: false, prevented: false });
-    // Read-only, the chord is the page's like any key.
-    expect(reaches(chord)).toEqual({ reached: false, prevented: false });
-    t.ctl.setOperate(true);
-    expect(reaches({ key: "Tab", code: "Tab" })).toEqual({ reached: true, prevented: false });
-    // Another modifier makes it another key.
-    expect(reaches({ ...chord, altKey: true })).toEqual({ reached: true, prevented: false });
-    expect(reaches({ ...chord, metaKey: true })).toEqual({ reached: true, prevented: false });
-    // During a composition it stays the IME's: nothing happens here.
-    t.wrapper.dispatchEvent(new CompositionEvent("compositionstart"));
-    expect(reaches(chord)).toEqual({ reached: true, prevented: false });
-    t.wrapper.dispatchEvent(new CompositionEvent("compositionend", { data: "" }));
-    expect(t.exits).toHaveLength(0);
-    // Outside the composition window, the exact chord exits.
-    await new Promise((ok) => setTimeout(ok, 60));
-    expect(reaches(chord)).toEqual({ reached: false, prevented: true });
-    expect(t.exits).toHaveLength(1);
-    expect(ws.inputs()).toEqual([]);
-  });
 
   test("focus boundaries reset ghostty-web's composing flag too", async () => {
     const t = setup();
@@ -897,92 +951,6 @@ describe("review r1", () => {
     t.wrapper.dispatchEvent(new FocusEvent("focusin"));
     t.wrapper.dispatchEvent(new FocusEvent("focusout"));
     expect(t.emulators[0]!.compositionResets).toBe(2);
-  });
-
-  test("a throw while starting the emulator releases everything acquired so far", async () => {
-    const t = setup();
-    let em: FakeEmulator | null = null;
-    t.deps.createEmulator = (() => {
-      em = new FakeEmulator();
-      em.onContainerResize = () => {
-        throw new Error("no ResizeObserver");
-      };
-      return em;
-    }) as never;
-    t.start();
-    expect(t.listenerCount()).toBe(1);
-    await t.flush();
-    expect(t.ctl.getState().phase).toBe("load_failed");
-    expect(em!.disposed).toBe(true);
-    expect(t.listenerCount()).toBe(0);
-    expect(t.paste("x")).toEqual({ prevented: false, reachedTarget: true });
-    expect(t.tickets).toHaveLength(0);
-  });
-
-  test("a rejected load releases the wrapper listeners and the credential subscription", async () => {
-    const t = setup({ load: () => Promise.reject(new Error("wasm")) });
-    t.start();
-    await t.flush();
-    expect(t.listenerCount()).toBe(0);
-    expect(t.paste("x")).toEqual({ prevented: false, reachedTarget: true });
-  });
-
-  test("a ticket that succeeds after its attempt ended opens nothing", async () => {
-    const t = setup();
-    // A fetch that ignores the abort and answers anyway.
-    const late: ((r: Response) => void)[] = [];
-    t.deps.fetch = () => new Promise<Response>((ok) => late.push(ok));
-    t.start();
-    await t.flush();
-    t.ctl.redraw();
-    late[0]!(new Response(JSON.stringify({ ticket: "old", expires_in: 30 }), { status: 200 }));
-    await t.flush();
-    expect(t.sockets).toHaveLength(0);
-    t.ctl.dispose();
-    late[1]!(new Response(JSON.stringify({ ticket: "new", expires_in: 30 }), { status: 200 }));
-    await t.flush();
-    expect(t.sockets).toHaveLength(0);
-  });
-
-  test("a paste on the mount (ghostty-web's input handler) is taken like one on its textarea", async () => {
-    const t = setup();
-    const ws = await t.live();
-    t.ctl.setOperate(true);
-    expect(t.paste("on the mount", "div")).toEqual({ prevented: true, reachedTarget: false });
-    expect(ws.inputs()).toEqual([{ type: "paste", paste_id: "p1", text: "on the mount" }]);
-  });
-
-  test("output calls no state-facing callback", async () => {
-    const t = setup();
-    const ws = await t.live();
-    t.ctl.setOperate(true);
-    ws.bin("output");
-    ws.msg({ type: "size", cols: 70, rows: 20, ok: true });
-    t.paste("x");
-    ws.msg({ type: "paste_result", paste_id: "p1", outcome: "written", bytes_written: 1, reason: null });
-    ws.msg({ type: "input_dropped", bytes: 3, reason: "busy" });
-    expect(t.unauthorized).toEqual([]);
-  });
-});
-
-describe("review r2", () => {
-  test("two refused keys: each one's repeats stay refused until its own key-up", async () => {
-    const { t, ws, keydown, keyup } = await operatingWithKeys();
-    t.paste("x");
-    keydown({ key: "Enter", code: "Enter", bytes: "\r" });
-    keydown({ key: "a", code: "KeyA", bytes: "a" });
-    ws.msg({ type: "paste_result", paste_id: "p1", outcome: "written", bytes_written: 1, reason: null });
-    t.ctl.continueWrites();
-    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
-    keydown({ key: "a", code: "KeyA", repeat: true, bytes: "a" });
-    expect(ws.inputs()).toHaveLength(1);
-    keyup("KeyA");
-    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
-    keydown({ key: "a", code: "KeyA", repeat: true, bytes: "a" });
-    expect(ws.inputs().slice(1)).toEqual([{ binary: "a" }]);
-    keyup("Enter");
-    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
-    expect(ws.inputs().slice(1)).toEqual([{ binary: "a" }, { binary: "\r" }]);
   });
 
   test("a Redraw resets both composing flags, with no focus event", async () => {
@@ -1018,3 +986,32 @@ describe("review r2", () => {
     expect(ws2.inputs()).toEqual([{ binary: "変換" }]);
   });
 });
+
+/** A live, operating view whose emulator exposes the key hook ghostty-web would call. */
+async function operatingWithKeys() {
+  let swallow: (e: KeyboardEvent) => boolean = () => false;
+  const t = setup();
+  t.deps.createEmulator = ((_w: HTMLElement, _g: Ghostty, s: (e: KeyboardEvent) => boolean) => {
+    swallow = s;
+    const e = new FakeEmulator();
+    t.emulators.push(e);
+    return e;
+  }) as never;
+  const ws = await t.live();
+  t.ctl.setOperate(true);
+  const em = t.emulators[0]!;
+  const target = document.createElement("div");
+  t.wrapper.append(target);
+  /** One keydown as the browser delivers it: through the wrapper, then ghostty-web's hook and encoding. */
+  const keydown = (init: KeyboardEventInit & { code: string; bytes: string }) => {
+    const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    let reached = false;
+    target.addEventListener("keydown", () => (reached = true), { once: true });
+    target.dispatchEvent(e);
+    if (reached && !swallow(e)) em.type(init.bytes);
+    return reached;
+  };
+  const keyup = (code: string) => target.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, code }));
+  return { t, ws, em, keydown, keyup, target };
+}
+

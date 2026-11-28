@@ -58,14 +58,7 @@ pub(crate) fn run(o: &Opts) -> i32 {
     }
     let raw = super::enter_raw(o, true);
     let rep = super::hello(o, raw);
-    let mut out = std::io::stdout();
-    if out
-        .write_all(b"\x1b[?2004h")
-        .and_then(|()| out.flush())
-        .is_ok()
-    {
-        rep.send(&json!({"event": "bracketed_paste_on"}));
-    }
+    bracketed_paste(true, &rep);
     let mut stdin = std::io::stdin().lock();
     if let Some(n) = o.validate_input {
         let (read, ok) = validate(&mut stdin, n);
@@ -146,19 +139,7 @@ fn skip_csi(mut s: &[u8]) -> &[u8] {
 fn screen(word: &str, rep: &Reporter) -> Option<bool> {
     let text: String = match word {
         "dsr" => "\x1b[6n\x1b[cDSR-DONE\r\n".to_owned(),
-        "paste-off" | "paste-on" => {
-            let on = word == "paste-on";
-            let ok = write_out(if on { "\x1b[?2004h" } else { "\x1b[?2004l" });
-            if ok {
-                let event = if on {
-                    "bracketed_paste_on"
-                } else {
-                    "bracketed_paste_off"
-                };
-                rep.send(&json!({ "event": event }));
-            }
-            return Some(ok);
-        }
+        "paste-off" | "paste-on" => return Some(bracketed_paste(word == "paste-on", rep)),
         "alt" => "\x1b[?1049h\x1b[2J\x1b[HALT-SCREEN\r\n".to_owned(),
         // A wide emoji, and か + U+3099 and e + U+0301 decomposed.
         "cjk" => "日本語の画面 🎌 か\u{3099} e\u{301}\r\n".to_owned(),
@@ -177,6 +158,21 @@ fn screen(word: &str, rep: &Reporter) -> Option<bool> {
         _ => return None,
     };
     Some(write_out(&text))
+}
+
+/// Sets or resets DECSET 2004 and, once that write and its flush succeed, reports
+/// `bracketed_paste_on` or `bracketed_paste_off`; whether they succeeded.
+fn bracketed_paste(on: bool, rep: &Reporter) -> bool {
+    let ok = write_out(if on { "\x1b[?2004h" } else { "\x1b[?2004l" });
+    if ok {
+        let event = if on {
+            "bracketed_paste_on"
+        } else {
+            "bracketed_paste_off"
+        };
+        rep.send(&json!({ "event": event }));
+    }
+    ok
 }
 
 /// One write and flush of `s` to stdout under its lock; false when either failed.

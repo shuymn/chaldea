@@ -1,7 +1,7 @@
 // The ghostty-web 0.4.0 adapter's workarounds (docs/design/t2-terminal.md §6.2), modelled on
 // kastty's adapter tests, over a fake terminal; and `attach.initial` against the real WASM
-// core (`Ghostty.load` in Node, `createTerminal` without a DOM): replaying `attached` gives
-// the emulator the daemon's cells, cursor, and modes.
+// core (`fetchGhostty` over a fake fetch in Node, `createTerminal` without a DOM): replaying
+// `attached` gives the emulator the daemon's cells, cursor, and modes.
 
 // @vitest-environment jsdom
 

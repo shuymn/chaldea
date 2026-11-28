@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { AttachController, type CredentialView, type DisclosureIntent, type ViewState } from "./attach";
+import { AttachController, type CredentialView, type DisclosureIntent, INITIAL_VIEW, type ViewState } from "./attach";
 import { createEmulator, loadGhostty } from "./ghostty";
 import { heldText, Latches } from "./latch";
 import { OperateSwitch } from "./OperateSwitch";
@@ -13,20 +13,8 @@ import { OperateSwitch } from "./OperateSwitch";
 /** One latch store per page: it outlives views and attempts (§6.0 "Write latch"). */
 const latches = new Latches();
 
-const INITIAL: ViewState = {
-  attempt: 0,
-  phase: "loading",
-  launch: null,
-  operate: false,
-  degraded: false,
-  reason: null,
-  notice: null,
-  latch: { kind: "open" },
-  canContinue: false,
-};
-
 const noSubscribe = () => () => {};
-const initial = () => INITIAL;
+const initial = () => INITIAL_VIEW;
 
 function socketUrl(path: string): string {
   const u = new URL(path, location.href);
@@ -75,12 +63,11 @@ export default function TerminalView(props: {
     setCtl(c);
     // Follows the intent as it changes, not a later render: the first attempt starts only
     // while it is open (closing it while the chunk loaded starts nothing); closing ends it.
-    let started = false;
+    // `start` acts once: reopening shows the last screen (D5).
     const follow = () => {
       if (!intent.shown()) {
         c.hide();
-      } else if (!started && wrapper.current) {
-        started = true;
+      } else if (wrapper.current) {
         c.start(wrapper.current, {
           generation: intent.generation(),
           exit: () => operateRef.current?.focus(),
@@ -103,7 +90,6 @@ export default function TerminalView(props: {
       className="terminal flex flex-col gap-2"
       data-phase={v.phase}
       data-latch={v.latch.kind}
-      data-attempt={v.attempt}
     >
       <div className="flex flex-wrap items-center gap-2">
         <OperateSwitch

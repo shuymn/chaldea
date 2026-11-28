@@ -72,9 +72,9 @@ export class Reports {
     });
   }
 
-  /** The echo CLIs (one per launch), in connection order. */
-  echoes(): Stream[] {
-    return this.streams.filter((s) => s.hello?.mode === "echo" && s.hello.role === "echo");
+  /** The first echo CLI to connect whose process is `pid`. */
+  echo(pid: unknown): Stream | undefined {
+    return this.streams.find((s) => s.hello?.mode === "echo" && s.hello.role === "echo" && s.hello.pid === pid);
   }
 
   async close(): Promise<void> {

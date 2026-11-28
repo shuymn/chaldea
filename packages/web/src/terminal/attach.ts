@@ -19,13 +19,15 @@ import type { AttachServerMessage } from "@chaldea/contracts/generated/AttachSer
 import type { Ghostty } from "ghostty-web";
 
 import { type Fetch, postTicket, READ_TIMEOUT_MS } from "../http";
-import { decide } from "../ui/keys";
-import { type Emulator, RESIZE_DEBOUNCE_MS, type Size } from "./ghostty";
+import { imeOwnsEnter } from "../ui/keys";
+import type { Emulator, Size } from "./ghostty";
 import { type LatchState, type Latches, canContinue } from "./latch";
 import { type Attached, attachedBytes } from "./snapshot";
 
 /** W1's opening deadline (w1:35): from the socket's creation to `attached`. */
 export const ATTACH_OPEN_TIMEOUT_MS = READ_TIMEOUT_MS;
+/** Reused from kastty: container resizes are debounced like FitAddon.observeResize. */
+export const RESIZE_DEBOUNCE_MS = 100;
 
 const SOCKET_OPEN = 1;
 
@@ -51,7 +53,7 @@ export interface CredentialView {
   unauthorized(generation: string): void;
 }
 
-export interface AttachDeps {
+interface AttachDeps {
   readonly fetch: Fetch;
   readonly openSocket: (url: string) => AttachSocket;
   readonly socketUrl: (path: string) => string;
@@ -63,7 +65,7 @@ export interface AttachDeps {
   readonly pasteId: () => string;
 }
 
-export type Phase = "loading" | "load_failed" | "connecting" | "live" | "ended";
+type Phase = "loading" | "load_failed" | "connecting" | "live" | "ended";
 
 export interface ViewState {
   readonly attempt: number;
@@ -83,6 +85,19 @@ export interface ViewState {
 }
 
 /** The close codes the view explains (§6.0 "Close codes shown"). */
+/** Before the first attempt, in the controller and the view's fallback alike. */
+export const INITIAL_VIEW: ViewState = {
+  attempt: 0,
+  phase: "loading",
+  launch: null,
+  operate: false,
+  degraded: false,
+  reason: null,
+  notice: null,
+  latch: { kind: "open" },
+  canContinue: false,
+};
+
 export function closeReason(code: number): string {
   switch (code) {
     case 4000:
@@ -130,7 +145,7 @@ interface Attempt {
  * the view, so it never reaches the CLI (a CLI that binds `ESC[27;6;13~` loses that chord in
  * the view, the accepted tradeoff); it writes nothing and moves focus to the Operate switch.
  */
-export const isExitKey = (e: KeyboardEvent) => e.key === "Enter" && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey;
+const isExitKey = (e: KeyboardEvent) => e.key === "Enter" && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey;
 
 /**
  * The view's intent, set only by the terminal button's click: whether the view is wanted, and
@@ -142,7 +157,7 @@ export interface DisclosureIntent {
   subscribe(listener: () => void): () => void;
 }
 
-export interface StartOptions {
+interface StartOptions {
   /** The credential generation of the gesture that asked for the view (the terminal button's click). */
   readonly generation: string | null | undefined;
   /** Where the keyboard exit moves focus (the Operate switch). */
@@ -154,7 +169,7 @@ export interface StartOptions {
 export class AttachController {
   private readonly listeners = new Set<() => void>();
   private readonly encoder = new TextEncoder();
-  private view: ViewState;
+  private view: ViewState = INITIAL_VIEW;
   private attempt: Attempt | null = null;
   private emulator: Emulator | null = null;
   private wrapper: HTMLElement | null = null;
@@ -182,17 +197,6 @@ export class AttachController {
     private readonly thread: string,
     private readonly deps: AttachDeps,
   ) {
-    this.view = {
-      attempt: 0,
-      phase: "loading",
-      launch: null,
-      operate: false,
-      degraded: false,
-      reason: null,
-      notice: null,
-      latch: { kind: "open" },
-      canContinue: false,
-    };
   }
 
   readonly subscribe = (l: () => void): (() => void) => {
@@ -319,7 +323,7 @@ export class AttachController {
 
   /**
    * Consulted by ghostty-web for each keydown it does not leave to an IME; true sends nothing.
-   * W2's guard (`ui/keys.ts` `decide`, §2.1 step 1) over the view's composing state gives an
+   * W2's guard (`ui/keys.ts` `imeOwnsEnter`, §2.1 step 1) over the view's composing state gives an
    * Enter to the IME, and each refused gesture's key repeats are dropped until that key's
    * key-up or fresh keydown.
    */
@@ -331,18 +335,14 @@ export class AttachController {
   /** W2's guard over the view's composing state: the key (an Enter) belongs to the IME. */
   private imeOwns(e: KeyboardEvent): boolean {
     return (
-      decide({
+      imeOwnsEnter({
         key: e.key,
-        repeat: e.repeat,
-        shift: e.shiftKey,
-        ctrlOrMeta: e.ctrlKey || e.metaKey,
         isComposing: e.isComposing,
         keyCode: e.keyCode,
         composingFlag: this.composing,
         timeStamp: e.timeStamp,
         lastCompositionEnd: this.lastCompositionEnd,
-        finePointer: true,
-      }) === "ime"
+      })
     );
   }
 
@@ -538,7 +538,7 @@ export class AttachController {
     this.update({ phase: "live", launch: m.launch_id, degraded: m.grid === null });
     // Always one resize per socket once applied: the fit proposal, else `attached`'s size
     // (t1 D3's forced redraw).
-    this.sendResize(a, em.proposeSize() ?? { cols: m.cols, rows: m.rows }, true);
+    this.sendResize(a, em.proposeSize() ?? { cols: m.cols, rows: m.rows });
   }
 
   /** A container resize: debounced on the current attempt's own timer, cleared when it ends. */
@@ -550,13 +550,16 @@ export class AttachController {
       a.resize = null;
       if (!this.current(a) || a.launch === null) return;
       const p = this.emulator?.proposeSize();
-      if (p !== undefined) this.sendResize(a, p, false);
+      if (p !== undefined) this.sendResize(a, p);
     }, RESIZE_DEBOUNCE_MS);
   }
 
-  /** Read-only views send resizes too (D9): only they, while Operate is off. */
-  private sendResize(a: Attempt, size: Size, first: boolean): void {
-    if (!first && a.sent !== null && a.sent.cols === size.cols && a.sent.rows === size.rows) return;
+  /**
+   * Read-only views send resizes too (D9): only they, while Operate is off. Each attempt starts
+   * with nothing sent, so `attached`'s resize always goes.
+   */
+  private sendResize(a: Attempt, size: Size): void {
+    if (a.sent !== null && a.sent.cols === size.cols && a.sent.rows === size.rows) return;
     if (a.socket?.readyState !== SOCKET_OPEN) return;
     a.sent = size;
     a.socket.send(JSON.stringify({ type: "resize", cols: size.cols, rows: size.rows }));

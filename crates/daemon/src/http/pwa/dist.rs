@@ -33,8 +33,8 @@ const ASSET_TYPES: &[(&str, &str)] = &[
 
 const INDEX_TYPE: &str = "text/html; charset=utf-8";
 
-/// The string the web app's test build carries in its emitted JS, beside the terminal
-/// emulator's test read handle (`packages/web/src/terminal/ghostty.ts` `TEST_BUILD_MARKER`):
+/// The string the web app's test build carries in its emitted JS, as a literal beside the
+/// terminal emulator's test read handle (`packages/web/src/terminal/ghostty.ts`):
 /// a JavaScript asset holding it is refused, so a test build can never be embedded (other types
 /// are not scanned: the handle is only ever JS, and an image may hold any bytes).
 pub const TEST_BUILD_MARKER: &str = "TEST-BUILD-NOT-FOR-RELEASE";

@@ -5,11 +5,12 @@
 //
 // The test build (`CHALDEA_WEB_TEST_BUILD=1`, into `dist-test/`) differs only in
 // `__CHALDEA_TEST_BUILD__`: the terminal view's emulator read handle (src/terminal/ghostty.ts),
-// absent from the release artifact. The handle carries the string `TEST-BUILD-NOT-FOR-RELEASE`
-// into the emitted JS, and the daemon's asset collector refuses any file holding it
-// (crates/daemon/src/http/pwa/dist.rs `TEST_BUILD_MARKER`), so a test build can never be
-// embedded. Vitest's own transform (its dev server in `test` mode) turns the handle on too; no
-// `vite build` does, whatever its environment.
+// absent from the release artifact; in a build only `CHALDEA_WEB_TEST_BUILD=1` turns it on,
+// whatever else the environment holds. The handle carries the string
+// `TEST-BUILD-NOT-FOR-RELEASE` into the emitted JS, and the daemon's asset collector refuses
+// any `.js` asset holding it (crates/daemon/src/http/pwa/dist.rs `TEST_BUILD_MARKER`), so a
+// test build can never be embedded. Under Vitest (its dev server in `test` mode, `VITEST`
+// set) the handle is on too; a plain `vite serve --mode test` leaves it off.
 
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -36,7 +37,8 @@ export default defineConfig(({ command, mode }) => ({
     // has modulepreload.
     modulePreload: { polyfill: false },
     sourcemap: false,
-    // One chunk, most of it the standalone validators of every wire schema.
+    // The main chunk is large, most of it the standalone validators of every wire schema;
+    // the terminal view is a separate lazy chunk.
     chunkSizeWarningLimit: 1536,
     target: "es2023",
   },
