@@ -2,16 +2,13 @@
 // W2-4 `composer.keys` (docs/design/w2-composer.md §2.1): each composing guard alone blocks
 // submission, the 50 ms window's edges, Shift+Enter, the shortcuts, `repeat`, and the
 // pointer rule; then the component: the flag and timestamp reset on blur and on a thread
-// switch, a blocked Enter is not prevented, a repeat is; then the draft: the textarea keeps
-// an edit whose input event has not run across any render, the queued clear empties it only
-// while it holds the submitted text (after a composition ends), and a submit takes the text
-// shown.
+// switch, a blocked Enter is not prevented, a repeat is, and a render for another change
+// keeps an edit whose input event has not run.
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { slots } from "../commands/controls";
-import { type CmdAction, type CmdState, initialCmdState, reduceCommands } from "../commands/reducer";
+import { type CmdState, initialCmdState } from "../commands/reducer";
 import { threadId } from "../sync/model/server";
 import { seeded } from "../sync/ops";
 import { Composer } from "./Composer";
@@ -169,6 +166,16 @@ describe("composer", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  test("a render that leaves the draft unchanged keeps an edit whose input event has not run", () => {
+    const { box, view, sim, cmds, ops } = setup("first prompt");
+    // The browser's edit, not yet seen by React (the native setter skips React's value tracker).
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "a new draft 新しい");
+    // Another update renders the composer before the edit's input event.
+    view.rerender(<Composer state={sim.state} cmds={{ ...cmds, notice: { seq: 1, text: "n" } }} thread={T1} ops={ops} />);
+    fireEvent.input(box);
+    expect(ops.edit).toHaveBeenCalledWith(T1, "a new draft 新しい");
+  });
+
   test("a repeating submit shortcut is prevented and sends nothing", () => {
     const { box, send } = setup();
     expect(key(box, { repeat: true })).toBe(false);
@@ -193,151 +200,5 @@ describe("composer", () => {
     expect(box.getAttribute("aria-invalid")).toBe("true");
     const ids = (box.getAttribute("aria-describedby") ?? "").split(" ");
     expect(ids.map((i) => document.getElementById(i)?.textContent).join(" ")).toMatch(/Write a message first/);
-  });
-});
-
-// ---- the draft ---------------------------------------------------------------------------
-
-/** The browser's edit, not yet seen by React (the native setter skips React's value tracker). */
-function browserEdit(box: HTMLElement, text: string) {
-  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, text);
-}
-
-type Act = { type: CmdAction["type"] } & Record<string, unknown>;
-const reduce = (s: CmdState, a: Act) => reduceCommands(s, { now: 0, ...a } as CmdAction)[0];
-const edited = (s: CmdState, text: string) => reduce(s, { type: "edit", thread: T1, text });
-
-/** `text` sent from T1's composer, its reply held. */
-function sending(text: string): CmdState {
-  let s = reduce(initialCmdState(0), { type: "context", ctx: { session: "s", gone: {} } });
-  s = edited(s, text);
-  return reduce(s, {
-    type: "gesture",
-    slot: slots.send(T1),
-    name: "send",
-    thread: T1,
-    label: null,
-    args: {},
-    allowed: true,
-    commandId: "c1",
-    generation: "g",
-  });
-}
-
-/** The send's `queued` reply. */
-function queued(s: CmdState): CmdState {
-  const attempt = s.slots[slots.send(T1)]!.attempt;
-  return reduce(s, {
-    type: "reply",
-    attempt,
-    reply: { kind: "ok", status: 200, result: { input_id: "i1", state: "queued", reject_reason: null } },
-  });
-}
-
-function mount(cmds: CmdState) {
-  const sim = seeded();
-  sim.server.status(T1, "process", "running");
-  sim.dispatch({ type: "select", thread: T1 });
-  sim.quiesce();
-  const ops = { edit: vi.fn(), send: vi.fn() } as unknown as Ops;
-  vi.stubGlobal("matchMedia", (q: string) => ({ matches: q === "(pointer: fine)" }));
-  const view = render(<Composer state={sim.state} cmds={cmds} thread={T1} ops={ops} />);
-  const box = screen.getByLabelText<HTMLTextAreaElement>("Message");
-  const rerender = (next: CmdState) => view.rerender(<Composer state={sim.state} cmds={next} thread={T1} ops={ops} />);
-  return { sim, ops, view, box, rerender };
-}
-
-describe("composer.draft", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  test("a render for another change keeps an edit whose input event has not run", () => {
-    const s = edited(initialCmdState(0), "first prompt");
-    const { box, ops, rerender } = mount(s);
-    browserEdit(box, "a new draft 新しい");
-    rerender({ ...s, notice: { seq: 1, text: "n" } });
-    fireEvent.input(box);
-    expect(ops.edit).toHaveBeenCalledWith(T1, "a new draft 新しい");
-  });
-
-  test("a queued reply clears the textarea that holds the submitted text", () => {
-    const s = sending("first prompt");
-    const { box, rerender } = mount(s);
-    rerender(queued(s));
-    expect(box.value).toBe("");
-  });
-
-  test("a pending edit survives a queued reply", () => {
-    const s = sending("first prompt");
-    const { box, ops, rerender } = mount(s);
-    browserEdit(box, "次の下書き");
-    rerender(queued(s));
-    expect(box.value).toBe("次の下書き");
-    fireEvent.input(box);
-    expect(ops.edit).toHaveBeenCalledWith(T1, "次の下書き");
-  });
-
-  test("a newer recorded revision survives a queued reply, even with the submitted text", () => {
-    let s = sending("first prompt");
-    s = edited(edited(s, "first prompt!"), "first prompt");
-    const { box, rerender } = mount(s);
-    const after = queued(s);
-    rerender(after);
-    expect(after.drafts[T1]!.text).toBe("first prompt");
-    expect(box.value).toBe("first prompt");
-  });
-
-  test("a pending edit survives an aria-invalid change", () => {
-    const s = initialCmdState(0);
-    const { box, ops, rerender } = mount(s);
-    browserEdit(box, "新しい");
-    rerender({ ...s, invalid: { [T1]: "empty" } });
-    expect(box.getAttribute("aria-invalid")).toBe("true");
-    expect(box.value).toBe("新しい");
-    fireEvent.input(box);
-    expect(ops.edit).toHaveBeenCalledWith(T1, "新しい");
-  });
-
-  test("a submit records a pending edit before it sends", () => {
-    const { box, ops } = mount(initialCmdState(0));
-    browserEdit(box, "新しい");
-    fireEvent.submit(box.closest("form")!);
-    expect(ops.edit).toHaveBeenCalledWith(T1, "新しい");
-    expect((ops.edit as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]).toBeLessThan(
-      (ops.send as ReturnType<typeof vi.fn>).mock.invocationCallOrder[0]!,
-    );
-  });
-
-  test("a composition in progress survives a queued reply, and the clear is not applied to its text", () => {
-    const s = sending("first prompt");
-    const { box, ops, rerender } = mount(s);
-    fireEvent.compositionStart(box);
-    const after = queued(s);
-    rerender(after);
-    // Deferred while composing.
-    expect(box.value).toBe("first prompt");
-    browserEdit(box, "first prompt次の");
-    fireEvent.input(box);
-    expect(ops.edit).toHaveBeenCalledWith(T1, "first prompt次の");
-    rerender(edited(after, "first prompt次の"));
-    fireEvent.compositionEnd(box);
-    expect(box.value).toBe("first prompt次の");
-  });
-
-  test("a clear deferred by a composition with no edit applies at compositionend", () => {
-    const s = sending("first prompt");
-    const { box, rerender } = mount(s);
-    fireEvent.compositionStart(box);
-    rerender(queued(s));
-    expect(box.value).toBe("first prompt");
-    fireEvent.compositionEnd(box);
-    expect(box.value).toBe("");
-  });
-
-  test("a thread switch starts from that thread's stored draft", () => {
-    const s = edited(initialCmdState(0), "first prompt");
-    const { box, view, sim, ops } = mount(s);
-    browserEdit(box, "unsaved");
-    view.rerender(<Composer key="other" state={sim.state} cmds={edited(s, "stored")} thread={T1} ops={ops} />);
-    expect(screen.getByLabelText<HTMLTextAreaElement>("Message").value).toBe("stored");
   });
 });

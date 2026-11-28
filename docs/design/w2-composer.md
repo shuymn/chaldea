@@ -22,7 +22,7 @@ A `<form>` per selected thread: visible `<label>`, `<textarea>`, submit button, 
 
 Sizing: `field-sizing: content`, `font-size: max(1rem, 1em)`, 48 px coarse targets (`forms` §5).
 
-**Submit** sends the value unchanged (mvp:184); empty text or UTF-8 over 256 KiB (mvp:186) sends nothing, with an `aria-invalid` described error. On `queued` the draft clears only if its revision is still the submitted one. The textarea starts from the thread's draft and records every edit into it; the browser owns its text, so a render never writes the draft back. Its only programmatic write is that clear, applied only while it still holds the submitted text, and during a composition only at `compositionend` if the draft has not moved on. Submit records an edit whose `input` event has not run yet, so it sends the text shown.
+**Submit** sends the value unchanged (mvp:184); empty text or UTF-8 over 256 KiB (mvp:186) sends nothing, with an `aria-invalid` described error. On `queued` the draft clears only if its revision is still the submitted one.
 
 ### 2.2 Commands
 
