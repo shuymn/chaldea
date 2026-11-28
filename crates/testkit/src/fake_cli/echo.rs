@@ -34,10 +34,12 @@
 //!
 //! Two directives open a permission dialog, as Claude's does (`docs/design/t2-terminal.md`
 //! §6.1, the cards of §2.6): `permission` and `permission-hold` emit a `PermissionRequest` for
-//! [`DIALOG_TOOL`] with [`DIALOG_INPUT`] (ok is false without `--emitter`), print
-//! `PERMISSION-DIALOG`, and then read every input chunk as the dialog's: one holding a CR, an
-//! ASCII digit, Ctrl-C, or that is a lone Escape answers it and is reported as `dialog_answered`
-//! (`hex`); other chunks (arrow keys, text) leave it open and reach neither the prompts nor the
+//! [`DIALOG_TOOL`] with [`DIALOG_INPUT`] (ok is false without `--emitter`, and no dialog opens),
+//! print `PERMISSION-DIALOG`, and open the dialog at the end of their line. Input is routed byte
+//! by byte, whatever the read boundaries: the dialog reads keys (an escape sequence split across
+//! reads stays one key; an Escape with nothing after it for [`ESC_WAIT`] is a lone Escape) until
+//! a CR, an ASCII digit, Ctrl-C, or a lone Escape answers it, reported as `dialog_answered`
+//! (`hex`: every byte it read, the answer last); none of them reaches the prompts or the
 //! directives. Answering `permission` emits the tool's `PostToolUse`, so the card closes as
 //! `ran`; answering `permission-hold` emits nothing, so its card stays open until a turn
 //! boundary (the next prompt line) supersedes it.
@@ -71,10 +73,9 @@ const PASTE_END: &[u8] = b"\x1b[201~";
 pub(crate) const DIALOG_TOOL: &str = "Bash";
 pub(crate) const DIALOG_INPUT: &str = "echo card";
 
-/// An open permission dialog: `ran` emits the tool's `PostToolUse` when it is answered.
-struct Dialog {
-    ran: bool,
-}
+/// How long an Escape in a dialog waits for the rest of a sequence (`[` or `O` next) before it
+/// counts as a lone Escape.
+const ESC_WAIT: Duration = Duration::from_millis(100);
 
 pub(crate) fn run(o: &Opts) -> i32 {
     if o.nested_child {
@@ -83,57 +84,101 @@ pub(crate) fn run(o: &Opts) -> i32 {
     let raw = super::enter_raw(o, true);
     let rep = super::hello(o, raw);
     bracketed_paste(true, &rep);
-    let mut stdin = std::io::stdin().lock();
     if let Some(n) = o.validate_input {
-        let (read, ok) = validate(&mut stdin, n);
+        let (read, ok) = validate(&mut std::io::stdin().lock(), n);
         rep.send(&json!({"event": "validated", "bytes": read, "ok": ok}));
         return 0;
     }
-    let mut prompts = match o.emitter.as_deref() {
+    let prompts = match o.emitter.as_deref() {
         Some(e) => match Prompts::start(o, e, &rep) {
             Some(p) => Some(p),
             None => return 1,
         },
         None => None,
     };
-    let mut buf = vec![0u8; 64 * 1024];
-    let mut line = Vec::new();
-    let mut dialog: Option<Dialog> = None;
-    loop {
-        match stdin.read(&mut buf) {
-            Ok(0) | Err(_) => return 0,
-            Ok(n) => {
-                let chunk = &buf[..n];
-                rep.send(&json!({"event": "input", "hex": hex(chunk)}));
-                // An open dialog reads the chunk: it never becomes a prompt or a directive.
-                if let Some(d) = dialog.take() {
-                    if answers(chunk) {
-                        rep.send(&json!({"event": "dialog_answered", "hex": hex(chunk)}));
-                        if let (true, Some(p)) = (d.ran, &prompts) {
-                            p.emit(&tool_hook(&p.session, "PostToolUse"), &rep);
-                        }
-                    } else {
-                        dialog = Some(d);
-                    }
-                    continue;
-                }
-                if let Some(p) = &mut prompts {
-                    p.feed(chunk, &rep);
-                }
-                if o.directives {
-                    directives(chunk, &mut line, &rep, prompts.as_ref(), &mut dialog);
-                }
+    // Reads on a thread, so a dialog's pending Escape can time out between reads.
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut stdin = std::io::stdin().lock();
+        let mut buf = vec![0u8; 64 * 1024];
+        while let Ok(n @ 1..) = stdin.read(&mut buf) {
+            if tx.send(buf[..n].to_vec()).is_err() {
+                return;
             }
+        }
+    });
+    let mut router = Router::new(o.directives);
+    let mut handle = |step: Step| act(step, prompts.as_ref(), &rep);
+    loop {
+        let got = if router.escape_pending() {
+            rx.recv_timeout(ESC_WAIT)
+        } else {
+            rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        };
+        match got {
+            Ok(chunk) => {
+                rep.send(&json!({"event": "input", "hex": hex(&chunk)}));
+                router.feed(&chunk, &mut handle);
+            }
+            Err(RecvTimeoutError::Timeout) => router.idle(&mut handle),
+            Err(RecvTimeoutError::Disconnected) => return 0,
         }
     }
 }
 
-/// Whether an input chunk answers an open dialog: a CR, a digit, Ctrl-C, or a lone Escape.
-fn answers(chunk: &[u8]) -> bool {
-    chunk == b"\x1b"
-        || chunk
-            .iter()
-            .any(|b| *b == b'\r' || *b == 0x03 || b.is_ascii_digit())
+/// What the input asks of the CLI, in input order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Step {
+    /// A complete prompt line (paste markers removed), not empty.
+    Prompt(String),
+    /// One `@fake` word.
+    Directive(String),
+    /// A dialog was answered; `read` is every byte it read, the answer last.
+    Answered { ran: bool, read: Vec<u8> },
+}
+
+/// Runs one step: a `UserPromptSubmit`, a directive's output and report, or a dialog's answer.
+/// For a directive, true when it opened a dialog.
+fn act(step: Step, prompts: Option<&Prompts<'_>>, rep: &Reporter) -> bool {
+    match step {
+        Step::Prompt(prompt) => {
+            if let Some(p) = prompts {
+                p.emit(
+                    &json!({
+                        "hook_event_name": "UserPromptSubmit",
+                        "session_id": p.session,
+                        "prompt": prompt,
+                    }),
+                    rep,
+                );
+            }
+            false
+        }
+        Step::Directive(word) => {
+            let (known, ok, dialog) = match word.as_str() {
+                "permission" | "permission-hold" => {
+                    let ok = prompts.is_some_and(|p| {
+                        p.emit(&tool_hook(&p.session, "PermissionRequest"), rep)
+                            && write_out("PERMISSION-DIALOG\r\n")
+                    });
+                    (true, ok, ok)
+                }
+                _ => match screen(&word, rep) {
+                    Some(ok) => (true, ok, false),
+                    None => (false, false, false),
+                },
+            };
+            rep.send(&json!({"event": "directive", "word": word, "known": known, "ok": ok}));
+            dialog
+        }
+        Step::Answered { ran, read } => {
+            rep.send(&json!({"event": "dialog_answered", "hex": hex(&read)}));
+            if let (true, Some(p)) = (ran, prompts) {
+                p.emit(&tool_hook(&p.session, "PostToolUse"), rep);
+            }
+            false
+        }
+    }
 }
 
 /// A Claude tool hook of the dialogs' tool (`PermissionRequest`, `PostToolUse`).
@@ -146,54 +191,130 @@ fn tool_hook(session: &str, name: &str) -> Value {
     })
 }
 
-/// Runs the `@fake` lines completed in `bytes`; `line` holds an unterminated one. A
-/// permission directive opens `dialog`.
-fn directives(
-    bytes: &[u8],
-    line: &mut Vec<u8>,
-    rep: &Reporter,
-    prompts: Option<&Prompts<'_>>,
-    dialog: &mut Option<Dialog>,
-) {
-    for word in directive_words(bytes, line) {
-        let (known, ok) = match word.as_str() {
-            "permission" | "permission-hold" => {
-                let ok = prompts.is_some_and(|p| {
-                    p.emit(&tool_hook(&p.session, "PermissionRequest"), rep)
-                        && write_out("PERMISSION-DIALOG\r\n")
-                });
-                if ok {
-                    *dialog = Some(Dialog {
-                        ran: word == "permission",
-                    });
-                }
-                (true, ok)
-            }
-            _ => match screen(&word, rep) {
-                Some(ok) => (true, ok),
-                None => (false, false),
-            },
-        };
-        rep.send(&json!({"event": "directive", "word": word, "known": known, "ok": ok}));
-    }
+/// An open permission dialog: `ran` emits the tool's `PostToolUse` when it is answered.
+struct Dialog {
+    ran: bool,
+    /// The bytes it has read so far.
+    read: Vec<u8>,
 }
 
-/// The words of every `@fake` line completed in `bytes`, in order, its paste markers and
-/// leading CSI sequences removed.
-fn directive_words(bytes: &[u8], line: &mut Vec<u8>) -> Vec<String> {
-    let mut words = Vec::new();
-    for b in bytes {
-        if *b != b'\r' && *b != b'\n' {
-            line.push(*b);
-            continue;
-        }
-        let stripped = strip_paste(&std::mem::take(line));
-        let text = String::from_utf8_lossy(skip_csi(&stripped));
-        if let Some(rest) = text.strip_prefix("@fake ") {
-            words.extend(rest.split(' ').filter(|w| !w.is_empty()).map(str::to_owned));
+/// Where an Escape inside a dialog stands, across reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Esc {
+    None,
+    /// An Escape, not yet known to start a sequence.
+    Pending,
+    /// Inside `ESC [` … final byte, or after `ESC O` (one final byte).
+    Csi,
+    Ss3,
+}
+
+/// Routes input byte by byte, whatever the read boundaries: outside a dialog into lines (a
+/// prompt, then its directives, at each CR or LF); inside one, into keys, until a CR, a digit,
+/// Ctrl-C, or a lone Escape answers it. A dialog opens at its directive's line end, so the
+/// bytes after that line are the dialog's.
+struct Router {
+    directives: bool,
+    line: Vec<u8>,
+    dialog: Option<Dialog>,
+    esc: Esc,
+}
+
+impl Router {
+    fn new(directives: bool) -> Router {
+        Router {
+            directives,
+            line: Vec::new(),
+            dialog: None,
+            esc: Esc::None,
         }
     }
-    words
+
+    /// A dialog holds an Escape that may still start a sequence.
+    fn escape_pending(&self) -> bool {
+        self.dialog.is_some() && self.esc == Esc::Pending
+    }
+
+    /// No byte came within [`ESC_WAIT`]: a pending Escape was a lone Escape.
+    fn idle(&mut self, act: &mut impl FnMut(Step) -> bool) {
+        if self.escape_pending() {
+            self.esc = Esc::None;
+            self.answer(act);
+        }
+    }
+
+    fn feed(&mut self, bytes: &[u8], act: &mut impl FnMut(Step) -> bool) {
+        for &b in bytes {
+            if self.dialog.is_some() {
+                self.key(b, act);
+            } else if b == b'\r' || b == b'\n' {
+                self.line_end(act);
+            } else {
+                self.line.push(b);
+            }
+        }
+    }
+
+    /// One byte inside the dialog.
+    fn key(&mut self, b: u8, act: &mut impl FnMut(Step) -> bool) {
+        if self.esc == Esc::Pending && b != b'[' && b != b'O' {
+            // The Escape was alone; this byte comes after the answer.
+            self.esc = Esc::None;
+            self.answer(act);
+            self.feed(&[b], act);
+            return;
+        }
+        if let Some(d) = &mut self.dialog {
+            d.read.push(b);
+        }
+        self.esc = match (self.esc, b) {
+            (Esc::Pending, b'[') => Esc::Csi,
+            (Esc::Pending, _) => Esc::Ss3,
+            (Esc::Csi, 0x40..=0x7e) | (Esc::Ss3, _) => Esc::None,
+            (Esc::Csi, _) => Esc::Csi,
+            (Esc::None, 0x1b) => Esc::Pending,
+            (Esc::None, b'\r' | 0x03 | b'0'..=b'9') => {
+                self.answer(act);
+                Esc::None
+            }
+            (Esc::None, _) => Esc::None,
+        };
+    }
+
+    fn answer(&mut self, act: &mut impl FnMut(Step) -> bool) {
+        if let Some(d) = self.dialog.take() {
+            act(Step::Answered {
+                ran: d.ran,
+                read: d.read,
+            });
+        }
+    }
+
+    /// A complete line: its prompt, then its directives (paste markers and leading CSI
+    /// sequences removed: a terminal's query replies may precede the typed text).
+    fn line_end(&mut self, act: &mut impl FnMut(Step) -> bool) {
+        let line = strip_paste(&std::mem::take(&mut self.line));
+        if line.is_empty() {
+            return;
+        }
+        act(Step::Prompt(String::from_utf8_lossy(&line).into_owned()));
+        if !self.directives {
+            return;
+        }
+        let text = String::from_utf8_lossy(skip_csi(&line)).into_owned();
+        let Some(rest) = text.strip_prefix("@fake ") else {
+            return;
+        };
+        for word in rest.split(' ').filter(|w| !w.is_empty()) {
+            if act(Step::Directive(word.to_owned())) {
+                self.dialog = Some(Dialog {
+                    ran: word == "permission",
+                    read: Vec::new(),
+                });
+                self.esc = Esc::None;
+            }
+        }
+    }
 }
 
 /// `s` after its leading CSI sequences (`ESC [`, parameter and intermediate bytes, one final
@@ -274,7 +395,6 @@ struct Prompts<'a> {
     emitter: &'a str,
     agent: &'a str,
     session: String,
-    line: Vec<u8>,
 }
 
 impl<'a> Prompts<'a> {
@@ -297,7 +417,6 @@ impl<'a> Prompts<'a> {
             emitter,
             agent: &o.agent,
             session,
-            line: Vec::new(),
         };
         if o.nested {
             if !p.nested(o, rep) {
@@ -360,28 +479,6 @@ impl<'a> Prompts<'a> {
         rep.send(&json!({"event": "nested", "code": code}));
         ok && code == Some(0)
     }
-
-    /// Emits a `UserPromptSubmit` for every complete line in `bytes`.
-    fn feed(&mut self, bytes: &[u8], rep: &Reporter) {
-        for b in bytes {
-            if *b == b'\r' || *b == b'\n' {
-                let line = strip_paste(&std::mem::take(&mut self.line));
-                if !line.is_empty() {
-                    let prompt = String::from_utf8_lossy(&line).into_owned();
-                    self.emit(
-                        &json!({
-                            "hook_event_name": "UserPromptSubmit",
-                            "session_id": self.session,
-                            "prompt": prompt,
-                        }),
-                        rep,
-                    );
-                }
-            } else {
-                self.line.push(*b);
-            }
-        }
-    }
 }
 
 fn session_start(session: &str) -> Value {
@@ -422,7 +519,6 @@ fn nested_child(o: &Opts) -> i32 {
         emitter,
         agent: &o.agent,
         session: hooks::random_uuid(),
-        line: Vec::new(),
     };
     if !p.emit(&session_start(&p.session), &rep) {
         return 1;
@@ -541,39 +637,119 @@ pub(crate) fn hex(b: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    /// Feeds each read to a router whose permission directives open dialogs; the steps, in order.
+    fn route(reads: &[&[u8]]) -> Vec<Step> {
+        let mut r = Router::new(true);
+        let mut steps = Vec::new();
+        let mut act = |s: Step| {
+            let opens = matches!(&s, Step::Directive(w) if w.starts_with("permission"));
+            steps.push(s);
+            opens
+        };
+        for read in reads {
+            r.feed(read, &mut act);
+        }
+        r.idle(&mut act);
+        steps
+    }
+
+    fn words(steps: &[Step]) -> Vec<String> {
+        steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Directive(w) => Some(w.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn prompt(s: &str) -> Step {
+        Step::Prompt(s.to_owned())
+    }
+
+    fn answered(ran: bool, read: &[u8]) -> Step {
+        Step::Answered {
+            ran,
+            read: read.to_vec(),
+        }
+    }
+
     #[test]
     fn directive_lines_are_split_and_unwrapped_like_prompts() {
-        let mut line = Vec::new();
         // A pasted line split across reads, then a typed one; other lines are not directives.
-        assert!(directive_words(b"\x1b[200~@fake cjk", &mut line).is_empty());
-        assert_eq!(
-            directive_words(b" dsr\x1b[201~\rhello\n@fake alt\r", &mut line),
-            ["cjk", "dsr", "alt"]
-        );
-        assert!(directive_words(b"@fakeX\r@fake\r", &mut line).is_empty());
+        let s = route(&[b"\x1b[200~@fake cjk", b" dsr\x1b[201~\rhello\n@fake alt\r"]);
+        assert_eq!(words(&s), ["cjk", "dsr", "alt"]);
+        assert_eq!(s[0], prompt("@fake cjk dsr"));
+        assert_eq!(s[3], prompt("hello"));
+        assert!(words(&route(&[b"@fakeX\r@fake\r"])).is_empty());
         // Query replies the line holds before the marker are skipped.
-        assert_eq!(
-            directive_words(b"\x1b[1;1R\x1b[?62c@fake alt\r", &mut line),
-            ["alt"]
-        );
+        assert_eq!(words(&route(&[b"\x1b[1;1R\x1b[?62c@fake alt\r"])), ["alt"]);
         // Only a line that is the marker and its words: text before it, a tab, or an
         // unfinished sequence makes it an ordinary line.
-        assert!(directive_words(b"hello @fake paste-off\r", &mut line).is_empty());
-        assert!(directive_words(b"@fake\talt\r", &mut line).is_empty());
-        assert!(directive_words(b"\x1b[1;1\x01@fake alt\r", &mut line).is_empty());
-        assert!(directive_words(b"x\x1b[1;1R@fake alt\r", &mut line).is_empty());
-        assert!(directive_words(b" @fake alt\r", &mut line).is_empty());
-        assert!(line.is_empty());
+        for line in [
+            &b"hello @fake paste-off\r"[..],
+            b"@fake\talt\r",
+            b"\x1b[1;1\x01@fake alt\r",
+            b"x\x1b[1;1R@fake alt\r",
+            b" @fake alt\r",
+        ] {
+            assert!(words(&route(&[line])).is_empty(), "{line:?}");
+        }
     }
 
     #[test]
     fn a_dialog_is_answered_by_a_deciding_key_only() {
-        for chunk in [&b"\r"[..], b"1", b"\x1b[B\x1b[B3", b"\x03", b"\x1b"] {
-            assert!(answers(chunk), "{chunk:?}");
+        for (keys, rest) in [
+            (&b"\r"[..], &b""[..]),
+            (b"1", b""),
+            (b"\x1b[B\x1b[B3", b""),
+            (b"\x03", b""),
+            (b"\x1bOA\x1b", b""),
+        ] {
+            let s = route(&[b"@fake permission\r", keys, rest]);
+            assert_eq!(s.last(), Some(&answered(true, keys)), "{keys:?}");
         }
-        for chunk in [&b"\x1b[B"[..], b"\x1bOA", b"x", b"\t", b""] {
-            assert!(!answers(chunk), "{chunk:?}");
+        for keys in [&b"\x1b[B"[..], b"\x1bOA", b"x", b"\t", b""] {
+            let s = route(&[b"@fake permission-hold\r", keys]);
+            assert!(
+                !s.iter().any(|x| matches!(x, Step::Answered { .. })),
+                "{keys:?}"
+            );
         }
+    }
+
+    #[test]
+    fn a_coalesced_read_opens_the_dialog_at_the_directive_line() {
+        // One read: the dialog opens at the first line's end, `1` answers it, and only the
+        // last line is a prompt and a directive again.
+        let s = route(&[b"@fake permission\r1\r@fake alt\r"]);
+        assert_eq!(
+            s,
+            [
+                prompt("@fake permission"),
+                Step::Directive("permission".to_owned()),
+                answered(true, b"1"),
+                prompt("@fake alt"),
+                Step::Directive("alt".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_arrow_split_after_its_escape_stays_one_key() {
+        // `ESC` then `[B` in the next read is a Down arrow, not an Escape answer; nothing is
+        // left over for the prompt line.
+        let s = route(&[
+            b"@fake permission-hold\r",
+            b"\x1b",
+            b"[B",
+            b"\r",
+            b"after\r",
+        ]);
+        assert_eq!(&s[2..], [answered(false, b"\x1b[B\r"), prompt("after")]);
+        // An Escape followed by a non-sequence byte answers alone; the byte is the prompt's.
+        let s = route(&[b"@fake permission-hold\r", b"\x1b", b"x\r"]);
+        assert_eq!(&s[2..], [answered(false, b"\x1b"), prompt("x")]);
     }
 
     #[test]

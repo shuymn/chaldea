@@ -223,7 +223,8 @@ test("raw_keys_escape", async ({ daemon, reports, page }) => {
   // Only a later, fresh tap writes: plain bytes over attach, recorded as `attach`.
   await barKey(page, "Enter").click();
   await expect.poll(() => typedText(tap.inputs())).toBe("x\r");
-  await expect.poll(() => answers(echo)).toEqual(["\r"]);
+  // The dialog read the typed `x`, then the bar's Enter answered it.
+  await expect.poll(() => answers(echo)).toEqual(["x\r"]);
   expect(posts).toHaveLength(1);
   const writes = (await daemon.events(thread)).filter((e) => e.kind === "human_write");
   expect(writes.length).toBeGreaterThan(0);
