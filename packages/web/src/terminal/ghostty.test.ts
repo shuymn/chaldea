@@ -185,6 +185,27 @@ describe("the adapter's workarounds", () => {
     expect(calls).toEqual(["dispose"]);
   });
 
+  test("a throw after open() removes the document listeners open() added", () => {
+    const wrapper = document.createElement("div");
+    let downs = 0;
+    const factory: GhosttyFactory = {
+      createTerminal: () =>
+        ({
+          loadAddon: () => {},
+          open: () => document.addEventListener("mousedown", () => downs++),
+          attachCustomWheelEventHandler: () => {},
+          attachCustomKeyEventHandler: () => {
+            throw new Error("no key hook");
+          },
+          dispose: () => {},
+        }) as unknown as GhosttyTerminal,
+      createFitAddon: () => ({ proposeDimensions: () => undefined }) as never,
+    };
+    expect(() => createEmulator(wrapper, {} as Ghostty, () => false, factory)).toThrow("no key hook");
+    document.dispatchEvent(new MouseEvent("mousedown"));
+    expect(downs).toBe(0);
+  });
+
   test("keydowns pass the IME guard", () => {
     const { key, swallow } = setup();
     const e = new KeyboardEvent("keydown", { key: "Enter" });
