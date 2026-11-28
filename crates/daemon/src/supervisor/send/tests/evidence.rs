@@ -231,10 +231,13 @@ async fn settle_later_hooks() {
     let word = sl.fence.load(Ordering::SeqCst);
     let sl2 = sl.clone();
     let rt = tokio::runtime::Handle::current();
+    // The binding `SessionStart` is already a raw hook for Codex.
+    let raws = rig.of_kind(live.t, "raw_unknown").len();
+    let (sent, reply) = std::sync::mpsc::channel();
     set(&sl.hooks.settle_job, move || {
-        rt.spawn(
-            async move { crate::supervisor::tests::support::http::send(srv_port, &bytes).await },
-        );
+        let _ = sent.send(rt.spawn(async move {
+            crate::supervisor::tests::support::http::send(srv_port, &bytes).await
+        }));
         let end = Instant::now() + Duration::from_secs(10);
         while sl2.fence.load(Ordering::SeqCst) == word {
             assert!(Instant::now() < end, "the hook was taken in");
@@ -242,10 +245,10 @@ async fn settle_later_hooks() {
         }
     });
     advance(&rig, &live, SETTLE).await;
-    rig.until("the hook committed", || {
-        rig.of_kind(live.t, "raw_unknown").len() == 1
-    })
-    .await;
+    // The hook's reply follows its commit.
+    let reply = reply.try_recv().expect("the settle job ran");
+    assert_eq!(reply.await.unwrap().status, 200);
+    assert_eq!(rig.of_kind(live.t, "raw_unknown").len(), raws + 1);
     rig.pass(&live).await;
     assert_eq!(count(&rig, &live, "stop_settled"), 0);
     rig.stop().await;

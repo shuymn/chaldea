@@ -9,11 +9,13 @@
     "typecheck": "pnpm run codegen && tsc --noEmit",
     "test": "pnpm run codegen && vitest run",
     "build": "pnpm run codegen && vite build",
+    "build:test": "pnpm run codegen && CHALDEA_WEB_TEST_BUILD=1 vite build",
     "check": "pnpm run codegen && tsc --noEmit && vitest run && vite build",
     "e2e": "playwright test"
   },
   "dependencies": {
     "@chaldea/contracts": "workspace:*",
+    "ghostty-web": "0.4.0",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },

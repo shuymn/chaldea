@@ -123,10 +123,14 @@ export async function readEvents(
   }
 }
 
-/** `POST /api/ws-ticket` for the events socket; `signal` cancels it. */
+/**
+ * `POST /api/ws-ticket` for `purpose` (`events`, or `attach:<thread>` for the terminal
+ * view); `signal` cancels it.
+ */
 export async function postTicket(
   fetchFn: Fetch,
   token: string,
+  purpose: string,
   signal: AbortSignal,
 ): Promise<TicketResult> {
   const any = AbortSignal.any([signal, AbortSignal.timeout(READ_TIMEOUT_MS)]);
@@ -135,7 +139,7 @@ export async function postTicket(
       ...REQUEST_POLICY,
       method: "POST",
       headers: headers(token, true),
-      body: JSON.stringify({ purpose: "events" }),
+      body: JSON.stringify({ purpose }),
       signal: any,
     });
     if (!res.ok) {

@@ -1,6 +1,8 @@
 // Playwright against the release `chaldea` (docs/design/w1-pwa.md §3 D8, §4 W1-4, W1-8..W1-12):
 // Chromium and WebKit, each at a desktop size and at 390 × 844. `e2e/global-setup.ts` builds
-// the binaries; packages/web/dist must already be built (`mise run release` does both).
+// the binaries; packages/web/dist must already be built (`mise run release` does both), and
+// packages/web/dist-test for the terminal's emulator-reading rows (`pnpm run build:test`,
+// docs/design/t2-terminal.md §6.0).
 //
 // Traces and videos are off: a trace records request and response bodies, and the pairing
 // exchange carries the pair code and the token (`/api/pair`). Screenshots, kept only on

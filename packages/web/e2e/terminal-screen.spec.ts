@@ -1,0 +1,203 @@
+// The terminal view's emulator-reading rows (docs/design/t2-terminal.md §6.3), on the test
+// build (§6.0; the release artifact has no read handle): T2-7 `initial_screen`,
+// `redraw_fresh_attach`; T2-9 `dsr_no_reply` and the viewport fixture; T2-13
+// `screen_changes_state_fixed`. FakeCli `echo` draws the screens through `@fake` lines.
+
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { echoOf, expect, openGate, openThread, shownSeqs, SILENCE_MS, test, untilShown } from "./harness";
+import {
+  attachTap,
+  drawn,
+  openTerminal,
+  pointAtTerminal,
+  operate,
+  readScreen,
+  redrawButton,
+  screenText,
+  tapTerminal,
+  untilScreen,
+  view,
+} from "./terminal";
+
+test.use({ testBuild: true });
+
+test("initial_screen", async ({ daemon, reports, page }) => {
+  // CJK, a wide emoji, decomposed text, the alternate screen, and every mode FakeCli can set.
+  const { thread } = await drawn(daemon, reports, "alt cjk modes");
+  const tap = await attachTap(page);
+  await openThread(page, daemon, thread);
+  await openTerminal(page);
+  const attached = tap.server.find((f) => f.kind === "text" && f.msg.type === "attached");
+  expect(attached?.kind).toBe("text");
+  const m = (attached as { msg: Record<string, unknown> }).msg as {
+    cols: number;
+    rows: number;
+    cursor: { row: number; col: number };
+    grid: string[][] | null;
+    modes: Record<string, boolean | number>;
+  };
+  // The fixture matters: the daemon's screen has each mode away from its default.
+  expect(m.modes).toEqual({
+    bracketed_paste: true,
+    alt_screen: true,
+    show_cursor: false,
+    app_cursor: true,
+    app_keypad: true,
+    kitty_flags: 5,
+  });
+  expect(m.grid).not.toBeNull();
+  const s = (await readScreen(page))!;
+  // The emulator's own cells (ghostty-web recomputes widths), cursor, and modes.
+  // Trailing blanks and blank rows dropped: the first resize then sizes the emulator to the
+  // view (`size`), which keeps the rows written.
+  const trim = (g: string[][]) => {
+    const rows = g.map((r) => {
+      const c = [...r];
+      while (c.at(-1) === " ") c.pop();
+      return c;
+    });
+    while (rows.length > 0 && rows.at(-1)!.length === 0) rows.pop();
+    return rows;
+  };
+  expect(trim(m.grid!).length).toBeGreaterThan(1);
+  expect(trim(s.grid)).toEqual(trim(m.grid!));
+  expect(s.grid.map((r) => r.join("")).join("\n")).toContain("日本語の画面 🎌 が é");
+  expect(s.cursor).toEqual({ row: m.cursor.row, col: m.cursor.col, visible: false });
+  expect(s.modes).toEqual({ bracketed_paste: true, alt_screen: true, show_cursor: false, app_cursor: true, app_keypad: true });
+  // No local query for the Kitty flags in ghostty-web 0.4.0: only the replayed bytes.
+  expect(s.kittyFlags).toBeNull();
+  expect(s.replay.endsWith("\x1b[=5;1u")).toBe(true);
+  // Then exactly one resize, before any input.
+  const fromPage = tap.client.filter((f) => f.socket === 0);
+  expect(fromPage).toHaveLength(1);
+  expect(fromPage[0]).toMatchObject({ kind: "text", msg: { type: "resize" } });
+});
+
+test("redraw_fresh_attach", async ({ daemon, page }) => {
+  const tap = await attachTap(page);
+  const thread = await openGate(daemon);
+  await openThread(page, daemon, thread);
+  await openTerminal(page);
+  const resizes = (socket: number) => tap.client.filter((f) => f.socket === socket);
+  expect(resizes(0)).toHaveLength(1);
+  // Redraw at the same size: a new socket, which still sends its one resize.
+  await redrawButton(page).click();
+  await expect.poll(() => tap.opened()).toBe(2);
+  await expect(view(page)).toHaveAttribute("data-phase", "live");
+  await expect.poll(() => resizes(1).length).toBe(1);
+  expect(resizes(1)[0]).toEqual({ ...resizes(0)[0], socket: 1 });
+
+  // A degraded attach: `grid: null`, then a failed resize at another size.
+  tap.rewrite = (m, socket) => (socket === 2 && m.type === "attached" ? { ...m, grid: null } : m);
+  await redrawButton(page).click();
+  await expect.poll(() => tap.opened()).toBe(3);
+  await expect(view(page)).toHaveAttribute("data-phase", "live");
+  await expect(view(page).locator("[data-terminal-status]")).toContainText("the screen may be incomplete");
+  tap.inject(2, { type: "size", cols: 50, rows: 10, ok: false });
+  await expect.poll(async () => {
+    const s = await readScreen(page);
+    return s && { cols: s.cols, rows: s.rows };
+  }).toEqual({ cols: 50, rows: 10 });
+  await expect(operate(page)).not.toBeChecked();
+  await expect(operate(page)).toBeEnabled();
+  await expect(redrawButton(page)).toBeEnabled();
+});
+
+test("dsr_no_reply", async ({ daemon, reports, page }) => {
+  const tap = await attachTap(page);
+  const thread = await openGate(daemon);
+  const echo = await echoOf(daemon, reports, thread);
+  await openThread(page, daemon, thread);
+  await openTerminal(page);
+  await operate(page).check();
+  const sent = tap.client.length;
+  // FakeCli writes `ESC[6n` and `ESC[c`, then a marker, which the emulator renders.
+  await daemon.chaldea(["send", thread, "@fake dsr"]);
+  await untilScreen(page, "DSR-DONE");
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.client.slice(sent), "the page answered a query").toEqual([]);
+  // The daemon's VT is the one responder: exactly one DSR and one DA answer reached the CLI.
+  const got = echo.input().toString("latin1");
+  expect(got.match(/\x1b\[\d+;\d+R/g) ?? []).toHaveLength(1);
+  expect(got.match(/\x1b\[\?[\d;]*c/g) ?? []).toHaveLength(1);
+
+  // Still operating, on the alternate screen: a wheel over the view sends no input frame.
+  await tapTerminal(page);
+  await page.keyboard.type("@fake alt");
+  await page.keyboard.press("Enter");
+  await untilScreen(page, "ALT-SCREEN");
+  expect((await readScreen(page))!.modes.alt_screen).toBe(true);
+  const typed = tap.inputs().length;
+  await pointAtTerminal(page);
+  await page.mouse.wheel(0, -300);
+  await page.mouse.wheel(0, 300);
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.inputs().slice(typed), "the wheel sent input").toEqual([]);
+});
+
+test("wheel_scrolls_whole_lines", async ({ daemon, page }) => {
+  // The main screen with known scrollback: the wheel moves the viewport by whole lines.
+  const thread = await openGate(daemon);
+  await openThread(page, daemon, thread);
+  await openTerminal(page);
+  await daemon.chaldea(["send", thread, "@fake scroll"]);
+  await untilScreen(page, "LINE-199");
+  const before = (await readScreen(page))!;
+  expect(before.scrollback).toBeGreaterThan(0);
+  expect(before.viewportY).toBe(0);
+  await pointAtTerminal(page);
+  await page.mouse.wheel(0, -137);
+  await expect.poll(async () => (await readScreen(page))!.viewportY).toBeGreaterThan(0);
+  const y = (await readScreen(page))!.viewportY;
+  expect(Number.isInteger(y), `viewportY ${y}`).toBe(true);
+});
+
+test("screen_changes_state_fixed", async ({ daemon, page }) => {
+  const cwd = mkdtempSync(join(daemon.root, "cwd-"));
+  const { thread } = await daemon.spawnThread({ cwd });
+  await daemon.waitEvents(thread, (es) => es.some((e) => e.kind === "readiness_observed"));
+  await openThread(page, daemon, thread);
+  await openTerminal(page);
+  // FakeCli's ticker holds its output until `tick-go` exists in its working directory.
+  await daemon.chaldea(["send", thread, "@fake ticker"]);
+  // The send's events end with the input acked and the turn going running (its prompt hook).
+  const sent = await daemon.waitEvents(
+    thread,
+    (es) =>
+      es.some((e) => e.kind === "input_state_changed" && e.payload.to === "acked") &&
+      es.some((e) => e.kind === "status_changed" && e.payload.field === "turn_state" && e.payload.to === "running"),
+  );
+  const head = Math.max(
+    ...sent
+      .filter(
+        (e) =>
+          (e.kind === "input_state_changed" && e.payload.to === "acked") ||
+          (e.kind === "status_changed" && e.payload.field === "turn_state" && e.payload.to === "running"),
+      )
+      .map((e) => e.seq),
+  );
+  expect(sent.at(-1)!.seq).toBe(head);
+  await untilShown(page, head);
+  // Everything the page shows outside the terminal view: the list, actions, inputs, composer,
+  // banner, and timeline (the sync and command state as rendered). The status bar's
+  // announcement region is left out: it announces the send's events, debounced (StatusBar.tsx
+  // `ANNOUNCE_MS`), and the rendered last event and the daemon's events stand for it below.
+  const outside = () =>
+    page.evaluate(() => {
+      const clone = document.body.cloneNode(true) as HTMLElement;
+      clone.querySelector('section[aria-label="Terminal view"]')?.remove();
+      clone.querySelector("span.sr-only[role=status]")?.remove();
+      return clone.innerText;
+    });
+  const before = await outside();
+  expect(await screenText(page)).not.toContain("TICK-");
+  writeFileSync(join(cwd, "tick-go"), "");
+  await untilScreen(page, "TICK-30");
+  expect(await outside()).toBe(before);
+  expect((await shownSeqs(page)).at(-1)).toBe(head);
+  // The output made no event either.
+  expect((await daemon.events(thread)).at(-1)!.seq).toBe(head);
+  expect(await screenText(page)).toContain("TICK-30");
+});

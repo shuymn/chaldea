@@ -17,6 +17,20 @@
 //! reports `handshake_failed` (`side`, `reason`), emits no further hook, and exits 1; so does
 //! a side whose emitter could not be started (reported as `emitted` with `spawn_failed`),
 //! before it writes its line. The parent ends the child first.
+//!
+//! With `--directives`, an input line (split and stripped as for the prompts, then any leading
+//! CSI sequences removed: a terminal's query replies may precede the typed text) that is
+//! exactly `@fake <word>...` runs each word as a screen fixture, in order, and reports it as
+//! `directive` (`docs/design/t2-terminal.md` §6.1), with or without `--emitter`: `dsr` writes
+//! `ESC[6n` and `ESC[c`, then `DSR-DONE`; `paste-off` and `paste-on` toggle DECSET 2004
+//! (reporting `bracketed_paste_off` or `bracketed_paste_on`); `alt` enters the alternate
+//! screen (1049) and prints `ALT-SCREEN`; `cjk` prints CJK, a wide emoji, and decomposed
+//! text; `modes` sets DECCKM, DECKPAM, Kitty flags 5, and hides the cursor; `scroll` prints
+//! `LINE-0` to `LINE-199`; `ticker`, from another thread, waits until a `tick-go` file exists
+//! in the working directory, then prints `TICK-0` to `TICK-49` 100 ms apart (after
+//! [`TICKER_GATE`] without the file it prints `TICK-GATE-TIMEOUT` instead). The report's
+//! `known` is false for an unknown word, and its `ok` is whether the word's output was
+//! written and flushed (always true for `ticker`, whose output comes later).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
@@ -35,6 +49,10 @@ use crate::report::Reporter;
 const HANDSHAKE: Duration = Duration::from_secs(20);
 /// How long `--session-start-gate` is waited for.
 const SESSION_START_GATE: Duration = Duration::from_secs(60);
+/// How long the `ticker` directive waits for its [`TICKER_GO`] file.
+const TICKER_GATE: Duration = Duration::from_secs(30);
+/// The file, relative to the working directory, that starts the `ticker` directive's output.
+const TICKER_GO: &str = "tick-go";
 /// The longest the parent awaits the nested FakeCli from its launch.
 const NESTED_LIFE: Duration = Duration::from_secs(60);
 const PASTE_START: &[u8] = b"\x1b[200~";
@@ -46,14 +64,7 @@ pub(crate) fn run(o: &Opts) -> i32 {
     }
     let raw = super::enter_raw(o, true);
     let rep = super::hello(o, raw);
-    let mut out = std::io::stdout();
-    if out
-        .write_all(b"\x1b[?2004h")
-        .and_then(|()| out.flush())
-        .is_ok()
-    {
-        rep.send(&json!({"event": "bracketed_paste_on"}));
-    }
+    bracketed_paste(true, &rep);
     let mut stdin = std::io::stdin().lock();
     if let Some(n) = o.validate_input {
         let (read, ok) = validate(&mut stdin, n);
@@ -68,6 +79,7 @@ pub(crate) fn run(o: &Opts) -> i32 {
         None => None,
     };
     let mut buf = vec![0u8; 64 * 1024];
+    let mut line = Vec::new();
     loop {
         match stdin.read(&mut buf) {
             Ok(0) | Err(_) => return 0,
@@ -76,9 +88,114 @@ pub(crate) fn run(o: &Opts) -> i32 {
                 if let Some(p) = &mut prompts {
                     p.feed(&buf[..n], &rep);
                 }
+                if o.directives {
+                    directives(&buf[..n], &mut line, &rep);
+                }
             }
         }
     }
+}
+
+/// Runs the `@fake` lines completed in `bytes`; `line` holds an unterminated one.
+fn directives(bytes: &[u8], line: &mut Vec<u8>, rep: &Reporter) {
+    for word in directive_words(bytes, line) {
+        let (known, ok) = match screen(&word, rep) {
+            Some(ok) => (true, ok),
+            None => (false, false),
+        };
+        rep.send(&json!({"event": "directive", "word": word, "known": known, "ok": ok}));
+    }
+}
+
+/// The words of every `@fake` line completed in `bytes`, in order, its paste markers and
+/// leading CSI sequences removed.
+fn directive_words(bytes: &[u8], line: &mut Vec<u8>) -> Vec<String> {
+    let mut words = Vec::new();
+    for b in bytes {
+        if *b != b'\r' && *b != b'\n' {
+            line.push(*b);
+            continue;
+        }
+        let stripped = strip_paste(&std::mem::take(line));
+        let text = String::from_utf8_lossy(skip_csi(&stripped));
+        if let Some(rest) = text.strip_prefix("@fake ") {
+            words.extend(rest.split(' ').filter(|w| !w.is_empty()).map(str::to_owned));
+        }
+    }
+    words
+}
+
+/// `s` after its leading CSI sequences (`ESC [`, parameter and intermediate bytes, one final
+/// byte), as a terminal's query replies are.
+fn skip_csi(mut s: &[u8]) -> &[u8] {
+    while let Some(rest) = s.strip_prefix(b"\x1b[") {
+        let body = rest
+            .iter()
+            .take_while(|b| (0x20..=0x3f).contains(*b))
+            .count();
+        match rest.get(body) {
+            Some(f) if (0x40..=0x7e).contains(f) => s = &rest[body + 1..],
+            _ => break,
+        }
+    }
+    s
+}
+
+/// Writes one directive's output: `None` for an unknown word, else whether it was written.
+fn screen(word: &str, rep: &Reporter) -> Option<bool> {
+    let text: String = match word {
+        "dsr" => "\x1b[6n\x1b[cDSR-DONE\r\n".to_owned(),
+        "paste-off" | "paste-on" => return Some(bracketed_paste(word == "paste-on", rep)),
+        "alt" => "\x1b[?1049h\x1b[2J\x1b[HALT-SCREEN\r\n".to_owned(),
+        // A wide emoji, and か + U+3099 and e + U+0301 decomposed.
+        "cjk" => "日本語の画面 🎌 か\u{3099} e\u{301}\r\n".to_owned(),
+        "modes" => "\x1b[?1h\x1b=\x1b[>5u\x1b[?25l".to_owned(),
+        "scroll" => (0..200).map(|i| format!("LINE-{i}\r\n")).collect(),
+        "ticker" => {
+            std::thread::spawn(|| {
+                let end = Instant::now() + TICKER_GATE;
+                while !std::path::Path::new(TICKER_GO).exists() {
+                    if Instant::now() >= end {
+                        write_out("TICK-GATE-TIMEOUT\r\n");
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                for i in 0..50 {
+                    if i > 0 {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    write_out(&format!("TICK-{i}\r\n"));
+                }
+            });
+            return Some(true);
+        }
+        _ => return None,
+    };
+    Some(write_out(&text))
+}
+
+/// Sets or resets DECSET 2004 and, once that write and its flush succeed, reports
+/// `bracketed_paste_on` or `bracketed_paste_off`; whether they succeeded.
+fn bracketed_paste(on: bool, rep: &Reporter) -> bool {
+    let ok = write_out(if on { "\x1b[?2004h" } else { "\x1b[?2004l" });
+    if ok {
+        let event = if on {
+            "bracketed_paste_on"
+        } else {
+            "bracketed_paste_off"
+        };
+        rep.send(&json!({ "event": event }));
+    }
+    ok
+}
+
+/// One write and flush of `s` to stdout under its lock; false when either failed.
+fn write_out(s: &str) -> bool {
+    let mut out = std::io::stdout().lock();
+    out.write_all(s.as_bytes())
+        .and_then(|()| out.flush())
+        .is_ok()
 }
 
 /// The hooks of one `echo --emitter` session.
@@ -352,6 +469,31 @@ pub(crate) fn hex(b: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn directive_lines_are_split_and_unwrapped_like_prompts() {
+        let mut line = Vec::new();
+        // A pasted line split across reads, then a typed one; other lines are not directives.
+        assert!(directive_words(b"\x1b[200~@fake cjk", &mut line).is_empty());
+        assert_eq!(
+            directive_words(b" dsr\x1b[201~\rhello\n@fake alt\r", &mut line),
+            ["cjk", "dsr", "alt"]
+        );
+        assert!(directive_words(b"@fakeX\r@fake\r", &mut line).is_empty());
+        // Query replies the line holds before the marker are skipped.
+        assert_eq!(
+            directive_words(b"\x1b[1;1R\x1b[?62c@fake alt\r", &mut line),
+            ["alt"]
+        );
+        // Only a line that is the marker and its words: text before it, a tab, or an
+        // unfinished sequence makes it an ordinary line.
+        assert!(directive_words(b"hello @fake paste-off\r", &mut line).is_empty());
+        assert!(directive_words(b"@fake\talt\r", &mut line).is_empty());
+        assert!(directive_words(b"\x1b[1;1\x01@fake alt\r", &mut line).is_empty());
+        assert!(directive_words(b"x\x1b[1;1R@fake alt\r", &mut line).is_empty());
+        assert!(directive_words(b" @fake alt\r", &mut line).is_empty());
+        assert!(line.is_empty());
+    }
 
     #[test]
     fn a_handshake_token_queued_after_its_deadline_is_rejected() {

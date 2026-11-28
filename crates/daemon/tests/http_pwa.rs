@@ -38,7 +38,8 @@ static FIXTURE: &[Asset] = &[
 
 fn csp(host: &str) -> String {
     format!(
-        "default-src 'self'; connect-src 'self' ws://{host}; object-src 'none'; \
+        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
+         connect-src 'self' ws://{host}; object-src 'none'; \
          base-uri 'none'; frame-ancestors 'none'; form-action 'none'; \
          require-trusted-types-for 'script'; trusted-types 'none'"
     )
