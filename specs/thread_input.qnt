@@ -287,7 +287,8 @@ module thread_input {
     // A Codex launch after a CLI upgrade expects `Hooks need review` (mvp §2.7).
     upgraded: bool,
     // The origin classes the basis and attribution count (docs/design/pty-runtime.md §2.3
-    // "Basis"): all three for every adapter.
+    // "Basis"; docs/design/claude-replies.md §2.1): `Input` and `Human` for Claude on macOS,
+    // all three for Claude on Windows and for Codex.
     counted: Set[OriginClass],
   }
 
@@ -532,14 +533,20 @@ module thread_input {
     bracketedPasteOn: false,
   }
 
+  /// The classes a row that does not count VT replies counts (Claude on macOS).
+  pure val NO_REPLY_CLASSES: Set[OriginClass] = Set(ClassInput, ClassHuman)
+
+  /// Claude on macOS: VT replies are not counted (docs/design/claude-replies.md §2.1).
   pure val CLAUDE: LaunchConfig = {
-    adapter: Claude, mode: StopSettle, needsBracketedPaste: true, upgraded: false, counted: ALL_CLASSES,
+    adapter: Claude, mode: StopSettle, needsBracketedPaste: true, upgraded: false, counted: NO_REPLY_CLASSES,
   }
 
-  /// A launch configuration: Claude always uses bracketed paste and has no hook review;
-  /// Codex uses it on macOS and not on Windows (`win_keys`, mvp §2.7).
-  pure def config(a: Adapter, m: ReadinessMode, bp: bool, upgraded: bool): LaunchConfig =
-    if (a == Claude) { ...CLAUDE, mode: m }
+  /// A launch configuration: Claude always uses bracketed paste and has no hook review, and
+  /// counts VT replies when `countsReplies` (on Windows) and not otherwise (on macOS); Codex
+  /// uses bracketed paste on macOS and not on Windows (`win_keys`, mvp §2.7) and counts every
+  /// class.
+  pure def config(a: Adapter, m: ReadinessMode, bp: bool, upgraded: bool, countsReplies: bool): LaunchConfig =
+    if (a == Claude) { ...CLAUDE, mode: m, counted: if (countsReplies) ALL_CLASSES else NO_REPLY_CLASSES }
     else { adapter: a, mode: m, needsBracketedPaste: bp, upgraded: upgraded, counted: ALL_CLASSES }
 
   pure def initialState(task: bool): State = {
@@ -1107,7 +1114,8 @@ module thread_input {
     },
   }
 
-  /// A VT reply: a counted write with no event.
+  /// A VT reply: a write with no event, counted where the launch's `counted` holds
+  /// `ClassReply`.
   action vtReply: bool = all {
     alive(st),
     commit(VtReply, start({ ...st, writer: st.writer.append(WReply) })),
@@ -1431,7 +1439,8 @@ module thread_input {
     nondet m = Set(StopSettle, PostDecisionMode, OwnerOnly).oneOf()
     nondet bp = Bool.oneOf()
     nondet u = Bool.oneOf()
-    reserve(config(a, m, bp, u)),
+    nondet cr = Bool.oneOf()
+    reserve(config(a, m, bp, u, cr)),
     reserveRefused,
     confirmDeath,
     spawn,
