@@ -421,6 +421,9 @@ module thread_input {
     deathConfirmed: bool,
     // The current launch's `SessionStart` arrived (binding may still be pending).
     sessionStartSeen: bool,
+    // The counted writer position at that `SessionStart`'s intake: its evidence's basis,
+    // kept through binding (docs/design/supervisor-send.md §2.4).
+    sessionStartBasis: int,
     // Turns started in the current launch (bound `UserPromptSubmit`s).
     turnNo: int,
     // The launch's hooks fire: from the start, except a manual Codex launch, whose hooks
@@ -556,6 +559,7 @@ module thread_input {
     cfg: CLAUDE,
     deathConfirmed: true,
     sessionStartSeen: false,
+    sessionStartBasis: 0,
     turnNo: 0,
     hooksLive: false,
     stopCount: 0,
@@ -868,6 +872,7 @@ module thread_input {
       cfg: c,
       deathConfirmed: false,
       sessionStartSeen: false,
+      sessionStartBasis: 0,
       turnNo: 0,
       hooksLive: c.adapter != CodexManual,
       evidenceCandidate: NoEvidenceCandidate,
@@ -944,7 +949,8 @@ module thread_input {
     st.hooksLive,
     not(st.sessionStartSeen),
     commit(SessionStartHook, start({ ...st,
-      sessionStartSeen: true, evidenceCandidate: NoEvidenceCandidate, bufferedStop: 0 })),
+      sessionStartSeen: true, sessionStartBasis: countedLen(st),
+      evidenceCandidate: NoEvidenceCandidate, bufferedStop: 0 })),
   }
 
   /// A human starts the first turn of a manual Codex launch through attach (an attach
@@ -995,10 +1001,12 @@ module thread_input {
   }
 
   /// Readiness evidence from the adapter (mvp §2.3 "Gate", `readiness_evidence` modes);
-  /// `stop` names the `Stop` a settle completion was started for.
+  /// `stop` names the `Stop` a settle completion was started for. A `SessionStart`'s basis
+  /// is the position at its intake; the others' is the position now.
   action ready(ev: Evidence, stop: int): bool = all {
     readyAllowed(st, ev, stop),
-    commit(Ready({ kind: ev, stop: stop }), applyReady(start(st), ev, countedLen(st), evidenceTurnOf(st, ev))),
+    val basis = if (ev == SessionStart) st.sessionStartBasis else countedLen(st)
+    commit(Ready({ kind: ev, stop: stop }), applyReady(start(st), ev, basis, evidenceTurnOf(st, ev))),
   }
 
   /// Whether `chaldea ready` is taken: refused with `unit_running` while a unit of the

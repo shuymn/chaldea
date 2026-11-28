@@ -186,6 +186,23 @@ module thread_input_traces {
       .then(prompt(Set(2)))
       .expect(stateOf(st, 2) == Unconfirmed)
 
+  /// docs/design/supervisor-send.md §2.4: the `SessionStart` basis is the counted position
+  /// at the hook's intake, kept through binding. An attach write after the intake and before
+  /// the binding is above it, so although the gate's projection is open (the write precedes
+  /// the evidence and the bind's turn start) the send stays `queued`.
+  run trace_human_write_before_bind_keeps_queued =
+    initWith(true)
+      .then(reserve(CLAUDE))
+      .then(spawn)
+      .then(decset(true))
+      .then(sessionStartHook)
+      .then(humanWrite(Attach))
+      .then(bind)
+      .then(ready(SessionStart, 0))
+      .then(send(1))
+      .expect(last.gate == Open and not(openAllowed(st, 1)))
+      .expect(stateOf(st, 1) == Queued and st.writeCount == Map())
+
   /// docs/design/claude-replies.md CR-6: Claude on macOS does not count VT replies, so a
   /// reply after the evidence's basis leaves the open allowed; the input is written and its
   /// hook acks it.
