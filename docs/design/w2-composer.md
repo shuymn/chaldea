@@ -72,7 +72,7 @@ From the thread's own stream (F1):
 
 No resend (mvp:185); replies never change streamed state.
 
-**Banner**: a `<section aria-label="Attention">` (not a live region) of followed threads whose *valid* copy has causes (mvp:141-147) or `awaiting_approval` turn state, never host "last known" values. Actions match the current input id and state: `input_unconfirmed` → resolve; `input_gate_timeout` → Cancel, Mark ready; `session_start_timeout`, `startup_stall` → Stop; `resume_blocked` → the hint; `awaiting_approval` → none (T2). Entries follow `status_changed`, snapshots, unfollowing.
+**Banner**: a `<section aria-label="Attention">` (not a live region) of followed threads whose *valid* copy has causes (mvp:141-147) or `awaiting_approval` turn state, never host "last known" values. Actions match the current input id and state: `input_unconfirmed` → resolve; `input_gate_timeout` → Cancel, Mark ready; `session_start_timeout`, `startup_stall` → Stop; `resume_blocked` → the hint; `awaiting_approval` → none; each open card → its tool, a `tool_input` preview, and "Answer in terminal" (`docs/design/t2-terminal.md` §2.5–§2.6). Entries follow `status_changed`, snapshots, unfollowing.
 
 **Counts**: thread and host.
 
@@ -110,7 +110,7 @@ No resend (mvp:185); replies never change streamed state.
 | W2-9 | Counts shall be exact. | daemon `snapshot_raw_unknown_count`; `raw_unknown.count` |
 | W2-10 | Controls shall follow §2.2's availability, pinning, and replies. | `commands.map`; `ready_opens_gate`, `spawn_stop_resume`, `spawn_failed`, `stop_dialog_pins`, `command_401` |
 | W2-11 | Outside `live`, or without the current copy §2.2 requires, no command shall be sent; drafts shall be kept. | `commands.locked`; `offline_locks`, `catch_up_after_hello` |
-| W2-12 | The page shall send only §2.2's commands (no `/screen`, attach, `key`), stay CSP-clean, and fit 390 px. | `request_policy`, `csp_clean`, `layout_390` |
+| W2-12 | With the terminal view closed, the page shall send only §2.2's commands (no `/screen`, attach, `key`; the open view's attach and card `key` requests are `docs/design/t2-terminal.md` §2.5–§2.6), stay CSP-clean, and fit 390 px. | `request_policy`, `csp_clean`, `layout_390` |
 
 ## 5. Risks
 
