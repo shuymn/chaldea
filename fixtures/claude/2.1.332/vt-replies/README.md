@@ -13,8 +13,10 @@ point (`pre_unit`, `post_unit`, or `idle`) and fails the run as dropped unless e
 `Written` record within 2 s.
 
 This directory holds no `<Event>-<n>.json`, so no fixture loader reads it. Paths are
-scrubbed: the trusted folder is `/work/trusted`, the fresh folders `/work/fresh-1` and
-`/work/fresh-2`. Each run used its own daemon state directory. "Exactly" means the
+scrubbed: the fresh folders are `/work/fresh-1` and `/work/fresh-2`; the trusted folder of
+Runs 1, 3, and 4 is `/work/fresh-1` after Run 2a trusted it. Runs 1, 2, and the controls
+shared one daemon; `pre_unit`, `post_unit`, and `idle` each had their own daemon and state
+directory. "Exactly" means the
 `UserPromptSubmit` prompt equals `expected_prompt` (for these ASCII texts, the text
 itself), submitted once.
 
@@ -47,13 +49,14 @@ Writer and intake order (`last_started` is `[input, human, reply]`):
 | writer seq 3 | reply kitty, `Written` |
 | writer seq 4 | reply DA1, `Written` |
 | open | `Basis { seq: 0, counted: {Input, Human} }` |
-| writer seq 5 | input unit `ESC[200~say ok ESC[201~ CR`, `Written` (the only dispatch) |
+| writer seq 5 | input unit `ESC[200~` `say ok` `ESC[201~` `CR`, `Written` (the only dispatch) |
 | `UserPromptSubmit` intake (ordinal 2) | `last_started [5,0,4]`, inflight position 5, written, not competing |
 | hook prompt | `say ok`; attributed; input `queued → sending → sent → acked` |
 
 CR-3: DA1 (2, 4) and kitty (3) satisfy `intake.last_started[Reply] (0) < reply.seq < input.seq (5)`.
-Before this change the same order closed the gate (diagnosis case 2: `cancelled`
-`recheck_failed`).
+Before this change this order (every reply before the open) kept the input `queued` until
+`input_gate_timeout` (diagnosis case 1); a reply between the open and the dispatch is what
+cancels it (case 2).
 
 ## Run 2: fresh folder, trust key, PWA composer (CR-1, CR-3)
 
@@ -64,12 +67,12 @@ same order:
 | Step | Record |
 |---|---|
 | writer seq 1–4 | replies OSC 11, DA1, kitty, DA1 (before the trust answer) |
-| writer seq 5 | `Key` unit `ESC[B CR`, `Written` |
+| writer seq 5 | `Key` unit `ESC[B` `CR`, `Written` |
 | events | `human_write` (key) at event seq 5, then `session_bound` 6, `readiness_observed` (`session_start`) 7: the key's record precedes the evidence |
 | `SessionStart` intake (ordinal 1) | `last_started [0,5,4]`, `human_running false`; basis `position 5`, `counted ["input","human"]` |
 | writer seq 6 | reply DA1, `Written` (after the intake) |
 | open | `Basis { seq: 5, counted: {Input, Human} }` |
-| writer seq 7 | input unit `ESC[200~say hi ESC[201~ CR` (PWA composer, origin `pwa`), the only dispatch |
+| writer seq 7 | input unit `ESC[200~` `say hi` `ESC[201~` `CR` (PWA composer, origin `pwa`), the only dispatch |
 | `UserPromptSubmit` intake (ordinal 2) | `last_started [7,5,6]`, inflight position 7, written, not competing |
 | hook prompt | `say hi`; attributed; `queued → sending → sent → acked` without `ready` |
 
@@ -109,7 +112,7 @@ three seconds later the screen was read again.
 - `send "say hi"`: open basis `seq 0`, `{Input, Human}`; one dispatch (seq 7); one
   `UserPromptSubmit` with `say hi`; `acked`.
 
-Human control: the same bytes (`ESC[?6c ESC[?0u`) as one binary frame on the attach
+Human control: the same bytes (`ESC[?6c` then `ESC[?0u`) as one binary frame on the attach
 WebSocket (writer seq 5, origin `Attach`, class `Human`), the screen again unchanged, then
 `ready` (basis `position 5`, `{input, human}`) and `send "say hi"`: one dispatch (seq 6), one
 `UserPromptSubmit` with `say hi` (recorded exactly), not attributable, the input
@@ -120,5 +123,6 @@ WebSocket (writer seq 5, origin `Attach`, class `Human`), the screen again uncha
 - Reply kinds other than OSC 11, DA1, and kitty (DA2, DSR, DECRQM, CSI t, other OSC colour
   queries) were neither seen nor injected; `docs/design/claude-replies.md` §2.1 (a) holds for
   them.
-- Each run ran once; the trust-key race (§5, §6.6) was not seen in 2 fresh-folder runs.
+- Runs 1, 3, and 4 ran once and Run 2 twice; the trust-key race (§5, §6.6) was not seen in
+  the 2 fresh-folder runs.
 - Windows (M2) is not covered: the (Claude, Windows) row keeps counting replies.
