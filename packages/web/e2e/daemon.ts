@@ -88,7 +88,7 @@ export class Daemon {
     const report = opts.reportPort === undefined ? "" : ` --report 127.0.0.1:${opts.reportPort}`;
     writeFileSync(
       wrapper,
-      `#!/bin/sh\nexec '${FAKE_CLI}' --mode echo --emitter '${CHALDEA}' --agent claude --max-life-secs 600${report} -- "$@"\n`,
+      `#!/bin/sh\nexec '${FAKE_CLI}' --mode echo --directives --emitter '${CHALDEA}' --agent claude --max-life-secs 600${report} -- "$@"\n`,
     );
     chmodSync(wrapper, 0o755);
   }

@@ -18,15 +18,17 @@
 //! a side whose emitter could not be started (reported as `emitted` with `spawn_failed`),
 //! before it writes its line. The parent ends the child first.
 //!
-//! An input line (split and stripped as for the prompts) holding `@fake <word>...` runs each
-//! word after the marker (query replies before it do not matter) as a screen fixture, in
-//! order, and reports it as `directive` (`docs/design/t2-terminal.md` §6.1), with or without
-//! `--emitter`: `dsr` writes `ESC[6n` and `ESC[c`, then `DSR-DONE`; `paste-off`
-//! and `paste-on` toggle DECSET 2004 (reporting `bracketed_paste_off` or `bracketed_paste_on`);
-//! `alt` enters the alternate screen (1049) and prints `ALT-SCREEN`; `cjk` prints CJK, a wide
-//! emoji, and decomposed text; `modes` sets DECCKM, DECKPAM, Kitty flags 5, and hides the
-//! cursor; `scroll` prints `LINE-0` to `LINE-199`; `ticker` prints `TICK-<n>` every 100 ms
-//! for 5 s from another thread. An unknown word is reported with `"known": false`.
+//! With `--directives`, an input line (split and stripped as for the prompts, then any leading
+//! CSI sequences removed: a terminal's query replies may precede the typed text) that is
+//! exactly `@fake <word>...` runs each word as a screen fixture, in order, and reports it as
+//! `directive` (`docs/design/t2-terminal.md` §6.1), with or without `--emitter`: `dsr` writes
+//! `ESC[6n` and `ESC[c`, then `DSR-DONE`; `paste-off` and `paste-on` toggle DECSET 2004
+//! (reporting `bracketed_paste_off` or `bracketed_paste_on`); `alt` enters the alternate
+//! screen (1049) and prints `ALT-SCREEN`; `cjk` prints CJK, a wide emoji, and decomposed
+//! text; `modes` sets DECCKM, DECKPAM, Kitty flags 5, and hides the cursor; `scroll` prints
+//! `LINE-0` to `LINE-199`; `ticker` prints `TICK-0` now, then `TICK-<n>` every 100 ms for
+//! 5 s from another thread. The report's `known` is false for an unknown word, and its `ok`
+//! is whether the word's output was written and flushed.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
@@ -87,7 +89,9 @@ pub(crate) fn run(o: &Opts) -> i32 {
                 if let Some(p) = &mut prompts {
                     p.feed(&buf[..n], &rep);
                 }
-                directives(&buf[..n], &mut line, &rep);
+                if o.directives {
+                    directives(&buf[..n], &mut line, &rep);
+                }
             }
         }
     }
@@ -96,12 +100,16 @@ pub(crate) fn run(o: &Opts) -> i32 {
 /// Runs the `@fake` lines completed in `bytes`; `line` holds an unterminated one.
 fn directives(bytes: &[u8], line: &mut Vec<u8>, rep: &Reporter) {
     for word in directive_words(bytes, line) {
-        let known = screen(&word, rep);
-        rep.send(&json!({"event": "directive", "word": word, "known": known}));
+        let (known, ok) = match screen(&word, rep) {
+            Some(ok) => (true, ok),
+            None => (false, false),
+        };
+        rep.send(&json!({"event": "directive", "word": word, "known": known, "ok": ok}));
     }
 }
 
-/// The words of every `@fake` line completed in `bytes`, in order, its paste markers removed.
+/// The words of every `@fake` line completed in `bytes`, in order, its paste markers and
+/// leading CSI sequences removed.
 fn directive_words(bytes: &[u8], line: &mut Vec<u8>) -> Vec<String> {
     let mut words = Vec::new();
     for b in bytes {
@@ -109,17 +117,33 @@ fn directive_words(bytes: &[u8], line: &mut Vec<u8>) -> Vec<String> {
             line.push(*b);
             continue;
         }
-        let text = String::from_utf8_lossy(&strip_paste(&std::mem::take(line))).into_owned();
-        // From the marker on: a terminal's query replies may precede it on the line.
-        if let Some(at) = text.find("@fake ") {
-            words.extend(text[at + 6..].split_whitespace().map(str::to_owned));
+        let stripped = strip_paste(&std::mem::take(line));
+        let text = String::from_utf8_lossy(skip_csi(&stripped));
+        if let Some(rest) = text.strip_prefix("@fake ") {
+            words.extend(rest.split(' ').filter(|w| !w.is_empty()).map(str::to_owned));
         }
     }
     words
 }
 
-/// Writes one directive's output; false for an unknown word.
-fn screen(word: &str, rep: &Reporter) -> bool {
+/// `s` after its leading CSI sequences (`ESC [`, parameter and intermediate bytes, one final
+/// byte), as a terminal's query replies are.
+fn skip_csi(mut s: &[u8]) -> &[u8] {
+    while let Some(rest) = s.strip_prefix(b"\x1b[") {
+        let body = rest
+            .iter()
+            .take_while(|b| (0x20..=0x3f).contains(*b))
+            .count();
+        match rest.get(body) {
+            Some(f) if (0x40..=0x7e).contains(f) => s = &rest[body + 1..],
+            _ => break,
+        }
+    }
+    s
+}
+
+/// Writes one directive's output: `None` for an unknown word, else whether it was written.
+fn screen(word: &str, rep: &Reporter) -> Option<bool> {
     let text: String = match word {
         "dsr" => "\x1b[6n\x1b[cDSR-DONE\r\n".to_owned(),
         "paste-off" | "paste-on" => {
@@ -133,7 +157,7 @@ fn screen(word: &str, rep: &Reporter) -> bool {
                 };
                 rep.send(&json!({ "event": event }));
             }
-            return true;
+            return Some(ok);
         }
         "alt" => "\x1b[?1049h\x1b[2J\x1b[HALT-SCREEN\r\n".to_owned(),
         // A wide emoji, and か + U+3099 and e + U+0301 decomposed.
@@ -141,18 +165,18 @@ fn screen(word: &str, rep: &Reporter) -> bool {
         "modes" => "\x1b[?1h\x1b=\x1b[>5u\x1b[?25l".to_owned(),
         "scroll" => (0..200).map(|i| format!("LINE-{i}\r\n")).collect(),
         "ticker" => {
+            let ok = write_out("TICK-0\r\n");
             std::thread::spawn(|| {
-                for i in 0..50 {
-                    write_out(&format!("TICK-{i}\r\n"));
+                for i in 1..50 {
                     std::thread::sleep(Duration::from_millis(100));
+                    write_out(&format!("TICK-{i}\r\n"));
                 }
             });
-            return true;
+            return Some(ok);
         }
-        _ => return false,
+        _ => return None,
     };
-    write_out(&text);
-    true
+    Some(write_out(&text))
 }
 
 /// One write and flush of `s` to stdout under its lock; false when either failed.
@@ -445,11 +469,18 @@ mod tests {
             ["cjk", "dsr", "alt"]
         );
         assert!(directive_words(b"@fakeX\r@fake\r", &mut line).is_empty());
-        // A query reply the line holds before the marker.
+        // Query replies the line holds before the marker are skipped.
         assert_eq!(
             directive_words(b"\x1b[1;1R\x1b[?62c@fake alt\r", &mut line),
             ["alt"]
         );
+        // Only a line that is the marker and its words: text before it, a tab, or an
+        // unfinished sequence makes it an ordinary line.
+        assert!(directive_words(b"hello @fake paste-off\r", &mut line).is_empty());
+        assert!(directive_words(b"@fake\talt\r", &mut line).is_empty());
+        assert!(directive_words(b"\x1b[1;1\x01@fake alt\r", &mut line).is_empty());
+        assert!(directive_words(b"x\x1b[1;1R@fake alt\r", &mut line).is_empty());
+        assert!(directive_words(b" @fake alt\r", &mut line).is_empty());
         assert!(line.is_empty());
     }
 

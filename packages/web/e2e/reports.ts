@@ -37,8 +37,11 @@ export class Stream {
     );
   }
 
+  /** The `@fake` words the CLI ran, in order; one it did not know or failed to write is marked. */
   directives(): string[] {
-    return this.events.filter((e) => e.event === "directive").map((e) => String(e.word));
+    return this.events
+      .filter((e) => e.event === "directive")
+      .map((e) => (e.known === true && e.ok === true ? String(e.word) : `${String(e.word)} (known ${String(e.known)}, ok ${String(e.ok)})`));
   }
 }
 

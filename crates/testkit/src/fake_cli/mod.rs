@@ -103,6 +103,8 @@ pub(crate) struct Opts {
     pub(crate) session_start_gate: Option<std::path::PathBuf>,
     /// `echo`: run as that nested FakeCli.
     pub(crate) nested_child: bool,
+    /// `echo`: run `@fake` input lines as screen fixtures.
+    pub(crate) directives: bool,
     /// `hooks`: the steps, a JSON array.
     pub(crate) script: Option<String>,
     /// `--version` after `--`: answer as [`version`] does, not as the mode.
@@ -137,6 +139,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Opts, String> {
         nested: false,
         session_start_gate: None,
         nested_child: false,
+        directives: false,
         script: None,
         print_version: false,
         version: version::VersionOpts::default(),
@@ -189,6 +192,7 @@ fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Opts, String> {
             "--nested" => o.nested = true,
             "--session-start-gate" => o.session_start_gate = Some(value()?.into()),
             "--nested-child" => o.nested_child = true,
+            "--directives" => o.directives = true,
             "--script" => o.script = Some(value()?),
             "--version-text" => o.version.text = value()?,
             "--version-exit" => {
