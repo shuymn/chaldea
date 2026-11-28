@@ -3,7 +3,9 @@
 // `redraw_fresh_attach`; T2-9 `dsr_no_reply` and the viewport fixture; T2-13
 // `screen_changes_state_fixed`. FakeCli `echo` draws the screens through `@fake` lines.
 
-import { echoOf, expect, openGate, openThread, SILENCE_MS, test } from "./harness";
+import type { Page } from "@playwright/test";
+
+import { echoOf, expect, openGate, openThread, SILENCE_MS, test, untilShown } from "./harness";
 import {
   attachTap,
   drawn,
@@ -151,14 +153,39 @@ test("wheel_scrolls_whole_lines", async ({ daemon, page }) => {
   expect(Number.isInteger(y), `viewportY ${y}`).toBe(true);
 });
 
+/**
+ * Records, in the page, the timeline's last `#<seq>` at each new-event count the status bar
+ * announces (`window.__announcedThrough`). The count lands `ANNOUNCE_MS` (StatusBar.tsx) after
+ * the last live append it counts, and its text is part of what the page shows.
+ */
+async function recordAnnounced(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const w = window as unknown as { __announcedThrough: number };
+    w.__announcedThrough = 0;
+    const region = document.querySelector("span.sr-only[role=status]");
+    if (region === null) throw new Error("the status bar's announcement region is not mounted");
+    new MutationObserver(() => {
+      if (!/\d+ new events?\./.test(region.textContent ?? "")) return;
+      const seqs = document.querySelectorAll("main ol > li p:first-child > span:first-child");
+      w.__announcedThrough = Number(seqs[seqs.length - 1]?.textContent?.replace(/^#/, "") ?? 0);
+    }).observe(region, { childList: true, subtree: true, characterData: true });
+  });
+}
+
 test("screen_changes_state_fixed", async ({ daemon, page }) => {
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
   await openTerminal(page);
+  await recordAnnounced(page);
   await daemon.chaldea(["send", thread, "@fake ticker"]);
   await untilScreen(page, "TICK-2");
+  // The send's last event is the turn going running, after the input's ack.
   await daemon.waitInputs(thread, (is) => is[0]?.state === "acked");
-  const events = (await daemon.events(thread)).length;
+  const sent = await daemon.waitEvents(thread, (es) =>
+    es.some((e) => e.kind === "status_changed" && e.payload.field === "turn_state" && e.payload.to === "running"),
+  );
+  const events = sent.length;
+  const head = sent.at(-1)!.seq;
   // Everything the page shows outside the terminal view: the list, actions, inputs, composer,
   // banner, and timeline (the sync and command state as rendered).
   const outside = () =>
@@ -167,7 +194,14 @@ test("screen_changes_state_fixed", async ({ daemon, page }) => {
       clone.querySelector('section[aria-label="Terminal view"]')?.remove();
       return clone.innerText;
     });
-  await page.waitForTimeout(SILENCE_MS);
+  // The page settled on those events: they are rendered, and the status bar has announced
+  // them (live appends, so their count is announced once the debounce ends).
+  await untilShown(page, head);
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as { __announcedThrough: number }).__announcedThrough), {
+      message: `the status bar never announced the events through #${head}`,
+    })
+    .toBe(head);
   const before = await outside();
   await untilScreen(page, "TICK-30");
   expect(await outside()).toBe(before);
