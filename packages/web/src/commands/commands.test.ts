@@ -3,6 +3,7 @@
 // command per slot (`commands.slots`), the draft rule, the availability map
 // (`commands.map`), and the locks (`commands.locked`).
 
+import type { ErrorCode } from "@chaldea/contracts/generated/ErrorCode";
 import fc from "fast-check";
 import { describe, expect, test } from "vitest";
 
@@ -13,16 +14,19 @@ import { threadStream } from "../sync/state";
 import { type CommandName, classify, postCommand, type Reply } from "./client";
 import {
   canCancel,
+  canKey,
   canResolve,
   canSend,
   canSpawn,
   context,
   hintLaunch,
+  keyOutcome,
   lockReason,
   readyLaunch,
   resumeLaunch,
   slots,
   stopLaunch,
+  targetGate,
 } from "./controls";
 import { commandText } from "./messages";
 import {
@@ -709,5 +713,89 @@ describe("commands.locked", () => {
     expect(sim.state.socket?.epoch).not.toBe(sim.state.epoch);
     expect(lockReason(sim.state, T2)).not.toBeNull();
     expect(canSend(sim.state, T2)).toBe(false);
+  });
+});
+
+// ---- keybar.card: the card key command (docs/design/t2-terminal.md §2.5, §6.0) ---------------
+
+const A1 = "0193eeee-0000-7000-8000-000000000001";
+
+describe("keybar.card (commands)", () => {
+  test("a card key needs live, a current copy, the running launch it names, and the card open there", () => {
+    const sim = shown();
+    expect(canKey(sim.state, T2, L1, A1)).toBe(false);
+    sim.server.approvalRequested(T2, A1, "Bash");
+    sim.quiesce();
+    expect(canKey(sim.state, T2, L1, A1)).toBe(true);
+    expect(canKey(sim.state, T2, "0193cccc-0000-7000-8000-000000000009", A1)).toBe(false);
+    const gate = targetGate({
+      name: "key",
+      thread: T2,
+      body: JSON.stringify({ command_id: "c", args: { thread_id: T2, launch_id: L1, keys: ["enter"], approval_id: A1 } }),
+    });
+    expect(gate(sim.state)).toBe(true);
+    // Superseded: the card closed, so neither the key nor its Retry may go.
+    sim.server.approvalResolved(T2, A1, "superseded");
+    sim.quiesce();
+    expect([canKey(sim.state, T2, L1, A1), gate(sim.state)]).toEqual([false, false]);
+    sim.server.approvalRequested(T2, A1 + "2", "Bash");
+    sim.server.status(T2, "process", "exited");
+    sim.quiesce();
+    expect(canKey(sim.state, T2, L1, A1 + "2")).toBe(false);
+  });
+
+  test("a stale copy refuses a card key", () => {
+    const sim = shown();
+    sim.server.approvalRequested(T2, A1, "Bash");
+    sim.quiesce();
+    sim.server.message(T2, 3);
+    sim.refresh();
+    for (const id of [...sim.conns.keys()]) while (sim.socketStep(id));
+    while (sim.deliverFrame());
+    expect(canKey(sim.state, T2, L1, A1)).toBe(false);
+  });
+
+  test("the latch's reading of a card key's reply: zero only on proof", () => {
+    const ok = (outcome: "written" | "incomplete" | "pending"): Reply => ({
+      kind: "ok",
+      status: 200,
+      result: { outcome, bytes_written: outcome === "pending" ? null : 3 },
+    });
+    const settled = (code: ErrorCode | null): Reply => ({
+      kind: "settled",
+      status: 409,
+      code,
+    });
+    const rows: [Reply | null, "inflight" | "written" | "zero" | "uncertain"][] = [
+      [ok("written"), "written"],
+      [ok("incomplete"), "uncertain"],
+      [ok("pending"), "uncertain"],
+      [{ kind: "unreadable", status: 200 }, "uncertain"],
+      [settled("card_closed"), "zero"],
+      [settled("key_not_written"), "zero"],
+      [settled("no_live_launch"), "zero"],
+      [settled("launch_changed"), "zero"],
+      // W2 calls these settled, but delivery is unknown or unproven.
+      [settled("unknown_after_crash"), "uncertain"],
+      [settled("thread_closed"), "uncertain"],
+      [settled(null), "uncertain"],
+      [UNKNOWN, "uncertain"],
+      [BUSY_1, "zero"],
+      [{ kind: "unauthorized" }, "zero"],
+      [{ kind: "not_sent" }, "zero"],
+    ];
+    expect(keyOutcome({ phase: "inflight", reply: null })).toBe("inflight");
+    for (const [reply, want] of rows) {
+      expect(keyOutcome({ phase: "settled", reply }), JSON.stringify(reply)).toBe(want);
+    }
+  });
+
+  test("a key reply reads as its result line", () => {
+    const c = new Cmds();
+    c.gesture({ slot: slots.key(T2), name: "key", thread: T2 });
+    c.reply({ kind: "ok", status: 200, result: { outcome: "pending", bytes_written: null } });
+    expect(commandText(c.s.slots[slots.key(T2)]!)).toBe("Card key: the outcome is unknown: it may still be written.");
+    expect(classify("key", 200, JSON.stringify({ outcome: "written", bytes_written: 1 }))).toMatchObject({ kind: "ok" });
+    expect(classify("key", 409, JSON.stringify({ code: "key_not_written" }))).toEqual({ kind: "settled", status: 409, code: "key_not_written" });
   });
 });

@@ -59,6 +59,8 @@ export class CommandRunner {
     thread: string | null;
     args: Record<string, unknown>;
     allowed: (s: State) => boolean;
+    /** A caller that must know the id before the POST (the terminal's write latch) mints it. */
+    commandId?: string;
   }): void {
     const s = this.sync.getState();
     const generation = typeof s.generation === "string" ? s.generation : null;
@@ -73,7 +75,7 @@ export class CommandRunner {
       args: opts.args,
       allowed: opts.allowed(s),
       why: refusal(s, opts.name, opts.thread),
-      commandId: this.deps.uuid(),
+      commandId: opts.commandId ?? this.deps.uuid(),
       generation,
     });
   }

@@ -33,6 +33,8 @@ const CODES: Partial<Record<ErrorCode, string>> = {
   not_bound: "the launch has no bound session yet",
   input_state: "the input is no longer in that state",
   unit_running: "another write is still running",
+  card_closed: "the card is no longer open",
+  key_not_written: "the key was not written (nothing reached the CLI)",
 };
 
 const REJECT: Record<RejectReason, string> = {
@@ -86,6 +88,7 @@ const VERB: Record<Command["name"], string> = {
   spawn: "New thread",
   stop: "Stop",
   resume: "Resume",
+  key: "Card key",
 };
 
 /** A gesture that sent nothing, and why. */
@@ -120,6 +123,13 @@ function resultText(c: Command): string {
   const r = c.reply;
   if (r?.kind !== "ok") return r ? replyText(r) : "done.";
   const v = r.result;
+  if (c.name === "key" && "bytes_written" in v) {
+    return v.outcome === "written"
+      ? "written."
+      : v.outcome === "incomplete"
+        ? `incomplete: ${v.bytes_written ?? 0} bytes written.`
+        : "the outcome is unknown: it may still be written.";
+  }
   if ("reject_reason" in v) {
     return v.state === "rejected" && v.reject_reason !== null
       ? `rejected: ${rejectText(v.reject_reason)}.`

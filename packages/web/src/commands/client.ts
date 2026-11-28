@@ -5,6 +5,7 @@
 import { validators } from "@chaldea/contracts";
 import type { ErrorCode } from "@chaldea/contracts/generated/ErrorCode";
 import type { InputCommandResult } from "@chaldea/contracts/generated/InputCommandResult";
+import type { KeyResult } from "@chaldea/contracts/generated/KeyResult";
 import type { ReadyResult } from "@chaldea/contracts/generated/ReadyResult";
 import type { ResumeResult } from "@chaldea/contracts/generated/ResumeResult";
 import type { SendResult } from "@chaldea/contracts/generated/SendResult";
@@ -13,7 +14,7 @@ import type { StopResult } from "@chaldea/contracts/generated/StopResult";
 
 import { type Fetch, headers, READ_TIMEOUT_MS, readLimited, REQUEST_POLICY } from "../http";
 
-export type CommandName = "send" | "ready" | "input_resolve" | "input_cancel" | "spawn" | "stop" | "resume";
+export type CommandName = "send" | "ready" | "input_resolve" | "input_cancel" | "spawn" | "stop" | "resume" | "key";
 
 /** 10 s, or 40 s for the launch commands (supervisor.md:102-104). */
 function timeoutMs(name: CommandName): number {
@@ -31,6 +32,7 @@ interface Results {
   spawn: SpawnResult;
   stop: StopResult;
   resume: ResumeResult;
+  key: KeyResult;
 }
 
 type Result = Results[CommandName];
@@ -43,6 +45,7 @@ const RESULT: { readonly [K in CommandName]: (v: unknown) => v is Results[K] } =
   spawn: validators.SpawnResult,
   stop: validators.StopResult,
   resume: validators.ResumeResult,
+  key: validators.KeyResult,
 };
 
 /**

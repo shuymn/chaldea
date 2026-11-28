@@ -98,6 +98,52 @@ export function canCancel(s: State, thread: string, input: string): boolean {
 export const canSpawn = live;
 
 /**
+ * Whether a card key for `approval` may go to `launch` (docs/design/t2-terminal.md §2.5):
+ * `live`, a current copy of an open thread whose running launch is `launch`, and the card
+ * open there.
+ */
+export function canKey(s: State, thread: string, launch: string, approval: string): boolean {
+  const c = threadCopy(s, thread);
+  return (
+    lockReason(s, thread) === null &&
+    open(s, thread) &&
+    c !== null &&
+    c.process === "running" &&
+    c.launch?.id === launch &&
+    !c.launch.exited &&
+    c.cards.some((k) => k.approvalId === approval && k.launch === launch)
+  );
+}
+
+/** Error codes that prove a card key wrote no byte (docs/design/t2-terminal.md §6.0 "Write latch"). */
+const KEY_ZERO: ReadonlySet<string> = new Set(["card_closed", "key_not_written", "no_live_launch", "launch_changed"]);
+
+/**
+ * A card key command as the write latch reads it: `inflight` until its reply; then `written`,
+ * `zero` only when the outcome proves no byte was written (W2's not-done, a 401, nothing sent,
+ * or one of `KEY_ZERO`'s refusals), else `uncertain`. W2's `settled` is never zero-byte proof
+ * by itself: `unknown_after_crash` and every other refusal stay uncertain.
+ */
+export function keyOutcome(c: Pick<Command, "phase" | "reply">): "inflight" | "written" | "zero" | "uncertain" {
+  if (c.phase === "inflight") return "inflight";
+  const r = c.reply;
+  if (r === null) return "uncertain";
+  switch (r.kind) {
+    case "ok":
+      return "outcome" in r.result && r.result.outcome === "written" ? "written" : "uncertain";
+    case "settled":
+      return r.code !== null && KEY_ZERO.has(r.code) ? "zero" : "uncertain";
+    case "not_done":
+    case "unauthorized":
+    case "not_sent":
+      return "zero";
+    case "unreadable":
+    case "unknown":
+      return "uncertain";
+  }
+}
+
+/**
  * The gate of a command's target, read from its frozen body: the launch it named must be
  * the one its control would pin now (Ready, Stop, Resume), and the input must still be in
  * the state its command acts on. A Retry is shown and dispatched only through this gate.
@@ -130,6 +176,11 @@ export function targetGate(c: Pick<Command, "name" | "thread" | "body">): (s: St
       return (s) => input !== null && canCancel(s, t, input);
     case "spawn":
       return canSpawn;
+    case "key": {
+      const keyLaunch = typeof args.launch_id === "string" ? args.launch_id : null;
+      const approval = typeof args.approval_id === "string" ? args.approval_id : null;
+      return (s) => keyLaunch !== null && approval !== null && canKey(s, t, keyLaunch, approval);
+    }
   }
 }
 
@@ -154,4 +205,6 @@ export const slots = {
   ready: (thread: string) => `ready:${thread}`,
   launch: (thread: string) => `launch:${thread}`,
   input: (input: string) => `input:${input}`,
+  /** Card keys (docs/design/t2-terminal.md §2.5): one per thread. */
+  key: (thread: string) => `key:${thread}`,
 } as const;
