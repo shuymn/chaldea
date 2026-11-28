@@ -64,8 +64,8 @@ export function keyBytes(t: KeyToken, appCursor: boolean): string {
 
 /** The shown name of a token, for the staged keys. */
 export function tokenLabel(t: KeyToken): string {
-  for (const group of BAR) for (const k of group) if (keyBytes(k.token, false) === keyBytes(t, false)) return k.label;
-  return typeof t === "string" ? t : t.char;
+  const bytes = keyBytes(t, false);
+  return BAR.flat().find((k) => keyBytes(k.token, false) === bytes)?.label ?? bytes;
 }
 
 /** `staged` with `t` added, or null when it is full (Clear first). */
