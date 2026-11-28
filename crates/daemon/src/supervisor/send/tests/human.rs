@@ -1092,11 +1092,7 @@ async fn human_after_fence_before_read() {
     let id = rig.send(&live, "P").await;
     rig.pass(&live).await;
     rig.pass(&live).await;
-    assert_eq!(
-        String::from_utf8_lossy(&live.child.input()),
-        "draft\x1b[?6c",
-        "the whole input"
-    );
+    assert_eq!(live.child.input(), b"draft\x1b[?6c", "the whole input");
     assert_eq!(rig.input(id).state, InputState::Queued);
     assert!(
         last_started(&rig, &live)[chaldea_pty_runtime::OriginClass::Human.index()] > basis.position,

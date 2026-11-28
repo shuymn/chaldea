@@ -313,14 +313,10 @@ pub(crate) struct SendHooks {
     /// Runs on the worker after an input's completion job was recorded, before its result
     /// is applied.
     pub after_record: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    /// Takes the place of the probe's cutoff observation (before the intake point) at one
-    /// intake, given the entry and the facts deadline (on the intake's blocking task).
+    /// Takes the place of the probe's cutoff read (before the intake point) at one intake,
+    /// given the entry (on the intake's blocking task).
     #[allow(clippy::type_complexity, reason = "a one-shot test point")]
-    pub observe_cutoff: Mutex<
-        Option<
-            Box<dyn FnOnce(&LiveLaunch, Option<Instant>) -> super::live::LaunchObservation + Send>,
-        >,
-    >,
+    pub cutoff: Mutex<Option<Box<dyn FnOnce(&LiveLaunch) -> [u64; 3] + Send>>>,
     /// Takes the place of the probe's observation of the launch after the intake point at one
     /// intake, given the entry and the facts deadline (on the intake's blocking task).
     #[allow(clippy::type_complexity, reason = "a one-shot test point")]

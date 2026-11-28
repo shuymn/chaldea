@@ -28,9 +28,10 @@ pub(crate) struct IntakeFactsV1 {
     /// A human unit was submitted and not yet recorded.
     pub human_running: bool,
     pub inflight: Option<Inflight>,
-    /// `last_started` sampled before the intake point (the fence advance), the positions a
-    /// readiness basis is taken from, so a write started after the intake is above that
-    /// basis; `None` when the launch was unobservable then (no evidence).
+    /// A lower bound per class of `last_started`, read before the intake point (the fence
+    /// advance) with no wait: the positions a readiness basis is taken from, so a write
+    /// started after the intake is above that basis. Absent only in facts written before
+    /// it existed (no evidence).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutoff: Option<[u64; 3]>,
 }
@@ -72,10 +73,6 @@ impl IntakeFactsV1 {
         )
     }
 }
-
-/// The longest the probe waits for the cutoff's positions (a write's odd section is one
-/// write call).
-const CUTOFF_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The real `IntakeProbe` (send §2.5 "Intake facts"). `facts` runs on the intake's blocking
 /// task: it waits, by the facts deadline, for the launch's publication while its creation
@@ -129,23 +126,18 @@ impl IntakeProbe for SupervisorProbe {
             arm.arm();
         };
         sl.entry.await_published(f);
-        // The cutoff, read before the intake point: every write it counts started before
-        // the fence advance, so a write started after the intake is above a basis taken
-        // from it. Its read waits at most `CUTOFF_WAIT` (never past `F`): a write held in
-        // its odd section longer leaves the hook without a cutoff, so it is no evidence.
-        let by = f.min(Instant::now() + CUTOFF_WAIT);
+        // The cutoff, read before the intake point with no lock and no wait: a lower bound
+        // per class of the positions published so far (zeros before publication). Every
+        // write it counts started before the fence advance, so a write started after the
+        // intake is above a basis taken from it; a write it leaves out (one being published,
+        // or started before the fence advance) is above it too, which only fails closed.
         #[cfg(test)]
-        let before = match super::lock(&sl.hooks.observe_cutoff).take() {
-            Some(o) => o(&sl.entry, Some(by)),
-            None => sl.entry.observe(Some(by)),
+        let cutoff = match super::lock(&sl.hooks.cutoff).take() {
+            Some(c) => c(&sl.entry),
+            None => sl.entry.lower_bound(),
         };
         #[cfg(not(test))]
-        let before = sl.entry.observe(Some(by));
-        let cutoff = match before {
-            LaunchObservation::Started { last_started, .. } => Some(last_started),
-            LaunchObservation::Reserved => Some([0; 3]),
-            LaunchObservation::Unobservable => None,
-        };
+        let cutoff = sl.entry.lower_bound();
         let Some(st) = state_until(&sl, f) else {
             advance();
             return None;
@@ -202,7 +194,7 @@ impl IntakeProbe for SupervisorProbe {
             running,
             human_running,
             inflight,
-            cutoff,
+            cutoff: Some(cutoff),
         };
         #[cfg(test)]
         if let Some(sampled) = super::lock(&sl.hooks.sampled).take() {

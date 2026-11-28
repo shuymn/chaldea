@@ -100,11 +100,7 @@ pub(crate) async fn stays_queued(rig: &SRig, live: &Live, what: &str) -> InputId
     rig.pass(live).await;
     assert_eq!(rig.input(id).state, InputState::Queued, "{what}");
     // The whole stream: no paste marker, no prefix of the text, no submit.
-    assert_eq!(
-        String::from_utf8_lossy(&live.child.input()),
-        String::from_utf8_lossy(&before),
-        "{what}: no byte"
-    );
+    assert_eq!(live.child.input(), before, "{what}: no byte");
     id
 }
 
@@ -504,5 +500,77 @@ async fn claude_human_before_dispatch() {
     rig.until_input(id, InputState::Cancelled).await;
     assert_since_basis(&recs, "a key before the dispatch");
     assert_eq!(live.child.input()[at..], *b"k");
+    rig.stop().await;
+}
+
+/// PR10b-CL-5 with the cutoff (sol r2): an input unit queued behind a VT reply that the writer
+/// holds in its odd publication section, and a `PermissionRequest` taken in meanwhile. The
+/// probe's cutoff read does not wait, so the hook's fence advances while the reply is still
+/// odd; the reply released 50 ms after the cutoff read lets the unit reach its permission
+/// only after that advance: refused `FenceMoved`, `cancelled`, the reply's bytes the only
+/// ones written. (A cutoff that waited for an even section would still be waiting then, and
+/// the unit would be written before the fence moved.)
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn fence_while_reply_odd() {
+    let rig = SRig::new().await;
+    let live = rig.claude().await;
+    let sl = rig.sl(&live);
+    let probe = rig.probe(&live).await;
+    let n = probe.count(ProbePoint::Publishing);
+    let park = probe.park(ProbePoint::Publishing);
+    let (child, p2) = (live.child.clone(), probe.clone());
+    set(&sl.hooks.before_submit, move || {
+        child.emit(b"\x1b[6n");
+        assert!(
+            p2.wait(
+                ProbePoint::Publishing,
+                n + 1,
+                Instant::now() + Duration::from_secs(10)
+            ),
+            "the reply parked in its odd section"
+        );
+    });
+    let recs = records(&rig, &live);
+    let id = rig.send(&live, "behind-reply").await;
+    let p3 = probe.clone();
+    assert!(
+        tokio::task::spawn_blocking(move || p3.wait(
+            ProbePoint::Publishing,
+            n + 1,
+            Instant::now() + Duration::from_secs(10)
+        ))
+        .await
+        .unwrap()
+    );
+    // At the cutoff read: release the reply 50 ms later, from another thread.
+    let park = Mutex::new(Some(park));
+    *lock(&sl.hooks.cutoff) = Some(Box::new(move |e| {
+        let park = lock(&park).take();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(park);
+        });
+        e.lower_bound()
+    }));
+    let h = rig.hook_of(
+        &live,
+        "PermissionRequest",
+        &json!({ "tool_name": "Bash", "tool_input": {}, "tool_use_id": "t1" }),
+    );
+    let reply = crate::supervisor::tests::support::http::spawn_send(&rig.srv, &h.req(&rig.srv));
+    assert_eq!(reply.await.unwrap().status, 200);
+    rig.until_input(id, InputState::Cancelled).await;
+    let r = lock(&recs).clone();
+    assert!(
+        matches!(
+            r.as_slice(),
+            [WriteRecord {
+                outcome: WriteOutcome::NotStarted(Refusal::FenceMoved),
+                ..
+            }]
+        ),
+        "{r:?}"
+    );
+    assert_eq!(live.child.input(), b"\x1b[1;1R");
     rig.stop().await;
 }

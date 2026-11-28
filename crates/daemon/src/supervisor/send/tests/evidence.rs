@@ -957,13 +957,8 @@ async fn basis_case(host: HostOs, agent: Agent, kind: &str, highest: OriginClass
         let synthetic = [5, 3, 9];
         if highest == OriginClass::Input {
             // No send before the binding: the intake's cutoff positions are synthetic.
-            *crate::supervisor::send::lock(&rig.sl(&live).hooks.observe_cutoff) =
-                Some(Box::new(move |_, _| {
-                    crate::supervisor::live::LaunchObservation::Started {
-                        reference: 0,
-                        last_started: synthetic,
-                    }
-                }));
+            *crate::supervisor::send::lock(&rig.sl(&live).hooks.cutoff) =
+                Some(Box::new(move |_| synthetic));
         } else {
             human().await;
             reply().await;
@@ -1071,4 +1066,56 @@ async fn basis_classes() {
             }
         }
     }
+}
+
+/// CR-11 with the cutoff (sol r2): the binding `SessionStart`'s cutoff is read while the
+/// writer holds a reply in its odd publication section, and the reply is released before the
+/// observation after the fence advance, which succeeds: the cutoff needs no even section, so
+/// the binding still records `session_start` readiness, with a basis no higher than the
+/// counted positions observed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cutoff_while_publication_odd() {
+    use chaldea_pty_runtime::fake::ProbePoint;
+    let rig = SRig::new().await;
+    let (live, _) = rig.spawn(Agent::Claude, None).await;
+    rig.paste(&live, true).await;
+    let sl = rig.sl(&live);
+    let probe = rig.probe(&live).await;
+    let n = probe.count(ProbePoint::Publishing);
+    let park = probe.park(ProbePoint::Publishing);
+    live.child.emit(b"\x1b[c");
+    let p2 = probe.clone();
+    assert!(
+        tokio::task::spawn_blocking(move || p2.wait(
+            ProbePoint::Publishing,
+            n + 1,
+            Instant::now() + Duration::from_secs(10)
+        ))
+        .await
+        .unwrap(),
+        "the reply parked in its odd section"
+    );
+    let odd_at_cutoff = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = odd_at_cutoff.clone();
+    *crate::supervisor::send::lock(&sl.hooks.cutoff) = Some(Box::new(move |e| {
+        seen.store(
+            e.observe(None) == crate::supervisor::live::LaunchObservation::Unobservable,
+            Ordering::SeqCst,
+        );
+        e.lower_bound()
+    }));
+    *crate::supervisor::send::lock(&sl.hooks.observe) = Some(Box::new(move |e, f| {
+        drop(park);
+        e.observe(f)
+    }));
+    let h = rig.hook_of(&live, "SessionStart", &json!({}));
+    assert_eq!(rig.post(&h).await.status, 200);
+    assert!(
+        odd_at_cutoff.load(Ordering::SeqCst),
+        "the cutoff read an odd section"
+    );
+    assert_eq!(count(&rig, &live, "session_start"), 1, "readiness recorded");
+    let basis = rig.launch(live.l).write_basis.unwrap();
+    assert_eq!(basis.position, 0, "{basis:?}");
+    rig.stop().await;
 }
