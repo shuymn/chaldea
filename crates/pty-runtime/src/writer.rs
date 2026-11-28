@@ -139,8 +139,8 @@ impl PublishedPositions {
     }
 
     /// Each class's published position, read once with no consistency check or wait: a
-    /// lower bound per class (each class's position only grows), which leaves out a write
-    /// whose permission is being published during the read.
+    /// lower bound per class (each class's position only grows), which may leave out a
+    /// write whose permission is being published during the read.
     pub(crate) fn lower_bound(&self) -> [u64; 3] {
         [0, 1, 2].map(|i| self.pos[i].load(Ordering::SeqCst))
     }
