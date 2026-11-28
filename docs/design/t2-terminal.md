@@ -132,14 +132,17 @@ Files still to add or change for the key bar and cards (§2.5, §2.6):
 
 | File | Change | Size |
 |---|---|---|
-| `src/terminal/keys.ts` | `KeyToken` bytes (DECCKM), staging; reuses `ui/keys.ts` `decide` for the IME rule | ~60 |
+| `src/terminal/keys.ts` | `KeyToken` bytes (DECCKM), staging; reuses `ui/keys.ts` `imeOwnsEnter` for the IME rule | ~60 |
 | `src/terminal/KeyBar.tsx` | UI, beside `TerminalView.tsx` inside the `lazy()` boundary | — |
+| `src/terminal/TerminalView.tsx`, `OperateSwitch.tsx` | mount the key bar and its card mode; "Answer in terminal" focuses the Operate switch | — |
+| `src/terminal/attach.ts` | key-bar writes (plain bytes over attach, card `key` requests, card Retry) go through `dispatch` and the one write latch (§2.3, §6.0 "Write latch"); today only typed input and paste do | — |
+| `src/ui/TerminalDisclosure.tsx` | "Answer in terminal" opens the view through the button's own gesture (its `Intent` records the credential generation, §6.0 "Loading"); today only the button opens it | — |
 | `src/sync/reducer.ts`, `ops.ts` | `cards` in the thread copy | ~60 |
 | `src/commands/*` | `key` slot, replies, Retry gate (validators already come from every schema, `codegen.mjs`) | ~70 |
 | `src/ui/AttentionBanner.tsx`, `attention.ts` | card list, "Answer in terminal" | ~40 |
 | `crates/testkit/src/fake_cli/echo.rs` (or `--script`) | a directive that emits `PermissionRequest` (the `dsr`, `paste-off`, `alt`, and `cjk` directives exist) | — |
 
-W2's `request_policy` (W2-12) keeps its closed-view scope; `request_policy_open` adds the open-view variant.
+W2's `request_policy` (W2-12) keeps its closed-view scope; `request_policy_open` (the open-view variant, which today refuses `POST /api/commands/key`) is extended for card keys: owner `key` POSTs from the bar (§6.3).
 
 ### 6.2 ghostty-web 0.4.0 Workarounds
 
@@ -161,7 +164,7 @@ kastty depends on `ghostty-web` `^0.4.0` (`package.json`). Paths are under `kast
 | One-shot attach, no reconnect | — | `attach-client.ts:84-89` | design choice only; D5 is T2's own |
 | `init()` loads from a `data:` URL, then `./ghostty-vt.wasm`, `/ghostty-vt.wasm` | the policy fetch, `WebAssembly.instantiate`, `new Ghostty(instance)`, `new Terminal({ ghostty })` (`index.d.ts:898`) | gw:14-55, :2926-2929 | Chaldea's own (CSP) |
 | Two paste paths, one unmarked | capture-phase interception | gw:963-977, :2368-2371, :2407-2408 | Chaldea's own (t1 D4) |
-| The keydown guard checks `isComposing`, 229, and its own flag, not the post-`compositionend` window | `attachCustomKeyEventHandler` with W2's `decide` | gw:851, :994-1003 | Chaldea's own |
+| The keydown guard checks `isComposing`, 229, and its own flag, not the post-`compositionend` window | `attachCustomKeyEventHandler` with W2's `imeOwnsEnter` | gw:851, :994-1003 | Chaldea's own |
 | `open()` and `focus()` take focus, twice | suppress both calls during `open()` | gw:2373, :2446-2450 | Chaldea's own |
 | The input handler's composing flag survives a focus change or a reset | clear it with W2's guard state at focus changes and attempt boundaries | gw:994-1003 | Chaldea's own |
 | `dispose()` leaves `open()`'s document `mousedown` (the selection manager's, anonymous) and `mouseup` (skipped because `isOpen` is cleared first) | record every document listener added during `open()` and remove them at dispose or a failed start | gw:1943, :2667 | Chaldea's own |
