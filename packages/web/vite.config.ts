@@ -5,19 +5,33 @@
 //
 // The test build (`CHALDEA_WEB_TEST_BUILD=1`, into `dist-test/`) differs only in
 // `__CHALDEA_TEST_BUILD__`: the terminal view's emulator read handle (src/terminal/ghostty.ts),
-// absent from the release artifact. Vitest runs with it on.
+// absent from the release artifact. It also writes `TEST-BUILD-NOT-FOR-RELEASE` beside
+// `index.html`, which the daemon's asset collector refuses (crates/daemon/src/http/pwa/dist.rs
+// `TEST_BUILD_MARKER`), so it can never be embedded. Vitest's own transform turns the handle
+// on (`VITEST` is set only under Vitest); no `vite build` mode does.
 
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
+import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
 const testBuild = process.env.CHALDEA_WEB_TEST_BUILD === "1";
+const vitest = process.env.VITEST !== undefined;
 
-export default defineConfig(({ mode }) => ({
+/** The test build's marker file (the daemon's `TEST_BUILD_MARKER`). */
+const marker: Plugin = {
+  name: "chaldea-test-build-marker",
+  apply: "build",
+  generateBundle() {
+    this.emitFile({ type: "asset", fileName: "TEST-BUILD-NOT-FOR-RELEASE", source: "" });
+  },
+};
+
+export default defineConfig({
   base: "/",
-  define: { __CHALDEA_TEST_BUILD__: JSON.stringify(testBuild || mode === "test") },
+  define: { __CHALDEA_TEST_BUILD__: JSON.stringify(testBuild || vitest) },
   publicDir: false,
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), ...(testBuild ? [marker] : [])],
   build: {
     outDir: testBuild ? "dist-test" : "dist",
     emptyOutDir: true,
@@ -36,4 +50,4 @@ export default defineConfig(({ mode }) => ({
     include: ["src/**/*.test.{ts,tsx}", "e2e/**/*.test.ts"],
     environment: "node",
   },
-}));
+});

@@ -33,6 +33,11 @@ const ASSET_TYPES: &[(&str, &str)] = &[
 
 const INDEX_TYPE: &str = "text/html; charset=utf-8";
 
+/// The file the web app's test build writes beside `index.html` (`packages/web/vite.config.ts`):
+/// that build carries the terminal emulator's test read handle, so a dist holding it is
+/// refused by name and can never be embedded.
+pub const TEST_BUILD_MARKER: &str = "TEST-BUILD-NOT-FOR-RELEASE";
+
 /// The dist directory `value` names: absolute, or relative to `workspace` (the repository
 /// root).
 ///
@@ -58,8 +63,8 @@ pub fn resolve(value: &OsStr, workspace: &Path) -> Result<PathBuf, String> {
 /// # Errors
 ///
 /// When the path leaves the root, is not UTF-8, has a `\` in a name, is outside `index.html`
-/// and `assets/`, has a type outside the allowlist, or a name with a character outside
-/// `A-Z a-z 0-9 . _ -`.
+/// and `assets/`, is the test build's marker, has a type outside the allowlist, or a name with
+/// a character outside `A-Z a-z 0-9 . _ -`.
 pub fn classify(rel: &Path) -> Result<Option<(String, &'static str)>, String> {
     // The structure first; then the skips, on the native names, before any name is checked.
     if rel.components().next().is_none() {
@@ -81,6 +86,11 @@ pub fn classify(rel: &Path) -> Result<Option<(String, &'static str)>, String> {
     let parts = parts(rel)?;
     let shown = parts.join("/");
     let last = parts.last().map_or("", String::as_str);
+    if parts.len() == 1 && last == TEST_BUILD_MARKER {
+        return Err(format!(
+            "{shown}: this is the web app's test build, which is never embedded"
+        ));
+    }
     if parts.len() == 1 && last == "index.html" {
         return Ok(Some(("/".to_owned(), INDEX_TYPE)));
     }

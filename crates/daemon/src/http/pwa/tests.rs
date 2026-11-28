@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::dist::{DistFile, classify, collect, render, resolve, table};
+use super::dist::{DistFile, TEST_BUILD_MARKER, classify, collect, render, resolve, table};
 
 const JS: &str = "text/javascript; charset=utf-8";
 
@@ -177,6 +177,18 @@ fn collect_refuses_an_invalid_dist() {
     fs::remove_file(root.join("robots.txt")).unwrap();
     write(root, "assets/logo.svg", b"<svg/>");
     assert!(collect(root).unwrap_err().contains("logo.svg"));
+}
+
+#[test]
+fn collect_refuses_the_web_test_build() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path();
+    write(root, "index.html", b"x");
+    write(root, "assets/a.js", b"a");
+    collect(root).unwrap();
+    write(root, TEST_BUILD_MARKER, b"");
+    let err = collect(root).unwrap_err();
+    assert!(err.contains("test build"), "{err}");
 }
 
 #[cfg(unix)]
