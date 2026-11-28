@@ -120,6 +120,13 @@ export interface CardCommand {
   readonly text: string;
 }
 
+/** The command in W2's `key` slot, with its id and the card and launch it named. */
+export interface SlotCommand extends CardCommand {
+  readonly id: string;
+  readonly approval: string;
+  readonly launch: string;
+}
+
 /**
  * The page's side of card mode, built outside the terminal chunk (`ui/cardPort.ts`): the
  * thread copy's cards, and W2's HTTP command path for card `key` requests (slot `key` per
@@ -135,6 +142,8 @@ export interface CardPort {
   send(commandId: string, launch: string, keys: readonly KeyToken[], approval: string): void;
   /** The command `commandId`, while the page still holds it. */
   command(commandId: string): CardCommand | null;
+  /** The command W2's per-thread `key` slot holds now, whichever view sent it. */
+  slot(): SlotCommand | null;
   /** W2's Retry of `commandId`: the same id and body bytes. */
   retry(commandId: string): void;
   /** W2's Forget of an unknown `commandId`. */
@@ -178,13 +187,6 @@ export class CardMemory {
       this.requests.delete(id);
       if (o === "zero") this.attempted.delete(approval);
     }
-  }
-
-  /** A request W2 refused at its gesture: nothing was sent. */
-  dropped(commandId: string): void {
-    const approval = this.requests.get(commandId);
-    this.requests.delete(commandId);
-    if (approval !== undefined) this.attempted.delete(approval);
   }
 
   wasAttempted(approval: string): boolean {

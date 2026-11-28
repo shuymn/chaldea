@@ -18,7 +18,7 @@ export function cardPort(sync: Runner, commands: CommandRunner, thread: string, 
     const c = commands.getState().slots[slot];
     return c?.commandId === id ? c : null;
   };
-  return {
+  const port: CardPort = {
     copy: () => {
       const s = sync.getState();
       return { current: lockReason(s, thread) === null, cards: threadCopy(s, thread)?.cards ?? [] };
@@ -41,15 +41,29 @@ export function cardPort(sync: Runner, commands: CommandRunner, thread: string, 
         allowed: (s) => canKey(s, thread, launch, approval),
         commandId,
       }),
-    command: (id) => {
-      const c = find(id);
-      if (c === null) return null;
+    slot: () => {
+      const c = commands.getState().slots[slot];
+      if (c === undefined) return null;
+      let args: { launch_id?: unknown; approval_id?: unknown } = {};
+      try {
+        args = (JSON.parse(c.body) as { args?: typeof args }).args ?? {};
+      } catch {
+        return null;
+      }
+      if (typeof args.launch_id !== "string" || typeof args.approval_id !== "string") return null;
       return {
+        id: c.commandId,
+        approval: args.approval_id,
+        launch: args.launch_id,
         outcome: keyOutcome(c),
         retryable: canRetry(commands.getState(), sync.getState(), slot),
         unknown: c.phase === "check_thread",
         text: commandText(c),
       };
+    },
+    command: (id) => {
+      const c = port.slot();
+      return c?.id === id ? c : null;
     },
     retry: (id) => {
       const c = find(id);
@@ -59,4 +73,5 @@ export function cardPort(sync: Runner, commands: CommandRunner, thread: string, 
       if (find(id) !== null) commands.dispatch({ type: "forget", slot });
     },
   };
+  return port;
 }

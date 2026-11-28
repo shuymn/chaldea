@@ -141,9 +141,17 @@ class FakePort implements CardPort {
   };
   listenerCount = () => this.listeners.size;
   newId = () => `c${++this.ids}`;
+  /** W2's per-thread `key` slot: the last command it accepted. */
+  private slotted: { id: string; launch: string; approval: string } | null = null;
+  slot = () => {
+    const s = this.slotted;
+    const c = s === null ? undefined : this.cmds.get(s.id);
+    return s === null || c === undefined ? null : { ...c, ...s };
+  };
   send = (id: string, launch: string, keys: readonly KeyToken[], approval: string) => {
     this.sent.push({ id, launch, keys, approval });
     if (this.refuse) return;
+    this.slotted = { id, launch, approval };
     this.cmds.set(id, { outcome: "inflight", retryable: false, unknown: false, text: "Card key: sending…" });
     this.emit();
   };
@@ -1391,5 +1399,33 @@ describe("keybar.pin", () => {
     // Unchanged, it goes.
     t.ctl.barKey({ char: "1" }, 0, t.ctl.pin());
     expect(t.port.sent.map((x) => x.approval)).toEqual(["a3"]);
+  });
+});
+
+describe("keybar.slot", () => {
+  test("an unknown card request keeps W2's Forget through a refused gesture and in a later view", async () => {
+    const latches = new Latches();
+    const memory = new CardMemory();
+    const port = new FakePort();
+    const t = await carded([CARD(1)], { latches, memory, port });
+    t.ctl.barKey("enter", 0);
+    port.reply("c1", { outcome: "uncertain", unknown: true });
+    port.setCards([CARD(2)]);
+    t.ctl.continueWrites();
+    t.ctl.barKey("down", 0);
+    // W2 refuses B's request: its slot still holds A's unknown command.
+    port.refuse = true;
+    t.ctl.barKey("enter", 0);
+    expect(port.sent.map((x) => x.id)).toEqual(["c1", "c2"]);
+    expect(t.ctl.getState().bar).toMatchObject({ staged: ["down"], forget: true, decide: true });
+    expect(latches.state(THREAD, LAUNCH)).toEqual({ kind: "open" });
+    t.ctl.dispose();
+    // Another view of the thread (a thread switch and back) still offers it.
+    const u = setup({ latches, memory, port });
+    await u.live();
+    u.ctl.setOperate(true);
+    expect(u.ctl.getState().bar.forget).toBe(true);
+    u.ctl.forgetCard();
+    expect(port.forgotten).toEqual(["c1"]);
   });
 });

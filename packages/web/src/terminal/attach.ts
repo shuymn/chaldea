@@ -254,8 +254,11 @@ export class AttachController {
   private wantedId: string | null = null;
   private boundId: string | null = null;
   private staged: readonly KeyToken[] = [];
-  /** The last card request this view sent: its id, card, launch, and attempt. */
-  private lastCard: { readonly id: string; readonly approval: string; readonly launch: string; readonly attempt: number } | null = null;
+  /**
+   * The attempt each card request was sent in, for its Retry's pin; everything else about it
+   * (its result, Retry, Forget) is read from W2's slot.
+   */
+  private readonly sentIn = new Map<string, number>();
 
   constructor(
     private readonly thread: string,
@@ -769,27 +772,27 @@ export class AttachController {
       this.refresh();
       return;
     }
-    const keys = [...this.staged, token];
-    this.staged = [];
-    cards.memory.sent(id, bound.approvalId);
-    this.lastCard = { id, approval: bound.approvalId, launch: d.launch, attempt: d.attempt.id };
-    cards.port.send(id, d.launch, keys, bound.approvalId);
-    // W2 refused the gesture (a busy slot, a gate): nothing was sent.
+    cards.port.send(id, d.launch, [...this.staged, token], bound.approvalId);
     if (cards.port.command(id) === null) {
-      cards.memory.dropped(id);
+      // W2 refused the gesture (a busy slot, a gate): nothing was sent, and nothing here
+      // changes but the latch, back to open.
       this.deps.latches.reply(this.thread, d.launch, id, "zero");
+    } else {
+      this.staged = [];
+      cards.memory.sent(id, bound.approvalId);
+      this.sentIn.set(id, d.attempt.id);
     }
     this.settleCards();
     this.refresh();
   }
 
-  /** Retry of the last card request, not done: the same command, from `open` only. */
+  /** Retry of the slot's card request, not done: the same command, from `open` only. */
   retryCard(): void {
     const cards = this.deps.cards;
-    const last = this.lastCard;
+    const last = cards?.port.slot() ?? null;
     if (cards === undefined || last === null || !this.view.bar.retry) return;
     const d = this.dispatchable();
-    if (d === null || d.attempt.id !== last.attempt || d.launch !== last.launch) return;
+    if (d === null || this.sentIn.get(last.id) !== d.attempt.id || d.launch !== last.launch) return;
     if (this.deps.latches.state(this.thread, d.launch).kind !== "open") return;
     this.deps.latches.admit(this.thread, d.launch, { kind: "request", req: { cause: "card", id: last.id } });
     cards.memory.sent(last.id, last.approval);
@@ -798,10 +801,10 @@ export class AttachController {
     this.refresh();
   }
 
-  /** W2's Forget of the last card request's unknown outcome; the latch stays as it is. */
+  /** W2's Forget of the slot's unknown card request; the latch stays as it is. */
   forgetCard(): void {
-    const last = this.lastCard;
-    if (last !== null && this.view.bar.forget) this.deps.cards?.port.forget(last.id);
+    const last = this.deps.cards?.port.slot() ?? null;
+    if (last !== null && last.unknown) this.deps.cards?.port.forget(last.id);
   }
 
   /**
@@ -835,18 +838,17 @@ export class AttachController {
     }
     const mode =
       bound === null ? "plain" : cards?.memory.isUnbound(bound.approvalId) ? "unbound" : copy.current ? "card" : "stale";
-    const last = this.lastCard;
-    const cmd = last === null ? null : (cards?.port.command(last.id) ?? null);
+    const cmd = cards?.port.slot() ?? null;
     const retry =
       enabled &&
       mode === "card" &&
       latch.kind === "open" &&
-      last !== null &&
+      cmd !== null &&
       bound !== null &&
-      last.approval === bound.approvalId &&
-      last.launch === launch &&
-      last.attempt === a?.id &&
-      cmd?.retryable === true;
+      cmd.approval === bound.approvalId &&
+      cmd.launch === launch &&
+      this.sentIn.get(cmd.id) === a?.id &&
+      cmd.retryable;
     return {
       mode,
       enabled,
