@@ -1,12 +1,12 @@
 # Design: Composer and Basic Operations (MVP W2)
 
-mvp §4 row W2 (mvp:438, :480, :616, :631): PR 19, M1; extends `docs/design/w1-pwa.md`.
+mvp §4 row W2 (mvp:439, :481, :617, :632): PR 19, M1; extends `docs/design/w1-pwa.md`.
 
 ## 1. Scope
 
 **Adds** to `packages/web`: an IME-guarded composer, seven commands (§2.2), per-thread inputs, an attention banner, `raw_unknown` counts. **Daemon:** an additive `raw_unknown_count` in host and thread snapshots (D5); TypeScript and JSON Schema exports of `SpawnArgs`, `SpawnResult`, `ResumeArgs`, `ResumeResult`, `StopArgs`. No new endpoint (mvp:211).
 
-**Leaves** the terminal view, key bar, approvals to T2 (mvp:439, :645); `close`, `task_set`, `mailbox_send`, `--assume-dead` to the CLI.
+**Leaves** the terminal view, key bar, approvals to T2 (mvp:440, :646); `close`, `task_set`, `mailbox_send`, `--assume-dead` to the CLI.
 
 ## 2. Contract
 
@@ -57,7 +57,7 @@ Ambiguous outcomes are never retried: a retry may miss the receipts that saw the
 
 From the thread's own stream (F1):
 
-- `launch`: id, `exited` (`exit_reason` set), `death_confirmed`; from `ThreadSnapshot.launch` (sync.rs:220) and that id's launch events.
+- `launch`: id, `exited` (`exit_reason` set), `death_confirmed`; from `ThreadSnapshot.launch` (sync.rs:222) and that id's launch events.
 - `inputs`: state, `reason`, `by`, `created_by`, preview. Snapshots give non-terminal inputs without reason or `by` (omitted until a transition); up to 20 terminal transitions observed by this copy.
 - `rawUnknown`: the snapshot's `raw_unknown_count` plus accepted forward envelopes of `kind` `raw_unknown` after its base (replays from 0). Host likewise.
 
