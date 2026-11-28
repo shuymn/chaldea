@@ -281,6 +281,13 @@ jobs:
         working-directory: packages/web
         run: mise exec -- pnpm run check
 
+      # The one extra build: dist-test/ adds the terminal emulator's read handle for the
+      # emulator-reading Playwright rows (docs/design/t2-terminal.md §6.0); every other row,
+      # the CSP and request-policy ones included, runs the release artifact.
+      - name: Build the web app's test variant
+        working-directory: packages/web
+        run: mise exec -- pnpm run build:test
+
       # rustup reads the channel and components from rust-toolchain.toml.
       - name: Install Rust toolchain
         run: rustup toolchain install

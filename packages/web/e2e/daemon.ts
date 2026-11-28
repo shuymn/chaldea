@@ -72,6 +72,8 @@ export class Daemon {
     waits?: Waits;
     /** `echo` (the default): FakeCli as `claude`; `missing`: no `claude` on `PATH`, so a spawn fails. */
     claude?: "echo" | "missing";
+    /** The port of a FakeCli report listener (e2e/reports.ts) each launch reports to. */
+    reportPort?: number;
   }) {
     this.port = opts.port;
     this.root = opts.root;
@@ -84,9 +86,10 @@ export class Daemon {
     // FakeCli `echo` as `claude`: it emits Claude's hooks through the real emitter, and its
     // launch arguments (`--settings`, `--session-id`, `--resume`) follow `--`.
     const wrapper = join(this.bin, "claude");
+    const report = opts.reportPort === undefined ? "" : ` --report 127.0.0.1:${opts.reportPort}`;
     writeFileSync(
       wrapper,
-      `#!/bin/sh\nexec '${FAKE_CLI}' --mode echo --emitter '${CHALDEA}' --agent claude --max-life-secs 600 -- "$@"\n`,
+      `#!/bin/sh\nexec '${FAKE_CLI}' --mode echo --directives --emitter '${CHALDEA}' --agent claude --max-life-secs 600${report} -- "$@"\n`,
     );
     chmodSync(wrapper, 0o755);
   }

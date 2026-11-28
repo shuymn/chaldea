@@ -32,7 +32,10 @@ pub struct Asset {
 include!(concat!(env!("OUT_DIR"), "/pwa_assets.rs"));
 
 /// The page's policy; `connect-src` names the socket URL of the request's own `Host`.
-const CSP_HEAD: &str = "default-src 'self'; connect-src 'self' ws://";
+/// `'wasm-unsafe-eval'` lets the terminal view compile its WebAssembly emulator and nothing
+/// else (docs/design/t2-terminal.md D6): JavaScript `eval` stays blocked.
+const CSP_HEAD: &str =
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ws://";
 const CSP_TAIL: &str = "; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; \
      form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
 const IMMUTABLE: &str = "max-age=31536000, immutable";

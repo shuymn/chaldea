@@ -11,14 +11,14 @@
 ### 2.1 Mount and Build
 
 - **Routes** (http:230): `GET /` → `index.html`; `GET /assets/{*path}` → an exact embedded file of an allowlisted type, else 404. This handler's responses carry `nosniff` and `Cross-Origin-Resource-Policy: same-origin`.
-- **`/` headers**: `Content-Security-Policy: default-src 'self'; connect-src 'self' ws://<host>; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'` (`<host>`: validated `Host`, lowercased; mvp:228); `X-Frame-Options: DENY`; `Referrer-Policy: no-referrer`; `Cross-Origin-Opener-Policy: same-origin`.
+- **`/` headers**: `Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ws://<host>; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'` (`<host>`: validated `Host`, lowercased; mvp:228); `X-Frame-Options: DENY`; `Referrer-Policy: no-referrer`; `Cross-Origin-Opener-Policy: same-origin`.
 - **Caching** (http:624): errors and `/` `no-store`; hashed assets `max-age=31536000, immutable`.
 - **Embedding**: the daemon's std-only `build.rs` regenerates the asset table from `CHALDEA_WEB_DIST` (absolute or workspace-relative), tracking it and every file; an invalid value fails the build. `Mounts::mvp()` keeps both routes `Mount::unimplemented` (501, http:217); production swaps in `Mount::read` over a non-empty table passed to the handler.
 - **Release**: owner binaries on both hosts come from one command (Vite build, then `cargo build --release` with the variable); per non-docs change, each packaged binary is smoked for `/` and every embeddable asset (source maps skipped), its unset rebuild for 501; only macOS Playwright checks `index.html`'s references. Interactive `chaldea open` first checks `GET /` (no Bearer): 501 reports the missing PWA and exits 1 before minting; others keep their path; `--print-url` skips it.
 
 ### 2.2 Pairing and Credential
 
-The page removes `#pair=<code>` with `history.replaceState` before the exchange (mvp:289). Requests use fixed relative paths, Fetch mode `cors` (POSTs under `no-referrer` then send the real `Origin`), and `redirect: "error"`. The token travels only in `Authorization`; the events ticket is the only secret in a query string; diagnostics omit URLs, bodies, and headers.
+The page removes `#pair=<code>` with `history.replaceState` before the exchange (mvp:289). Requests use fixed relative paths, Fetch mode `cors` (POSTs under `no-referrer` then send the real `Origin`), and `redirect: "error"`. The token travels only in `Authorization`; the socket tickets (events, and the terminal view's attach, `docs/design/t2-terminal.md` §2.2) are the only secrets in a query string; diagnostics omit URLs, bodies, and headers.
 
 IndexedDB holds `{ generation (UUID), token }`. A 401 deletes it only when the stored generation is the request's (one compare-and-delete transaction); a losing 401 adopts the newer generation silently. After a committed replacement or deletion, other tabs reread and retire the old generation's responses and socket. A failed or ambiguous pairing keeps a valid credential; with none, the page asks for a fresh link.
 
@@ -55,7 +55,7 @@ The list shows agent, cwd, axes, attention, closed; the timeline, events in `seq
 | D3 | IndexedDB with generations (mvp:289); re-pairing reverses it. | `HttpOnly` cookie; `sessionStorage`. |
 | D4 | Capped, visible-first following. | Rereading `GET /api/threads`: outside Q-B. |
 | D5 | A detachable window over backward reads. | Unbounded copies; a second cursor. |
-| D6 | Strict CSP, no Trusted Types policy or `data:` assets. | `'unsafe-eval'`; a report route. |
+| D6 | Strict CSP, no Trusted Types policy or `data:` assets; `'wasm-unsafe-eval'` for the terminal view's WebAssembly emulator only (`docs/design/t2-terminal.md` D6). | `'unsafe-eval'`; a report route. |
 | D7 | No service worker: Android is Phase 2; a cached shell outlives upgrades. | Installable now. |
 | D8 | pnpm workspace, exact pins; job `web` (macOS): typecheck, Vitest, Playwright (Chromium, WebKit) on the production `chaldea`, FakeCli as `claude`. | A fake server (no real Host, Origin, CSP). |
 
