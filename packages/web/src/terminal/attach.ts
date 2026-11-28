@@ -84,7 +84,6 @@ export interface ViewState {
   readonly canContinue: boolean;
 }
 
-/** The close codes the view explains (§6.0 "Close codes shown"). */
 /** Before the first attempt, in the controller and the view's fallback alike. */
 export const INITIAL_VIEW: ViewState = {
   attempt: 0,
@@ -98,6 +97,7 @@ export const INITIAL_VIEW: ViewState = {
   canContinue: false,
 };
 
+/** The close codes the view explains (§6.0 "Close codes shown"). */
 export function closeReason(code: number): string {
   switch (code) {
     case 4000:

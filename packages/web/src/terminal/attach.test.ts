@@ -1014,4 +1014,3 @@ async function operatingWithKeys() {
   const keyup = (code: string) => target.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, code }));
   return { t, ws, em, keydown, keyup, target };
 }
-
