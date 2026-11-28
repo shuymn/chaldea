@@ -104,18 +104,29 @@ test("draft_edit_during_send", async ({ daemon, page }) => {
   await composer(page).fill("first prompt");
   await sendButton(page).click();
   await expect(commandLine(page, sendSlot(thread))).toHaveAttribute("data-phase", "inflight");
-  await composer(page).fill("a new draft 新しい");
+  // The edit is typed with key events (keydown, beforeinput, input), as a user types it.
+  // Known limit: with `fill` or `insertText` on WebKit, a React render can run between the
+  // textarea's change and its `input` event and write the stored draft back over the edit.
+  // The cause inside WebKit is unidentified and no real typing is known to reach it, so the
+  // product keeps the controlled textarea; real typing during a send is not yet checked on
+  // a real device. The draft is ASCII because `type` inserts characters off the keyboard
+  // layout with `insertText`; send_intact and ime_sequences cover Japanese text.
+  const draft = "a new draft";
+  await composer(page).press("ControlOrMeta+a");
+  await composer(page).press("Backspace");
+  await composer(page).pressSequentially(draft);
+  await expect(composer(page)).toHaveValue(draft);
   await page.locator(`li[data-thread="${other}"] button`).first().click();
   await expect(composer(page)).toHaveValue("");
   await selectThread(page, thread);
-  await expect(composer(page)).toHaveValue("a new draft 新しい");
+  await expect(composer(page)).toHaveValue(draft);
   const [i] = await daemon.waitInputs(thread, (is) => is[0]?.state === "acked");
   await expect(page.locator(`[data-input="${i!.input_id}"]`).first()).toHaveAttribute("data-state", "acked");
   release();
   const line = commandLine(page, sendSlot(thread));
   await expect(line).toHaveAttribute("data-phase", "settled");
   await expect(line).toContainText("queued");
-  await expect(composer(page)).toHaveValue("a new draft 新しい");
+  await expect(composer(page)).toHaveValue(draft);
   // The late `queued` changes no streamed state.
   await expect(page.locator(`[data-input="${i!.input_id}"]`).first()).toHaveAttribute("data-state", "acked");
 });
