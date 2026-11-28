@@ -2,17 +2,24 @@
 // (`default-src 'self'`, Trusted Types required with no policy allowed): no inline script
 // or style, no `data:` asset, no `eval`. The daemon embeds `dist/` at compile time
 // (crates/daemon/build.rs), which accepts only `index.html` and `assets/`.
+//
+// The test build (`CHALDEA_WEB_TEST_BUILD=1`, into `dist-test/`) differs only in
+// `__CHALDEA_TEST_BUILD__`: the terminal view's emulator read handle (src/terminal/ghostty.ts),
+// absent from the release artifact. Vitest runs with it on.
 
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-export default defineConfig({
+const testBuild = process.env.CHALDEA_WEB_TEST_BUILD === "1";
+
+export default defineConfig(({ mode }) => ({
   base: "/",
+  define: { __CHALDEA_TEST_BUILD__: JSON.stringify(testBuild || mode === "test") },
   publicDir: false,
   plugins: [react(), tailwindcss()],
   build: {
-    outDir: "dist",
+    outDir: testBuild ? "dist-test" : "dist",
     emptyOutDir: true,
     assetsDir: "assets",
     // Every asset is a file: an inlined one would be a `data:` URL.
@@ -29,4 +36,4 @@ export default defineConfig({
     include: ["src/**/*.test.{ts,tsx}", "e2e/**/*.test.ts"],
     environment: "node",
   },
-});
+}));
