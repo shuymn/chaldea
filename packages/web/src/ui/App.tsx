@@ -1,17 +1,20 @@
 // The page: header with the status, the attention banner, the thread list with the
-// new-thread form, and the selected thread's actions, inputs, composer, and timeline
-// (docs/design/w1-pwa.md, docs/design/w2-composer.md). No terminal view.
+// new-thread form, and the selected thread's actions, inputs, composer, terminal disclosure,
+// and timeline (docs/design/w1-pwa.md, docs/design/w2-composer.md,
+// docs/design/t2-terminal.md).
 
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 
 import type { CommandRunner } from "../commands/runner";
 import type { Runner } from "../sync/runner";
+import type { CredentialView } from "../terminal/attach";
 import { AttentionBanner } from "./AttentionBanner";
 import { Composer } from "./Composer";
 import { Inputs } from "./Inputs";
 import { bindOps } from "./ops";
 import { SpawnForm } from "./SpawnForm";
 import { StatusBar } from "./StatusBar";
+import { TerminalDisclosure } from "./TerminalDisclosure";
 import { ThreadActions } from "./ThreadActions";
 import { ThreadList } from "./ThreadList";
 import { Timeline } from "./Timeline";
@@ -27,7 +30,18 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
     (threads: string[]) => runner.dispatch({ type: "visible", threads }),
     [runner],
   );
+  // The terminal sees the credential only: W1's generation rules, never the reducers.
+  const credential = useMemo<CredentialView>(
+    () => ({
+      generation: () => runner.getState().generation,
+      token: (generation) => runner.token(generation),
+      subscribe: runner.subscribe,
+      unauthorized: (generation) => runner.dispatch({ type: "commandUnauthorized", generation }),
+    }),
+    [runner],
+  );
   const host = state.streams.host;
+  const agentOf = (thread: string) => (host?.copy?.kind === "host" ? (host.copy.threads[thread]?.info.agent ?? null) : null);
   return (
     <div className="page">
       <a href="#main" className="skip-link">
@@ -83,6 +97,11 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
                   <ThreadActions state={state} cmds={cmds} thread={state.selected} ops={ops} />
                   <Inputs state={state} cmds={cmds} thread={state.selected} ops={ops} />
                   <Composer state={state} cmds={cmds} thread={state.selected} ops={ops} />
+                  <TerminalDisclosure
+                    thread={state.selected}
+                    codex={agentOf(state.selected) === "codex"}
+                    credential={credential}
+                  />
                 </div>
               )}
               <Timeline

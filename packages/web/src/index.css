@@ -96,3 +96,31 @@ body {
 dialog.confirm::backdrop {
   background: rgb(0 0 0 / 0.4);
 }
+
+/* The terminal view (docs/design/t2-terminal.md): the emulator sizes its canvas to the
+   host's grid; a larger grid scrolls inside the view, never the page. */
+summary {
+  min-block-size: var(--target-size);
+  cursor: pointer;
+}
+label:has(input[type="checkbox"]) {
+  min-block-size: var(--target-size);
+}
+input[type="checkbox"][switch] {
+  margin: 0;
+  cursor: pointer;
+}
+.terminal-wrap {
+  inline-size: 100%;
+  block-size: min(60dvh, 36rem);
+  overflow: auto;
+  border: 1px solid currentColor;
+  border-radius: 0.25rem;
+}
+.terminal-wrap[data-disconnected] {
+  opacity: 0.6;
+}
+.terminal-mount {
+  inline-size: 100%;
+  block-size: 100%;
+}
