@@ -1,6 +1,6 @@
 # Design: Terminal Replies in Claude's Send Gate
 
-A fix to `docs/design/supervisor-send.md` (PR 10b) and `docs/design/pty-runtime.md` D3 for M1. Claude Code 2.1.332 queries the terminal (DA1 `CSI c`, kitty keyboard `CSI ? u`) after its `SessionStart` hook. The responder's `Reply` writes land after the readiness basis, so the first prompt stays `queued` until `input_gate_timeout` or is `cancelled` with zero bytes, by timing (§6.0). `sup-send:` cites `docs/design/supervisor-send.md`, `pty:` `docs/design/pty-runtime.md`, `mvp:` `docs/mvp-design.md`.
+A fix to `docs/design/supervisor-send.md` (PR 10b) and `docs/design/pty-runtime.md` D3 for M1. Claude Code 2.1.332 queries the terminal (DA1 `CSI c`, kitty keyboard `CSI ? u`) after its `SessionStart` hook, and the responder's `Reply` writes land after the readiness basis. The (Claude, macOS) row does not count those writes (§2.1), so they alone no longer hold its first prompt `queued` or make its acknowledgement unattributable (CR-6, CR-7); every other gate and acknowledgement check still applies (a human write after intake still holds the prompt, CR-8), and the rows that still count replies keep §1's limit. `sup-send:` cites `docs/design/supervisor-send.md`, `pty:` `docs/design/pty-runtime.md`, `mvp:` `docs/mvp-design.md`.
 
 ## 1. Scope
 
@@ -21,23 +21,23 @@ A fix to `docs/design/supervisor-send.md` (PR 10b) and `docs/design/pty-runtime.
 | Codex, macOS and Windows | true | `{Input, Human, Reply}` (`ClassSet::ALL`) |
 
 **Why a reply cannot deliver a prompt for Claude.**
-(a) The daemon writes a reply only to answer a query in the PTY output stream, which another program the CLI runs can also print; no caller can submit one (pty:341). Every reply begins with ESC and contains no CR or LF, so it cannot submit a prompt. A prompt it changed fails `prompt_matches`, and the input ends `unconfirmed`, never resent.
+(a) The daemon writes a reply only to answer a query in the PTY output stream, which another program the CLI runs can also print; no caller can submit one (pty §2.3 `WriteOrigin::VtReply`). Every reply begins with ESC and contains no CR or LF, so it cannot submit a prompt. A prompt it changed fails `prompt_matches`, and the input ends `unconfirmed`, never resent.
 (b) Claude 2.1.332 consumed its post-`SessionStart` DA1 and kitty replies without effect: the prompt sent after `chaldea ready` was recorded exactly.
 (c) A reply counted for ack would leave the first prompt `unconfirmed` whenever a startup reply lands between dispatch and `UserPromptSubmit`.
 (d) Per row: Codex and Claude on Windows have no D3 evidence yet (D1); reverting is one column.
 
-**Scope of the evidence.** The live record (§4) covers Claude's startup replies (2.1.332: OSC 11, DA1, kitty) and DA1 and kitty injected after `SessionStart` intake, before the prompt unit, and after it. Other `ReplyKind`s are a stated limit, held by (a).
+**Scope of the evidence.** The live record (§4) covers Claude's startup replies (2.1.332: OSC 11, DA1, kitty) and DA1 and kitty injected after `SessionStart` intake, before the prompt unit, and after it (OSC 11 is observed at startup only). The other `ReplyKind`s (DA2, DSR, DECRQM, CSI t, and the OSC colour queries other than OSC 11, pty §2.5) are a stated limit, held by (a).
 
 ### 2.2 Where the Mask Lives
 
 - **Source:** `Capabilities::counts_replies()` (`crates/core/src/adapter.rs`). The daemon maps it once to `CountedClasses` (store) and `ClassSet` (writer).
-- **Stored:** every `readiness_observed` already carries `WriteBasis { position, counted }`, `position` = `last_started(counted)` at the evidence's intake (hook evidence: the facts' `cutoff`, read before the fence advance); no migration (§6.0).
+- **Stored:** every `readiness_observed` already carries `WriteBasis { position, counted }`, `position` = `last_started(counted)` at the evidence's intake (hook evidence: the facts' `cutoff`, read before the fence advance, sup-send §2.5 "Intake facts"); no migration: the schema's `CHECK` already accepts `["input","human"]`.
 - **Carried:** the open job compares with the stored mask and returns the writer `Basis { seq, counted }` in `Opened`; the guard uses it as is.
 - **Ack:** attribution reads the launch's row.
 
 ### 2.3 Sites
 
-Every send-path site hardcoding all classes takes the row's mask; card keys and the positional branch keep their own sets (§6.0).
+Every send-path site takes the row's mask (D2); card keys and the positional branch (anchored at the launch's published position, SB5) keep their own sets.
 
 ## 3. Decisions
 
@@ -48,7 +48,7 @@ Every send-path site hardcoding all classes takes the row's mask; card keys and 
 | D3 | The writer guard takes the `Basis` stored for the open. | A hardcoded `ALL`: the writer still cancels the `spawn --prompt` case. |
 | D4 | The exemption covers the `Reply` class. | A per-`ReplyKind` mask: no kind's reply can submit a prompt (§2.1 (a)). |
 | D5 | The mask is a capability column, not on `/api/adapters`. | A configuration file (input-encoders F13); an API field no client uses (c1 D12). |
-| D6 | The basis keeps its intake-time meaning (SB3). | Re-sampling it when only `Reply` advanced: the writer still cancels. `Sending → Queued`: forbidden (mvp:535). |
+| D6 | The basis keeps its intake-time meaning (SB3). | Re-sampling it when only `Reply` advanced: the writer still cancels. `Sending → Queued`: forbidden (mvp:536). |
 
 ## 4. Acceptance Criteria
 
@@ -62,7 +62,7 @@ Every send-path site hardcoding all classes takes the row's mask; card keys and 
 | CR-4 | When DA1 and kitty replies are placed on the reply lane before the prompt unit, or between the completed unit and the `UserPromptSubmit` intake, the input shall reach `acked`, recorded exactly, with one dispatch, and the next composer and prompt shall match the control run. | §2.1 (c); pty D3 |
 | CR-5 | If DA1 and kitty replies reach Claude's idle composer on the reply lane, then the composer snapshot shall be unchanged and the next prompt recorded exactly, once. | §5 |
 
-**Plan layer** (Rust FakePty and Quint, CI macOS and Windows; §6.2, §6.3). CR-6 and CR-7 fail on today's code.
+**Plan layer** (Rust FakePty and Quint, CI macOS and Windows).
 
 | ID | Claim (EARS) | Test | Source |
 |---|---|---|---|
@@ -73,7 +73,7 @@ Every send-path site hardcoding all classes takes the row's mask; card keys and 
 | CR-10 | If a reply starts after a (Claude, macOS) input's dispatch and before the hook's intake, then the hook shall ack it; a `Human` write shall not. | `ack::reply_permitted_before_intake`, `ack::matcher`; `key_after_send`, `human_during_unit` | §2.1 (c) |
 | CR-11 | Every `readiness_observed` shall store its row's mask with `position` = `last_started(counted)`. | `core::adapter` table test; `evidence::basis_classes` | §2.2 |
 | CR-12 | While a trust key's `human_write` commits after `readiness_observed`, the first send shall stay `queued`, and after `ready` end `unconfirmed`. | `human::trust_key_recorded_after_session_start` | §5 |
-| CR-13 | Quint traces and simulation shall pass with §2.1's row masks. | `pnpm run traces:check`, `simulate`; `quint_traces` | §6.3 |
+| CR-13 | Quint traces and simulation shall pass with §2.1's row masks. | `pnpm run traces:check`, `simulate`; `quint_traces` | `specs/thread_input.qnt` |
 
 ## 5. Risks
 
@@ -84,63 +84,14 @@ Every send-path site hardcoding all classes takes the row's mask; card keys and 
 - **Codex.** Sends after real hooks (PR 14) may hit these refusals; exemption needs a Codex capture.
 - **Dialog without a hook.** No row detects a dialog opened without a hook (mvp §2.3); a send enters it whether or not replies count (the record's excluded auto-mode run).
 
-## 6. Implementation Notes
+## 6. Capture and Follow-up
 
-Not part of the design text; for the PR brief.
-
-### 6.0 Sites That Hardcode Every Class Today
-
-Changed to the row's mask: hook evidence position (`hooks.rs:293` via `probe.rs:56-59`) and annex (`hooks.rs:269`); settle position (`driver.rs:389-391`); the settle and `ready` annex (`driver.rs:476`); `ready_op` (`commands.rs:277`); the send guard (`driver.rs:757-760`); ack attribution's `Reply` comparison (`attribution.rs:121`), applied only when `counted` has `Reply`. Paths are under `crates/daemon/src/supervisor/send/`.
-
-**Unchanged:** `driver.rs:590-596` and `writer.rs:709-712` (they apply the given mask); card keys (`commands.rs:469-472`); the positional branch (`attribution.rs:107-110`) and its anchor (`crates/daemon/src/supervisor/ops.rs:265`).
-
-The two diagnosed refusals: the open job's SB3 check (`crates/daemon/src/supervisor/send/driver.rs:586-598`) and the writer's `WriteSinceBasis` (`crates/pty-runtime/src/writer.rs:709-712`). The stored basis is `EventAnnex::Readiness(WriteBasis { launch_id, position, counted })` (`crates/daemon/src/store/annex.rs:36-40`); the schema `CHECK` accepts `["input","human"]` (`crates/daemon/src/store/schema.rs:88-90`). The reply kinds outside the live record: DA2, DSR, DECRQM, CSI t, and the OSC colour queries other than OSC 11 (pty §2.5). OSC 11 is observed at startup only; DA1 and kitty are observed and also injected.
-
-### 6.1 Files
-
-- `crates/core/src/adapter.rs`: `counts_replies: bool` in `Capabilities::new` and the four rows (Claude macOS false, the others true); `counts_replies()`; the row test asserts each row. Update the other `Capabilities::new` callers (`crates/core/src/input/encode.rs:680`, `:970`) and the `compile_fail` doctest (`adapter.rs:82-112`).
-- `crates/daemon/src/supervisor/send/`:
-  - `counted(caps) -> CountedClasses` next to `classes` (`driver.rs:503`).
-  - `IntakeFactsV1::position(counted)` (over the `cutoff`) replaces `position()` (`probe.rs:56-59`, its doc comment included), used at `hooks.rs:293`; `Events::readiness` (`hooks.rs:269`) takes the mask.
-  - The settle pass (`driver.rs:389-391`) maxes over the mask; `readiness_in` (`driver.rs:450-484`) takes `counted` beside `position`; `ready_op` (`commands.rs:277`) calls `last_started(classes(counted))`.
-  - `Opened` replaces `basis: u64` with `basis: Basis`; the guard (`driver.rs:757-760`) uses it.
-  - `attribute` (`attribution.rs:73`) takes the row's `CountedClasses` (`hooks.rs` has `self.host_os`; the test `ack::matcher`, `tests/ack.rs:540`, passes it).
-- No change to the store schema. `crates/pty-runtime` gains `WriterObserver::published_lower_bound` (each class's published position, one load each, no consistency check or wait). `IntakeFactsV1` keeps `last_started` per class and gains `cutoff`: that lower bound, read by `SupervisorProbe::facts` before its fence advance, which hook evidence takes its basis from, so a `Human` write started after the intake point is above the basis; a write the bound leaves out can leave the latest counted position above the basis, which fails closed (sup-send L-12). Every facts the probe writes has one; facts from older probes may omit it, still parse, and supply no evidence. A trust key is written before Claude emits `SessionStart`, so it is below the cutoff either way: §5's late-record window is unchanged.
-
-### 6.2 Tests
-
-New (each seen failing on the parent commit or with its guard removed, then passing):
-
-- `gate::claude_replies_after_basis` (case 1): `rig.claude()`; the child emits `\x1b[?u\x1b[c`; wait until both replies are in `child.input()`; send; two passes → `sent`; a matching `UserPromptSubmit` → `acked`. Today: `queued`.
-- `gate::claude_replies_before_dispatch` (case 2): `rig.spawn(Agent::Claude, Some("hello"))`; `before_submit` emits the same queries and waits for their replies; paste on and `SessionStart` → `sent`, then `acked`. Today: `cancelled` (`WriteSinceBasis`).
-- `gate::claude_human_before_dispatch`: `before_submit` submits a `Key` unit to the launch's session and waits until the key is permitted. Assert the input unit's completion is `NotStarted(WriteSinceBasis)` (the launch's one input record in the writer log, read once the input is `cancelled`), the input `cancelled`, and the child's input since the open exactly the key's bytes (no paste marker, no prefix). The Codex writer case in `writer_checks` asserts the same with the DSR reply's bytes.
-- `human::human_after_intake_before_commit` (the open mask): `rig.spawn(Agent::Claude, None)`, unbound, paste on; pause in the `sampled` test point of the first binding `SessionStart` (after its facts, before its job); write an attach unit and await its report, which follows its `human_write` commit and the `human_unsettled` decrease; resume, so the hook's job commits `session_bound` and `readiness_observed` after it. Assert the projection is otherwise open (`gate` on the launch's view is `Open`: the human write precedes the evidence and the bind's turn start), `human_unsettled` is 0, and `last_started[Human]` is above the basis; then a send stays `queued`, zero bytes. Removing `Human` from the open job's mask fails it.
-- `human::trust_key_recorded_after_session_start` (CR-12): hold `record_job`; `chaldea key` in a task, wait for its bytes at the child; the binding `SessionStart` commits; release, then await the key's completed report (`written`, after its `human_write` committed), so the unsettled-unit guard is no longer what holds the send. A send stays `queued` with `Closed(WriteAfterEvidence)`; after `ready` it is written and the matching hook leaves it `unconfirmed`.
-- `human::human_between_fence_and_observation` (the cutoff): the binding `SessionStart` parked after its fence advance, before its observation (the `observe` test point, after the cutoff); an attach unit written and recorded; resume; a DA1 reply; a send stays `queued` and the child's whole input is the attach and the reply. Fails with the basis taken after the fence advance (the send pastes into the draft).
-- `gate::fence_while_reply_odd`: an input unit queued behind a reply the writer holds in its odd publication section; a `PermissionRequest` taken in, its cutoff read while the reply is odd, the reply released at the `observe` test point after the fence advance: the unit is refused `FenceMoved` with zero input bytes, and the cutoff is present without the reply. A cutoff that waits for an even section and gives none when it finds none fails it.
-- `evidence::cutoff_while_publication_odd`: after a completed attach, the binding `SessionStart`'s cutoff read while a reply is odd, the observation after the fence advance succeeding: `session_start` readiness is still recorded with the attach's seq as its basis, a later send opens without `ready`, and `ProbePoint::PositionRead` counts no consistent read between the cutoff and the fence advance (a waiting cutoff fails it).
-- `evidence::basis_classes`: agent × evidence kind × host. Claude: `session_start`, `stop_settled`, `post_decision` (through `readiness_mode` override), `owner_asserted`; Codex: the same without `session_start` (its `SessionStart` binds without readiness). The Windows rows through `SRig::on(HostOs::Windows, …)`. Fixtures once with `Input` and once with `Human` as the highest counted position, each with a reply above both (a normal send cannot dispatch before binding, so the `Input`-highest `session_start` case uses a synthetic cutoff through the `cutoff_override` test point; the post-bind kinds use a real send): (Claude, macOS) stores `["input","human"]` and the highest counted position; every other row all three and the reply's position.
-
-Retargeted (coverage kept):
-- `gate::each_condition_alone` reply case, `gate::writer_checks` DSR case, `gate::zero_byte_attempt` stale case: `rig.bound(Agent::Codex)`, plus one (Claude, Windows) case each through `SRig::on`.
-- `ack::reply_permitted_before_intake`: its three cases on Codex (SF-3 and the non-attribution assertion stay); one more case `claude_released` on `rig.claude()` → `acked`.
-- `ack::matcher`: one `Reply` and one `Human` position above the unit's seq per mask.
-- Unchanged: `flow::ready`, `evidence::settle_timing`, `ack::positional_anchor` (already Codex); `ack::key_after_send`, `ack::human_during_unit`, `human::open_waits_for_human`, `human::open_rechecks_human`.
-
-Targeted runs: `cargo test -p chaldea-core adapter`, `cargo test -p chaldea-daemon supervisor::send`.
-
-### 6.3 Quint (`specs/thread_input.qnt`, `thread_input_traces.qnt`)
-
-- `CLAUDE.counted` becomes `Set(ClassInput, ClassHuman)` (`thread_input.qnt:536`); `config` gains a Claude `countsReplies` argument so simulation reaches both Claude rows; Codex keeps `ALL_CLASSES` (`:543`). Update the comments at `:289-290` and `vtReply` (`:1110`). `countedLen`, `noOtherWriteAfter`, `open`, and `recheckPasses` already read `cfg.counted`.
-- Codex-only, rebased on `readyCodex` (a PTY send after the settled positional turn; `readyCodex` owns input `1`, so these use inputs `2` and `3`): `trace_stale_basis_keeps_queued`, `trace_reply_after_dispatch_not_attributable`, `trace_refused_recheck_reply_after_basis`. `trace_positional_vt_reply_acked` is unchanged.
-- New Claude traces on `readyLaunch`: `trace_claude_reply_after_evidence_opens` (`vtReply`, `send`, `open` → `Sending`, dispatch, `writerDone`, `prompt` → `Acked`); `trace_claude_reply_before_dispatch` (`send`, `open`, `vtReply`, `recheckPasses` holds → `Acked`); `trace_claude_reply_after_dispatch_acked` (the Codex trace's contrast).
-- `trace_key_write_not_attributable` and `trace_refused_recheck_same_turn_evidence` stay as the Claude `Human` controls.
-- `pnpm run traces:write`; then `typecheck`, `traces:check`, `simulate`, `cargo test -p chaldea-core --test quint_traces`.
+The live-record procedure, rerun for each Claude version and at M2 on Windows (§5), and the follow-up for §5's late trust-key record.
 
 ### 6.4 Capture Build, Procedure, and Record
 
-**Capture build:** the PR's daemon plus an uncommitted patch (nothing of it ships or is tested in CI) that adds:
-- a writer-boundary trace of each write: seq, class, `ReplyKind`, the bytes, and the completion outcome; each injected tag needs a `Written` record within a bounded wait, else the run fails as dropped (`WriteRecord` keeps only a byte count, `writer.rs:211`);
+**Capture build:** the daemon plus an uncommitted patch (nothing of it ships or is tested in CI) that adds:
+- a writer-boundary trace of each write: seq, class, `ReplyKind`, the bytes, and the completion outcome; each injected tag needs a `Written` record within a bounded wait, else the run fails as dropped (`WriteRecord` keeps only a byte count, `crates/pty-runtime/src/writer.rs:218`);
 - for each hook its launch id, ordinal, and `IntakeFactsV1` (the `last_started` triple); each stored basis; for each input its id, dispatch count, and completion outcome;
 - a reply injector that queues given bytes on the responder's reply lane at one named point: `pre_unit` (in the driver before submit), `post_unit` (after the unit's completion, holding the `UserPromptSubmit` intake until the reply is written), or `idle`.
 
@@ -154,26 +105,8 @@ In every run, count unexpected submissions (a `UserPromptSubmit` with no dispatc
 
 **Windows (M2):** a candidate build with the (Claude, Windows) row set to `counts_replies = false` runs the same procedure; if CR-3 sees no qualifying daemon reply (conhost answers DSR and DA itself), the row stays strict.
 
-### 6.5 Canonical-Doc Edits (applied in the implementation PR)
-
-- `docs/mvp-design.md`: :116 and :179 ("VT replies count by default", "VT replies included by default") → the row's counted classes; :176 the gate's counted write follows the row; :184 "and by default a VT reply" → "and, except on (Claude, macOS), a VT reply"; §2.7 table (:312) gains a row "Counted writes" (Claude macOS `input`, `human`; the other rows all three; Windows Claude **unverified** until M2), citing this doc and the record.
-- `docs/design/pty-runtime.md`: :325 the default stays `ALL` and (Claude, macOS) excludes `Reply`; :335 "`ClassSet::ALL` for every adapter" → per row; :337 ack attribution per row; D3 (:633) names the exemption and its record.
-- `docs/design/supervisor-send.md`: :103 the mask per row; PR10b-P-1 (:359) the reply exception applies to the rows that count replies; PR10b-CL-3 (:375), CL-5 (:377), CL-7 (:379), CL-10 (:382) replies count only on those rows, naming the retargeted and new tests; CL-14 (:386) its reply case runs on Codex; SB5 (:285) "Sends keep `ClassSet::ALL`" → "Sends keep the row's counted classes"; §7 items 1 and 4 (:445, :448) the Codex-only and new Claude traces.
-- `docs/design/c1-claude-adapter.md`: a decision row (Claude macOS counts `{Input, Human}`, this doc) and risk rows (late or unsolicited reply, CR-5; trust key recorded late, CR-12).
-- `docs/design/input-encoders.md` §2.2: the `Capabilities` listing gains `counts_replies`.
-- `docs/design/formal-specs.md`: :31 the counted classes are per adapter row; :150 the reply-after-dispatch trace is Codex-only and the Claude traces ack.
-- `docs/design/event-store.md` S15 (:38): the counted classes are per row.
-
 ### 6.6 The Late Trust-Key Record (§5)
 
-Likelihood: before `SessionStart` arrives, Claude must take the key, finish the trust dialog, start its session, spawn `sh` and `chaldea hook-emit`, and complete the HTTP intake; the worker only has to run one queued `human_write` store job (`crates/daemon/src/supervisor/send/completion.rs:265`). The race needs the worker to lag by roughly tens of milliseconds; the captures did not show it. The intake facts' `human_running` marks the case. A fix is not local: comparing writer positions in the gate changes `core::input::gate`, the projections and their rebuild equality, `competing`, and Quint's atomic `humanWrite`; making readiness wait for the launch's held human records changes hook-ingest commit order.
+Likelihood: before `SessionStart` arrives, Claude must take the key, finish the trust dialog, start its session, spawn `sh` and `chaldea hook-emit`, and complete the HTTP intake; the worker only has to run one queued `human_write` store job (`record_humans`, `crates/daemon/src/supervisor/send/completion.rs:266`). The race needs the worker to lag by roughly tens of milliseconds; the captures did not show it. The intake facts' `human_running` marks the case. A fix is not local: comparing writer positions in the gate changes `core::input::gate`, the projections and their rebuild equality, `competing`, and Quint's atomic `humanWrite`; making readiness wait for the launch's held human records changes hook-ingest commit order.
 
 Follow-up (the smallest safe fix): before the binding `SessionStart` transaction is submitted, give the worker a bounded wait to commit the Human records up to a writer position proven to precede the intake. This path reuses the facts' `cutoff`, already read before the fence advance (its `Human` position); `human_running` alone shows unsettled work, not which writes preceded intake. `session_bound` and readiness stay in one transaction with the original cutoff, and the open and writer checks stay. If the cutoff or the commit is uncertain, bind and keep the fail-closed behaviour. Tests for both orders: a delayed pre-intake key record lets the send reach `acked` without `ready`; a Human write after intake still leaves zero input bytes.
-
-### 6.7 Implementation-Review Checks
-
-1. No `CountedClasses::ALL` or `ClassSet::ALL` remains on the send path except `ops.rs:265` and the mapping for rows that count replies.
-2. The writer guard's `Basis` comes from `Opened`, never from the row a second time.
-3. `attribution.rs` drops the `Reply` comparison only through the mask, and the positional branch is untouched.
-4. Each retargeted test still fails when its guard is removed.
-5. The capture patch is not in the PR's diff.

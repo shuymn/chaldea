@@ -1,12 +1,12 @@
 # Design: The Attach WebSocket (MVP T1)
 
-T1 of `docs/mvp-design.md` §4 (mvp:436, :475; CL-19, :613): the daemon side of `GET /api/attach/{thread}` (PR 11) for T2.
+T1 of `docs/mvp-design.md` §4 (mvp:437, :476; CL-19, :614): the daemon side of `GET /api/attach/{thread}` (PR 11) for T2.
 
 ## 1. Scope
 
 **Adds.** The attach handler (`crates/daemon/src/attach/`), frames (`crates/core/src/attach.rs`), a pty-runtime `SessionHandle` and bounded close, the launch lease, attach interval, per-purpose limits.
 
-**Does not add.** A client, `chaldea attach`, P-9, an SGR serializer (deferred, mvp:451-462), commands, event kinds, routes.
+**Does not add.** A client, `chaldea attach`, P-9, an SGR serializer (deferred, mvp:452-463), commands, event kinds, routes.
 
 ## 2. Wire Contract
 
