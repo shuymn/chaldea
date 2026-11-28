@@ -43,6 +43,7 @@ FC: FakeCli/FakePty CI (macOS, Windows); M1: real Claude on macOS (Windows at M2
 | D14 | A value over 64 MiB is one `BlobRef` blob of internal parts, served by `/api/blobs`; the producer spools it; parts, event, refs, and cursor commit in one transaction. | Truncation (a second exception to verbatim `raw_unknown`); halting the tailer. |
 | D15 | A `PostToolUse` resolves a card `ran` only if received after the turn watermark and the card, with exactly one equal open card; a card received below the watermark closes at open. No other card rule. | Counting the turn's calls. |
 | D16 | A prompt Claude 2.1.331 would run as a command (`!` first, ignoring DEL and C1 controls, or `/` first after trimming) is refused before any write at `send` and `spawn --prompt` (`rejected` `lossy_text`, mvp D6); the owner types commands through attach. | Sending them (no `UserPromptSubmit`, so only `unconfirmed`). |
+| D17 | (Claude, macOS) counts `Input` and `Human` writes, not VT replies, against the readiness basis and the ack (`Capabilities::counts_replies`, `docs/design/claude-replies.md`; record `fixtures/claude/<version>/vt-replies/README.md`): Claude 2.1.332 queries the terminal after `SessionStart`. (Claude, Windows) counts replies until an M2 capture. | Counting replies (the first prompt stays `queued` or is `cancelled`); one global set. |
 
 ## 3. Risks and limits
 
@@ -50,6 +51,8 @@ FC: FakeCli/FakePty CI (macOS, Windows); M1: real Claude on macOS (Windows at M2
 |---|---|---|
 | `SessionStart` before the trust prompt is answered. | M1 P-12. | If seen, Claude rows switch to `OwnerOnly`; `input_gate_timeout` asks for `ready`. |
 | No readiness at bind without intake facts (supervisor-send L-12). | `inspect`; `input_gate_timeout`. | The gate stays closed until evidence or `ready`. |
+| A late or unsolicited VT reply reaches the composer on (Claude, macOS) (D17; `docs/design/claude-replies.md` §5, CR-5). | The screen; no matching hook. | The input ends `unconfirmed` after the ack window, never resent; the owner resolves it. |
+| A trust key's `human_write` commits after the binding `SessionStart`'s `readiness_observed` (`docs/design/claude-replies.md` §5, CR-12). | `input_gate_timeout`; counted in the M1 live record. | The send stays `queued`; after `ready` it ends `unconfirmed` and the owner resolves it. One occurrence escalates the follow-up fix (`docs/design/claude-replies.md` §6.6). |
 | `--resume` starts a new session id. | M1 P-18. | Nothing reaches an unbound launch; a new thread recovers. |
 | Windows hook shell rejects the command. | M2. | Fix the settings string. |
 | An emitter path containing `${CLAUDE_PROJECT_DIR}` is rewritten by Claude. | `session_start_timeout`. | Not fixed: no real install path has it. |

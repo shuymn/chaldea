@@ -83,6 +83,7 @@ pub struct Capabilities {
     pty_encoding: InputEncoding,
     first_prompt: InputEncoding,
     submit_delay: Duration,
+    counts_replies: bool,
 }
 
 impl Capabilities {
@@ -95,6 +96,8 @@ impl Capabilities {
     pub fn first_prompt(&self) -> InputEncoding;
     /// Wait between the text part and the submit part of a send unit.
     pub fn submit_delay(&self) -> Duration;
+    /// Whether VT replies count against a readiness basis and an input's ack.
+    pub fn counts_replies(&self) -> bool;
 }
 
 pub const CAPABILITIES: [Capabilities; 4];
@@ -102,17 +105,18 @@ pub const CAPABILITIES: [Capabilities; 4];
 pub fn capabilities(agent: Agent, os: HostOs) -> &'static Capabilities;
 ```
 
-| `agent` | `os` | `pty_encoding` | `first_prompt` | `submit_delay` | Source |
-|---|---|---|---|---|---|
-| `Claude` | `Macos` | `BracketedPaste` | `BracketedPaste` | 300 ms | mvp §2.7; spike A-6 |
-| `Claude` | `Windows` | `BracketedPaste` | `BracketedPaste` | 300 ms | mvp §2.7; spike C-1 (`5feaeaeb`) |
-| `Codex` | `Macos` | `BracketedPaste` | `Positional` | 300 ms | mvp §2.7, §8 D5 |
-| `Codex` | `Windows` | `WinKeys` | `Positional` | 300 ms | mvp §2.7, §8 D5; spike F-1 |
+| `agent` | `os` | `pty_encoding` | `first_prompt` | `submit_delay` | `counts_replies` | Source |
+|---|---|---|---|---|---|---|
+| `Claude` | `Macos` | `BracketedPaste` | `BracketedPaste` | 300 ms | false | mvp §2.7; spike A-6; `docs/design/claude-replies.md` |
+| `Claude` | `Windows` | `BracketedPaste` | `BracketedPaste` | 300 ms | true | mvp §2.7; spike C-1 (`5feaeaeb`) |
+| `Codex` | `Macos` | `BracketedPaste` | `Positional` | 300 ms | true | mvp §2.7, §8 D5 |
+| `Codex` | `Windows` | `WinKeys` | `Positional` | 300 ms | true | mvp §2.7, §8 D5; spike F-1 |
 
 - `capabilities` is a `match` over both enums with no wildcard, so a new `Agent` or `HostOs` variant fails to compile until it has a row. `CAPABILITIES` holds the same rows in this order for listing; a test checks the two agree.
 - The host OS reaches the daemon as a value: PR 10 maps `std::env::consts::OS` (`"macos"`, `"windows"`) to `HostOs` once at startup and refuses to start on any other value. Tests call every row on every host.
 - `pty_encoding` is never `Positional`, and `first_prompt` is `Positional` or equals `pty_encoding` (a table test checks both). `encode` takes `(Agent, HostOs)` and reads the row itself (§2.3), so it never sees a row outside the table.
 - `submit_delay` is 300 ms: the spike's tested value (`--enter-delay-ms`, spike §4.4) and herdr's production value (prior-art row 4e). It is internal (mvp §2.3 "Internal: window, timeout, and settle defaults") and below the writer's `max_pause` of 5 s (pty §5).
+- `counts_replies` is the send path's reply policy (`docs/design/claude-replies.md` §2.1): false on (Claude, macOS), whose live record shows its replies leave the composer unchanged, true on every other row until its own capture; the daemon maps it to the basis's counted classes and ack attribution's.
 - `GateView::needs_bracketed_paste` (`input.rs:244`) is `pty_encoding == BracketedPaste` of the input's row; PR 10 fills it from the table.
 
 ### 2.3 The Encoder: `core::input::encode`
