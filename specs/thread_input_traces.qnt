@@ -26,13 +26,17 @@ module thread_input_traces {
   /// A key sent from card `c` of the current launch.
   pure def cardKey(s: State, c: int): HumanOrigin = CardKey({ launch: s.launch, card: c })
 
-  // A bound, running Claude launch with `SessionStart` evidence (bracketed paste, 2004 on).
-  run readyLaunch =
+  // A running Claude launch (bracketed paste, 2004 on) whose `SessionStart` was taken in.
+  run claudeStarted =
     initWith(true)
       .then(reserve(CLAUDE))
       .then(spawn)
       .then(decset(true))
       .then(sessionStartHook)
+
+  // A bound, running Claude launch with `SessionStart` evidence (bracketed paste, 2004 on).
+  run readyLaunch =
+    claudeStarted
       .then(bind)
       .then(ready(SessionStart, 0))
       .expect(last.gate == Open)
@@ -191,11 +195,7 @@ module thread_input_traces {
   /// the binding is above it, so although the gate's projection is open (the write precedes
   /// the evidence and the bind's turn start) the send stays `queued`.
   run trace_human_write_before_bind_keeps_queued =
-    initWith(true)
-      .then(reserve(CLAUDE))
-      .then(spawn)
-      .then(decset(true))
-      .then(sessionStartHook)
+    claudeStarted
       .then(humanWrite(Attach))
       .then(bind)
       .then(ready(SessionStart, 0))
