@@ -124,7 +124,14 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
                       press(k.label);
                     }}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") press(k.label);
+                      if (e.key !== "Enter" && e.key !== " ") return;
+                      // A held key's repeats are not fresh presses: no repeated activation
+                      // (as the terminal drops a refused key's repeats, §6.0 "Keyboard").
+                      if (e.repeat) {
+                        e.preventDefault();
+                        return;
+                      }
+                      press(k.label);
                     }}
                     onClick={(e) => {
                       const p = pressed.current;
