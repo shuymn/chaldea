@@ -1,0 +1,148 @@
+// The terminal view's end-to-end helpers (docs/design/t2-terminal.md §6.3 "Plan layer"): the
+// attach socket observed (and, where a test needs it, held or rewritten) through
+// `page.routeWebSocket` with `connectToServer`; the emulator read through the test build's
+// handle; and the view's controls.
+
+import type { Page, WebSocketRoute } from "@playwright/test";
+
+import { expect } from "./harness";
+
+/** One frame on an attach socket: text frames parsed, binary frames as bytes. */
+export type Frame =
+  | { readonly socket: number; readonly kind: "text"; readonly msg: Record<string, unknown> }
+  | { readonly socket: number; readonly kind: "binary"; readonly data: Buffer };
+
+/** What a server text frame becomes: passed on (possibly rewritten), dropped, or held until the promise. */
+export type Rewrite = (msg: Record<string, unknown>, socket: number) => Record<string, unknown> | "drop" | Promise<Record<string, unknown> | "drop">;
+
+export interface AttachTap {
+  /** Frames the page sent, every socket, in order. */
+  readonly client: Frame[];
+  /** Frames the daemon sent, as the page received them. */
+  readonly server: Frame[];
+  /** Attach sockets the page opened so far. */
+  opened(): number;
+  /** The sockets the page itself closed. */
+  readonly closedByPage: number[];
+  /** Server text frames pass through this, if set. */
+  rewrite: Rewrite | null;
+  /** Sends `msg` to the page on socket `socket` as if the daemon had. */
+  inject(socket: number, msg: Record<string, unknown>): void;
+  /** The page's non-resize frames (typed bytes, pastes) on `socket`, or on every socket. */
+  inputs(socket?: number): Frame[];
+}
+
+export async function attachTap(page: Page): Promise<AttachTap> {
+  const routes: WebSocketRoute[] = [];
+  const tap: AttachTap = {
+    client: [],
+    server: [],
+    opened: () => routes.length,
+    closedByPage: [],
+    rewrite: null,
+    inject: (socket, msg) => {
+      tap.server.push({ socket, kind: "text", msg });
+      routes[socket]?.send(JSON.stringify(msg));
+    },
+    inputs: (socket) =>
+      tap.client.filter(
+        (f) => (socket === undefined || f.socket === socket) && !(f.kind === "text" && f.msg.type === "resize"),
+      ),
+  };
+  await page.routeWebSocket(/\/api\/attach\//, (ws) => {
+    const socket = routes.length;
+    routes.push(ws);
+    const server = ws.connectToServer();
+    // Setting the handler stops the default forwarding: close the daemon's side too.
+    ws.onClose((code, reason) => {
+      tap.closedByPage.push(socket);
+      void server.close(code === undefined || code === 1005 ? undefined : { code, ...(reason === undefined ? {} : { reason }) });
+    });
+    ws.onMessage((m) => {
+      tap.client.push(
+        typeof m === "string"
+          ? { socket, kind: "text", msg: JSON.parse(m) as Record<string, unknown> }
+          : { socket, kind: "binary", data: Buffer.from(m) },
+      );
+      server.send(m);
+    });
+    server.onMessage(async (m) => {
+      if (typeof m !== "string") {
+        tap.server.push({ socket, kind: "binary", data: Buffer.from(m) });
+        ws.send(m);
+        return;
+      }
+      const msg = JSON.parse(m) as Record<string, unknown>;
+      const out = tap.rewrite === null ? msg : await tap.rewrite(msg, socket);
+      if (out === "drop") return;
+      tap.server.push({ socket, kind: "text", msg: out });
+      ws.send(out === msg ? m : JSON.stringify(out));
+    });
+  });
+  return tap;
+}
+
+/** The terminal view's section. */
+export const view = (page: Page) => page.getByRole("region", { name: "Terminal view" });
+export const operate = (page: Page) => view(page).getByLabel("Operate");
+export const redrawButton = (page: Page) => view(page).getByRole("button", { name: "Redraw" });
+export const continueButton = (page: Page) => view(page).getByRole("button", { name: "Continue" });
+
+/** Opens the selected thread's Terminal disclosure and waits until the view is attached. */
+export async function openTerminal(page: Page): Promise<void> {
+  await page.locator("summary", { hasText: "Terminal" }).click();
+  await expect(view(page)).toHaveAttribute("data-phase", "live", { timeout: 20_000 });
+}
+
+/** The emulator as the test build's handle reads it (null in the release build). */
+export interface ScreenRead {
+  cols: number;
+  rows: number;
+  grid: string[][];
+  cursor: { row: number; col: number; visible: boolean };
+  modes: Record<string, boolean>;
+  kittyFlags: number | null;
+  replay: string;
+  viewportY: number;
+  scrollback: number;
+}
+
+export const readScreen = (page: Page) =>
+  page.evaluate(() => {
+    const m = document.querySelector(".terminal-mount") as (Element & Record<symbol, unknown>) | null;
+    const f = m?.[Symbol.for("chaldea.terminal")];
+    return typeof f === "function" ? (f() as unknown) : null;
+  }) as Promise<ScreenRead | null>;
+
+/** The screen's text, one string per row. */
+export async function screenText(page: Page): Promise<string> {
+  const s = await readScreen(page);
+  return s === null ? "" : s.grid.map((r) => r.join("")).join("\n");
+}
+
+/** Waits until the emulator shows `text`. */
+export async function untilScreen(page: Page, text: string): Promise<void> {
+  await expect.poll(() => screenText(page), { message: `the screen never showed ${text}`, timeout: 20_000 }).toContain(text);
+}
+
+/** A paste on the terminal (its hidden textarea), as the browser would dispatch it. */
+export async function pasteInto(page: Page, text: string): Promise<void> {
+  await page.evaluate((text) => {
+    const ta = document.querySelector(".terminal-mount textarea");
+    const e = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(e, "clipboardData", { value: { getData: (t: string) => (t === "text/plain" ? text : "") } });
+    ta?.dispatchEvent(e);
+  }, text);
+}
+
+/** Focuses the terminal as a tap would (ghostty-web focuses its textarea on mousedown). */
+export async function tapTerminal(page: Page): Promise<void> {
+  await page.locator(".terminal-mount canvas").click({ position: { x: 5, y: 5 } });
+}
+
+/** The latch as the view shows it. */
+export const latchOf = (page: Page) => view(page).getAttribute("data-latch");
+
+/** The bytes sent as binary frames (typed keys, IME commits), as text. */
+export const typedText = (frames: Frame[]) =>
+  frames.flatMap((f) => (f.kind === "binary" ? [f.data.toString("utf8")] : [])).join("");

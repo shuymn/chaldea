@@ -1,0 +1,598 @@
+// The terminal view on the release artifact (docs/design/t2-terminal.md §4, §6.3): T2-5
+// `lazy_load`, `wasm_failure`; T2-6 `read_only_writes_nothing`; T2-8 `paste_one_frame`; T2-10
+// `paste_then_enter`, `split_typing`, `pending_held_continue`, `lost_reply_redraw`; T2-12
+// `late_ticket`, `hide_show_keeps_other`, `credential_change`, `ended`, `pagehide`, two tabs;
+// T2-15 `layout_390`, `terminal_ime_enter`, `request_policy_open`. What the CLI received comes
+// from FakeCli's report (e2e/reports.ts); frames from the routed attach socket.
+
+import type { Browser, Page, Request, Route } from "@playwright/test";
+
+import { COMPOSITION_WINDOW_MS } from "../src/ui/keys";
+import { composer, Daemon, echoOf, expect, openGate, openLink, openThread, SILENCE_MS, selectThread, test } from "./harness";
+import type { Stream } from "./reports";
+import {
+  attachTap,
+  continueButton,
+  type Frame,
+  latchOf,
+  openTerminal,
+  operate,
+  pasteInto,
+  redrawButton,
+  tapTerminal,
+  typedText,
+  view,
+} from "./terminal";
+
+const PASTE_ON = "\x1b[200~";
+const PASTE_OFF = "\x1b[201~";
+
+/** The `paste_id` of a client `paste` frame. */
+const pasteIdOf = (f: Frame | undefined) => (f?.kind === "text" ? String(f.msg.paste_id) : "");
+
+/** What the CLI read, as text. */
+const received = (echo: Stream) => echo.input().toString("utf8");
+
+/** A promise and its resolver. */
+function gate<T = void>(): { promise: Promise<T>; open: (v: T) => void } {
+  let open: (v: T) => void = () => {};
+  const promise = new Promise<T>((ok) => (open = ok));
+  return { promise, open };
+}
+
+/** A thread ready for input, the page on it with its terminal view attached. */
+async function attached(daemon: Daemon, page: Page) {
+  const thread = await openGate(daemon);
+  await openThread(page, daemon, thread);
+  await openTerminal(page);
+  return thread;
+}
+
+/** Turns Operate on and focuses the terminal. */
+async function operating(page: Page) {
+  await operate(page).check();
+  await expect(operate(page)).toBeChecked();
+  await tapTerminal(page);
+}
+
+test("lazy_load", async ({ daemon, page }) => {
+  const assets: string[] = [];
+  page.on("request", (r) => {
+    const p = new URL(r.url()).pathname;
+    if (p.startsWith("/assets/")) assets.push(p);
+  });
+  const terminalAsset = (p: string) => /\/assets\/(TerminalView-.*\.js|ghostty-vt-.*\.wasm)$/.test(p);
+  const thread = await openGate(daemon);
+  await openThread(page, daemon, thread);
+  // First paint, the thread selected and live: neither the chunk nor the WASM.
+  await page.waitForTimeout(SILENCE_MS);
+  expect(assets.filter(terminalAsset)).toEqual([]);
+  await openTerminal(page);
+  expect(assets.filter((p) => p.endsWith(".wasm"))).toHaveLength(1);
+  expect(assets.filter((p) => /TerminalView-.*\.js$/.test(p))).toHaveLength(1);
+  // The release artifact carries no emulator read handle (a test-build define).
+  const handle = await page.evaluate(() => {
+    const m = document.querySelector(".terminal-mount") as (Element & Record<symbol, unknown>) | null;
+    return m === null ? "no mount" : typeof m[Symbol.for("chaldea.terminal")];
+  });
+  expect(handle).toBe("undefined");
+  // Once per page: hiding, showing, and a Redraw load nothing again.
+  await page.locator("summary", { hasText: "Terminal" }).click();
+  await page.locator("summary", { hasText: "Terminal" }).click();
+  await redrawButton(page).click();
+  await expect(view(page)).toHaveAttribute("data-phase", "live");
+  expect(assets.filter(terminalAsset)).toHaveLength(2);
+});
+
+for (const failing of ["chunk", "wasm"] as const) {
+  test(`wasm_failure (${failing})`, async ({ daemon, page }) => {
+    const tickets: string[] = [];
+    page.on("request", (r) => {
+      if (new URL(r.url()).pathname === "/api/ws-ticket") tickets.push((r.postDataJSON() as { purpose: string }).purpose);
+    });
+    const pattern = failing === "chunk" ? /\/assets\/TerminalView-.*\.js$/ : /\/assets\/ghostty-vt-.*\.wasm$/;
+    let failed = 0;
+    await page.route(pattern, async (route) => {
+      // Delayed, then failed.
+      await new Promise((ok) => setTimeout(ok, 300));
+      failed += 1;
+      await route.abort("failed");
+    });
+    const thread = await openGate(daemon);
+    await openThread(page, daemon, thread);
+    await page.locator("summary", { hasText: "Terminal" }).click();
+    await expect(page.getByText("The terminal could not load.")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("button", { name: "Reload" })).toBeVisible();
+    expect(failed).toBe(1);
+    await page.waitForTimeout(SILENCE_MS);
+    expect(tickets.filter((p) => p.startsWith("attach:"))).toEqual([]);
+  });
+}
+
+test("read_only_writes_nothing", async ({ daemon, reports, page }) => {
+  // On the alternate screen, where ghostty-web would turn a wheel into arrow keys.
+  const { thread } = await daemon.spawnThread({ prompt: "@fake alt" });
+  const echo = await echoOf(daemon, reports, thread);
+  await expect.poll(() => echo.directives()).toEqual(["alt"]);
+  const keyPosts: string[] = [];
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/commands/key") keyPosts.push(r.url());
+  });
+  const tap = await attachTap(page);
+  await openThread(page, daemon, thread);
+  await openTerminal(page);
+  const before = received(echo);
+  await expect(operate(page)).not.toBeChecked();
+  await tapTerminal(page);
+  await page.keyboard.type("typed");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowUp");
+  // An IME commit.
+  await page.locator(".terminal-mount textarea").evaluate((ta) => {
+    ta.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    ta.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "日本語" }));
+  });
+  await pasteInto(page, "pasted");
+  const box = (await page.locator(".terminal-mount canvas").boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -300);
+  await page.mouse.wheel(0, 300);
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.inputs()).toEqual([]);
+  expect(tap.client.every((f) => f.kind === "text" && f.msg.type === "resize")).toBe(true);
+  expect(keyPosts).toEqual([]);
+  expect(received(echo)).toBe(before);
+});
+
+test("paste_one_frame", async ({ daemon, reports, page }) => {
+  // 2004 on (FakeCli's start), then a thread whose CLI turned it off.
+  const on = await openGate(daemon);
+  const { thread: off } = await daemon.spawnThread({ prompt: "@fake paste-off" });
+  const offEcho = await echoOf(daemon, reports, off);
+  await expect.poll(() => offEcho.directives()).toEqual(["paste-off"]);
+  const tap = await attachTap(page);
+  await openThread(page, daemon, on);
+  const onEcho = await echoOf(daemon, reports, on);
+  await openTerminal(page);
+  await operating(page);
+  await pasteInto(page, "two\nlines 日本");
+  await expect(view(page).locator("[data-notice]")).toHaveText("Pasted.");
+  expect(tap.inputs(0)).toHaveLength(1);
+  expect(tap.inputs(0)[0]).toMatchObject({ kind: "text", msg: { type: "paste", text: "two\nlines 日本" } });
+  const result = tap.server.find((f) => f.socket === 0 && f.kind === "text" && f.msg.type === "paste_result");
+  expect(result).toMatchObject({ msg: { outcome: "written", paste_id: pasteIdOf(tap.inputs(0)[0]) } });
+  await expect.poll(() => received(onEcho)).toContain(`${PASTE_ON}two\rlines 日本${PASTE_OFF}`);
+
+  await selectThread(page, off);
+  await openTerminal(page);
+  const attachedOff = tap.server.find((f) => f.socket === 1 && f.kind === "text" && f.msg.type === "attached");
+  expect(attachedOff).toMatchObject({ msg: { modes: { bracketed_paste: false } } });
+  const offBefore = received(offEcho);
+  await operating(page);
+  await pasteInto(page, "refused");
+  await expect(view(page).locator("[data-notice]")).toContainText("bracketed_paste_off");
+  expect(tap.inputs(1)).toEqual([expect.objectContaining({ kind: "text", msg: expect.objectContaining({ type: "paste", text: "refused" }) })]);
+  expect(tap.client.filter((f) => f.kind === "binary")).toEqual([]);
+  await page.waitForTimeout(SILENCE_MS);
+  expect(received(offEcho)).toBe(offBefore);
+});
+
+/** Holds the server's `paste_result` frames until `release()`d, in order. */
+function holdPasteResults(tap: Awaited<ReturnType<typeof attachTap>>) {
+  const held: { msg: Record<string, unknown>; open: (m: Record<string, unknown>) => void }[] = [];
+  tap.rewrite = (msg) => {
+    if (msg.type !== "paste_result") return msg;
+    const g = gate<Record<string, unknown>>();
+    held.push({ msg, open: g.open });
+    return g.promise;
+  };
+  return {
+    count: () => held.length,
+    release: () => {
+      for (const h of held.splice(0)) h.open(h.msg);
+    },
+  };
+}
+
+test("paste_then_enter", async ({ daemon, reports, page }) => {
+  const tap = await attachTap(page);
+  const hold = holdPasteResults(tap);
+  const thread = await attached(daemon, page);
+  const echo = await echoOf(daemon, reports, thread);
+  await operating(page);
+  await pasteInto(page, "hello ");
+  await expect.poll(hold.count).toBe(1);
+  await expect.poll(() => latchOf(page)).toBe("busy");
+  // Enter before `paste_result`: refused, and the latch holds.
+  await page.keyboard.press("Enter");
+  await expect.poll(() => latchOf(page)).toBe("held");
+  // Continue waits for the held paste's reply: an early press does nothing.
+  await expect(continueButton(page)).toBeDisabled();
+  await continueButton(page).click({ force: true });
+  expect(await latchOf(page)).toBe("held");
+  hold.release();
+  await expect(view(page).locator("[data-notice]")).toHaveText("Pasted.");
+  // `written` makes Continue available and keeps the latch held.
+  await expect(continueButton(page)).toBeEnabled();
+  expect(await latchOf(page)).toBe("held");
+  await expect.poll(() => received(echo)).toContain(`${PASTE_ON}hello ${PASTE_OFF}`);
+  await page.waitForTimeout(SILENCE_MS);
+  expect(received(echo)).not.toContain("\r");
+  expect(tap.inputs()).toHaveLength(1);
+  // Continue writes nothing; a fresh Enter is admitted.
+  await continueButton(page).click();
+  await expect.poll(() => latchOf(page)).toBe("open");
+  await expect(continueButton(page)).toHaveCount(0);
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.inputs()).toHaveLength(1);
+  await tapTerminal(page);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => typedText(tap.inputs())).toBe("\r");
+  await expect.poll(() => received(echo)).toMatch(/\r$/);
+
+  // A late paste_result for the first paste, arriving during a newer one, changes nothing.
+  const first = pasteIdOf(tap.inputs()[0]);
+  await pasteInto(page, "again");
+  await expect.poll(hold.count).toBe(1);
+  tap.inject(0, { type: "paste_result", paste_id: first, outcome: "written", bytes_written: 6, reason: null });
+  await page.waitForTimeout(SILENCE_MS);
+  expect(await latchOf(page)).toBe("busy");
+  hold.release();
+  await expect.poll(() => latchOf(page)).toBe("open");
+});
+
+test("split_typing", async ({ daemon, reports, page }) => {
+  const tap = await attachTap(page);
+  const hold = holdPasteResults(tap);
+  const thread = await attached(daemon, page);
+  const echo = await echoOf(daemon, reports, thread);
+  await operating(page);
+  await pasteInto(page, "hello ");
+  await expect.poll(hold.count).toBe(1);
+  await page.keyboard.type("wo");
+  hold.release();
+  await expect(view(page).locator("[data-notice]")).toHaveText("Pasted.");
+  await page.keyboard.type("rld");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => received(echo)).toContain(`${PASTE_ON}hello ${PASTE_OFF}`);
+  await page.waitForTimeout(SILENCE_MS);
+  // Only the paste: no `rld`, no `wo`, no Enter.
+  expect(received(echo).slice(received(echo).indexOf(PASTE_ON))).toBe(`${PASTE_ON}hello ${PASTE_OFF}`);
+  expect(tap.inputs()).toHaveLength(1);
+  await continueButton(page).click();
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.inputs()).toHaveLength(1);
+});
+
+test("pending_held_continue", async ({ daemon, reports, page }) => {
+  const tap = await attachTap(page);
+  // The daemon's reply, rewritten to an unknown outcome.
+  tap.rewrite = (m) => (m.type === "paste_result" ? { ...m, outcome: "pending", bytes_written: null, reason: null } : m);
+  const thread = await attached(daemon, page);
+  const echo = await echoOf(daemon, reports, thread);
+  await operating(page);
+  await pasteInto(page, "p");
+  await expect(view(page).locator("[data-notice]")).toHaveText("Paste outcome unknown: it may still be written.");
+  expect(await latchOf(page)).toBe("held");
+  await expect(view(page).locator("[data-held]")).toContainText("may still finish");
+  await page.keyboard.type("x");
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.inputs()).toHaveLength(1);
+  await continueButton(page).click();
+  await expect.poll(() => latchOf(page)).toBe("open");
+  await page.waitForTimeout(SILENCE_MS);
+  // Continue wrote nothing.
+  expect(tap.inputs()).toHaveLength(1);
+  expect(received(echo)).not.toContain("x");
+  await tapTerminal(page);
+  await page.keyboard.type("y");
+  await expect.poll(() => received(echo)).toMatch(/y$/);
+});
+
+test("lost_reply_redraw", async ({ daemon, reports, page }) => {
+  const tap = await attachTap(page);
+  tap.rewrite = (m) => (m.type === "paste_result" ? "drop" : m);
+  const thread = await attached(daemon, page);
+  const echo = await echoOf(daemon, reports, thread);
+  await operating(page);
+  await pasteInto(page, "lost");
+  await expect.poll(() => received(echo)).toContain(`${PASTE_ON}lost${PASTE_OFF}`);
+  expect(await latchOf(page)).toBe("busy");
+  tap.rewrite = null;
+  // Redraw on the same launch: the new attempt starts held, and Operate starts off.
+  await redrawButton(page).click();
+  await expect.poll(() => tap.opened()).toBe(2);
+  await expect(view(page)).toHaveAttribute("data-phase", "live");
+  expect(await latchOf(page)).toBe("held");
+  await expect(operate(page)).not.toBeChecked();
+  await operating(page);
+  await page.keyboard.type("x");
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.inputs(1)).toEqual([]);
+  await continueButton(page).click();
+  await tapTerminal(page);
+  await page.keyboard.type("y");
+  await expect.poll(() => typedText(tap.inputs(1))).toBe("y");
+  await expect.poll(() => received(echo)).toMatch(/y$/);
+});
+
+test("late_ticket", async ({ daemon, page }) => {
+  const a = await openGate(daemon);
+  const b = await openGate(daemon);
+  const held: Route[] = [];
+  const asked = gate();
+  await page.route("**/api/ws-ticket", async (route) => {
+    if (!String(route.request().postData()).includes("attach:")) return route.continue();
+    held.push(route);
+    asked.open();
+  });
+  const tap = await attachTap(page);
+  await openThread(page, daemon, a);
+  await page.locator("summary", { hasText: "Terminal" }).click();
+  await asked.promise;
+  await expect(view(page)).toHaveAttribute("data-phase", "connecting");
+  // The thread switch ends the attempt while its ticket is out; the late reply opens nothing.
+  await selectThread(page, b);
+  for (const r of held) await r.continue().catch(() => {});
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.opened()).toBe(0);
+});
+
+/** A second, separately paired page (its own storage: its own generation). */
+async function otherPage(browser: Browser, daemon: Daemon, thread: string) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await openThread(page, daemon, thread);
+  return { context, page };
+}
+
+test("hide_show_keeps_other", async ({ daemon, page, browser }) => {
+  const thread = await attached(daemon, page);
+  // Hide A: its attempt ends.
+  await page.locator("summary", { hasText: "Terminal" }).click();
+  const other = await otherPage(browser, daemon, thread);
+  try {
+    await openTerminal(other.page);
+    await operating(other.page);
+    // Show A: the last screen, disconnected; no reattach takes B's slot.
+    await page.locator("summary", { hasText: "Terminal" }).click();
+    await expect(view(page)).toHaveAttribute("data-phase", "ended");
+    await expect(view(page).locator("[data-terminal-status]")).toHaveText("Disconnected · last screen (hidden)");
+    await expect(operate(page)).toBeDisabled();
+    await expect(operate(page)).not.toBeChecked();
+    await page.waitForTimeout(SILENCE_MS);
+    await expect(view(other.page)).toHaveAttribute("data-phase", "live");
+    await expect(operate(other.page)).toBeChecked();
+    // Only Redraw reattaches, which takes the launch back (4003 for B).
+    await redrawButton(page).click();
+    await expect(view(page)).toHaveAttribute("data-phase", "live");
+    await expect(view(other.page).locator("[data-terminal-status]")).toHaveText(
+      "Disconnected · last screen (another view took over)",
+    );
+    await expect(operate(other.page)).not.toBeChecked();
+  } finally {
+    await other.context.close();
+  }
+});
+
+test("credential_change", async ({ daemon, page, context }) => {
+  await attached(daemon, page);
+  // Re-pairing in another tab commits a new generation.
+  const second = await context.newPage();
+  await openLink(second, await daemon.pairUrl());
+  await expect(view(page).locator("[data-terminal-status]")).toHaveText("Disconnected · last screen (the pairing changed)");
+  await expect(operate(page)).toBeDisabled();
+  await second.close();
+});
+
+test("ended", async ({ daemon, page }) => {
+  const thread = await attached(daemon, page);
+  await daemon.chaldea(["stop", thread]);
+  await expect(view(page).locator("[data-terminal-status]")).toHaveText("Disconnected · last screen (launch ended)", {
+    timeout: 45_000,
+  });
+  await expect(redrawButton(page)).toBeEnabled();
+});
+
+test("pagehide", async ({ daemon, page }) => {
+  const tap = await attachTap(page);
+  await attached(daemon, page);
+  // Leaving the page unmounts the view, which closes its socket.
+  await page.goto("about:blank");
+  await expect.poll(() => tap.closedByPage).toContain(0);
+});
+
+test("two_tabs_take_over", async ({ daemon, page, browser }) => {
+  const thread = await attached(daemon, page);
+  await operating(page);
+  const other = await otherPage(browser, daemon, thread);
+  try {
+    await openTerminal(other.page);
+    await expect(view(page).locator("[data-terminal-status]")).toHaveText(
+      "Disconnected · last screen (another view took over)",
+    );
+    await expect(operate(page)).not.toBeChecked();
+    await expect(operate(page)).toBeDisabled();
+  } finally {
+    await other.context.close();
+  }
+});
+
+test("layout_390", async ({ daemon, page }, info) => {
+  test.skip(!info.project.name.endsWith("-390"), "the 390 px projects");
+  await attached(daemon, page);
+  await operating(page);
+  const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+  expect(fits, "the page scrolls horizontally").toBe(true);
+  for (const c of [page.locator("summary", { hasText: "Terminal" }), operate(page), redrawButton(page), composer(page)]) {
+    await c.scrollIntoViewIfNeeded();
+    const b = (await c.boundingBox())!;
+    expect(b.x).toBeGreaterThanOrEqual(0);
+    expect(b.x + b.width).toBeLessThanOrEqual(390);
+  }
+  // The view's own box fits; a wider host grid scrolls inside it.
+  const wrap = (await page.locator(".terminal-wrap").boundingBox())!;
+  expect(wrap.x + wrap.width).toBeLessThanOrEqual(390);
+});
+
+type How = "inside" | "webkit229" | "window" | "isComposing" | "flag";
+
+/** A synthetic composition on the terminal's textarea (as `ime_sequences` does on the composer). */
+function terminalComposition(page: Page, text: string, how: How) {
+  return page.locator(".terminal-mount textarea").evaluate(
+    async (ta, { text, how }) => {
+      const key = (keyCode: number, isComposing: boolean) => {
+        const e = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true, isComposing });
+        Object.defineProperty(e, "keyCode", { value: keyCode });
+        return ta.dispatchEvent(e);
+      };
+      const start = () => ta.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+      const end = () => ta.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: text }));
+      switch (how) {
+        case "inside":
+          start();
+          key(229, true);
+          end();
+          return;
+        case "webkit229":
+          start();
+          end();
+          await new Promise((ok) => setTimeout(ok, 80));
+          key(229, false);
+          return;
+        case "window":
+          start();
+          end();
+          key(13, false);
+          return;
+        case "isComposing":
+          key(13, true);
+          return;
+        case "flag":
+          start();
+          key(13, false);
+          end();
+          return;
+      }
+    },
+    { text, how },
+  );
+}
+
+test("terminal_ime_enter", async ({ daemon, reports, page }) => {
+  test.setTimeout(120_000);
+  const tap = await attachTap(page);
+  const thread = await attached(daemon, page);
+  const echo = await echoOf(daemon, reports, thread);
+  await operating(page);
+  let want = "";
+  for (const how of ["inside", "webkit229", "window", "isComposing", "flag"] as const) {
+    const text = how === "isComposing" ? "" : `変換${how}`;
+    await terminalComposition(page, text, how);
+    // The commit arrives once; the guarded Enter sends nothing.
+    want += text;
+    await page.waitForTimeout(COMPOSITION_WINDOW_MS + SILENCE_MS);
+    expect(typedText(tap.inputs()), `${how}: the guarded Enter or the commit`).toBe(want);
+    // A later Enter arrives once.
+    await page.locator(".terminal-mount textarea").press("Enter");
+    want += "\r";
+    await expect.poll(() => typedText(tap.inputs()), { message: `${how}: the later Enter` }).toBe(want);
+  }
+  await expect.poll(() => received(echo)).toContain(want);
+});
+
+test("terminal_ime_enter_delayed_load", async ({ daemon, page, browserName }) => {
+  // The terminal chunk held while the composer has an active composition: when it loads, the
+  // composition goes on and focus stays in the composer.
+  const release = gate();
+  const requested = gate();
+  await page.route(/\/assets\/TerminalView-.*\.js$/, async (route) => {
+    requested.open();
+    await release.promise;
+    await route.continue();
+  });
+  const thread = await openGate(daemon);
+  await openThread(page, daemon, thread);
+  await page.locator("summary", { hasText: "Terminal" }).click();
+  await requested.promise;
+  await composer(page).focus();
+  const cdp = browserName === "chromium" ? await page.context().newCDPSession(page) : null;
+  if (cdp) {
+    await cdp.send("Input.imeSetComposition", { text: "にほんご", selectionStart: 4, selectionEnd: 4 });
+  } else {
+    await composer(page).evaluate((ta) => ta.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })));
+  }
+  release.open();
+  await expect(view(page)).toHaveAttribute("data-phase", "live", { timeout: 20_000 });
+  await page.waitForTimeout(SILENCE_MS);
+  const focused = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.id ?? "");
+  const inComposer = await composer(page).evaluate((ta) => document.activeElement === ta);
+  expect(inComposer, `focus moved to ${focused}`).toBe(true);
+  if (cdp) {
+    await cdp.send("Input.insertText", { text: "日本語" });
+    await expect(composer(page)).toHaveValue("日本語");
+  }
+});
+
+test("request_policy_open", async ({ daemon, page }) => {
+  const sent: { method: string; url: string; provisional: boolean; headers: Promise<Record<string, string>> }[] = [];
+  const record = (r: Request, provisional: boolean, h: Promise<Record<string, string>>) =>
+    sent.push({ method: r.method(), url: r.url(), provisional, headers: h });
+  page.on("requestfinished", (r) => record(r, false, r.allHeaders()));
+  page.on("requestfailed", (r) => record(r, true, Promise.resolve(r.headers())));
+  const started: { method: string; url: string }[] = [];
+  const tickets: unknown[] = [];
+  page.on("request", (r) => {
+    started.push({ method: r.method(), url: r.url() });
+    if (new URL(r.url()).pathname === "/api/ws-ticket") tickets.push((r.postDataJSON() as { purpose?: unknown }).purpose);
+  });
+  const sockets: string[] = [];
+  page.on("websocket", (ws) => sockets.push(ws.url()));
+
+  const thread = await attached(daemon, page);
+  await operating(page);
+  await page.keyboard.type("k");
+  await pasteInto(page, "p");
+  await expect(view(page).locator("[data-notice]")).toHaveText("Pasted.");
+  await redrawButton(page).click();
+  await expect(view(page)).toHaveAttribute("data-phase", "live");
+
+  // The attach tickets (one per attempt) beside the events ones; nothing else.
+  expect(tickets.filter((t) => t === `attach:${thread}`)).toHaveLength(2);
+  expect(tickets.every((t) => t === "events" || t === `attach:${thread}`)).toBe(true);
+  // One same-origin socket per attempt, its only query the ticket.
+  const attach = sockets.filter((s) => new URL(s).pathname.startsWith("/api/attach/"));
+  expect(attach).toHaveLength(2);
+  for (const s of attach) {
+    const u = new URL(s);
+    expect(`${u.protocol}//${u.host}${u.pathname}`).toBe(`ws://127.0.0.1:${daemon.port}/api/attach/${thread}`);
+    expect([...u.searchParams.keys()]).toEqual(["ticket"]);
+  }
+  for (const r of started) {
+    const u = new URL(r.url);
+    expect(u.origin).toBe(daemon.origin);
+    expect(u.pathname.endsWith("/screen") || u.pathname === "/api/commands/key", u.pathname).toBe(false);
+    if (r.method !== "GET") expect(["/api/pair", "/api/ws-ticket"], `${r.method} ${u.pathname}`).toContain(u.pathname);
+    if (r.method === "GET" && u.pathname.startsWith("/api/")) expect(u.pathname).toBe("/api/events");
+  }
+  // W1's fetch policy on every request, the attach tickets and the terminal's assets included.
+  const tokens = new Set<string>();
+  for (const r of sent) {
+    const u = new URL(r.url);
+    const h = await r.headers;
+    if (r.provisional) expect(h.referer ?? "").toBe("");
+    else expect(h.referer, `Referer on ${r.method} ${u.pathname}`).toBeUndefined();
+    if (r.method === "POST") expect(h.origin, `Origin on POST ${u.pathname}`).toBe(daemon.origin);
+    if (u.pathname === "/api/pair" || !u.pathname.startsWith("/api/")) {
+      expect(h.authorization === undefined, `Authorization on ${u.pathname}`).toBe(true);
+    } else {
+      const m = /^Bearer (\S+)$/.exec(h.authorization ?? "");
+      expect(m !== null, `no Bearer token on ${r.method} ${u.pathname}`).toBe(true);
+      if (m?.[1]) tokens.add(m[1]);
+    }
+  }
+  expect(sent.some((r) => /\/assets\/ghostty-vt-.*\.wasm$/.test(r.url))).toBe(true);
+  expect(tokens.size).toBe(1);
+  const [token] = [...tokens];
+  for (const s of sockets) expect(s.includes(token!), "the token is in a socket URL").toBe(false);
+});

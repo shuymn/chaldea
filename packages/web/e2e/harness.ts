@@ -3,13 +3,14 @@
 // Pair codes and tokens never reach a test title, step, message, or attachment: assertions
 // on them report booleans, and diagnostics pass through `redact`.
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { test as base, expect, type Page, type WebSocketRoute } from "@playwright/test";
 
-import { Daemon, freePort } from "./daemon";
+import { Daemon, freePort, ROOT } from "./daemon";
+import { Reports, type Stream } from "./reports";
 
 export { Daemon, expect };
 
@@ -147,6 +148,19 @@ export async function socketTap(page: Page): Promise<{ drop: () => void; opened:
   };
 }
 
+/** The echo CLI of `thread`'s latest launch (matched by the `launch_started` pid). */
+export async function echoOf(daemon: Daemon, reports: Reports, thread: string): Promise<Stream> {
+  const es = await daemon.waitEvents(thread, (xs) => xs.some((e) => e.kind === "launch_started"));
+  const pid = es.filter((e) => e.kind === "launch_started").at(-1)!.payload.pid;
+  let found: Stream | undefined;
+  await expect
+    .poll(() => (found = reports.echoes().find((s) => s.hello?.pid === pid)) !== undefined, {
+      message: "the launch's echo CLI never reported",
+    })
+    .toBe(true);
+  return found!;
+}
+
 /** The bodies of every `POST /api/commands/<name>` the page sends from now on. */
 export function commandPosts(page: Page, name: string): string[] {
   const bodies: string[] = [];
@@ -163,15 +177,83 @@ export const sendButton = (page: Page) => page.getByRole("form", { name: "Compos
 /** The command line of a slot (`send:<thread>`, `spawn`, …). */
 export const commandLine = (page: Page, slot: string) => page.locator(`[data-slot="${slot}"]`);
 
-export const test = base.extend<{ daemon: Daemon; claude: "echo" | "missing" }>({
+/** The test build (`pnpm -C packages/web build:test`): the release app plus the emulator's read handle. */
+const DIST_TEST = join(ROOT, "packages", "web", "dist-test");
+
+const ASSET_TYPES: Record<string, string> = {
+  js: "text/javascript; charset=utf-8",
+  css: "text/css; charset=utf-8",
+  wasm: "application/wasm",
+};
+
+/** The `/assets/` entry script an `index.html` loads. */
+function entryOf(dir: string): string {
+  const m = /<script type="module"[^>]* src="(\/assets\/[^"]+\.js)"/.exec(readFileSync(join(dir, "index.html"), "utf8"));
+  if (!m) throw new Error(`no entry script in ${dir}/index.html`);
+  return m[1]!;
+}
+
+/**
+ * Serves the test build in `page` in place of the embedded app (docs/design/t2-terminal.md
+ * §6.0). The document stays the daemon's own response, its CSP included (a fulfilled document
+ * would fail Chromium's local network checks for its sockets). Its entry script becomes a
+ * module importing the test build's entry under that entry's own name, so the lazy chunk's
+ * imports of it resolve to the same module instance; every other `/assets/` file the test
+ * build has comes from dist-test with the daemon's asset headers.
+ */
+async function serveTestBuild(page: Page, origin: string): Promise<void> {
+  if (!existsSync(join(DIST_TEST, "index.html"))) {
+    throw new Error("packages/web/dist-test is not built: run `pnpm -C packages/web build:test`");
+  }
+  const releaseEntry = entryOf(join(ROOT, "packages", "web", "dist"));
+  const testEntry = entryOf(DIST_TEST);
+  await page.route(
+    (u) => u.origin === origin && u.pathname.startsWith("/assets/"),
+    async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const headers = {
+        "x-content-type-options": "nosniff",
+        "cross-origin-resource-policy": "same-origin",
+        "cache-control": "max-age=31536000, immutable",
+      };
+      if (path === releaseEntry) {
+        const body = `import ${JSON.stringify(testEntry)};\n`;
+        return route.fulfill({ status: 200, body, headers: { ...headers, "content-type": ASSET_TYPES.js! } });
+      }
+      const file = join(DIST_TEST, ...path.split("/").filter((p) => p !== "" && p !== ".."));
+      const type = ASSET_TYPES[path.split(".").at(-1) ?? ""];
+      if (!existsSync(file) || type === undefined) return route.continue();
+      await route.fulfill({ status: 200, body: readFileSync(file), headers: { ...headers, "content-type": type } });
+    },
+  );
+}
+
+export const test = base.extend<{ daemon: Daemon; claude: "echo" | "missing"; reports: Reports; testBuild: boolean }>({
   // What runs as `claude` (e2e/daemon.ts): FakeCli `echo`, or nothing (`test.use({ claude: "missing" })`).
   claude: ["echo", { option: true }],
-  daemon: async ({ claude }, use, info) => {
+  // The emulator-reading rows run the test build (`test.use({ testBuild: true })`); every
+  // other row runs the release artifact the daemon embeds.
+  testBuild: [false, { option: true }],
+  page: async ({ page, testBuild, daemon }, use) => {
+    if (testBuild) await serveTestBuild(page, daemon.origin);
+    await use(page);
+  },
+  // What each FakeCli launch reports (what its terminal received, its directives).
+  reports: async ({}, use) => {
+    const r = new Reports();
+    await r.listen();
+    try {
+      await use(r);
+    } finally {
+      await r.close();
+    }
+  },
+  daemon: async ({ claude, reports }, use, info) => {
     const root = mkdtempSync(join(tmpdir(), "chaldea-e2e-"));
     let d: Daemon | null = null;
     let stopFailure: unknown = null;
     try {
-      d = new Daemon({ root, port: await freePort(), claude });
+      d = new Daemon({ root, port: await freePort(), claude, reportPort: reports.port });
       await d.start();
       await use(d);
     } finally {

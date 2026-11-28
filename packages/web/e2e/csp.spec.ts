@@ -1,15 +1,22 @@
-// The production CSP (docs/design/w1-pwa.md §2.1; W1-11): the built app raises no violation
-// while it pairs, lists, decodes events with the generated validators, and reads a live
-// socket; an injected sink is blocked.
+// The production CSP (docs/design/w1-pwa.md §2.1; W1-11; docs/design/t2-terminal.md T2-14):
+// the built app raises no violation while it pairs, lists, decodes events with the generated
+// validators, reads a live socket, and runs the terminal view's WebAssembly emulator over an
+// attach socket; an injected sink is blocked, and a permitted script's `eval` fails.
+
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import type { Page } from "@playwright/test";
 
 import { expect, openLink, statusOf, test } from "./harness";
+import { openTerminal } from "./terminal";
 
 declare global {
   interface Window {
     __violations?: string[];
     __inlineRan?: boolean;
+    __cspFixture?: { eval: string; fn: string; wasm: string };
   }
 }
 
@@ -48,6 +55,9 @@ test("csp_clean", async ({ daemon, page }) => {
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
+  // The terminal view: its chunk, the WASM compiled under `'wasm-unsafe-eval'`, `attached`.
+  await openTerminal(page);
+  await expect(page.locator(".terminal-mount canvas")).toBeVisible();
   expect(await violations(page)).toEqual([]);
 });
 
@@ -87,6 +97,13 @@ test("csp_enforced", async ({ daemon, page, browserName }) => {
   });
   expect(ran, "an inline script ran").toBe(false);
   await expect.poll(async () => (await violations(page))?.length ?? 0).toBeGreaterThan(0);
+  // A script the policy permits (same origin) cannot `eval`; it can compile WebAssembly.
+  const fixture = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "csp-fixture", "eval.js"), "utf8");
+  await page.route(`${daemon.origin}/assets/csp-fixture.js`, (route) =>
+    route.fulfill({ status: 200, body: fixture, headers: { "content-type": "text/javascript; charset=utf-8" } }),
+  );
+  await page.evaluate((src) => import(src), "/assets/csp-fixture.js");
+  expect(await page.evaluate(() => window.__cspFixture)).toEqual({ eval: "EvalError", fn: "EvalError", wasm: "ran" });
   // The page still works.
   await expect(statusOf(page)).toHaveText("live");
 });
