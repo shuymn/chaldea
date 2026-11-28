@@ -47,7 +47,7 @@ Also rejected: unbounded waits, test retries, worker-side repair (SB15).
 - `set_running`, `written`, human registration, and the open job's recheck run under `SendState`; a record committing after the read leaves its unit running.
 - **A write permitted before an intake's first counter read is in its facts**: permission and publication share the odd section, and the reader retries while it is odd.
   - A later permission cannot have caused the hook: a hook-fenced write is refused (the fence moved), an attach write is fenced by its socket grant instead and its bytes follow the intake, and a reply's bytes follow publication.
-  - `attribution::written_alone` and `human_at` miss no earlier write. SB3's basis comes from the cutoff read in step 5, a lower bound that can leave out a write being published or permitted before the advance; such a write is above the basis and fails closed (supervisor-send L-12), and none started after the advance is below it.
+  - `attribution::written_alone` and `human_at` miss no earlier write. SB3's basis comes from the cutoff read in step 5, a lower bound that can leave out a write being published or permitted before the advance; such a write can leave the latest counted position above the stored basis, which fails closed (supervisor-send L-12), and none started after the advance is below it.
 
 ## 4. Hook Kinds M1 Needs
 

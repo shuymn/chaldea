@@ -4,9 +4,9 @@ A fix to `docs/design/supervisor-send.md` (PR 10b) and `docs/design/pty-runtime.
 
 ## 1. Scope
 
-**Changes:** one capability column, `counts_replies`, false on the (Claude, macOS) row; every place that applies the counted classes reads it (§2.3).
+**Changes:** one capability column, `counts_replies`, false on the (Claude, macOS) row; every site applying the counted classes reads it (§2.3).
 
-**Does not change:** which replies are written; the store schema; Codex and (Claude, Windows); card keys; the positional anchor (SB5).
+**Does not change:** which replies are written; the store schema; reply counting on Codex and (Claude, Windows); card keys; the positional anchor (SB5). On those rows the earlier cutoff (§2.2) leaves out a reply in its odd section at intake, so the first prompt can stay `queued` with zero bytes; recovery `ready` (sup-send L-12).
 
 ## 2. Contract
 
@@ -22,9 +22,9 @@ A fix to `docs/design/supervisor-send.md` (PR 10b) and `docs/design/pty-runtime.
 
 **Why a reply cannot deliver a prompt for Claude.**
 (a) The daemon writes a reply only to answer a query in the PTY output stream, which another program the CLI runs can also print; no caller can submit one (pty:341). Every reply begins with ESC and contains no CR or LF, so it cannot submit a prompt. A prompt it changed fails `prompt_matches`, and the input ends `unconfirmed`, never resent.
-(b) Claude 2.1.332 consumed its post-`SessionStart` DA1 and kitty replies with no effect on its composer: the prompt sent after `chaldea ready` was recorded exactly.
+(b) Claude 2.1.332 consumed its post-`SessionStart` DA1 and kitty replies without effect: the prompt sent after `chaldea ready` was recorded exactly.
 (c) A reply counted for ack would leave the first prompt `unconfirmed` whenever a startup reply lands between dispatch and `UserPromptSubmit`.
-(d) Per row: pty D3 needs evidence per CLI and host, and Codex and Claude on Windows have none yet. Reverting is one column.
+(d) Per row: Codex and Claude on Windows have no D3 evidence yet (D1); reverting is one column.
 
 **Scope of the evidence.** The live record (§4) covers Claude's startup replies (2.1.332: OSC 11, DA1, kitty) and DA1 and kitty injected after `SessionStart` intake, before the prompt unit, and after it. Other `ReplyKind`s are a stated limit, held by (a).
 
@@ -77,12 +77,12 @@ Every send-path site that hardcodes all classes today takes the row's mask; card
 
 ## 5. Risks
 
-- **Late or unsolicited reply.** A late reply (the CLI's query timed out) or one answering another program's query lands at the composer; reply kinds outside the record (§6.0) are untested. pty D4 keeps a reply out of a unit. A reply that altered the text, or one parsed as a key that changes the composer's mode so the unit's Return acts on a popup, leaves no matching hook (sup-send L-11). Either way the input ends `unconfirmed` after the ack window, never resent; the owner checks the screen and resolves it. CR-5 probes this.
+- **Late or unsolicited reply.** A late reply (the CLI's query timed out) or one answering another program's query lands at the composer. pty D4 keeps a reply out of a unit. A reply that altered the text, or one parsed as a key that changes the composer's mode so the unit's Return acts on a popup, leaves no matching hook (sup-send L-11). Either way the input ends `unconfirmed` after the ack window, never resent. CR-5 probes this.
 - **Trust key recorded late (limit).** Claude can bind and record `SessionStart` readiness before the worker commits the trust key's `human_write`; the key's bytes are inside the basis, but the later event closes the gate (`WriteAfterEvidence`) and makes `competing` hold (sup-send L-2). Expected rare; fresh-folder runs count it; one occurrence escalates §6.6's fix. Recovery: `chaldea ready`; the input ends `unconfirmed`. CR-12 pins the behaviour.
 - **Claude version changes.** The M1 and M2 checklists repeat CR-1 to CR-5.
 - **Windows.** Strict until an M2 capture passes; recovery as today; conhost answers DSR and DA outside the log (`docs/architecture.md:64`).
-- **Codex.** PTY sends after real hooks (PR 14) may hit the same refusals; exempting them needs a Codex capture.
-- **Dialog without a hook.** Readiness is hook evidence (mvp §2.3): no row detects a dialog opened without a hook, and a send enters it whether or not replies count (the record's excluded auto-mode run).
+- **Codex.** Sends after real hooks (PR 14) may hit these refusals; exemption needs a Codex capture.
+- **Dialog without a hook.** No row detects a dialog opened without a hook (mvp §2.3); a send enters it whether or not replies count (the record's excluded auto-mode run).
 
 ## 6. Implementation Notes
 
@@ -105,7 +105,7 @@ The two diagnosed refusals: the open job's SB3 check (`crates/daemon/src/supervi
   - The settle pass (`driver.rs:389-391`) maxes over the mask; `readiness_in` (`driver.rs:450-484`) takes `counted` beside `position`; `ready_op` (`commands.rs:277`) calls `last_started(classes(counted))`.
   - `Opened` replaces `basis: u64` with `basis: Basis`; the guard (`driver.rs:757-760`) uses it.
   - `attribute` (`attribution.rs:73`) takes the row's `CountedClasses` (`hooks.rs` has `self.host_os`; the test `ack::matcher`, `tests/ack.rs:540`, passes it).
-- No change to the store schema. `crates/pty-runtime` gains `WriterObserver::published_lower_bound` (each class's published position, one load each, no consistency check or wait). `IntakeFactsV1` keeps `last_started` per class and gains `cutoff`: that lower bound, read by `SupervisorProbe::facts` before its fence advance, which hook evidence takes its basis from, so a `Human` write started after the intake point is above the basis; a write the bound leaves out is above it too and fails closed (sup-send L-12). Every facts the probe writes has one; facts stored without it still parse and supply no evidence. A trust key is written before Claude emits `SessionStart`, so it is below the cutoff either way: §5's late-record window is unchanged.
+- No change to the store schema. `crates/pty-runtime` gains `WriterObserver::published_lower_bound` (each class's published position, one load each, no consistency check or wait). `IntakeFactsV1` keeps `last_started` per class and gains `cutoff`: that lower bound, read by `SupervisorProbe::facts` before its fence advance, which hook evidence takes its basis from, so a `Human` write started after the intake point is above the basis; a write the bound leaves out can leave the latest counted position above the basis, which fails closed (sup-send L-12). Every facts the probe writes has one; facts from older probes may omit it, still parse, and supply no evidence. A trust key is written before Claude emits `SessionStart`, so it is below the cutoff either way: §5's late-record window is unchanged.
 
 ### 6.2 Tests
 
