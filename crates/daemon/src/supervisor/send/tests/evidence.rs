@@ -956,8 +956,8 @@ async fn basis_case(host: HostOs, agent: Agent, kind: &str, highest: OriginClass
     let last_started = if kind == "session_start" {
         let synthetic = [5, 3, 9];
         if highest == OriginClass::Input {
-            // No send before the binding: the intake's positions are synthetic.
-            *crate::supervisor::send::lock(&rig.sl(&live).hooks.observe) =
+            // No send before the binding: the intake's cutoff positions are synthetic.
+            *crate::supervisor::send::lock(&rig.sl(&live).hooks.observe_cutoff) =
                 Some(Box::new(move |_, _| {
                     crate::supervisor::live::LaunchObservation::Started {
                         reference: 0,

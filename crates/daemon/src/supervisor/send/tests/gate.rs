@@ -91,13 +91,20 @@ fn wrote(live: &Live, text: &str) -> bool {
         .any(|w| w == text.as_bytes())
 }
 
-/// A send that must stay `queued` with none of its bytes written, after two passes.
+/// A send that must stay `queued` with nothing written to the child while it does, after two
+/// passes.
 pub(crate) async fn stays_queued(rig: &SRig, live: &Live, what: &str) -> InputId {
+    let before = live.child.input();
     let id = rig.send(live, "probe-text").await;
     rig.pass(live).await;
     rig.pass(live).await;
     assert_eq!(rig.input(id).state, InputState::Queued, "{what}");
-    assert!(!wrote(live, "probe-text"), "{what}: no byte");
+    // The whole stream: no paste marker, no prefix of the text, no submit.
+    assert_eq!(
+        String::from_utf8_lossy(&live.child.input()),
+        String::from_utf8_lossy(&before),
+        "{what}: no byte"
+    );
     id
 }
 

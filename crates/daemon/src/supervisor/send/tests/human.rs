@@ -1041,3 +1041,66 @@ async fn trust_key_recorded_after_session_start() {
     assert_eq!(rig.input(id).state, InputState::Unconfirmed);
     rig.stop().await;
 }
+
+/// CR-8 (the intake point): on (Claude, macOS), an attach write started after the binding
+/// `SessionStart`'s fence advance and before its counter read, recorded before its job, with
+/// a reply after it: the basis is the cutoff read before the fence advance, so the attach is
+/// above it and the send stays `queued`. The child's whole input is the attach and the reply:
+/// no prompt byte and no paste marker.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn human_after_fence_before_read() {
+    use crate::supervisor::live::LaunchObservation;
+    let rig = SRig::new().await;
+    let (live, _) = rig.spawn(chaldea_core::ids::Agent::Claude, None).await;
+    rig.paste(&live, true).await;
+    assert!(live.child.input().is_empty());
+    let sl = rig.sl(&live);
+    let fence = sl.fence.load(Ordering::SeqCst);
+    let (parked_tx, parked) = tokio::sync::oneshot::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    *crate::supervisor::send::lock(&sl.hooks.observe) = Some(Box::new(move |e, f| {
+        let _ = parked_tx.send(());
+        let _ = wait.recv_timeout(Duration::from_secs(30));
+        let o: LaunchObservation = e.observe(f);
+        o
+    }));
+    let h = rig.hook_of(&live, "SessionStart", &json!({}));
+    let reply = crate::supervisor::tests::support::http::spawn_send(&rig.srv, &h.req(&rig.srv));
+    parked.await.unwrap();
+    assert_ne!(
+        sl.fence.load(Ordering::SeqCst),
+        fence,
+        "parked after the fence advance"
+    );
+    let report = rig.attach(&live, b"draft").await;
+    let _ = report.await;
+    assert_eq!(human_writes(&rig, &live), ["attach"]);
+    go.send(()).unwrap();
+    assert_eq!(reply.await.unwrap().status, 200);
+    let basis = rig
+        .launch(live.l)
+        .write_basis
+        .expect("session_start evidence");
+    assert_eq!(
+        gate_now(&rig, &live),
+        chaldea_core::input::GateDecision::Open,
+        "the human write precedes the evidence"
+    );
+    live.child.emit(b"\x1b[c");
+    rig.until("the reply was written", || live.child.input().len() > 5)
+        .await;
+    let id = rig.send(&live, "P").await;
+    rig.pass(&live).await;
+    rig.pass(&live).await;
+    assert_eq!(
+        String::from_utf8_lossy(&live.child.input()),
+        "draft\x1b[?6c",
+        "the whole input"
+    );
+    assert_eq!(rig.input(id).state, InputState::Queued);
+    assert!(
+        last_started(&rig, &live)[chaldea_pty_runtime::OriginClass::Human.index()] > basis.position,
+        "{basis:?}"
+    );
+    rig.stop().await;
+}

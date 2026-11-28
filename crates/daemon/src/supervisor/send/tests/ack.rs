@@ -539,6 +539,7 @@ async fn matcher() {
             written: true,
             competing: false,
         }),
+        cutoff: None,
     };
     // The rows of the two masks: every class, and `Input` and `Human` only.
     let all = capabilities(Agent::Claude, HostOs::Windows);

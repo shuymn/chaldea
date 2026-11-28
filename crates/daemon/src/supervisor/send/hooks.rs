@@ -287,8 +287,8 @@ impl SupervisorHooks {
     }
 
     /// Hook evidence of `kind` is recorded: the row allows it, the delivery's facts are
-    /// reliable and present, and no input unit may still write. Its basis: the position over
-    /// the row's counted classes, and those classes.
+    /// reliable and present with a cutoff, and no input unit may still write. Its basis: the
+    /// cutoff's position over the row's counted classes, and those classes.
     fn evidence(
         &self,
         l: &LaunchRow,
@@ -298,8 +298,13 @@ impl SupervisorHooks {
     ) -> Option<(u64, CountedClasses)> {
         let f = facts?;
         let counted = self.counted(l.agent);
-        (evidence_allowed(l.agent, self.mode(l.agent), kind) && hook.intake_reliable && !f.running)
-            .then(|| (f.position(counted), counted))
+        if !(evidence_allowed(l.agent, self.mode(l.agent), kind)
+            && hook.intake_reliable
+            && !f.running)
+        {
+            return None;
+        }
+        Some((f.position(counted)?, counted))
     }
 }
 
