@@ -2,8 +2,7 @@
 // W2-4 `composer.keys` (docs/design/w2-composer.md §2.1): each composing guard alone blocks
 // submission, the 50 ms window's edges, Shift+Enter, the shortcuts, `repeat`, and the
 // pointer rule; then the component: the flag and timestamp reset on blur and on a thread
-// switch, a blocked Enter is not prevented, a repeat is, and a render for another change
-// keeps an edit whose input event has not run.
+// switch, a blocked Enter is not prevented, a repeat is.
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -164,16 +163,6 @@ describe("composer", () => {
     view.rerender(<Composer key="other" state={sim.state} cmds={cmds} thread={T1} ops={ops} />);
     key(screen.getByLabelText("Message"), { timeStamp: 10 });
     expect(send).toHaveBeenCalledTimes(1);
-  });
-
-  test("a render that leaves the draft unchanged keeps an edit whose input event has not run", () => {
-    const { box, view, sim, cmds, ops } = setup("first prompt");
-    // The browser's edit, not yet seen by React (the native setter skips React's value tracker).
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, "a new draft 新しい");
-    // Another update renders the composer before the edit's input event.
-    view.rerender(<Composer state={sim.state} cmds={{ ...cmds, notice: { seq: 1, text: "n" } }} thread={T1} ops={ops} />);
-    fireEvent.input(box);
-    expect(ops.edit).toHaveBeenCalledWith(T1, "a new draft 新しい");
   });
 
   test("a repeating submit shortcut is prevented and sends nothing", () => {

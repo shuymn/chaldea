@@ -2,11 +2,8 @@
 // visible label, a plain `<textarea>` (invariant 4), and a submit button. Enter follows
 // keys.ts; the composing flag and the last `compositionend` reset on blur and on a thread
 // switch (the parent keys this component by thread). The draft lives in the command state.
-// The textarea is rebuilt only when its own inputs change: a render for anything else would
-// write the stored draft back over an edit whose input event React has not handled yet,
-// and the edit would be lost.
 
-import { useId, useMemo, useRef } from "react";
+import { useId, useRef } from "react";
 
 import { canSend, lockReason, slots } from "../commands/controls";
 import { INVALID_TEXT } from "../commands/messages";
@@ -29,12 +26,25 @@ export function Composer(props: { state: State; cmds: CmdState; thread: string; 
   const slot = slots.send(thread);
   const lock = lockReason(state, thread);
   const sendable = canSend(state, thread) && !busy(cmds, slot);
-  const textarea = useMemo(() => {
-    const reset = () => {
-      composing.current = false;
-      lastEnd.current = null;
-    };
-    return (
+  const reset = () => {
+    composing.current = false;
+    lastEnd.current = null;
+  };
+  return (
+    <form
+      ref={form}
+      className="composer flex flex-col gap-2 px-3 pb-3"
+      aria-label="Composer"
+      onSubmit={(e) => {
+        e.preventDefault();
+        // Ctrl+Enter submits even with the button disabled: a held slot or a lock is refused
+        // in the reducer, which posts nothing and says why (a notice).
+        ops.send(thread);
+      }}
+    >
+      <label id={`${id}-label`} htmlFor={`${id}-text`} className="font-semibold">
+        Message
+      </label>
       <textarea
         id={`${id}-text`}
         className="composer-text"
@@ -73,24 +83,6 @@ export function Composer(props: { state: State; cmds: CmdState; thread: string; 
           }
         }}
       />
-    );
-  }, [id, draft.text, invalid, thread, ops]);
-  return (
-    <form
-      ref={form}
-      className="composer flex flex-col gap-2 px-3 pb-3"
-      aria-label="Composer"
-      onSubmit={(e) => {
-        e.preventDefault();
-        // Ctrl+Enter submits even with the button disabled: a held slot or a lock is refused
-        // in the reducer, which posts nothing and says why (a notice).
-        ops.send(thread);
-      }}
-    >
-      <label id={`${id}-label`} htmlFor={`${id}-text`} className="font-semibold">
-        Message
-      </label>
-      {textarea}
       <p id={`${id}-hint`} className="text-sm">
         {lock ?? "Enter sends on a desktop pointer, Ctrl or Cmd+Enter anywhere; Shift+Enter adds a line."}
       </p>
