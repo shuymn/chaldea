@@ -35,7 +35,8 @@ const INDEX_TYPE: &str = "text/html; charset=utf-8";
 
 /// The string the web app's test build carries in its emitted JS, beside the terminal
 /// emulator's test read handle (`packages/web/src/terminal/ghostty.ts` `TEST_BUILD_MARKER`):
-/// a file holding it is refused, so a test build can never be embedded.
+/// a JavaScript asset holding it is refused, so a test build can never be embedded (other types
+/// are not scanned: the handle is only ever JS, and an image may hold any bytes).
 pub const TEST_BUILD_MARKER: &str = "TEST-BUILD-NOT-FOR-RELEASE";
 
 /// The dist directory `value` names: absolute, or relative to `workspace` (the repository
@@ -152,7 +153,7 @@ fn parts(rel: &Path) -> Result<Vec<String>, String> {
 /// # Errors
 ///
 /// When `root` is a symlink or not a directory, has no `index.html`, holds a symlink, holds a
-/// file [`classify`] refuses or one holding [`TEST_BUILD_MARKER`], or two files with one
+/// file [`classify`] refuses or a `.js` one holding [`TEST_BUILD_MARKER`], or two files with one
 /// request path.
 pub fn collect(root: &Path) -> Result<(Vec<DistFile>, Vec<PathBuf>), String> {
     let root = without_terminal_dots(root);
@@ -247,11 +248,7 @@ fn walk(
             }
             walk(root, &rel, files, dirs)?;
         } else if let Some((url, content_type)) = classify(&rel)? {
-            let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            if bytes
-                .windows(TEST_BUILD_MARKER.len())
-                .any(|w| w == TEST_BUILD_MARKER.as_bytes())
-            {
+            if url.ends_with(".js") && holds_test_marker(&path)? {
                 return Err(format!(
                     "{}: the web app's test build, which is never embedded",
                     path.display()
@@ -265,6 +262,14 @@ fn walk(
         }
     }
     Ok(())
+}
+
+/// Whether the file at `path` holds [`TEST_BUILD_MARKER`].
+fn holds_test_marker(path: &Path) -> Result<bool, String> {
+    let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(bytes
+        .windows(TEST_BUILD_MARKER.len())
+        .any(|w| w == TEST_BUILD_MARKER.as_bytes()))
 }
 
 /// The generated table: `EMBEDDED` over `files`, each file's bytes through `include_bytes!`.

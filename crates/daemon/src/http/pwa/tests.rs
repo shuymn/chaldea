@@ -185,6 +185,12 @@ fn collect_refuses_the_web_test_build() {
     let root = d.path();
     write(root, "index.html", b"x");
     write(root, "assets/a.js", b"a");
+    // Only JavaScript is scanned: an image may carry the bytes in its metadata.
+    write(
+        root,
+        "assets/i.png",
+        format!("tEXt{TEST_BUILD_MARKER}").as_bytes(),
+    );
     collect(root).unwrap();
     // The marker inside an emitted chunk, as the test build's handle carries it.
     write(
