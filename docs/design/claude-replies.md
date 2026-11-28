@@ -77,7 +77,7 @@ Every send-path site that hardcodes all classes today takes the row's mask; card
 
 ## 5. Risks
 
-- **Late or unsolicited reply.** A late reply (the CLI's query timed out) or one answering another program's query lands at the composer; reply kinds outside the record (§6.0) are untested. pty D4 keeps a reply out of a unit. A reply that altered the text fails `prompt_matches`; one parsed as a key can change the composer's mode so the unit's Return acts on a popup and no `UserPromptSubmit` arrives (sup-send L-11). Either way the input ends `unconfirmed` after the ack window, never resent; the owner checks the screen and resolves it. CR-5 probes this.
+- **Late or unsolicited reply.** A late reply (the CLI's query timed out) or one answering another program's query lands at the composer; reply kinds outside the record (§6.0) are untested. pty D4 keeps a reply out of a unit. A reply that altered the text, or one parsed as a key that changes the composer's mode so the unit's Return acts on a popup, leaves no matching hook (sup-send L-11). Either way the input ends `unconfirmed` after the ack window, never resent; the owner checks the screen and resolves it. CR-5 probes this.
 - **Trust key recorded late (limit).** Claude can bind and record `SessionStart` readiness before the worker commits the trust key's `human_write`; the key's bytes are inside the basis, but the later event closes the gate (`WriteAfterEvidence`) and makes `competing` hold (sup-send L-2). Expected rare; every fresh-folder run counts it, and one occurrence escalates the follow-up fix (§6.6). Recovery: `input_gate_timeout`, then `chaldea ready`; the input ends `unconfirmed` and the owner resolves it. CR-12 pins the behaviour.
 - **Claude version changes.** The record names its version; the M1 and M2 checklists repeat CR-1 to CR-5.
 - **Windows.** Strict until a qualifying M2 capture passes; recovery as today (`chaldea ready`, a new send only after a zero-byte cancel); conhost answers DSR and DA outside the log (`docs/architecture.md:64`).
@@ -136,7 +136,7 @@ Targeted runs: `cargo test -p chaldea-core adapter`, `cargo test -p chaldea-daem
 ### 6.4 Capture Build, Procedure, and Record
 
 **Capture build:** the PR's daemon plus an uncommitted patch (nothing of it ships or is tested in CI) that adds:
-- a writer-boundary trace of each write: seq, class, `ReplyKind`, the bytes, and the completion outcome, so a partial or dropped reply is rejected (`WriteRecord` keeps only a byte count, `writer.rs:211`);
+- a writer-boundary trace of each write: seq, class, `ReplyKind`, the bytes, and the completion outcome; each injected tag needs a `Written` record within a bounded wait, else the run fails as dropped (`WriteRecord` keeps only a byte count, `writer.rs:211`);
 - for each hook its launch id, ordinal, and `IntakeFactsV1` (the `last_started` triple); each stored basis; for each input its id, dispatch count, and completion outcome;
 - a reply injector that queues given bytes on the responder's reply lane at one named point: `pre_unit` (in the driver before submit), `post_unit` (after the unit's completion, holding the `UserPromptSubmit` intake until the reply is written), or `idle`.
 
