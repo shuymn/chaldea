@@ -5,33 +5,27 @@
 //
 // The test build (`CHALDEA_WEB_TEST_BUILD=1`, into `dist-test/`) differs only in
 // `__CHALDEA_TEST_BUILD__`: the terminal view's emulator read handle (src/terminal/ghostty.ts),
-// absent from the release artifact. It also writes `TEST-BUILD-NOT-FOR-RELEASE` beside
-// `index.html`, which the daemon's asset collector refuses (crates/daemon/src/http/pwa/dist.rs
-// `TEST_BUILD_MARKER`), so it can never be embedded. Vitest's own transform turns the handle
-// on (`VITEST` is set only under Vitest); no `vite build` mode does.
+// absent from the release artifact. The handle carries the string `TEST-BUILD-NOT-FOR-RELEASE`
+// into the emitted JS, and the daemon's asset collector refuses any file holding it
+// (crates/daemon/src/http/pwa/dist.rs `TEST_BUILD_MARKER`), so a test build can never be
+// embedded. Vitest's own transform (its dev server in `test` mode) turns the handle on too; no
+// `vite build` does, whatever its environment.
 
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
 const testBuild = process.env.CHALDEA_WEB_TEST_BUILD === "1";
-const vitest = process.env.VITEST !== undefined;
 
-/** The test build's marker file (the daemon's `TEST_BUILD_MARKER`). */
-const marker: Plugin = {
-  name: "chaldea-test-build-marker",
-  apply: "build",
-  generateBundle() {
-    this.emitFile({ type: "asset", fileName: "TEST-BUILD-NOT-FOR-RELEASE", source: "" });
-  },
-};
-
-export default defineConfig({
+export default defineConfig(({ command, mode }) => ({
   base: "/",
-  define: { __CHALDEA_TEST_BUILD__: JSON.stringify(testBuild || vitest) },
+  define: {
+    __CHALDEA_TEST_BUILD__: JSON.stringify(
+      (command === "build" && testBuild) || (command === "serve" && mode === "test" && process.env.VITEST !== undefined),
+    ),
+  },
   publicDir: false,
-  plugins: [react(), tailwindcss(), ...(testBuild ? [marker] : [])],
+  plugins: [react(), tailwindcss()],
   build: {
     outDir: testBuild ? "dist-test" : "dist",
     emptyOutDir: true,
@@ -50,4 +44,4 @@ export default defineConfig({
     include: ["src/**/*.test.{ts,tsx}", "e2e/**/*.test.ts"],
     environment: "node",
   },
-});
+}));

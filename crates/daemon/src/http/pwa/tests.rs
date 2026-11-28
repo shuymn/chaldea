@@ -186,9 +186,14 @@ fn collect_refuses_the_web_test_build() {
     write(root, "index.html", b"x");
     write(root, "assets/a.js", b"a");
     collect(root).unwrap();
-    write(root, TEST_BUILD_MARKER, b"");
+    // The marker inside an emitted chunk, as the test build's handle carries it.
+    write(
+        root,
+        "assets/b.js",
+        format!("const m = {{ build: \"{TEST_BUILD_MARKER}\" }};").as_bytes(),
+    );
     let err = collect(root).unwrap_err();
-    assert!(err.contains("test build"), "{err}");
+    assert!(err.contains("b.js") && err.contains("test build"), "{err}");
 }
 
 #[cfg(unix)]

@@ -240,7 +240,11 @@ export function createEmulator(
   }
   let replay = "";
   if (__CHALDEA_TEST_BUILD__) {
-    (mount as unknown as Record<symbol, unknown>)[READ_HANDLE] = () => readScreen(terminal, replay);
+    // The marker string goes into the emitted JS with the handle: the daemon refuses any
+    // asset holding it (crates/daemon/src/http/pwa/dist.rs `TEST_BUILD_MARKER`).
+    (mount as unknown as Record<symbol, unknown>)[READ_HANDLE] = Object.assign(() => readScreen(terminal, replay), {
+      build: "TEST-BUILD-NOT-FOR-RELEASE",
+    });
   }
   let observer: ResizeObserver | undefined;
   return {

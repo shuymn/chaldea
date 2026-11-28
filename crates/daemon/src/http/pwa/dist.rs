@@ -33,9 +33,9 @@ const ASSET_TYPES: &[(&str, &str)] = &[
 
 const INDEX_TYPE: &str = "text/html; charset=utf-8";
 
-/// The file the web app's test build writes beside `index.html` (`packages/web/vite.config.ts`):
-/// that build carries the terminal emulator's test read handle, so a dist holding it is
-/// refused by name and can never be embedded.
+/// The string the web app's test build carries in its emitted JS, beside the terminal
+/// emulator's test read handle (`packages/web/src/terminal/ghostty.ts` `TEST_BUILD_MARKER`):
+/// a file holding it is refused, so a test build can never be embedded.
 pub const TEST_BUILD_MARKER: &str = "TEST-BUILD-NOT-FOR-RELEASE";
 
 /// The dist directory `value` names: absolute, or relative to `workspace` (the repository
@@ -63,8 +63,8 @@ pub fn resolve(value: &OsStr, workspace: &Path) -> Result<PathBuf, String> {
 /// # Errors
 ///
 /// When the path leaves the root, is not UTF-8, has a `\` in a name, is outside `index.html`
-/// and `assets/`, is the test build's marker, has a type outside the allowlist, or a name with
-/// a character outside `A-Z a-z 0-9 . _ -`.
+/// and `assets/`, has a type outside the allowlist, or a name with a character outside
+/// `A-Z a-z 0-9 . _ -`.
 pub fn classify(rel: &Path) -> Result<Option<(String, &'static str)>, String> {
     // The structure first; then the skips, on the native names, before any name is checked.
     if rel.components().next().is_none() {
@@ -86,11 +86,6 @@ pub fn classify(rel: &Path) -> Result<Option<(String, &'static str)>, String> {
     let parts = parts(rel)?;
     let shown = parts.join("/");
     let last = parts.last().map_or("", String::as_str);
-    if parts.len() == 1 && last == TEST_BUILD_MARKER {
-        return Err(format!(
-            "{shown}: this is the web app's test build, which is never embedded"
-        ));
-    }
     if parts.len() == 1 && last == "index.html" {
         return Ok(Some(("/".to_owned(), INDEX_TYPE)));
     }
@@ -157,7 +152,8 @@ fn parts(rel: &Path) -> Result<Vec<String>, String> {
 /// # Errors
 ///
 /// When `root` is a symlink or not a directory, has no `index.html`, holds a symlink, holds a
-/// file [`classify`] refuses, or two files with one request path.
+/// file [`classify`] refuses or one holding [`TEST_BUILD_MARKER`], or two files with one
+/// request path.
 pub fn collect(root: &Path) -> Result<(Vec<DistFile>, Vec<PathBuf>), String> {
     let root = without_terminal_dots(root);
     let root = root.as_path();
@@ -251,6 +247,16 @@ fn walk(
             }
             walk(root, &rel, files, dirs)?;
         } else if let Some((url, content_type)) = classify(&rel)? {
+            let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if bytes
+                .windows(TEST_BUILD_MARKER.len())
+                .any(|w| w == TEST_BUILD_MARKER.as_bytes())
+            {
+                return Err(format!(
+                    "{}: the web app's test build, which is never embedded",
+                    path.display()
+                ));
+            }
             files.push(DistFile {
                 url,
                 content_type,

@@ -3,7 +3,7 @@
 // Pair codes and tokens never reach a test title, step, message, or attachment: assertions
 // on them report booleans, and diagnostics pass through `redact`.
 
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -179,6 +179,7 @@ export const commandLine = (page: Page, slot: string) => page.locator(`[data-slo
 
 /** The test build (`pnpm -C packages/web build:test`): the release app plus the emulator's read handle. */
 const DIST_TEST = join(ROOT, "packages", "web", "dist-test");
+const TEST_BUILD_MARKER = "TEST-BUILD-NOT-FOR-RELEASE";
 
 const ASSET_TYPES: Record<string, string> = {
   js: "text/javascript; charset=utf-8",
@@ -205,9 +206,11 @@ async function serveTestBuild(page: Page, origin: string): Promise<void> {
   if (!existsSync(join(DIST_TEST, "index.html"))) {
     throw new Error("packages/web/dist-test is not built: run `pnpm -C packages/web build:test`");
   }
-  // The marker the daemon's asset collector refuses, so this build can never be embedded.
-  if (!existsSync(join(DIST_TEST, "TEST-BUILD-NOT-FOR-RELEASE"))) throw new Error("dist-test carries no test-build marker");
-  if (existsSync(join(ROOT, "packages", "web", "dist", "TEST-BUILD-NOT-FOR-RELEASE"))) throw new Error("dist is a test build");
+  // The marker the daemon's asset collector refuses: in the test build's JS, never the release's.
+  const marked = (dir: string) =>
+    readdirSync(join(dir, "assets")).some((f) => f.endsWith(".js") && readFileSync(join(dir, "assets", f), "utf8").includes(TEST_BUILD_MARKER));
+  if (!marked(DIST_TEST)) throw new Error("dist-test carries no test-build marker");
+  if (marked(join(ROOT, "packages", "web", "dist"))) throw new Error("dist is a test build");
   const releaseEntry = entryOf(join(ROOT, "packages", "web", "dist"));
   const testEntry = entryOf(DIST_TEST);
   await page.route(
