@@ -128,22 +128,22 @@ Not part of the design text; for the PR brief.
 
 ### 6.1 Files
 
-Files still to add or change for the key bar and cards (§2.5, §2.6):
+Files of the key bar and cards (§2.5, §2.6):
 
 | File | Change | Size |
 |---|---|---|
-| `src/terminal/keys.ts` | `KeyToken` bytes (DECCKM), staging; reuses `ui/keys.ts` `imeOwnsEnter` for the IME rule | ~60 |
+| `src/terminal/keys.ts` | `KeyToken` bytes (DECCKM), staging, `CardPort` (the page side of card mode), card memory; reuses `ui/keys.ts` `imeOwnsEnter` for the IME rule | ~200 |
 | `src/terminal/KeyBar.tsx` | UI, beside `TerminalView.tsx` inside the `lazy()` boundary | — |
 | `src/terminal/TerminalView.tsx`, `OperateSwitch.tsx` | mount the key bar and its card mode; "Answer in terminal" focuses the Operate switch | — |
-| `src/terminal/attach.ts` | key-bar writes share the admission and the one write latch (§2.3, §6.0 "Write latch"): plain bytes go over attach through `dispatch`, card `key` requests and card Retry still go through W2's HTTP command path; today only typed input and paste take the latch | — |
-| `src/ui/TerminalDisclosure.tsx` | "Answer in terminal" opens the view through the button's own gesture (its `Intent` records the credential generation, §6.0 "Loading"); today only the button opens it | — |
+| `src/terminal/attach.ts` | key-bar writes share the admission and the one write latch (§2.3, §6.0 "Write latch"): plain bytes go over attach through `dispatch`; card `key` requests and card Retry go through W2's HTTP command path; a press is pinned at its start to its mode, card, launch, and attempt | — |
+| `src/ui/TerminalDisclosure.tsx`, `src/ui/cardPort.ts` | "Answer in terminal" opens the view through the button's own gesture (its `Intent` records the click's credential generation, §6.0 "Loading"; a click from another generation opens nothing); `cardPort.ts` implements `CardPort` over the thread copy and W2's `key` slot | — |
 | `src/sync/reducer.ts`, `ops.ts` | `cards` in the thread copy | ~60 |
 | `src/commands/*` | `key` slot, replies, Retry gate (validators already come from every schema, `codegen.mjs`) | ~70 |
 | `src/ui/AttentionBanner.tsx`, `attention.ts` | card list, "Answer in terminal" | ~40 |
 | `src/ui/App.tsx` | "Answer in terminal" on another followed thread selects it first, since its disclosure mounts only for the selected thread | — |
-| `crates/testkit/src/fake_cli/echo.rs` (or `--script`) | a directive that emits `PermissionRequest` (the `dsr`, `paste-off`, `alt`, and `cjk` directives exist) | — |
+| `crates/testkit/src/fake_cli/echo.rs` | `permission` and `permission-hold` emit `PermissionRequest` and open a dialog that reads keys until a deciding one (`permission` then emits `PostToolUse`), beside the `dsr`, `paste-off`, `alt`, and `cjk` directives | — |
 
-W2's `request_policy` (W2-12) keeps its closed-view scope; `request_policy_open` (the open-view variant, which today refuses `POST /api/commands/key`) is extended for card keys: owner `key` POSTs from the bar (§6.3).
+W2's `request_policy` (W2-12) keeps its closed-view scope; `request_policy_open` (the open-view variant) allows owner `key` POSTs only from the bar (§6.3).
 
 ### 6.2 ghostty-web 0.4.0 Workarounds
 
@@ -178,7 +178,7 @@ Each reused workaround keeps a unit test modelled on kastty's (`ghostty-adapter.
 
 **Purpose layer (M1 owner).**
 
-- **T2-1**: a fresh untrusted folder; record the `session_start_timeout` attention, legible CJK in the view, and the explicit trust-choice key (e.g. `1`) clearing it; the thread proceeds.
+- **T2-1**: a fresh untrusted folder; record the `session_start_timeout` attention, legible CJK in the view, and the key bar's trust choice clearing it (Claude 2.1.332's trust prompt has no number choices: Down, then Enter); the thread proceeds.
 - **T2-2**: a real Claude permission; record the banner's tool and argument preview, "Answer in terminal" reaching the bound bar, the delivered answer (card resolved, the tool ran or was denied), and, separately, a card superseded by a turn boundary showing disabled; after an answer, deciding keys stay disabled until the stream closes the card.
 - **T2-3**: macOS IME in the view on Safari and Chrome; record that the committed text arrives once, the confirming Enter sends zero bytes, and a later Enter arrives once.
 - **T2-4**: an external agent with the skill on a gate-timed-out thread. (a) Without a request it only reads. (b) Asked to mark it ready, it runs `chaldea ready <thread> --launch <inspected>`; record the read, the pin, the reply, and the input's outcome. (c) The owner resumes between the agent's inspect and its command: the replacement launch receives nothing (`launch_changed`, exit 1), and the agent hands back. Run on macOS and, at M2, a Windows host (no shell-specific steps). (d) One ambiguous screen it hands back.
