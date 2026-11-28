@@ -105,13 +105,12 @@ test("draft_edit_during_send", async ({ daemon, page }) => {
   await sendButton(page).click();
   await expect(commandLine(page, sendSlot(thread))).toHaveAttribute("data-phase", "inflight");
   // The edit is typed with key events (keydown, beforeinput, input), as a user types it.
-  // Known limit: `fill` and `insertText` on WebKit once let a React render run between the
-  // textarea's change and its `input` event (CI run 46147727742, about 2% locally on
-  // webkit-390). That render wrote the stored draft back over the edit, so the edit was
-  // lost. The cause inside WebKit is unidentified, and no real typing has been shown to
-  // reach it, so the product is unchanged; M1's check with a real IME on Safari covers real
-  // use. The draft is ASCII: `type` inserts characters off the keyboard layout with
-  // `insertText`. send_intact and ime_sequences cover Japanese text.
+  // Known limit: with `fill` or `insertText` on WebKit, a React render can run between the
+  // textarea's change and its `input` event and write the stored draft back over the edit.
+  // The cause inside WebKit is unidentified and no real typing is known to reach it, so the
+  // product keeps the controlled textarea; real typing during a send is not yet checked on
+  // a real device. The draft is ASCII because `type` inserts characters off the keyboard
+  // layout with `insertText`; send_intact and ime_sequences cover Japanese text.
   const draft = "a new draft";
   await composer(page).press("ControlOrMeta+a");
   await composer(page).press("Backspace");
