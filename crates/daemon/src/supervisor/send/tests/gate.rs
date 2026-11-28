@@ -505,11 +505,12 @@ async fn claude_human_before_dispatch() {
 
 /// PR10b-CL-5 with the cutoff (sol r2): an input unit queued behind a VT reply that the writer
 /// holds in its odd publication section, and a `PermissionRequest` taken in meanwhile. The
-/// probe's cutoff read does not wait, so the hook's fence advances while the reply is still
-/// odd; the reply released 50 ms after the cutoff read lets the unit reach its permission
-/// only after that advance: refused `FenceMoved`, `cancelled`, the reply's bytes the only
-/// ones written. (A cutoff that waited for an even section would still be waiting then, and
-/// the unit would be written before the fence moved.)
+/// schedule is enforced by test points, not timed: the cutoff is read while the reply is odd
+/// (and is present, a lower bound without the reply), the fence advances, and only then (the
+/// `observe` point, after the advance) is the reply released. So the unit reaches its
+/// permission after the advance: refused `FenceMoved`, `cancelled`, the reply's bytes the only
+/// ones written. A cutoff that waited for an even section would find none before the release
+/// and leave the hook without a cutoff.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn fence_while_reply_odd() {
     let rig = SRig::new().await;
@@ -542,15 +543,37 @@ async fn fence_while_reply_odd() {
         .await
         .unwrap()
     );
-    // At the cutoff read: release the reply 50 ms later, from another thread.
-    let park = Mutex::new(Some(park));
+    use crate::supervisor::live::LaunchObservation;
+    let fence = sl.fence.load(std::sync::atomic::Ordering::SeqCst);
+    // The cutoff read: the reply still odd.
     *lock(&sl.hooks.cutoff) = Some(Box::new(move |e| {
-        let park = lock(&park).take();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(50));
-            drop(park);
-        });
+        assert_eq!(
+            e.observe(None),
+            LaunchObservation::Unobservable,
+            "odd at the cutoff"
+        );
         e.lower_bound()
+    }));
+    // After the fence advance, still odd: release the reply, then observe.
+    let word = sl.fence.clone();
+    *lock(&sl.hooks.observe) = Some(Box::new(move |e, f| {
+        assert_ne!(
+            word.load(std::sync::atomic::Ordering::SeqCst),
+            fence,
+            "fence advanced"
+        );
+        assert_eq!(
+            e.observe(None),
+            LaunchObservation::Unobservable,
+            "odd at the advance"
+        );
+        drop(park);
+        e.observe(f)
+    }));
+    let cutoff = Arc::new(Mutex::new(None));
+    let c2 = cutoff.clone();
+    *lock(&sl.hooks.sampled) = Some(Box::new(move |facts| {
+        *lock(&c2) = Some(facts.cutoff);
     }));
     let h = rig.hook_of(
         &live,
@@ -572,5 +595,21 @@ async fn fence_while_reply_odd() {
         "{r:?}"
     );
     assert_eq!(live.child.input(), b"\x1b[1;1R");
+    let c = *lock(&cutoff);
+    let c = c
+        .expect("sampled")
+        .expect("a cutoff read while the reply was odd");
+    let reply_seq = rig
+        .sup
+        .entry(live.l)
+        .unwrap()
+        .published()
+        .unwrap()
+        .observer
+        .last_started_each()[chaldea_pty_runtime::OriginClass::Reply.index()];
+    assert!(
+        c[chaldea_pty_runtime::OriginClass::Reply.index()] < reply_seq,
+        "the held reply is not in the cutoff: {c:?}, reply {reply_seq}"
+    );
     rig.stop().await;
 }
