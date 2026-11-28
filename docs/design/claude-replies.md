@@ -6,7 +6,7 @@ A fix to `docs/design/supervisor-send.md` (PR 10b) and `docs/design/pty-runtime.
 
 **Changes:** one capability column, `counts_replies`, false on the (Claude, macOS) row; every site applying the counted classes reads it (§2.3).
 
-**Does not change:** which replies are written; the store schema; reply counting on Codex and (Claude, Windows); card keys; the positional anchor (SB5). On those rows the earlier cutoff (§2.2) leaves out a reply in its odd section at intake, so the first prompt can stay `queued` with zero bytes; recovery `ready` (sup-send L-12).
+**Does not change:** which replies are written; the store schema; reply counting on Codex and (Claude, Windows); card keys; the positional anchor (SB5). On those rows hook-based readiness takes its basis from the earlier cutoff (§2.2), which can omit a reply whose position is not yet stored, so the first prompt can stay `queued` with zero bytes; recovery `ready` (sup-send L-12). Codex's default `stop_settled` basis is separate.
 
 ## 2. Contract
 
@@ -37,7 +37,7 @@ A fix to `docs/design/supervisor-send.md` (PR 10b) and `docs/design/pty-runtime.
 
 ### 2.3 Sites
 
-Every send-path site that hardcodes all classes today takes the row's mask; card keys and the positional branch keep their own sets (§6.0).
+Every send-path site hardcoding all classes takes the row's mask; card keys and the positional branch keep their own sets (§6.0).
 
 ## 3. Decisions
 
@@ -77,10 +77,10 @@ Every send-path site that hardcodes all classes today takes the row's mask; card
 
 ## 5. Risks
 
-- **Late or unsolicited reply.** A late reply (the CLI's query timed out) or one answering another program's query lands at the composer. pty D4 keeps a reply out of a unit. A reply that altered the text, or one parsed as a key that changes the composer's mode so the unit's Return acts on a popup, leaves no matching hook (sup-send L-11). Either way the input ends `unconfirmed` after the ack window, never resent. CR-5 probes this.
-- **Trust key recorded late (limit).** Claude can bind and record `SessionStart` readiness before the worker commits the trust key's `human_write`; the key's bytes are inside the basis, but the later event closes the gate (`WriteAfterEvidence`) and makes `competing` hold (sup-send L-2). Expected rare; fresh-folder runs count it; one occurrence escalates §6.6's fix. Recovery: `chaldea ready`; the input ends `unconfirmed`. CR-12 pins the behaviour.
-- **Claude version changes.** The M1 and M2 checklists repeat CR-1 to CR-5.
-- **Windows.** Strict until an M2 capture passes; recovery as today; conhost answers DSR and DA outside the log (`docs/architecture.md:64`).
+- **Late or unsolicited reply.** A late reply (the CLI's query timed out) or one answering another program's query lands at the composer. pty D4 keeps a reply out of a unit. A reply that altered the text, or a key-like reply that changes the composer's mode so the unit's Return acts on a popup, leaves no matching hook (sup-send L-11). Either way the input ends `unconfirmed` after the ack window, never resent. CR-5 probes this.
+- **Trust key recorded late (limit).** Claude can bind and record `SessionStart` readiness before the worker commits the trust key's `human_write`; the key's bytes are inside the basis, but the later event closes the gate (`WriteAfterEvidence`) and makes `competing` hold (sup-send L-2). Expected rare; fresh-folder runs count it; one occurrence escalates §6.6's fix. Recovery: `chaldea ready`; the input ends `unconfirmed`.
+- **Claude version changes.** M1 and M2 checklists repeat CR-1 to CR-5.
+- **Windows.** Strict until an M2 capture passes; conhost answers DSR and DA outside the log (`docs/architecture.md:64`).
 - **Codex.** Sends after real hooks (PR 14) may hit these refusals; exemption needs a Codex capture.
 - **Dialog without a hook.** No row detects a dialog opened without a hook (mvp §2.3); a send enters it whether or not replies count (the record's excluded auto-mode run).
 
@@ -118,7 +118,7 @@ New (each seen failing on the parent commit or with its guard removed, then pass
 - `human::trust_key_recorded_after_session_start` (CR-12): hold `record_job`; `chaldea key` in a task, wait for its bytes at the child; the binding `SessionStart` commits; release, then await the key's completed report (`written`, after its `human_write` committed), so the unsettled-unit guard is no longer what holds the send. A send stays `queued` with `Closed(WriteAfterEvidence)`; after `ready` it is written and the matching hook leaves it `unconfirmed`.
 - `human::human_after_fence_before_read` (the cutoff): the binding `SessionStart` parked after its fence advance, before its counter read (the `observe` test point, after the cutoff); an attach unit written and recorded; resume; a DA1 reply; a send stays `queued` and the child's whole input is the attach and the reply. Fails with the basis taken after the fence advance (the send pastes into the draft).
 - `gate::fence_while_reply_odd`: an input unit queued behind a reply the writer holds in its odd publication section; a `PermissionRequest` taken in, its cutoff read while the reply is odd, the reply released at the `observe` test point after the fence advance: the unit is refused `FenceMoved` with zero input bytes, and the cutoff is present without the reply. A cutoff that waits for an even section and gives none when it finds none fails it (4b62b10: no cutoff after its 100 ms bound).
-- `evidence::cutoff_while_publication_odd`: the binding `SessionStart`'s cutoff read while a reply is odd, the observation after the fence advance succeeding: `session_start` readiness is still recorded.
+- `evidence::cutoff_while_publication_odd`: after a completed attach, the binding `SessionStart`'s cutoff read while a reply is odd, the observation after the fence advance succeeding: `session_start` readiness is still recorded with the attach's seq as its basis, a later send opens without `ready`, and `ProbePoint::PositionRead` counts no consistent read between the cutoff and the fence advance (a waiting cutoff fails it).
 - `evidence::basis_classes`: agent × evidence kind × host. Claude: `session_start`, `stop_settled`, `post_decision` (through `readiness_mode` override), `owner_asserted`; Codex: the same without `session_start` (its `SessionStart` binds without readiness). The Windows rows through `SRig::on(HostOs::Windows, …)`. Fixtures once with `Input` and once with `Human` as the highest counted position, each with a reply above both (a normal send cannot dispatch before binding, so the `Input`-highest `session_start` case uses a synthetic cutoff through the `cutoff` test point; the post-bind kinds use a real send): (Claude, macOS) stores `["input","human"]` and the highest counted position; every other row all three and the reply's position.
 
 Retargeted (coverage kept):
