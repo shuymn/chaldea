@@ -19,6 +19,7 @@ import {
   type Frame,
   latchOf,
   openTerminal,
+  pointAtTerminal,
   operate,
   pasteInto,
   redrawButton,
@@ -138,8 +139,7 @@ test("read_only_writes_nothing", async ({ daemon, reports, page }) => {
     ta.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "日本語" }));
   });
   await pasteInto(page, "pasted");
-  const box = (await page.locator(".terminal-mount canvas").boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await pointAtTerminal(page);
   await page.mouse.wheel(0, -300);
   await page.mouse.wheel(0, 300);
   await page.waitForTimeout(SILENCE_MS);

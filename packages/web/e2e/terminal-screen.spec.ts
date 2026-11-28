@@ -7,6 +7,7 @@ import { echoOf, expect, openGate, openThread, SILENCE_MS, test } from "./harnes
 import {
   attachTap,
   openTerminal,
+  pointAtTerminal,
   operate,
   readScreen,
   redrawButton,
@@ -134,8 +135,7 @@ test("dsr_no_reply", async ({ daemon, reports, page }) => {
   await untilScreen(page, "ALT-SCREEN");
   expect((await readScreen(page))!.modes.alt_screen).toBe(true);
   const typed = tap.inputs().length;
-  const box = (await page.locator(".terminal-mount canvas").boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await pointAtTerminal(page);
   await page.mouse.wheel(0, -300);
   await page.mouse.wheel(0, 300);
   await page.waitForTimeout(SILENCE_MS);
@@ -152,8 +152,7 @@ test("wheel_scrolls_whole_lines", async ({ daemon, page }) => {
   const before = (await readScreen(page))!;
   expect(before.scrollback).toBeGreaterThan(0);
   expect(before.viewportY).toBe(0);
-  const box = (await page.locator(".terminal-mount canvas").boundingBox())!;
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await pointAtTerminal(page);
   await page.mouse.wheel(0, -137);
   await expect.poll(async () => (await readScreen(page))!.viewportY).toBeGreaterThan(0);
   const y = (await readScreen(page))!.viewportY;

@@ -147,6 +147,22 @@ export async function tapTerminal(page: Page): Promise<void> {
   await page.locator(".terminal-mount canvas").click({ position: { x: 5, y: 5 } });
 }
 
+/**
+ * Puts the mouse over the visible part of the terminal's canvas (scrolled into view first;
+ * at 390 px the view starts below the fold), checking the canvas is what is under it.
+ */
+export async function pointAtTerminal(page: Page): Promise<void> {
+  const canvas = page.locator(".terminal-mount canvas");
+  await canvas.scrollIntoViewIfNeeded();
+  const box = (await canvas.boundingBox())!;
+  const vp = page.viewportSize()!;
+  const x = (Math.max(box.x, 0) + Math.min(box.x + box.width, vp.width)) / 2;
+  const y = (Math.max(box.y, 0) + Math.min(box.y + box.height, vp.height)) / 2;
+  const hit = await page.evaluate(({ x, y }) => (document.elementFromPoint(x, y)?.closest(".terminal-mount") ?? null) !== null, { x, y });
+  expect(hit, `the terminal is not under (${x}, ${y})`).toBe(true);
+  await page.mouse.move(x, y);
+}
+
 /** The latch as the view shows it. */
 export const latchOf = (page: Page) => view(page).getAttribute("data-latch");
 
