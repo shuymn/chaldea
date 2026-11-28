@@ -135,11 +135,12 @@ Files still to add or change for the key bar and cards (§2.5, §2.6):
 | `src/terminal/keys.ts` | `KeyToken` bytes (DECCKM), staging; reuses `ui/keys.ts` `imeOwnsEnter` for the IME rule | ~60 |
 | `src/terminal/KeyBar.tsx` | UI, beside `TerminalView.tsx` inside the `lazy()` boundary | — |
 | `src/terminal/TerminalView.tsx`, `OperateSwitch.tsx` | mount the key bar and its card mode; "Answer in terminal" focuses the Operate switch | — |
-| `src/terminal/attach.ts` | key-bar writes (plain bytes over attach, card `key` requests, card Retry) go through `dispatch` and the one write latch (§2.3, §6.0 "Write latch"); today only typed input and paste do | — |
+| `src/terminal/attach.ts` | key-bar writes share the admission and the one write latch (§2.3, §6.0 "Write latch"): plain bytes go over attach through `dispatch`, card `key` requests and card Retry still go through W2's HTTP command path; today only typed input and paste take the latch | — |
 | `src/ui/TerminalDisclosure.tsx` | "Answer in terminal" opens the view through the button's own gesture (its `Intent` records the credential generation, §6.0 "Loading"); today only the button opens it | — |
 | `src/sync/reducer.ts`, `ops.ts` | `cards` in the thread copy | ~60 |
 | `src/commands/*` | `key` slot, replies, Retry gate (validators already come from every schema, `codegen.mjs`) | ~70 |
 | `src/ui/AttentionBanner.tsx`, `attention.ts` | card list, "Answer in terminal" | ~40 |
+| `src/ui/App.tsx` | "Answer in terminal" on another followed thread selects it first, since its disclosure mounts only for the selected thread | — |
 | `crates/testkit/src/fake_cli/echo.rs` (or `--script`) | a directive that emits `PermissionRequest` (the `dsr`, `paste-off`, `alt`, and `cjk` directives exist) | — |
 
 W2's `request_policy` (W2-12) keeps its closed-view scope; `request_policy_open` (the open-view variant, which today refuses `POST /api/commands/key`) is extended for card keys: owner `key` POSTs from the bar (§6.3).
