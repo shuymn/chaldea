@@ -116,7 +116,10 @@ export default function TerminalView(props: {
           type="button"
           className="control"
           disabled={v.phase === "loading" || v.phase === "load_failed"}
-          onClick={() => ctl?.redraw()}
+          // Only while the button's intent is open: a panel shown by other means attaches nothing.
+          onClick={() => {
+            if (intent.shown()) ctl?.redraw();
+          }}
         >
           Redraw
         </button>

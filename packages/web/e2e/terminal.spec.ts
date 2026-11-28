@@ -5,7 +5,7 @@
 // T2-15 `layout_390`, `terminal_ime_enter`, `request_policy_open`; and `failed_resize_operating`,
 // `repair_while_loading`, `close_while_loading`, `refused_key_repeat`, `tab_traversal`,
 // `wasm_request_policy`, `wasm_redirect_refused`, `composition_focus_reset`,
-// `document_listeners_released`, `exit_key_composition`, `close_before_ticket`, `stale_composition_redraw`. What the CLI received comes
+// `document_listeners_released`, `exit_key_composition`, `close_before_ticket`, `stale_composition_redraw`, `redraw_while_closed`. What the CLI received comes
 // from FakeCli's report (e2e/reports.ts); frames from the routed attach socket.
 
 import type { Browser, Page, Request, Route } from "@playwright/test";
@@ -886,6 +886,23 @@ test("exit_key_composition", async ({ daemon, reports, page, browserName }) => {
   expect(typedText(tap.inputs())).toBe("日本語");
 });
 
+test("redraw_while_closed", async ({ daemon, page }) => {
+  // A panel shown by other means (a script clearing `hidden`) while the button says closed:
+  // its Redraw attaches nothing.
+  const tap = await attachTap(page);
+  await attached(daemon, page);
+  await terminalButton(page).click();
+  await expect(terminalButton(page)).toHaveAttribute("aria-expanded", "false");
+  await page.locator('[id$="-terminal"]').evaluate((p) => p.removeAttribute("hidden"));
+  await redrawButton(page).click();
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.opened()).toBe(1);
+  // Opened by the button, Redraw attaches.
+  await terminalButton(page).click();
+  await redrawButton(page).click();
+  await expect.poll(() => tap.opened()).toBe(2);
+});
+
 test("close_before_ticket", async ({ daemon, page }) => {
   // Closing through the button while the ticket is out: its answer opens no socket.
   const held: Route[] = [];
@@ -927,16 +944,28 @@ test("stale_composition_redraw", async ({ daemon, reports, page }) => {
   await expect(view(page)).toHaveAttribute("data-phase", "live");
   await operate(page).evaluate((i: HTMLInputElement) => i.click());
   await expect(operate(page)).toBeChecked();
-  // The old composition's end commits nothing on the new attempt.
+  // The old composition's end commits nothing on the new attempt, and the Enter confirming it
+  // right after stays in the 50 ms window.
+  await ta.evaluate((t) => {
+    t.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "日本語" }));
+    const e = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true, isComposing: false });
+    Object.defineProperty(e, "keyCode", { value: 13 });
+    t.dispatchEvent(e);
+  });
+  // An unpaired end (no start recorded) commits nothing either.
+  await page.waitForTimeout(COMPOSITION_WINDOW_MS + 50);
   await ta.evaluate((t) => t.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "日本語" })));
   await page.waitForTimeout(SILENCE_MS);
   expect(tap.inputs(1)).toEqual([]);
+  // A later fresh Enter arrives once.
+  await ta.press("Enter");
+  await expect.poll(() => typedText(tap.inputs(1))).toBe("\r");
   // A fresh composition commits once.
   await ta.evaluate((t) => {
     t.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
     t.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "変換" }));
   });
-  await expect.poll(() => typedText(tap.inputs(1))).toBe("変換");
+  await expect.poll(() => typedText(tap.inputs(1))).toBe("\r変換");
   await expect.poll(() => received(echo)).toMatch(/変換$/);
   expect(received(echo)).not.toContain("日本語");
 });

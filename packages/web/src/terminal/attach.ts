@@ -172,11 +172,8 @@ export class AttachController {
    */
   private composing = false;
   private lastCompositionEnd: number | null = null;
-  /**
-   * The attempt current at the latest `compositionstart` (undefined before any): its commit is
-   * admitted only while that attempt is still the current, unended one.
-   */
-  private compositionAttempt: Attempt | null | undefined = undefined;
+  /** The attempt current at the pending composition's `compositionstart`; null when none was recorded. */
+  private compositionAttempt: Attempt | null = null;
   /** The key code of the latest keydown, and those of refused gestures whose repeats are dropped. */
   private lastKey: string | null = null;
   private readonly refusedKeys = new Set<string>();
@@ -250,15 +247,17 @@ export class AttachController {
       this.composing = true;
       this.compositionAttempt = this.attempt;
     });
+    // The one commit rule (docs/design/t2-terminal.md §6.0 "Keyboard"): commit text reaches
+    // the PTY only from a composition whose `compositionstart` was recorded under the current,
+    // unended attempt. Any other `compositionend` (stale or unpaired) is stopped before
+    // ghostty-web, writes nothing, and still records its timestamp for the 50 ms Enter window,
+    // after both composing flags reset.
     on("compositionend", (e) => {
       const from = this.compositionAttempt;
-      this.compositionAttempt = undefined;
-      // A composition begun under an attempt that is no longer current (a Redraw, a socket
-      // end): ghostty-web never sees its end, so its commit writes nothing.
-      if (from !== undefined && (from === null || from !== this.attempt || from.ended)) {
+      this.compositionAttempt = null;
+      if (from === null || from !== this.attempt || from.ended) {
         e.stopPropagation();
         this.resetComposition();
-        return;
       }
       this.composing = false;
       this.lastCompositionEnd = e.timeStamp;
