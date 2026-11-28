@@ -16,11 +16,13 @@
 
 import { validators } from "@chaldea/contracts";
 import type { AttachServerMessage } from "@chaldea/contracts/generated/AttachServerMessage";
+import type { KeyToken } from "@chaldea/contracts/generated/KeyToken";
 import type { Ghostty } from "ghostty-web";
 
 import { type Fetch, postTicket, READ_TIMEOUT_MS } from "../http";
 import { imeOwnsEnter } from "../ui/keys";
 import type { Emulator, Size } from "./ghostty";
+import { barImeOwns, type Card, type CardMemory, type CardPort, isNav, keyBytes, stage } from "./keys";
 import { type LatchState, type Latches, canContinue } from "./latch";
 import { type Attached, attachedBytes } from "./snapshot";
 
@@ -63,9 +65,48 @@ interface AttachDeps {
   /** Makes the view's emulator inside `wrapper`; `swallowKey` is the IME guard. */
   readonly createEmulator: (wrapper: HTMLElement, ghostty: Ghostty, swallowKey: (e: KeyboardEvent) => boolean) => Emulator;
   readonly pasteId: () => string;
+  /** Card mode's page side and memory; without them the bar has plain mode only. */
+  readonly cards?: { readonly port: CardPort; readonly memory: CardMemory };
 }
 
 type Phase = "loading" | "load_failed" | "connecting" | "live" | "ended";
+
+/**
+ * The key bar (docs/design/t2-terminal.md §2.5, §6.0 "Card mode"):
+ * - `plain`: no open card of the attached launch; keys are attach bytes.
+ * - `card`: bound to one open card; arrows stage, any other key sends one `key` request.
+ * - `unbound`: the owner left the bound card for raw terminal keys; keys are attach bytes.
+ * - `stale`: bound, but the copy is not current: disabled, never unbound.
+ */
+export interface BarView {
+  readonly mode: "plain" | "card" | "unbound" | "stale";
+  /** Live, attached, and operating: the bar may act. */
+  readonly enabled: boolean;
+  /** The attached launch's open cards, and the bound one. */
+  readonly cards: readonly Card[];
+  readonly bound: Card | null;
+  readonly staged: readonly KeyToken[];
+  /** Deciding keys may send: false after a request that may have written, until the card closes. */
+  readonly decide: boolean;
+  /** Retry of the bound card's not-done request: from `open`, same card, launch, and attempt. */
+  readonly retry: boolean;
+  /** Forget of the last card request's unknown outcome (W2). */
+  readonly forget: boolean;
+  /** The last card request's result line. */
+  readonly result: string | null;
+}
+
+const NO_BAR: BarView = {
+  mode: "plain",
+  enabled: false,
+  cards: [],
+  bound: null,
+  staged: [],
+  decide: false,
+  retry: false,
+  forget: false,
+  result: null,
+};
 
 export interface ViewState {
   readonly attempt: number;
@@ -82,6 +123,7 @@ export interface ViewState {
   readonly latch: LatchState;
   /** Continue is offered: the latch is held with its reply in, and the screen is live. */
   readonly canContinue: boolean;
+  readonly bar: BarView;
 }
 
 /** Before the first attempt, in the controller and the view's fallback alike. */
@@ -95,6 +137,7 @@ export const INITIAL_VIEW: ViewState = {
   notice: null,
   latch: { kind: "open" },
   canContinue: false,
+  bar: NO_BAR,
 };
 
 /** The close codes the view explains (§6.0 "Close codes shown"). */
@@ -192,11 +235,33 @@ export class AttachController {
   /** The key code of the latest keydown, and those of refused gestures whose repeats are dropped. */
   private lastKey: string | null = null;
   private readonly refusedKeys = new Set<string>();
+  /**
+   * The card the owner picked (the picker, "Answer in terminal"); the bar binds to it while it
+   * is open, else to the first open card. `boundId` is the card it was last bound to, and
+   * `staged` the arrows staged for it.
+   */
+  private wantedId: string | null = null;
+  private boundId: string | null = null;
+  private staged: readonly KeyToken[] = [];
+  /** The last card request this view sent: its id, card, launch, and attempt. */
+  private lastCard: { readonly id: string; readonly approval: string; readonly launch: string; readonly attempt: number } | null = null;
 
   constructor(
     private readonly thread: string,
     private readonly deps: AttachDeps,
   ) {
+    const cards = deps.cards;
+    if (cards !== undefined) {
+      // Card replies come over HTTP, whatever the attempt: they settle the latch even after
+      // it ended, and a later view catches up on one that arrived while none was mounted.
+      this.acquired.push(
+        cards.port.subscribe(() => {
+          this.settleCards();
+          this.refresh();
+        }),
+      );
+      this.settleCards();
+    }
   }
 
   readonly subscribe = (l: () => void): (() => void) => {
@@ -287,6 +352,7 @@ export class AttachController {
   setOperate(on: boolean): void {
     const a = this.attempt;
     if (on && (a === null || a.ended || a.launch === null)) return;
+    this.staged = [];
     this.update({ operate: on });
     if (on) this.emulator?.focus();
   }
@@ -364,6 +430,7 @@ export class AttachController {
       sent: null,
     };
     this.attempt = a;
+    this.staged = [];
     this.update({
       attempt: a.id,
       phase: this.emulator === null ? "loading" : "connecting",
@@ -592,15 +659,182 @@ export class AttachController {
    * the socket open, Operate on, then the latch. True when the write was sent.
    */
   private dispatch(w: Parameters<Latches["admit"]>[2], frame: () => string | Uint8Array<ArrayBuffer>): boolean {
-    const a = this.attempt;
-    if (a === null || !this.current(a) || a.launch === null || !this.view.operate) return false;
-    if (this.deps.credential.generation() !== a.generation) return false;
-    const ws = a.socket;
-    if (ws?.readyState !== SOCKET_OPEN) return false;
-    const admitted = this.deps.latches.admit(this.thread, a.launch, w);
-    if (admitted) ws.send(frame());
+    const d = this.dispatchable();
+    if (d === null) return false;
+    const admitted = this.deps.latches.admit(this.thread, d.launch, w);
+    if (admitted) d.socket.send(frame());
     this.refresh();
     return admitted;
+  }
+
+  /**
+   * The dispatch check before the latch, shared by every write (attach frames and card
+   * requests alike): the attempt current and attached, its generation still in use, the
+   * socket open, Operate on.
+   */
+  private dispatchable(): { readonly attempt: Attempt; readonly launch: string; readonly socket: AttachSocket } | null {
+    const a = this.attempt;
+    if (a === null || !this.current(a) || a.launch === null || !this.view.operate) return null;
+    if (this.deps.credential.generation() !== a.generation) return null;
+    const ws = a.socket;
+    if (ws === null || ws.readyState !== SOCKET_OPEN) return null;
+    return { attempt: a, launch: a.launch, socket: ws };
+  }
+
+  /**
+   * A key bar tap. Plain and unbound mode write the token's bytes over attach (arrows by the
+   * emulator's DECCKM); card mode stages an arrow, and any other key sends the card request.
+   * The bar's Enter is the IME's while W2's guard says so (it sends nothing).
+   */
+  barKey(token: KeyToken, timeStamp: number): void {
+    if (barImeOwns(token, this.composing, timeStamp, this.lastCompositionEnd)) return;
+    const bar = this.view.bar;
+    if (!bar.enabled || bar.mode === "stale") return;
+    if (bar.mode === "card") {
+      if (isNav(token)) {
+        const next = stage(this.staged, token);
+        if (next !== null) this.staged = next;
+        this.refresh();
+        return;
+      }
+      this.cardKey(token);
+      return;
+    }
+    const appCursor = this.emulator?.appCursor() ?? false;
+    this.dispatch({ kind: "raw" }, () => this.encoder.encode(keyBytes(token, appCursor)));
+  }
+
+  /** Binds the bar to the open card `approval` (the card picker, "Answer in terminal"). */
+  bindCard(approval: string): void {
+    this.wantedId = approval;
+    this.refresh();
+  }
+
+  /** Clear: drops the staged arrows. */
+  clearStaged(): void {
+    this.staged = [];
+    this.refresh();
+  }
+
+  /**
+   * "Use raw terminal keys": leaves card context for the bound card until it closes. It
+   * clears the staged keys, disables its Retry, and writes nothing; the next tap is a fresh
+   * plain write.
+   */
+  useRawKeys(): void {
+    const bar = this.view.bar;
+    if (bar.mode !== "card" || bar.bound === null) return;
+    this.deps.cards?.memory.unbind(bar.bound.approvalId);
+    this.staged = [];
+    this.refresh();
+  }
+
+  /**
+   * A deciding key in card mode: one `key { launch_id, keys: [staged…, decide], approval_id }`
+   * through W2's command path, admitted by the one latch as a card request (`busy` until its
+   * reply).
+   */
+  private cardKey(token: KeyToken): void {
+    const cards = this.deps.cards;
+    const bound = this.view.bar.bound;
+    if (cards === undefined || bound === null || !this.view.bar.decide) return;
+    const d = this.dispatchable();
+    if (d === null || bound.launch !== d.launch) return;
+    const id = cards.port.newId();
+    const admitted = this.deps.latches.admit(this.thread, d.launch, { kind: "request", req: { cause: "card", id } });
+    if (!admitted) {
+      this.refresh();
+      return;
+    }
+    const keys = [...this.staged, token];
+    this.staged = [];
+    cards.memory.sent(id, bound.approvalId);
+    this.lastCard = { id, approval: bound.approvalId, launch: d.launch, attempt: d.attempt.id };
+    cards.port.send(id, d.launch, keys, bound.approvalId);
+    // W2 refused the gesture (a busy slot, a gate): nothing was sent.
+    if (cards.port.command(id) === null) {
+      cards.memory.dropped(id);
+      this.deps.latches.reply(this.thread, d.launch, id, "zero");
+    }
+    this.settleCards();
+    this.refresh();
+  }
+
+  /** Retry of the last card request, not done: the same command, from `open` only. */
+  retryCard(): void {
+    const cards = this.deps.cards;
+    const last = this.lastCard;
+    if (cards === undefined || last === null || !this.view.bar.retry) return;
+    const d = this.dispatchable();
+    if (d === null || d.attempt.id !== last.attempt || d.launch !== last.launch) return;
+    if (this.deps.latches.state(this.thread, d.launch).kind !== "open") return;
+    this.deps.latches.admit(this.thread, d.launch, { kind: "request", req: { cause: "card", id: last.id } });
+    cards.memory.sent(last.id, last.approval);
+    cards.port.retry(last.id);
+    this.settleCards();
+    this.refresh();
+  }
+
+  /** W2's Forget of the last card request's unknown outcome; the latch stays as it is. */
+  forgetCard(): void {
+    const last = this.lastCard;
+    if (last !== null && this.view.bar.forget) this.deps.cards?.port.forget(last.id);
+  }
+
+  /**
+   * Applies card request outcomes: the memory's, and the latch's outstanding card request,
+   * whichever view sent it (W2 keeps the command; the latch takes its reply once).
+   */
+  private settleCards(): void {
+    const cards = this.deps.cards;
+    if (cards === undefined) return;
+    const outcome = (id: string) => cards.port.command(id)?.outcome ?? null;
+    cards.memory.settle(outcome);
+    const cur = this.deps.latches.current(this.thread);
+    if (cur === null || cur.state.kind === "open" || cur.state.req.cause !== "card") return;
+    const o = outcome(cur.state.req.id);
+    if (o !== null && o !== "inflight") this.deps.latches.reply(this.thread, cur.launch, cur.state.req.id, o);
+  }
+
+  /** The bar as the view shows it, from the attempt, the latch, and the copy's cards. */
+  private barView(next: Omit<ViewState, "bar" | "latch" | "canContinue">, latch: LatchState): BarView {
+    const cards = this.deps.cards;
+    const a = this.attempt;
+    const launch = next.launch;
+    const enabled = next.phase === "live" && next.operate && a !== null && !a.ended && launch !== null;
+    const copy = cards?.port.copy() ?? { current: true, cards: [] };
+    const open = launch === null ? [] : copy.cards.filter((c) => c.launch === launch);
+    const bound = open.find((c) => c.approvalId === this.wantedId) ?? open[0] ?? null;
+    if ((bound?.approvalId ?? null) !== this.boundId) {
+      // A card change (it closed, or a first one opened) clears the staged keys.
+      this.boundId = bound?.approvalId ?? null;
+      this.staged = [];
+    }
+    const mode =
+      bound === null ? "plain" : cards?.memory.isUnbound(bound.approvalId) ? "unbound" : copy.current ? "card" : "stale";
+    const last = this.lastCard;
+    const cmd = last === null ? null : (cards?.port.command(last.id) ?? null);
+    const retry =
+      enabled &&
+      mode === "card" &&
+      latch.kind === "open" &&
+      last !== null &&
+      bound !== null &&
+      last.approval === bound.approvalId &&
+      last.launch === launch &&
+      last.attempt === a?.id &&
+      cmd?.retryable === true;
+    return {
+      mode,
+      enabled,
+      cards: open,
+      bound,
+      staged: mode === "card" ? this.staged : [],
+      decide: enabled && mode === "card" && bound !== null && !cards?.memory.wasAttempted(bound.approvalId),
+      retry,
+      forget: cmd?.unknown === true,
+      result: cmd?.text ?? null,
+    };
   }
 
   private pasteResult(a: Attempt, m: Extract<AttachServerMessage, { type: "paste_result" }>): void {
@@ -661,7 +895,8 @@ export class AttachController {
     const next = { ...this.view, ...patch };
     const launch = next.launch;
     const latch = launch === null ? ({ kind: "open" } as const) : this.deps.latches.state(this.thread, launch);
-    this.view = { ...next, latch, canContinue: next.phase === "live" && canContinue(latch) };
+    const bar = this.barView(next, latch);
+    this.view = { ...next, latch, canContinue: next.phase === "live" && canContinue(latch), bar };
     for (const l of this.listeners) l();
   }
 }

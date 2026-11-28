@@ -46,6 +46,8 @@ export interface GhosttyTerminal {
   scrollLines(amount: number): void;
   attachCustomWheelEventHandler(handler: (event: WheelEvent) => boolean): void;
   attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean): void;
+  /** A DEC private mode (`isAnsi` false). */
+  getMode(mode: number, isAnsi?: boolean): boolean;
 }
 
 export interface GhosttyFactory {
@@ -68,6 +70,8 @@ export interface Emulator {
   resetComposition(): void;
   /** Focus on a deliberate gesture (a tap on the terminal or Operate turning on). */
   focus(): void;
+  /** DECCKM (application cursor keys) as the emulator holds it: the key bar's arrows follow it. */
+  appCursor(): boolean;
   /** For the test build's handle: the local bytes the last `attached` was replayed as. */
   recordReplay(bytes: string): void;
   dispose(): void;
@@ -266,6 +270,7 @@ export function createEmulator(
       if (input) input.isComposing = false;
     },
     focus: () => terminal.focus(),
+    appCursor: () => terminal.getMode(1, false),
     recordReplay: (bytes) => {
       if (__CHALDEA_TEST_BUILD__) replay = bytes;
     },

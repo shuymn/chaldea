@@ -7,11 +7,16 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { AttachController, type CredentialView, type DisclosureIntent, INITIAL_VIEW, type ViewState } from "./attach";
 import { createEmulator, loadGhostty } from "./ghostty";
+import { KeyBar } from "./KeyBar";
+import { type AnswerRequest, CardMemory, type CardPort } from "./keys";
 import { heldText, Latches } from "./latch";
 import { OperateSwitch } from "./OperateSwitch";
 
 /** One latch store per page: it outlives views and attempts (§6.0 "Write latch"). */
 const latches = new Latches();
+/** Card mode's memory, per page like the latches. */
+const cardMemory = new CardMemory();
+
 
 const noSubscribe = () => () => {};
 const initial = () => INITIAL_VIEW;
@@ -43,8 +48,11 @@ export default function TerminalView(props: {
   credential: CredentialView;
   /** Opening starts the first attempt; closing ends it and keeps the last screen (D5). */
   intent: DisclosureIntent;
+  /** The thread copy's cards and W2's card key path (the page's side, `ui/cardPort.ts`). */
+  cards: CardPort;
+  answer: AnswerRequest | null;
 }) {
-  const { thread, codex, credential, intent } = props;
+  const { thread, codex, credential, intent, cards, answer } = props;
   const wrapper = useRef<HTMLDivElement>(null);
   const operateRef = useRef<HTMLInputElement>(null);
   const [ctl, setCtl] = useState<AttachController | null>(null);
@@ -59,6 +67,7 @@ export default function TerminalView(props: {
       loadGhostty: () => loadGhostty(),
       createEmulator: (w, ghostty, swallow) => createEmulator(w, ghostty, swallow),
       pasteId: () => crypto.randomUUID(),
+      cards: { port: cards, memory: cardMemory },
     });
     setCtl(c);
     // Follows the intent as it changes, not a later render: the first attempt starts only
@@ -81,8 +90,21 @@ export default function TerminalView(props: {
       unsubscribe();
       c.dispose();
     };
-  }, [thread, credential, intent, hint]);
+  }, [thread, credential, intent, hint, cards]);
   const v = useSyncExternalStore(ctl?.subscribe ?? noSubscribe, ctl?.getState ?? initial);
+  // "Answer in terminal": the bar binds to the card, and the Operate switch takes focus once
+  // it can (it is disabled until the view is live).
+  const focusOperate = useRef<number | null>(null);
+  useEffect(() => {
+    if (answer === null || ctl === null) return;
+    ctl.bindCard(answer.approvalId);
+    focusOperate.current = answer.seq;
+  }, [answer, ctl]);
+  useEffect(() => {
+    if (focusOperate.current === null || v.phase !== "live") return;
+    focusOperate.current = null;
+    operateRef.current?.focus();
+  }, [v.phase, answer, ctl]);
   const held = heldText(v.latch);
   return (
     <section
@@ -131,6 +153,7 @@ export default function TerminalView(props: {
       </p>
       {codex && <p className="text-sm">On Windows, Codex may lose typed non-ASCII text.</p>}
       <div ref={wrapper} className="terminal-wrap" data-disconnected={v.phase === "ended" ? "" : undefined} />
+      <KeyBar bar={v.bar} ctl={ctl} id={`${thread}-keybar`} />
     </section>
   );
 }

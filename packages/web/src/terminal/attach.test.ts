@@ -1,15 +1,18 @@
 // The attach client over a fake socket and emulator (docs/design/t2-terminal.md §2.2–§2.4,
 // §6.0): `latch.gate` (T2-6), `attach.paste` (T2-8), `attach.replies` (T2-9),
-// `attempt.lifecycle` (T2-12), the first resize per socket (T2-7), and the IME guard.
+// `attempt.lifecycle` (T2-12), the first resize per socket (T2-7), the IME guard, and the key
+// bar (T2-11): `keybar.encode`, `keybar.card`.
 
 // @vitest-environment jsdom
 
 import type { AttachServerMessage } from "@chaldea/contracts/generated/AttachServerMessage";
+import type { KeyToken } from "@chaldea/contracts/generated/KeyToken";
 import type { Ghostty } from "ghostty-web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { AttachController, type AttachSocket, closeReason, type CredentialView, RESIZE_DEBOUNCE_MS } from "./attach";
 import type { Emulator, Size } from "./ghostty";
+import { type Card, type CardCommand, type CardCopy, CardMemory, type CardPort, keyBytes, MAX_STAGED } from "./keys";
 import { Latches } from "./latch";
 
 const THREAD = "00000000-0000-4000-8000-000000000001";
@@ -81,6 +84,11 @@ class FakeEmulator implements Emulator {
   focus(): void {
     this.calls.push("focus");
   }
+  /** DECCKM as the emulator holds it. */
+  decckm = false;
+  appCursor(): boolean {
+    return this.decckm;
+  }
   recordReplay(): void {}
   compositionResets = 0;
   resetComposition(): void {
@@ -115,7 +123,53 @@ interface Ticket {
   answer: (r: Response) => void;
 }
 
-function setup(opts: { load?: () => Promise<Ghostty> } = {}) {
+/** The page's side of card mode, by hand: W2's slot per command id and the copy's cards. */
+class FakePort implements CardPort {
+  state: CardCopy = { current: true, cards: [] };
+  readonly cmds = new Map<string, CardCommand>();
+  readonly sent: { id: string; launch: string; keys: readonly KeyToken[]; approval: string }[] = [];
+  readonly retried: string[] = [];
+  readonly forgotten: string[] = [];
+  /** W2 refuses the next gesture (a busy slot): no command is made. */
+  refuse = false;
+  private ids = 0;
+  private readonly listeners = new Set<() => void>();
+  copy = () => this.state;
+  subscribe = (l: () => void) => {
+    this.listeners.add(l);
+    return () => this.listeners.delete(l);
+  };
+  listenerCount = () => this.listeners.size;
+  newId = () => `c${++this.ids}`;
+  send = (id: string, launch: string, keys: readonly KeyToken[], approval: string) => {
+    this.sent.push({ id, launch, keys, approval });
+    if (this.refuse) return;
+    this.cmds.set(id, { outcome: "inflight", retryable: false, unknown: false, text: "Card key: sending…" });
+    this.emit();
+  };
+  command = (id: string) => this.cmds.get(id) ?? null;
+  retry = (id: string) => {
+    this.retried.push(id);
+    this.cmds.set(id, { outcome: "inflight", retryable: false, unknown: false, text: "Card key: sending…" });
+    this.emit();
+  };
+  forget = (id: string) => {
+    this.forgotten.push(id);
+  };
+  reply(id: string, c: Partial<CardCommand> & Pick<CardCommand, "outcome">): void {
+    this.cmds.set(id, { retryable: false, unknown: false, text: `Card key: ${c.outcome}`, ...c });
+    this.emit();
+  }
+  setCards(cards: Card[], current = true): void {
+    this.state = { current, cards };
+    this.emit();
+  }
+  private emit(): void {
+    for (const l of this.listeners) l();
+  }
+}
+
+function setup(opts: { load?: () => Promise<Ghostty>; port?: FakePort; memory?: CardMemory; latches?: Latches } = {}) {
   const tickets: Ticket[] = [];
   const sockets: FakeSocket[] = [];
   const emulators: FakeEmulator[] = [];
@@ -131,7 +185,9 @@ function setup(opts: { load?: () => Promise<Ghostty> } = {}) {
     },
     unauthorized: (g) => unauthorized.push(g),
   };
-  const latches = new Latches();
+  const latches = opts.latches ?? new Latches();
+  const port = opts.port ?? new FakePort();
+  const memory = opts.memory ?? new CardMemory();
   let pastes = 0;
   const deps = {
     fetch: (_path: string, init: RequestInit) =>
@@ -154,6 +210,7 @@ function setup(opts: { load?: () => Promise<Ghostty> } = {}) {
       return e;
     },
     pasteId: () => `p${++pastes}`,
+    cards: { port, memory },
   };
   const wrapper = document.createElement("div");
   document.body.append(wrapper);
@@ -192,7 +249,7 @@ function setup(opts: { load?: () => Promise<Ghostty> } = {}) {
     for (const l of listeners) l();
   };
   const listenerCount = () => listeners.size;
-  return { ctl, deps, tickets, sockets, emulators, latches, wrapper, flush, grant, live, paste, setGeneration, unauthorized, start, exits, listenerCount };
+  return { ctl, deps, tickets, sockets, emulators, latches, wrapper, flush, grant, live, paste, setGeneration, unauthorized, start, exits, listenerCount, port, memory };
 }
 
 afterEach(() => {
@@ -1014,3 +1071,297 @@ async function operatingWithKeys() {
   const keyup = (code: string) => target.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, code }));
   return { t, ws, em, keydown, keyup, target };
 }
+
+// ---- the key bar (docs/design/t2-terminal.md §2.5, §6.0 "Card mode", T2-11) ---------------
+
+const TOKENS: [KeyToken, string, string][] = [
+  ["enter", "\r", "\r"],
+  ["escape", "\x1b", "\x1b"],
+  ["tab", "\t", "\t"],
+  ["backspace", "\x7f", "\x7f"],
+  ["ctrl_c", "\x03", "\x03"],
+  ["up", "\x1b[A", "\x1bOA"],
+  ["down", "\x1b[B", "\x1bOB"],
+  ["right", "\x1b[C", "\x1bOC"],
+  ["left", "\x1b[D", "\x1bOD"],
+  [{ char: "1" }, "1", "1"],
+];
+
+const CARD = (n = 1, launch = LAUNCH): Card => ({
+  approvalId: `a${n}`,
+  launch,
+  toolName: "Bash",
+  preview: `{"command":"echo ${n}"}`,
+});
+
+/** A live, operating view whose thread has `cards` open. */
+async function carded(cards: Card[] = [CARD()], o: Parameters<typeof setup>[0] = {}) {
+  const t = setup(o);
+  t.port.setCards(cards);
+  const ws = await t.live();
+  t.ctl.setOperate(true);
+  return { ...t, ws };
+}
+
+describe("keybar.encode", () => {
+  test("each token's bytes, arrows by DECCKM", () => {
+    for (const [t, normal, app] of TOKENS) {
+      expect(keyBytes(t, false), JSON.stringify(t)).toBe(normal);
+      expect(keyBytes(t, true), JSON.stringify(t)).toBe(app);
+    }
+  });
+
+  test("plain mode writes each token's bytes over attach, arrows by the emulator's DECCKM", async () => {
+    const t = setup();
+    const ws = await t.live();
+    t.ctl.setOperate(true);
+    const em = t.emulators[0]!;
+    for (const decckm of [false, true]) {
+      em.decckm = decckm;
+      for (const [tok] of TOKENS) t.ctl.barKey(tok, 0);
+    }
+    expect(ws.inputs()).toEqual(
+      [...TOKENS.map(([, n]) => n), ...TOKENS.map(([, , a]) => a)].map((b) => ({ binary: b })),
+    );
+    expect(t.port.sent).toEqual([]);
+    expect(t.ctl.getState().bar.mode).toBe("plain");
+  });
+
+  test("while Operate is off, or the attempt ended, the bar writes nothing", async () => {
+    const t = setup();
+    const ws = await t.live();
+    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0);
+    expect(t.ctl.getState().bar.enabled).toBe(false);
+    t.ctl.setOperate(true);
+    t.ctl.hide();
+    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0);
+    expect(ws.inputs()).toEqual([]);
+  });
+
+  test("the bar's Enter is the IME's during a composition and within its window; other keys are not", async () => {
+    const t = setup();
+    const ws = await t.live();
+    t.ctl.setOperate(true);
+    t.wrapper.dispatchEvent(new CompositionEvent("compositionstart"));
+    t.ctl.barKey("enter", 10);
+    t.ctl.barKey("tab", 10);
+    const ce = new CompositionEvent("compositionend", { data: "" });
+    t.wrapper.dispatchEvent(ce);
+    const end = ce.timeStamp;
+    t.ctl.barKey("enter", end + 10);
+    expect(ws.inputs()).toEqual([{ binary: "\t" }]);
+    t.ctl.barKey("enter", end + 100);
+    expect(ws.inputs()).toEqual([{ binary: "\t" }, { binary: "\r" }]);
+  });
+
+  test("a plain bar key passes the one latch: refused while a paste is in flight, then held", async () => {
+    const t = setup();
+    const ws = await t.live();
+    t.ctl.setOperate(true);
+    t.paste("p");
+    t.ctl.barKey("enter", 0);
+    expect(ws.inputs()).toEqual([{ type: "paste", paste_id: "p1", text: "p" }]);
+    expect(t.latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", why: "refused" });
+  });
+});
+
+describe("keybar.card", () => {
+  test("arrows stage; one deciding key sends one key request with the staged arrows, no attach byte", async () => {
+    const t = await carded();
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "card", bound: CARD(), decide: true });
+    t.ctl.barKey("down", 0);
+    t.ctl.barKey("down", 0);
+    expect(t.ctl.getState().bar.staged).toEqual(["down", "down"]);
+    expect(t.port.sent).toEqual([]);
+    t.ctl.barKey({ char: "1" }, 0);
+    expect(t.port.sent).toEqual([{ id: "c1", launch: LAUNCH, keys: ["down", "down", { char: "1" }], approval: "a1" }]);
+    expect(t.ws.inputs()).toEqual([]);
+    expect(t.latches.state(THREAD, LAUNCH)).toEqual({ kind: "busy", req: { cause: "card", id: "c1" } });
+    expect(t.ctl.getState().bar.staged).toEqual([]);
+    // In flight: deciding keys are disabled, and a tap sends nothing more.
+    expect(t.ctl.getState().bar.decide).toBe(false);
+    t.ctl.barKey("enter", 0);
+    expect(t.port.sent).toHaveLength(1);
+  });
+
+  test("at most 31 arrows stage; Clear drops them", async () => {
+    const t = await carded();
+    for (let i = 0; i < MAX_STAGED + 3; i++) t.ctl.barKey("up", 0);
+    expect(t.ctl.getState().bar.staged).toHaveLength(31);
+    t.ctl.clearStaged();
+    expect(t.ctl.getState().bar.staged).toEqual([]);
+  });
+
+  test("staged arrows clear on a card, Operate, or socket change", async () => {
+    const t = await carded([CARD(1), CARD(2)]);
+    t.ctl.barKey("down", 0);
+    t.ctl.bindCard("a2");
+    expect(t.ctl.getState().bar).toMatchObject({ bound: CARD(2), staged: [] });
+    t.ctl.barKey("down", 0);
+    t.ctl.setOperate(false);
+    t.ctl.setOperate(true);
+    expect(t.ctl.getState().bar.staged).toEqual([]);
+    t.ctl.barKey("down", 0);
+    // The bound card closes: the bar binds the next one, nothing staged.
+    t.port.setCards([CARD(1)]);
+    expect(t.ctl.getState().bar).toMatchObject({ bound: CARD(1), staged: [] });
+    t.ctl.barKey("down", 0);
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets[1]!.msg(ATTACHED());
+    t.ctl.setOperate(true);
+    expect(t.ctl.getState().bar.staged).toEqual([]);
+  });
+
+  test("written: the latch opens, and deciding keys stay disabled until the stream closes the card", async () => {
+    const t = await carded();
+    t.ctl.barKey("enter", 0);
+    t.port.reply("c1", { outcome: "written" });
+    expect(t.latches.state(THREAD, LAUNCH)).toEqual({ kind: "open" });
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "card", decide: false });
+    t.ctl.barKey({ char: "2" }, 0);
+    expect(t.port.sent).toHaveLength(1);
+    // No automatic raw fallback either.
+    expect(t.ws.inputs()).toEqual([]);
+    // Superseded (the stream closed it): no card is bound, and a later card is a fresh one.
+    t.port.setCards([]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "plain", bound: null });
+    t.port.setCards([CARD(2)]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "card", bound: CARD(2), decide: true });
+  });
+
+  test("an uncertain reply holds the latch and keeps deciding keys disabled", async () => {
+    const t = await carded();
+    t.ctl.barKey("enter", 0);
+    t.port.reply("c1", { outcome: "uncertain", unknown: true });
+    expect(t.latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", why: "uncertain", req: { cause: "card", id: "c1" } });
+    expect(t.ctl.getState().bar).toMatchObject({ decide: false, forget: true });
+    t.ctl.forgetCard();
+    expect(t.port.forgotten).toEqual(["c1"]);
+    expect(t.ctl.continueWrites).toBeDefined();
+    t.ctl.continueWrites();
+    expect(t.latches.state(THREAD, LAUNCH)).toEqual({ kind: "open" });
+    expect(t.ctl.getState().bar.decide).toBe(false);
+  });
+
+  test("a zero-byte reply (key_not_written) opens the latch and the deciding keys again", async () => {
+    const t = await carded();
+    t.ctl.barKey("enter", 0);
+    t.port.reply("c1", { outcome: "zero" });
+    expect(t.latches.state(THREAD, LAUNCH)).toEqual({ kind: "open" });
+    expect(t.ctl.getState().bar.decide).toBe(true);
+  });
+
+  test("W2 refusing the gesture sends nothing and leaves the latch open", async () => {
+    const t = await carded();
+    t.port.refuse = true;
+    t.ctl.barKey("enter", 0);
+    expect(t.latches.state(THREAD, LAUNCH)).toEqual({ kind: "open" });
+    expect(t.ctl.getState().bar.decide).toBe(true);
+  });
+
+  test("a card tap while a paste is in flight is refused and holds the latch; no request", async () => {
+    const t = await carded();
+    t.paste("p");
+    t.ctl.barKey("enter", 0);
+    expect(t.port.sent).toEqual([]);
+    expect(t.latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", why: "refused", req: { cause: "paste" } });
+  });
+
+  test("while Operate is off, no card key or Retry sends", async () => {
+    const t = await carded();
+    t.ctl.barKey("enter", 0);
+    t.port.reply("c1", { outcome: "zero", retryable: true });
+    expect(t.ctl.getState().bar.retry).toBe(true);
+    t.ctl.setOperate(false);
+    expect(t.ctl.getState().bar.retry).toBe(false);
+    t.ctl.retryCard();
+    t.ctl.barKey("enter", 0);
+    expect([t.port.sent.length, t.port.retried]).toEqual([1, []]);
+  });
+
+  test("Retry of a not-done request: from open, the same command; a changed card, launch, or attempt disables it", async () => {
+    const t = await carded([CARD(1), CARD(2)]);
+    t.ctl.barKey("enter", 0);
+    t.port.reply("c1", { outcome: "zero", retryable: true });
+    expect(t.ctl.getState().bar.retry).toBe(true);
+    t.ctl.retryCard();
+    expect(t.port.retried).toEqual(["c1"]);
+    expect(t.latches.state(THREAD, LAUNCH)).toEqual({ kind: "busy", req: { cause: "card", id: "c1" } });
+    t.port.reply("c1", { outcome: "zero", retryable: true });
+    // Another card bound: disabled.
+    t.ctl.bindCard("a2");
+    expect(t.ctl.getState().bar.retry).toBe(false);
+    t.ctl.retryCard();
+    expect(t.port.retried).toEqual(["c1"]);
+    t.ctl.bindCard("a1");
+    expect(t.ctl.getState().bar.retry).toBe(true);
+    // Not from held.
+    t.paste("p");
+    t.ctl.barKey("tab", 0);
+    expect(t.ctl.getState().bar.retry).toBe(false);
+    t.ws.msg({ type: "paste_result", paste_id: "p1", outcome: "written", bytes_written: 1, reason: null });
+    t.ctl.continueWrites();
+    expect(t.ctl.getState().bar.retry).toBe(true);
+    // A new attempt: disabled.
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets[1]!.msg(ATTACHED());
+    t.ctl.setOperate(true);
+    expect(t.ctl.getState().bar.retry).toBe(false);
+    t.ctl.retryCard();
+    expect(t.port.retried).toEqual(["c1"]);
+  });
+
+  test("a card of another launch, or none: plain mode", async () => {
+    const t = await carded([CARD(1, "other-launch")]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "plain", bound: null });
+    t.ctl.barKey("enter", 0);
+    expect(t.ws.inputs()).toEqual([{ binary: "\r" }]);
+    expect(t.port.sent).toEqual([]);
+  });
+
+  test("a stale copy while bound disables the bar; it never unbinds", async () => {
+    const t = await carded();
+    t.port.setCards([CARD()], false);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "stale", bound: CARD() });
+    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0);
+    t.ctl.useRawKeys();
+    expect([t.port.sent, t.ws.inputs(), t.ctl.getState().bar.mode]).toEqual([[], [], "stale"]);
+    t.port.setCards([CARD()], true);
+    expect(t.ctl.getState().bar.mode).toBe("card");
+  });
+
+  test("Use raw terminal keys writes nothing, clears staged keys and Retry; the next tap is plain bytes", async () => {
+    const t = await carded();
+    t.ctl.barKey("enter", 0);
+    t.port.reply("c1", { outcome: "zero", retryable: true });
+    t.ctl.barKey("down", 0);
+    t.ctl.useRawKeys();
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "unbound", staged: [], retry: false });
+    expect(t.ws.inputs()).toEqual([]);
+    t.ctl.barKey("down", 0);
+    t.ctl.barKey("enter", 0);
+    expect(t.ws.inputs()).toEqual([{ binary: "\x1b[B" }, { binary: "\r" }]);
+    expect(t.port.sent).toHaveLength(1);
+  });
+
+  test("a reply after the attempt ended settles the held latch; a later view catches up", async () => {
+    const latches = new Latches();
+    const memory = new CardMemory();
+    const port = new FakePort();
+    const t = await carded([CARD()], { latches, memory, port });
+    t.ctl.barKey("enter", 0);
+    t.ctl.redraw();
+    expect(latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", why: "interrupted", replied: false });
+    t.ctl.dispose();
+    expect(port.listenerCount()).toBe(0);
+    // The reply arrives while no view is mounted.
+    port.reply("c1", { outcome: "written" });
+    expect(latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", replied: false });
+    const u = setup({ latches, memory, port });
+    expect(latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", replied: true, uncertain: false });
+    await u.live();
+    expect(u.ctl.getState()).toMatchObject({ canContinue: true, bar: { mode: "card", decide: false } });
+  });
+});

@@ -93,6 +93,9 @@ function setup(proposal: { cols: number; rows: number } | null = { cols: 132, ro
     attachCustomKeyEventHandler(h: (e: KeyboardEvent) => boolean) {
       key = h;
     }
+    getMode() {
+      return false;
+    }
   }
   const terminal = new FakeTerminal();
   const factory: GhosttyFactory = {
