@@ -125,14 +125,21 @@ export async function untilScreen(page: Page, text: string): Promise<void> {
   await expect.poll(() => screenText(page), { message: `the screen never showed ${text}`, timeout: 20_000 }).toContain(text);
 }
 
-/** A paste on the terminal (its hidden textarea), as the browser would dispatch it. */
-export async function pasteInto(page: Page, text: string): Promise<void> {
-  await page.evaluate((text) => {
-    const ta = document.querySelector(".terminal-mount textarea");
-    const e = new Event("paste", { bubbles: true, cancelable: true });
-    Object.defineProperty(e, "clipboardData", { value: { getData: (t: string) => (t === "text/plain" ? text : "") } });
-    ta?.dispatchEvent(e);
-  }, text);
+/**
+ * A paste on the terminal as the browser would dispatch it: on its hidden textarea, or on its
+ * mount element (where ghostty-web's input handler also listens).
+ */
+export async function pasteInto(page: Page, text: string, on: "textarea" | "mount" = "textarea"): Promise<void> {
+  await page.evaluate(
+    ({ text, on }) => {
+      const target = document.querySelector(on === "textarea" ? ".terminal-mount textarea" : ".terminal-mount");
+      if (target === null) throw new Error(`no ${on} to paste on`);
+      const e = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(e, "clipboardData", { value: { getData: (t: string) => (t === "text/plain" ? text : "") } });
+      target.dispatchEvent(e);
+    },
+    { text, on },
+  );
 }
 
 /** Focuses the terminal as a tap would (ghostty-web focuses its textarea on mousedown). */

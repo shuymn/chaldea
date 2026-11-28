@@ -2,7 +2,10 @@
 // `lazy_load`, `wasm_failure`; T2-6 `read_only_writes_nothing`; T2-8 `paste_one_frame`; T2-10
 // `paste_then_enter`, `split_typing`, `pending_held_continue`, `lost_reply_redraw`; T2-12
 // `late_ticket`, `hide_show_keeps_other`, `credential_change`, `ended`, `pagehide`, two tabs;
-// T2-15 `layout_390`, `terminal_ime_enter`, `request_policy_open`. What the CLI received comes
+// T2-15 `layout_390`, `terminal_ime_enter`, `request_policy_open`; and `failed_resize_operating`,
+// `repair_while_loading`, `close_while_loading`, `refused_key_repeat`, `tab_traversal`,
+// `wasm_request_policy`, `wasm_redirect_refused`, `composition_focus_reset`,
+// `document_listeners_released`. What the CLI received comes
 // from FakeCli's report (e2e/reports.ts); frames from the routed attach socket.
 
 import type { Browser, Page, Request, Route } from "@playwright/test";
@@ -121,6 +124,8 @@ test("read_only_writes_nothing", async ({ daemon, reports, page }) => {
   const tap = await attachTap(page);
   await openThread(page, daemon, thread);
   await openTerminal(page);
+  const attachedFrame = tap.server.find((f) => f.kind === "text" && f.msg.type === "attached");
+  expect(attachedFrame, "the CLI never reached the alternate screen").toMatchObject({ msg: { modes: { alt_screen: true } } });
   const before = received(echo);
   await expect(operate(page)).not.toBeChecked();
   await tapTerminal(page);
@@ -142,6 +147,11 @@ test("read_only_writes_nothing", async ({ daemon, reports, page }) => {
   expect(tap.client.every((f) => f.kind === "text" && f.msg.type === "resize")).toBe(true);
   expect(keyPosts).toEqual([]);
   expect(received(echo)).toBe(before);
+  // The same path writes once Operate is on: the silence above was the view's.
+  await operating(page);
+  await page.keyboard.type("z");
+  await expect.poll(() => received(echo)).toBe(`${before}z`);
+  expect(typedText(tap.inputs())).toBe("z");
 });
 
 test("paste_one_frame", async ({ daemon, reports, page }) => {
@@ -162,6 +172,11 @@ test("paste_one_frame", async ({ daemon, reports, page }) => {
   const result = tap.server.find((f) => f.socket === 0 && f.kind === "text" && f.msg.type === "paste_result");
   expect(result).toMatchObject({ msg: { outcome: "written", paste_id: pasteIdOf(tap.inputs(0)[0]) } });
   await expect.poll(() => received(onEcho)).toContain(`${PASTE_ON}two\rlines 日本${PASTE_OFF}`);
+  // A paste on the mount element is taken the same way.
+  await pasteInto(page, "on the mount", "mount");
+  await expect.poll(() => tap.inputs(0)).toHaveLength(2);
+  expect(tap.inputs(0)[1]).toMatchObject({ kind: "text", msg: { type: "paste", text: "on the mount" } });
+  await expect.poll(() => received(onEcho)).toContain(`${PASTE_ON}on the mount${PASTE_OFF}`);
 
   await selectThread(page, off);
   await openTerminal(page);
@@ -175,6 +190,10 @@ test("paste_one_frame", async ({ daemon, reports, page }) => {
   expect(tap.client.filter((f) => f.kind === "binary")).toEqual([]);
   await page.waitForTimeout(SILENCE_MS);
   expect(received(offEcho)).toBe(offBefore);
+  // The refusal wrote zero bytes and left the latch open: a key arrives next, alone.
+  await tapTerminal(page);
+  await page.keyboard.type("k");
+  await expect.poll(() => received(offEcho)).toBe(`${offBefore}k`);
 });
 
 /** Holds the server's `paste_result` frames until `release()`d, in order. */
@@ -262,6 +281,10 @@ test("split_typing", async ({ daemon, reports, page }) => {
   await continueButton(page).click();
   await page.waitForTimeout(SILENCE_MS);
   expect(tap.inputs()).toHaveLength(1);
+  // A fresh key after Continue arrives, right after the paste.
+  await tapTerminal(page);
+  await page.keyboard.type("z");
+  await expect.poll(() => received(echo).slice(received(echo).indexOf(PASTE_ON))).toBe(`${PASTE_ON}hello ${PASTE_OFF}z`);
 });
 
 test("pending_held_continue", async ({ daemon, reports, page }) => {
@@ -595,4 +618,237 @@ test("request_policy_open", async ({ daemon, page }) => {
   expect(tokens.size).toBe(1);
   const [token] = [...tokens];
   for (const s of sockets) expect(s.includes(token!), "the token is in a socket URL").toBe(false);
+});
+
+test("failed_resize_operating", async ({ daemon, reports, page }) => {
+  const tap = await attachTap(page);
+  const thread = await attached(daemon, page);
+  const echo = await echoOf(daemon, reports, thread);
+  await operating(page);
+  const at = tap.server.find((f) => f.kind === "text" && f.msg.type === "attached");
+  const size = at?.kind === "text" ? { cols: at.msg.cols, rows: at.msg.rows } : { cols: 80, rows: 24 };
+  // The host could not apply a resize: Operate turns off, and a key sends nothing.
+  tap.inject(0, { type: "size", ...size, ok: false });
+  await expect(operate(page)).not.toBeChecked();
+  await expect(view(page).locator("[data-terminal-status]")).toContainText("the screen may be incomplete");
+  await page.keyboard.type("x");
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.inputs()).toEqual([]);
+  // Turned on again, the same key path writes.
+  await operating(page);
+  await page.keyboard.type("y");
+  await expect.poll(() => received(echo)).toMatch(/y$/);
+  expect(typedText(tap.inputs())).toBe("y");
+});
+
+/** Resolves once `page` uses a credential other than the one its first events ticket used. */
+function nextCredential(page: Page): Promise<void> {
+  const g = gate();
+  let first: string | null = null;
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname !== "/api/ws-ticket") return;
+    if ((r.postDataJSON() as { purpose?: unknown }).purpose !== "events") return;
+    const auth = r.headers().authorization ?? "";
+    first ??= auth;
+    if (auth !== first) g.open();
+  });
+  return g.promise;
+}
+
+for (const held of ["chunk", "wasm"] as const) {
+  test(`repair_while_loading (${held})`, async ({ daemon, page, context }) => {
+    const changed = nextCredential(page);
+    const tickets: string[] = [];
+    page.on("request", (r) => {
+      if (new URL(r.url()).pathname === "/api/ws-ticket") tickets.push(String((r.postDataJSON() as { purpose?: unknown }).purpose));
+    });
+    const release = gate();
+    const requested = gate();
+    await page.route(held === "chunk" ? /\/assets\/TerminalView-.*\.js$/ : /\/assets\/ghostty-vt-.*\.wasm$/, async (route) => {
+      requested.open();
+      await release.promise;
+      await route.continue();
+    });
+    const thread = await openGate(daemon);
+    await openThread(page, daemon, thread);
+    await page.locator("summary", { hasText: "Terminal" }).click();
+    await requested.promise;
+    // Re-pairing in another tab while the view loads: the open gesture's generation is retired.
+    const second = await context.newPage();
+    await openLink(second, await daemon.pairUrl());
+    await changed;
+    release.open();
+    await expect(view(page).locator("[data-terminal-status]")).toHaveText("Disconnected · last screen (the pairing changed)", {
+      timeout: 20_000,
+    });
+    await page.waitForTimeout(SILENCE_MS);
+    expect(tickets.filter((t) => t.startsWith("attach:"))).toEqual([]);
+    // Redraw is a fresh gesture under the new pairing: it attaches.
+    await redrawButton(page).click();
+    await expect(view(page)).toHaveAttribute("data-phase", "live", { timeout: 20_000 });
+    expect(tickets.filter((t) => t.startsWith("attach:"))).toEqual([`attach:${thread}`]);
+    await second.close();
+  });
+}
+
+test("close_while_loading", async ({ daemon, page }) => {
+  const tickets: string[] = [];
+  page.on("request", (r) => {
+    if (new URL(r.url()).pathname === "/api/ws-ticket") tickets.push(String((r.postDataJSON() as { purpose?: unknown }).purpose));
+  });
+  const release = gate();
+  const requested = gate();
+  await page.route(/\/assets\/TerminalView-.*\.js$/, async (route) => {
+    requested.open();
+    await release.promise;
+    await route.continue();
+  });
+  const thread = await openGate(daemon);
+  await openThread(page, daemon, thread);
+  const summary = page.locator("summary", { hasText: "Terminal" });
+  await summary.click();
+  await requested.promise;
+  // Closed before the chunk arrives: the view mounts and starts nothing.
+  await summary.click();
+  release.open();
+  // Hidden in the closed disclosure, so not by its role.
+  await expect(page.locator('section[aria-label="Terminal view"]')).toHaveAttribute("data-phase", "loading");
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tickets.filter((t) => t.startsWith("attach:"))).toEqual([]);
+  expect(await page.locator(".terminal-mount").count()).toBe(0);
+  // Opening it again starts the view.
+  await openTerminal(page);
+  expect(tickets.filter((t) => t.startsWith("attach:"))).toEqual([`attach:${thread}`]);
+});
+
+test("refused_key_repeat", async ({ daemon, reports, page }) => {
+  const tap = await attachTap(page);
+  const hold = holdPasteResults(tap);
+  const thread = await attached(daemon, page);
+  const echo = await echoOf(daemon, reports, thread);
+  await operating(page);
+  await pasteInto(page, "hello ");
+  await expect.poll(hold.count).toBe(1);
+  // Enter held down before `paste_result`: refused.
+  await page.keyboard.down("Enter");
+  await expect.poll(() => latchOf(page)).toBe("held");
+  hold.release();
+  await expect(continueButton(page)).toBeEnabled();
+  // Continue without moving focus (a second device or an assistive tool), the key still down.
+  await continueButton(page).evaluate((b: HTMLButtonElement) => b.click());
+  await expect.poll(() => latchOf(page)).toBe("open");
+  // Its auto-repeats belong to the refused gesture: nothing is sent.
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.inputs()).toHaveLength(1);
+  expect(received(echo)).not.toContain("\r");
+  // After its key-up, a fresh Enter arrives once.
+  await page.keyboard.up("Enter");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => typedText(tap.inputs())).toBe("\r");
+  await expect.poll(() => received(echo)).toMatch(/\r$/);
+});
+
+test("tab_traversal", async ({ daemon, page }) => {
+  const tap = await attachTap(page);
+  await attached(daemon, page);
+  const inMount = () => page.evaluate(() => document.activeElement?.closest(".terminal-mount") !== null && document.activeElement !== null);
+  // Read-only: Tab is the page's; focus moves on (the mount and its textarea are both tab
+  // stops in ghostty-web) and nothing is written.
+  await tapTerminal(page);
+  expect(await inMount()).toBe(true);
+  for (let i = 0; i < 2 && (await inMount()); i++) await page.keyboard.press("Tab");
+  expect(await inMount()).toBe(false);
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.inputs()).toEqual([]);
+  // Operating: Tab goes to the CLI, and Ctrl+Shift+F6 leaves for the Operate switch, writing nothing.
+  await operating(page);
+  await page.keyboard.press("Tab");
+  await expect.poll(() => typedText(tap.inputs())).toBe("\t");
+  expect(await inMount()).toBe(true);
+  await page.keyboard.press("Control+Shift+F6");
+  await expect(operate(page)).toBeFocused();
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.inputs()).toHaveLength(1);
+});
+
+test("wasm_request_policy", async ({ daemon, page, context }) => {
+  await context.addCookies([{ name: "dummy", value: "1", url: daemon.origin }]);
+  const headers: Promise<Record<string, string>>[] = [];
+  const documents: Promise<Record<string, string>>[] = [];
+  page.on("requestfinished", (r) => {
+    if (/\/assets\/ghostty-vt-.*\.wasm$/.test(r.url())) headers.push(r.allHeaders());
+    if (r.resourceType() === "document") documents.push(r.allHeaders());
+  });
+  await attached(daemon, page);
+  expect(headers).toHaveLength(1);
+  expect((await headers[0]!).cookie).toBeUndefined();
+  // The cookie was there to send: the document request carried it.
+  expect(await Promise.all(documents)).toContainEqual(expect.objectContaining({ cookie: "dummy=1" }));
+});
+
+test("wasm_redirect_refused", async ({ daemon, page, browserName }) => {
+  // Playwright's WebKit cannot fulfill with a redirect status; the init it gets is in ghostty.test.ts.
+  test.skip(browserName === "webkit", "WebKit routes cannot fulfill a redirect");
+  const followed: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("?again")) followed.push(r.url());
+  });
+  await page.route(/\/assets\/ghostty-vt-.*\.wasm$/, (route) =>
+    route.fulfill({ status: 302, headers: { location: `${new URL(route.request().url()).pathname}?again` } }),
+  );
+  const thread = await openGate(daemon);
+  await openThread(page, daemon, thread);
+  await page.locator("summary", { hasText: "Terminal" }).click();
+  await expect(view(page).locator("[data-terminal-status]")).toHaveText("The terminal could not load.", { timeout: 20_000 });
+  expect(followed).toEqual([]);
+});
+
+test("composition_focus_reset", async ({ daemon, page }) => {
+  const tap = await attachTap(page);
+  await attached(daemon, page);
+  await operating(page);
+  // A composition starts, then focus leaves before it ends (no compositionend arrives).
+  await page.locator(".terminal-mount textarea").evaluate((ta) => {
+    ta.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+  });
+  await composer(page).focus();
+  await tapTerminal(page);
+  // Back in the terminal, Enter is a plain key again: both guards were reset.
+  await page.keyboard.press("Enter");
+  await expect.poll(() => typedText(tap.inputs())).toBe("\r");
+});
+
+test("document_listeners_released", async ({ daemon, page }) => {
+  // Counts the document's live mouse listeners (ghostty-web adds some on open()).
+  await page.addInitScript(() => {
+    const live = new Set<string>();
+    const ids = new WeakMap<object, number>();
+    let next = 0;
+    const key = (type: string, l: object, o: unknown) =>
+      `${type}#${ids.get(l) ?? (ids.set(l, ++next), next)}#${typeof o === "boolean" ? o : Boolean((o as { capture?: boolean } | undefined)?.capture)}`;
+    const add = Document.prototype.addEventListener;
+    const remove = Document.prototype.removeEventListener;
+    Document.prototype.addEventListener = function (this: Document, type: string, l: EventListenerOrEventListenerObject | null, o?: boolean | AddEventListenerOptions) {
+      if (l && type.startsWith("mouse")) live.add(key(type, l, o));
+      add.call(this, type, l as EventListenerOrEventListenerObject, o);
+    };
+    Document.prototype.removeEventListener = function (this: Document, type: string, l: EventListenerOrEventListenerObject | null, o?: boolean | EventListenerOptions) {
+      if (l && type.startsWith("mouse")) live.delete(key(type, l, o));
+      remove.call(this, type, l as EventListenerOrEventListenerObject, o);
+    };
+    (window as unknown as { __mouseListeners: () => string[] }).__mouseListeners = () => [...live].map((k) => k.split("#")[0]!).sort();
+  });
+  const count = () => page.evaluate(() => (window as unknown as { __mouseListeners: () => string[] }).__mouseListeners());
+  const a = await openGate(daemon);
+  const b = await openGate(daemon);
+  await openThread(page, daemon, a);
+  const baseline = await count();
+  await openTerminal(page);
+  expect(await count()).toEqual(expect.arrayContaining([...baseline, "mousedown", "mouseup"]));
+  // A thread switch unmounts the view, which disposes its emulator.
+  await selectThread(page, b);
+  await expect(view(page)).toHaveCount(0);
+  await expect.poll(count).toEqual(baseline);
 });

@@ -205,6 +205,9 @@ async function serveTestBuild(page: Page, origin: string): Promise<void> {
   if (!existsSync(join(DIST_TEST, "index.html"))) {
     throw new Error("packages/web/dist-test is not built: run `pnpm -C packages/web build:test`");
   }
+  // The marker the daemon's asset collector refuses, so this build can never be embedded.
+  if (!existsSync(join(DIST_TEST, "TEST-BUILD-NOT-FOR-RELEASE"))) throw new Error("dist-test carries no test-build marker");
+  if (existsSync(join(ROOT, "packages", "web", "dist", "TEST-BUILD-NOT-FOR-RELEASE"))) throw new Error("dist is a test build");
   const releaseEntry = entryOf(join(ROOT, "packages", "web", "dist"));
   const testEntry = entryOf(DIST_TEST);
   await page.route(
@@ -222,7 +225,12 @@ async function serveTestBuild(page: Page, origin: string): Promise<void> {
       }
       const file = join(DIST_TEST, ...path.split("/").filter((p) => p !== "" && p !== ".."));
       const type = ASSET_TYPES[path.split(".").at(-1) ?? ""];
-      if (!existsSync(file) || type === undefined) return route.continue();
+      if (!existsSync(file) || type === undefined) {
+        // Code the test build lacks is a broken build, never the release's code (the release
+        // document's stylesheet is the release's own).
+        if (/\.(js|wasm)$/.test(path)) return route.fulfill({ status: 404, body: `${path} is not in dist-test` });
+        return route.continue();
+      }
       await route.fulfill({ status: 200, body: readFileSync(file), headers: { ...headers, "content-type": type } });
     },
   );
