@@ -278,6 +278,9 @@ fn live_reader_keeps_the_lock() {
                 *sf.commit.lock().unwrap() = Some(CommitFault::IoErrAfterCommit);
                 let r = super::settle(store.submit(Instant::now() + WAIT, |_tx| Ok(())).unwrap());
                 assert!(r.is_err());
+                // The retired writer's exit is published before the stop, so the owner's
+                // report has it.
+                assert!(wait_for(WAIT, || store.writer_exit_published()));
                 let (tx, rx) = mpsc::channel();
                 std::thread::spawn(move || {
                     let _ = store.read(Instant::now() + WAIT, move |_r| -> Result<(), _> {
@@ -289,18 +292,35 @@ fn live_reader_keeps_the_lock() {
                 });
                 rx.recv_timeout(WAIT).unwrap();
                 c.stop();
+                // What the coordinator's `Store::shutdown` call returned, whenever it did.
+                assert!(returned());
+                assert!(wait_for(WAIT, || c
+                    .faults
+                    .store_shutdown_report
+                    .get()
+                    .is_some()));
+                let s = c.faults.store_shutdown_report.get().unwrap();
+                report(&format!(
+                    "store readers_returned={} writer_exited={}",
+                    s.readers_returned, s.writer_exited
+                ));
             },
         );
     }
     let (mut h, dir) = parent("live_reader_keeps_the_lock", &[]);
+    let s = h.expect("store", WAIT);
+    assert_eq!(field(&s, "readers_returned"), "false", "{s}");
+    assert_eq!(field(&s, "writer_exited"), "true", "{s}");
     let r = h.expect("returned", WAIT);
     assert_eq!(field(&r, "lock"), "HeldUntilExit", "{r}");
     held_then_free(&mut h, &dir.path);
+    // The coordinator logs that report if it saw it by `C + 250 ms`; the owner publishes it
+    // just after `C`, so a slower one is counted as not seen (design §2.8 step 4).
+    let err = h.stderr();
     assert!(
-        h.stderr()
-            .contains("readers_returned false, writer_exited true"),
-        "{}",
-        h.stderr()
+        err.contains("store shutdown: readers_returned false, writer_exited true")
+            || err.contains("the store's shutdown report was not seen"),
+        "{err}"
     );
 }
 
