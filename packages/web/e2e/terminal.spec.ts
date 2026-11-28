@@ -5,7 +5,7 @@
 // T2-15 `layout_390`, `terminal_ime_enter`, `request_policy_open`; and `failed_resize_operating`,
 // `repair_while_loading`, `close_while_loading`, `refused_key_repeat`, `tab_traversal`,
 // `wasm_request_policy`, `wasm_redirect_refused`, `composition_focus_reset`,
-// `document_listeners_released`. What the CLI received comes
+// `document_listeners_released`, `exit_key_composition`, `close_before_toggle`. What the CLI received comes
 // from FakeCli's report (e2e/reports.ts); frames from the routed attach socket.
 
 import type { Browser, Page, Request, Route } from "@playwright/test";
@@ -758,16 +758,22 @@ test("tab_traversal", async ({ daemon, page }) => {
   // stops in ghostty-web) and nothing is written.
   await tapTerminal(page);
   expect(await inMount()).toBe(true);
+  // Whatever in the terminal has focus is described by the visible hint naming the exit.
+  const described = await page.evaluate(() => {
+    const id = document.activeElement?.getAttribute("aria-describedby");
+    return id ? (document.getElementById(id)?.textContent ?? "") : "";
+  });
+  expect(described).toContain("Ctrl+Shift+Enter");
   for (let i = 0; i < 2 && (await inMount()); i++) await page.keyboard.press("Tab");
   expect(await inMount()).toBe(false);
   await page.waitForTimeout(SILENCE_MS);
   expect(tap.inputs()).toEqual([]);
-  // Operating: Tab goes to the CLI, and Ctrl+Shift+F6 leaves for the Operate switch, writing nothing.
+  // Operating: Tab goes to the CLI, and Ctrl+Shift+Enter leaves for the Operate switch, writing nothing.
   await operating(page);
   await page.keyboard.press("Tab");
   await expect.poll(() => typedText(tap.inputs())).toBe("\t");
   expect(await inMount()).toBe(true);
-  await page.keyboard.press("Control+Shift+F6");
+  await page.keyboard.press("Control+Shift+Enter");
   await expect(operate(page)).toBeFocused();
   await page.waitForTimeout(SILENCE_MS);
   expect(tap.inputs()).toHaveLength(1);
@@ -851,4 +857,70 @@ test("document_listeners_released", async ({ daemon, page }) => {
   await selectThread(page, b);
   await expect(view(page)).toHaveCount(0);
   await expect.poll(count).toEqual(baseline);
+});
+
+test("exit_key_composition", async ({ daemon, reports, page, browserName }) => {
+  test.skip(browserName !== "chromium", "a real composition needs Chromium's CDP IME input");
+  const tap = await attachTap(page);
+  const thread = await attached(daemon, page);
+  const echo = await echoOf(daemon, reports, thread);
+  await operating(page);
+  await page.locator(".terminal-mount textarea").focus();
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", { text: "にほんご", selectionStart: 4, selectionEnd: 4 });
+  // During the composition the chord is the IME's: no exit, nothing extra written.
+  await page.keyboard.press("Control+Shift+Enter");
+  await page.waitForTimeout(SILENCE_MS);
+  await expect(operate(page)).not.toBeFocused();
+  expect(typedText(tap.inputs())).toBe("");
+  // The commit arrives once.
+  await cdp.send("Input.insertText", { text: "日本語" });
+  await expect.poll(() => typedText(tap.inputs())).toBe("日本語");
+  await expect.poll(() => received(echo)).toContain("日本語");
+  // After the composition, the chord exits and writes nothing.
+  await page.waitForTimeout(COMPOSITION_WINDOW_MS + 50);
+  await page.keyboard.press("Control+Shift+Enter");
+  await expect(operate(page)).toBeFocused();
+  await page.waitForTimeout(SILENCE_MS);
+  expect(typedText(tap.inputs())).toBe("日本語");
+});
+
+test("close_before_toggle", async ({ daemon, page }) => {
+  // The closing click runs before the browser's queued `toggle`: a ticket answered in between
+  // opens no socket for the closed view.
+  const held: Route[] = [];
+  const asked = gate();
+  await page.route("**/api/ws-ticket", async (route) => {
+    if (!String(route.request().postData()).includes("attach:")) return route.continue();
+    held.push(route);
+    asked.open();
+  });
+  const tap = await attachTap(page);
+  const thread = await openGate(daemon);
+  await openThread(page, daemon, thread);
+  const summary = page.locator("summary", { hasText: "Terminal" });
+  await summary.click();
+  await asked.promise;
+  // Hold every `toggle` (a capture listener on window stops it before the details element).
+  await page.evaluate(() => {
+    const w = window as unknown as { __holdToggle: (e: Event) => void };
+    w.__holdToggle = (e) => e.stopImmediatePropagation();
+    window.addEventListener("toggle", w.__holdToggle, true);
+  });
+  await summary.click();
+  for (const r of held.splice(0)) await r.continue();
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.opened()).toBe(0);
+  await expect(page.locator('section[aria-label="Terminal view"] [data-terminal-status]')).toHaveText(
+    "Disconnected · last screen (hidden)",
+  );
+  await page.evaluate(() => {
+    window.removeEventListener("toggle", (window as unknown as { __holdToggle: (e: Event) => void }).__holdToggle, true);
+  });
+  // A fresh open gesture shows the last screen; Redraw attaches.
+  await summary.click();
+  await page.unroute("**/api/ws-ticket");
+  await redrawButton(page).click();
+  await expect(view(page)).toHaveAttribute("data-phase", "live", { timeout: 20_000 });
+  expect(tap.opened()).toBe(1);
 });

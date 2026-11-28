@@ -160,7 +160,13 @@ function setup(opts: { load?: () => Promise<Ghostty> } = {}) {
   const ctl = new AttachController(THREAD, deps);
   const exits: number[] = [];
   /** The open gesture: scoped to the generation in use now, unless told otherwise. */
-  const start = (scope: string | null | undefined = generation) => ctl.start(wrapper, { generation: scope, exit: () => exits.push(1) });
+  let shown = true;
+  const start = (scope: string | null | undefined = generation) =>
+    ctl.start(wrapper, { generation: scope, shown: () => shown, exit: () => exits.push(1), hint: "hint" });
+  /** The disclosure's intent changing at its gesture, before any `hide()` call. */
+  const setShown = (v: boolean) => {
+    shown = v;
+  };
   const flush = () => new Promise((ok) => setTimeout(ok, 0));
   const grant = async (i = tickets.length - 1) => {
     tickets[i]!.answer(new Response(JSON.stringify({ ticket: `tk${i}`, expires_in: 30 }), { status: 200 }));
@@ -191,7 +197,7 @@ function setup(opts: { load?: () => Promise<Ghostty> } = {}) {
     for (const l of listeners) l();
   };
   const listenerCount = () => listeners.size;
-  return { ctl, deps, tickets, sockets, emulators, latches, wrapper, flush, grant, live, paste, setGeneration, unauthorized, start, exits, listenerCount };
+  return { ctl, deps, tickets, sockets, emulators, latches, wrapper, flush, grant, live, paste, setGeneration, unauthorized, start, exits, listenerCount, setShown };
 }
 
 afterEach(() => {
@@ -249,6 +255,9 @@ describe("attach.initial", () => {
     await vi.advanceTimersByTimeAsync(0);
     em.proposal = { cols: 90, rows: 30 };
     t.sockets[1]!.msg(ATTACHED());
+    // Changed after the new socket's first resize, before the old timer's deadline: were that
+    // timer still live, it would send this size on the new socket.
+    em.proposal = { cols: 60, rows: 30 };
     await vi.advanceTimersByTimeAsync(RESIZE_DEBOUNCE_MS * 2);
     expect(t.sockets[1]!.frames()).toEqual([{ type: "resize", cols: 90, rows: 30 }]);
     expect(ws.frames()).toHaveLength(2);
@@ -854,7 +863,7 @@ describe("review r1", () => {
     expect(ws.inputs().slice(3)).toEqual([{ binary: "a" }, { binary: "a" }]);
   });
 
-  test("read-only, no key reaches the emulator (native Tab); the exit key leaves while operating and writes nothing", async () => {
+  test("read-only, no key reaches the emulator (native Tab); the exact exit chord leaves while operating, outside a composition", async () => {
     const t = setup();
     const ws = await t.live();
     const target = document.createElement("div");
@@ -866,10 +875,23 @@ describe("review r1", () => {
       target.dispatchEvent(e);
       return { reached, prevented: e.defaultPrevented };
     };
+    const chord = { key: "Enter", code: "Enter", ctrlKey: true, shiftKey: true };
     expect(reaches({ key: "Tab", code: "Tab" })).toEqual({ reached: false, prevented: false });
+    // Read-only, the chord is the page's like any key.
+    expect(reaches(chord)).toEqual({ reached: false, prevented: false });
     t.ctl.setOperate(true);
     expect(reaches({ key: "Tab", code: "Tab" })).toEqual({ reached: true, prevented: false });
-    expect(reaches({ key: "F6", code: "F6", ctrlKey: true, shiftKey: true })).toEqual({ reached: false, prevented: true });
+    // Another modifier makes it another key.
+    expect(reaches({ ...chord, altKey: true })).toEqual({ reached: true, prevented: false });
+    expect(reaches({ ...chord, metaKey: true })).toEqual({ reached: true, prevented: false });
+    // During a composition it stays the IME's: nothing happens here.
+    t.wrapper.dispatchEvent(new CompositionEvent("compositionstart"));
+    expect(reaches(chord)).toEqual({ reached: true, prevented: false });
+    t.wrapper.dispatchEvent(new CompositionEvent("compositionend", { data: "" }));
+    expect(t.exits).toHaveLength(0);
+    // Outside the composition window, the exact chord exits.
+    await new Promise((ok) => setTimeout(ok, 60));
+    expect(reaches(chord)).toEqual({ reached: false, prevented: true });
     expect(t.exits).toHaveLength(1);
     expect(ws.inputs()).toEqual([]);
   });
@@ -945,5 +967,52 @@ describe("review r1", () => {
     ws.msg({ type: "paste_result", paste_id: "p1", outcome: "written", bytes_written: 1, reason: null });
     ws.msg({ type: "input_dropped", bytes: 3, reason: "busy" });
     expect(t.unauthorized).toEqual([]);
+  });
+});
+
+describe("review r2", () => {
+  test("two refused keys: each one's repeats stay refused until its own key-up", async () => {
+    const { t, ws, keydown, keyup } = await operatingWithKeys();
+    t.paste("x");
+    keydown({ key: "Enter", code: "Enter", bytes: "\r" });
+    keydown({ key: "a", code: "KeyA", bytes: "a" });
+    ws.msg({ type: "paste_result", paste_id: "p1", outcome: "written", bytes_written: 1, reason: null });
+    t.ctl.continueWrites();
+    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
+    keydown({ key: "a", code: "KeyA", repeat: true, bytes: "a" });
+    expect(ws.inputs()).toHaveLength(1);
+    keyup("KeyA");
+    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
+    keydown({ key: "a", code: "KeyA", repeat: true, bytes: "a" });
+    expect(ws.inputs().slice(1)).toEqual([{ binary: "a" }]);
+    keyup("Enter");
+    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
+    expect(ws.inputs().slice(1)).toEqual([{ binary: "a" }, { binary: "\r" }]);
+  });
+
+  test("a Redraw resets both composing flags, with no focus event", async () => {
+    const { t, keydown, em } = await operatingWithKeys();
+    t.wrapper.dispatchEvent(new CompositionEvent("compositionstart"));
+    const resets = em.compositionResets;
+    t.ctl.redraw();
+    expect(em.compositionResets).toBe(resets + 1);
+    await t.grant();
+    const ws2 = t.sockets.at(-1)!;
+    ws2.msg(ATTACHED());
+    t.ctl.setOperate(true);
+    keydown({ key: "Enter", code: "Enter", bytes: "\r" });
+    expect(ws2.inputs()).toEqual([{ binary: "\r" }]);
+  });
+
+  test("a ticket answered after the disclosure's closing gesture, before its hide, opens no socket", async () => {
+    const t = setup();
+    t.start();
+    await t.flush();
+    expect(t.tickets).toHaveLength(1);
+    // The closing click ran; the queued toggle (and the hide) has not.
+    t.setShown(false);
+    await t.grant();
+    expect(t.sockets).toHaveLength(0);
+    expect(t.ctl.getState()).toMatchObject({ phase: "ended", reason: "hidden" });
   });
 });

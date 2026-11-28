@@ -4,9 +4,9 @@
 // keeps the last screen; showing it again does not reattach (only Redraw does, D5). A thread
 // switch unmounts it. A chunk that fails to load shows Reload and asks for no ticket.
 
-import { Component, lazy, type ReactNode, Suspense, useState } from "react";
+import { Component, lazy, type ReactNode, Suspense, useRef, useState } from "react";
 
-import type { CredentialView } from "../terminal/attach";
+import type { CredentialView, DisclosureIntent } from "../terminal/attach";
 
 const TerminalView = lazy(() => import("../terminal/TerminalView"));
 
@@ -30,35 +30,50 @@ class LoadBoundary extends Component<{ children: ReactNode }, { failed: boolean 
   }
 }
 
+/**
+ * The disclosure's intent, owned here and set at the activation gesture itself: a summary
+ * click (Enter and Space on it dispatch one too) runs before the `toggle` event, which the
+ * browser queues and may coalesce. A toggle with no gesture (a script setting `open`) sets it
+ * then.
+ */
+class Intent implements DisclosureIntent {
+  private open = false;
+  private gen: string | null | undefined = undefined;
+  private readonly listeners = new Set<() => void>();
+
+  shown = () => this.open;
+  generation = () => this.gen;
+  subscribe = (l: () => void) => {
+    this.listeners.add(l);
+    return () => this.listeners.delete(l);
+  };
+
+  set(open: boolean, generation: () => string | null | undefined): void {
+    if (open === this.open) return;
+    this.open = open;
+    if (open) this.gen = generation();
+    for (const l of this.listeners) l();
+  }
+}
+
 export function TerminalDisclosure(props: { thread: string; codex: boolean; credential: CredentialView }) {
-  const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState(false);
-  // The credential generation of the latest open gesture, taken before the chunk or the WASM
-  // loads: the view's first attempt is scoped to it (attach.ts).
-  const [scope, setScope] = useState<string | null | undefined>(undefined);
+  const [intent] = useState(() => new Intent());
+  const details = useRef<HTMLDetailsElement>(null);
+  const set = (open: boolean) => {
+    if (open) setOpened(true);
+    intent.set(open, () => props.credential.generation());
+  };
   return (
-    <details
-      className="px-3 pb-3"
-      onToggle={(e) => {
-        const now = e.currentTarget.open;
-        if (now) {
-          setScope(props.credential.generation());
-          setOpened(true);
-        }
-        setOpen(now);
-      }}
-    >
-      <summary className="font-semibold">Terminal</summary>
+    <details ref={details} className="px-3 pb-3" onToggle={(e) => set(e.currentTarget.open)}>
+      {/* The click toggles `open` after this handler: the new intent is its opposite. */}
+      <summary className="font-semibold" onClick={() => set(!(details.current?.open ?? false))}>
+        Terminal
+      </summary>
       {opened && (
         <LoadBoundary>
           <Suspense fallback={<p className="text-sm">Loading the terminal…</p>}>
-            <TerminalView
-              thread={props.thread}
-              codex={props.codex}
-              credential={props.credential}
-              shown={open}
-              scope={scope}
-            />
+            <TerminalView thread={props.thread} codex={props.codex} credential={props.credential} intent={intent} />
           </Suspense>
         </LoadBoundary>
       )}

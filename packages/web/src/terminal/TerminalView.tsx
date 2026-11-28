@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { AttachController, type CredentialView, type ViewState } from "./attach";
+import { AttachController, type CredentialView, type DisclosureIntent, type ViewState } from "./attach";
 import { createEmulator, loadGhostty } from "./ghostty";
 import { heldText, Latches } from "./latch";
 import { OperateSwitch } from "./OperateSwitch";
@@ -53,16 +53,14 @@ export default function TerminalView(props: {
   thread: string;
   codex: boolean;
   credential: CredentialView;
-  /** The disclosure is open; hiding ends the attempt and keeps the last screen (D5). */
-  shown: boolean;
-  /** The credential generation of the open gesture that asked for the view. */
-  scope: string | null | undefined;
+  /** Opening starts the first attempt; closing ends it and keeps the last screen (D5). */
+  intent: DisclosureIntent;
 }) {
-  const { thread, codex, credential, shown, scope } = props;
+  const { thread, codex, credential, intent } = props;
   const wrapper = useRef<HTMLDivElement>(null);
   const operateRef = useRef<HTMLInputElement>(null);
-  const started = useRef(false);
   const [ctl, setCtl] = useState<AttachController | null>(null);
+  const hint = `${thread}-terminal-keys`;
   useEffect(() => {
     const c = new AttachController(thread, {
       fetch: (input, init) => fetch(input, init),
@@ -75,20 +73,29 @@ export default function TerminalView(props: {
       pasteId: () => crypto.randomUUID(),
     });
     setCtl(c);
-    started.current = false;
-    return () => c.dispose();
-  }, [thread, credential]);
-  // The disclosure's current intent: the first attempt starts only while it is open (closing
-  // it while the chunk loaded starts nothing); hiding ends the attempt.
-  useEffect(() => {
-    if (ctl === null) return;
-    if (shown && !started.current && wrapper.current) {
-      started.current = true;
-      ctl.start(wrapper.current, { generation: scope, exit: () => operateRef.current?.focus() });
-    } else if (!shown) {
-      ctl.hide();
-    }
-  }, [shown, ctl, scope]);
+    // Follows the intent as it changes, not a later render: the first attempt starts only
+    // while it is open (closing it while the chunk loaded starts nothing); closing ends it.
+    let started = false;
+    const follow = () => {
+      if (!intent.shown()) {
+        c.hide();
+      } else if (!started && wrapper.current) {
+        started = true;
+        c.start(wrapper.current, {
+          generation: intent.generation(),
+          shown: () => intent.shown(),
+          exit: () => operateRef.current?.focus(),
+          hint,
+        });
+      }
+    };
+    follow();
+    const unsubscribe = intent.subscribe(follow);
+    return () => {
+      unsubscribe();
+      c.dispose();
+    };
+  }, [thread, credential, intent, hint]);
   const v = useSyncExternalStore(ctl?.subscribe ?? noSubscribe, ctl?.getState ?? initial);
   const held = heldText(v.latch);
   return (
@@ -131,8 +138,8 @@ export default function TerminalView(props: {
         {held !== null && <p data-held="">{held} Continue lets new input through; nothing held back is sent.</p>}
         {v.notice !== null && <p data-notice="">{v.notice}</p>}
       </div>
-      <p className="text-sm" id={`${thread}-terminal-keys`}>
-        While operating, every key goes to the CLI; Ctrl+Shift+F6 leaves the terminal for the Operate switch.
+      <p className="text-sm" id={hint}>
+        While operating, every key goes to the CLI; Ctrl+Shift+Enter leaves the terminal for the Operate switch.
       </p>
       {codex && <p className="text-sm">On Windows, Codex may lose typed non-ASCII text.</p>}
       <div ref={wrapper} className="terminal-wrap" data-disconnected={v.phase === "ended" ? "" : undefined} />

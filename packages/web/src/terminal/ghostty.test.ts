@@ -49,11 +49,13 @@ function setup(proposal: { cols: number; rows: number } | null = { cols: 132, ro
     viewportY = 0;
     rows = 24;
     cols = 80;
+    canvas: HTMLCanvasElement | null = null;
     open(parent: HTMLElement) {
       calls.push("open");
       // ghostty-web 0.4.0's open() ends with focus(), which focuses now and after a timeout.
       this.focus();
-      parent.append(document.createElement("canvas"));
+      this.canvas = document.createElement("canvas");
+      parent.append(this.canvas);
     }
     write() {
       calls.push("write");
@@ -73,6 +75,8 @@ function setup(proposal: { cols: number; rows: number } | null = { cols: 132, ro
     }
     dispose() {
       calls.push("dispose");
+      // The bitmap is already freed when dispose() runs.
+      if (this.canvas) calls.push(`canvas at dispose ${this.canvas.width}x${this.canvas.height}`);
     }
     loadAddon() {
       calls.push("loadAddon");
@@ -146,8 +150,8 @@ describe("the adapter's workarounds", () => {
     const { em, calls, canvas, mount } = setup();
     expect(typeof (mount as unknown as Record<symbol, unknown>)[READ_HANDLE]).toBe("function");
     em.dispose();
+    expect(calls.slice(-2)).toEqual(["dispose", "canvas at dispose 0x0"]);
     expect({ width: canvas.width, height: canvas.height }).toEqual({ width: 0, height: 0 });
-    expect(calls.at(-1)).toBe("dispose");
     expect((mount as unknown as Record<symbol, unknown>)[READ_HANDLE]).toBeUndefined();
   });
 
@@ -343,7 +347,7 @@ describe("the real emulator's teardown", () => {
       });
       const wrapper = document.createElement("div");
       document.body.append(wrapper);
-      ctl.start(wrapper, { generation: "g1", exit: () => {} });
+      ctl.start(wrapper, { generation: "g1", shown: () => true, exit: () => {}, hint: "hint" });
       await new Promise((ok) => setTimeout(ok, 0));
       expect(ctl.getState().phase).toBe("load_failed");
       expect(dom.live.size).toBe(0);

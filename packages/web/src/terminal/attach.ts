@@ -125,16 +125,32 @@ interface Attempt {
   sent: Size | null;
 }
 
-/** The keyboard exit while operating: it writes nothing and no CLI or browser binds it. */
-export const EXIT_KEY = { key: "F6", ctrlKey: true, shiftKey: true } as const;
+/**
+ * The keyboard exit while operating, Ctrl+Shift+Enter exactly (no Alt or Meta): the view
+ * intercepts it, so it never reaches the CLI (ghostty-web 0.4.0 would encode it as a plain
+ * Enter anyway); it writes nothing and moves focus to the Operate switch.
+ */
+export const isExitKey = (e: KeyboardEvent) => e.key === "Enter" && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey;
 
-export const isExitKey = (e: KeyboardEvent) => e.key === EXIT_KEY.key && e.ctrlKey && e.shiftKey;
+/**
+ * The disclosure's intent, set synchronously by its activation gesture (before the queued
+ * `toggle` event): whether the view is wanted, and the credential generation that gesture saw.
+ */
+export interface DisclosureIntent {
+  shown(): boolean;
+  generation(): string | null | undefined;
+  subscribe(listener: () => void): () => void;
+}
 
 export interface StartOptions {
-  /** The credential generation when the view was asked for (the disclosure's open gesture). */
+  /** The credential generation of the gesture that asked for the view (the disclosure's activation). */
   readonly generation: string | null | undefined;
+  /** The disclosure's current intent: false once its closing gesture ran, before any `toggle`. */
+  readonly shown: () => boolean;
   /** Where the keyboard exit moves focus (the Operate switch). */
   readonly exit: () => void;
+  /** The id of the visible keyboard hint, set as the terminal's `aria-describedby`. */
+  readonly hint: string;
 }
 
 export class AttachController {
@@ -145,6 +161,8 @@ export class AttachController {
   private emulator: Emulator | null = null;
   private wrapper: HTMLElement | null = null;
   private exit: () => void = () => {};
+  private shown: () => boolean = () => true;
+  private hint = "";
   private writing = false;
   /** Nothing more starts: the view was disposed or its startup failed. */
   private stopped = false;
@@ -157,9 +175,9 @@ export class AttachController {
    */
   private composing = false;
   private lastCompositionEnd: number | null = null;
-  /** The key code of the latest keydown, and of a refused gesture whose repeats are dropped. */
+  /** The key code of the latest keydown, and those of refused gestures whose repeats are dropped. */
   private lastKey: string | null = null;
-  private refusedKey: string | null = null;
+  private readonly refusedKeys = new Set<string>();
 
   constructor(
     private readonly thread: string,
@@ -190,6 +208,8 @@ export class AttachController {
     if (this.stopped || this.wrapper !== null) return;
     this.wrapper = wrapper;
     this.exit = opts.exit;
+    this.shown = opts.shown;
+    this.hint = opts.hint;
     this.acquired.push(this.deps.credential.subscribe(() => this.credentialChanged()));
     const on = <K extends keyof HTMLElementEventMap>(type: K, f: (e: HTMLElementEventMap[K]) => void) => {
       wrapper.addEventListener(type, f, { capture: true });
@@ -205,23 +225,25 @@ export class AttachController {
       if (text !== "") this.paste(text);
     });
     on("keydown", (e) => {
-      if (isExitKey(e)) {
-        e.preventDefault();
-        e.stopPropagation();
-        this.exit();
-        return;
-      }
       // Read-only, no key reaches the emulator: the browser keeps its own behaviour, Tab
       // moving focus on included.
       if (!this.view.operate) {
         e.stopPropagation();
         return;
       }
-      if (!e.repeat) this.refusedKey = null;
+      // The exit, only while attached and only when the IME does not own the key (during a
+      // composition it stays the IME's and nothing happens here).
+      if (isExitKey(e) && this.view.phase === "live" && !this.imeOwns(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.exit();
+        return;
+      }
+      if (!e.repeat) this.refusedKeys.delete(e.code);
       this.lastKey = e.code;
     });
     on("keyup", (e) => {
-      if (e.code === this.refusedKey) this.refusedKey = null;
+      this.refusedKeys.delete(e.code);
     });
     on("compositionstart", () => {
       this.composing = true;
@@ -288,11 +310,16 @@ export class AttachController {
   /**
    * Consulted by ghostty-web for each keydown it does not leave to an IME; true sends nothing.
    * W2's guard (`ui/keys.ts` `decide`, §2.1 step 1) over the view's composing state gives an
-   * Enter to the IME, and a refused gesture's key repeats are dropped until key-up or a fresh
-   * keydown.
+   * Enter to the IME, and each refused gesture's key repeats are dropped until that key's
+   * key-up or fresh keydown.
    */
   private swallowKey(e: KeyboardEvent): boolean {
-    if (e.repeat && this.refusedKey !== null && e.code === this.refusedKey) return true;
+    if (e.repeat && this.refusedKeys.has(e.code)) return true;
+    return this.imeOwns(e);
+  }
+
+  /** W2's guard over the view's composing state: the key (an Enter) belongs to the IME. */
+  private imeOwns(e: KeyboardEvent): boolean {
     return (
       decide({
         key: e.key,
@@ -355,6 +382,10 @@ export class AttachController {
           this.emulator = this.deps.createEmulator(this.wrapper, ghostty, (e) => this.swallowKey(e));
           this.emulator.onData((d) => this.typed(d));
           this.emulator.onContainerResize(() => this.resized());
+          // The hint names the exit key to whatever in the mount takes focus.
+          for (const el of this.wrapper.querySelectorAll(".terminal-mount, .terminal-mount textarea")) {
+            el.setAttribute("aria-describedby", this.hint);
+          }
         } catch {
           this.fail();
           return;
@@ -404,6 +435,12 @@ export class AttachController {
   }
 
   private connect(a: Attempt, ticket: string): void {
+    // The disclosure's closing gesture may precede its `toggle` (queued): no socket for a
+    // view the owner closed.
+    if (!this.shown()) {
+      this.end("hidden");
+      return;
+    }
     let ws: AttachSocket;
     try {
       ws = this.deps.openSocket(
@@ -535,7 +572,7 @@ export class AttachController {
   private typed(data: string): void {
     // Query replies (DSR, DA) are emitted inside write(): the daemon's VT is the one responder.
     if (this.writing) return;
-    if (!this.dispatch({ kind: "raw" }, () => this.encoder.encode(data))) this.refusedKey = this.lastKey;
+    if (!this.dispatch({ kind: "raw" }, () => this.encoder.encode(data)) && this.lastKey !== null) this.refusedKeys.add(this.lastKey);
   }
 
   private paste(text: string): void {
@@ -590,6 +627,8 @@ export class AttachController {
     const a = this.attempt;
     if (a === null || a.ended) return;
     a.ended = true;
+    // An attempt boundary: no composition outlives it (Redraw keeps focus where it was).
+    this.resetComposition();
     a.ticket?.abort();
     a.ticket = null;
     if (a.deadline !== null) clearTimeout(a.deadline);
