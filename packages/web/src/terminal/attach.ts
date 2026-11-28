@@ -7,6 +7,10 @@
 // unmounts), Redraw, and the socket ending end the attempt; only Redraw starts another (D5),
 // so showing a hidden view never takes the launch back from another view.
 //
+// Every attempt is scoped to the credential generation of the gesture that asked for it (the
+// disclosure's open, or Redraw), recorded before the chunk or the WASM loads; a change of
+// generation retires it at any phase, so an attempt never attaches under a newer pairing.
+//
 // Nothing here feeds sync or command state (invariant 1, T2-13): the controller talks to the
 // page only through `CredentialView` and its own `ViewState`.
 
@@ -16,7 +20,7 @@ import type { Ghostty } from "ghostty-web";
 
 import { type Fetch, postTicket, READ_TIMEOUT_MS } from "../http";
 import { decide } from "../ui/keys";
-import type { Emulator, Size } from "./ghostty";
+import { type Emulator, RESIZE_DEBOUNCE_MS, type Size } from "./ghostty";
 import { type LatchState, type Latches, canContinue } from "./latch";
 import { type Attached, attachedBytes } from "./snapshot";
 
@@ -108,14 +112,29 @@ let attempts = 0;
 
 interface Attempt {
   readonly id: number;
-  generation: string | null;
+  /** The generation of the gesture that started it; null when none was in use. */
+  readonly generation: string | null;
   ended: boolean;
   ticket: AbortController | null;
   socket: AttachSocket | null;
   deadline: ReturnType<typeof setTimeout> | null;
+  /** The debounced resize of this socket: it never acts on another. */
+  resize: ReturnType<typeof setTimeout> | null;
   launch: string | null;
   /** The last `resize` sent on this socket (dedupe is per socket). */
   sent: Size | null;
+}
+
+/** The keyboard exit while operating: it writes nothing and no CLI or browser binds it. */
+export const EXIT_KEY = { key: "F6", ctrlKey: true, shiftKey: true } as const;
+
+export const isExitKey = (e: KeyboardEvent) => e.key === EXIT_KEY.key && e.ctrlKey && e.shiftKey;
+
+export interface StartOptions {
+  /** The credential generation when the view was asked for (the disclosure's open gesture). */
+  readonly generation: string | null | undefined;
+  /** Where the keyboard exit moves focus (the Operate switch). */
+  readonly exit: () => void;
 }
 
 export class AttachController {
@@ -125,13 +144,22 @@ export class AttachController {
   private attempt: Attempt | null = null;
   private emulator: Emulator | null = null;
   private wrapper: HTMLElement | null = null;
+  private exit: () => void = () => {};
   private writing = false;
+  /** Nothing more starts: the view was disposed or its startup failed. */
+  private stopped = false;
   private disposed = false;
-  private readonly unsubscribe: () => void;
-  private readonly unlisten: (() => void)[] = [];
-  /** W2's composing flag and last `compositionend`, the view's own; reset on blur, focus, and view change. */
+  /** What `start` acquired, released by `release()` in reverse. */
+  private readonly acquired: (() => void)[] = [];
+  /**
+   * W2's composing flag and last `compositionend`, the view's own; reset on blur, focus, and
+   * view change, together with ghostty-web's own flag.
+   */
   private composing = false;
   private lastCompositionEnd: number | null = null;
+  /** The key code of the latest keydown, and of a refused gesture whose repeats are dropped. */
+  private lastKey: string | null = null;
+  private refusedKey: string | null = null;
 
   constructor(
     private readonly thread: string,
@@ -148,7 +176,6 @@ export class AttachController {
       latch: { kind: "open" },
       canContinue: false,
     };
-    this.unsubscribe = deps.credential.subscribe(() => this.credentialChanged());
   }
 
   readonly subscribe = (l: () => void): (() => void) => {
@@ -159,21 +186,42 @@ export class AttachController {
   readonly getState = (): ViewState => this.view;
 
   /** Takes `wrapper` (the emulator's parent) and starts the first attempt. */
-  start(wrapper: HTMLElement): void {
-    if (this.disposed || this.wrapper !== null) return;
+  start(wrapper: HTMLElement, opts: StartOptions): void {
+    if (this.stopped || this.wrapper !== null) return;
     this.wrapper = wrapper;
-    const on = <K extends keyof HTMLElementEventMap>(type: K, f: (e: HTMLElementEventMap[K]) => void, capture = true) => {
-      wrapper.addEventListener(type, f, { capture });
-      this.unlisten.push(() => wrapper.removeEventListener(type, f, { capture }));
+    this.exit = opts.exit;
+    this.acquired.push(this.deps.credential.subscribe(() => this.credentialChanged()));
+    const on = <K extends keyof HTMLElementEventMap>(type: K, f: (e: HTMLElementEventMap[K]) => void) => {
+      wrapper.addEventListener(type, f, { capture: true });
+      this.acquired.push(() => wrapper.removeEventListener(type, f, { capture: true }));
     };
     // Chaldea's own: both of ghostty-web's paste paths (its textarea's, unmarked, and its
-    // input handler's) are below the wrapper, so a capture listener here takes every paste
-    // first and sends it as one `paste` frame, whatever 2004 says (t1 D4).
+    // input handler's on the mount) are below the wrapper, so a capture listener here takes
+    // every paste first and sends it as one `paste` frame, whatever 2004 says (t1 D4).
     on("paste", (e) => {
       e.preventDefault();
       e.stopPropagation();
       const text = e.clipboardData?.getData("text/plain") ?? "";
       if (text !== "") this.paste(text);
+    });
+    on("keydown", (e) => {
+      if (isExitKey(e)) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.exit();
+        return;
+      }
+      // Read-only, no key reaches the emulator: the browser keeps its own behaviour, Tab
+      // moving focus on included.
+      if (!this.view.operate) {
+        e.stopPropagation();
+        return;
+      }
+      if (!e.repeat) this.refusedKey = null;
+      this.lastKey = e.code;
+    });
+    on("keyup", (e) => {
+      if (e.code === this.refusedKey) this.refusedKey = null;
     });
     on("compositionstart", () => {
       this.composing = true;
@@ -182,20 +230,16 @@ export class AttachController {
       this.composing = false;
       this.lastCompositionEnd = e.timeStamp;
     });
-    const reset = () => {
-      this.composing = false;
-      this.lastCompositionEnd = null;
-    };
-    on("focusin", reset);
-    on("focusout", reset);
-    this.begin();
+    on("focusin", () => this.resetComposition());
+    on("focusout", () => this.resetComposition());
+    this.begin(opts.generation);
   }
 
   /** Ends the current attempt and attaches again (the only way back after an end, D5). */
   redraw(): void {
-    if (this.disposed || this.wrapper === null || this.view.phase === "load_failed" || this.view.phase === "loading") return;
+    if (this.stopped || this.wrapper === null || this.view.phase === "loading") return;
     this.end(null);
-    this.begin();
+    this.begin(this.deps.credential.generation());
   }
 
   /** The view was hidden: the attempt ends, the last screen stays; showing it does not reattach. */
@@ -218,24 +262,37 @@ export class AttachController {
     if (this.deps.latches.continue(this.thread, a.launch)) this.refresh();
   }
 
-  /** The view closed (hide, thread switch, `pagehide`): ends the attempt and frees the emulator. */
+  /** The view closed (thread switch, `pagehide`): ends the attempt and frees everything. */
   dispose(): void {
     if (this.disposed) return;
     this.end("closed");
+    this.release();
     this.disposed = true;
-    this.unsubscribe();
-    for (const f of this.unlisten) f();
-    this.unlisten.length = 0;
-    this.emulator?.dispose();
-    this.emulator = null;
     this.listeners.clear();
   }
 
+  /** Releases everything `start` acquired, the emulator included; nothing starts again. */
+  private release(): void {
+    this.stopped = true;
+    for (const f of this.acquired.splice(0).reverse()) f();
+    this.emulator?.dispose();
+    this.emulator = null;
+  }
+
+  private resetComposition(): void {
+    this.composing = false;
+    this.lastCompositionEnd = null;
+    this.emulator?.resetComposition();
+  }
+
   /**
-   * W2's guard (`ui/keys.ts` `decide`, §2.1 step 1) over the view's own composing state: an
-   * Enter it gives the IME sends nothing.
+   * Consulted by ghostty-web for each keydown it does not leave to an IME; true sends nothing.
+   * W2's guard (`ui/keys.ts` `decide`, §2.1 step 1) over the view's composing state gives an
+   * Enter to the IME, and a refused gesture's key repeats are dropped until key-up or a fresh
+   * keydown.
    */
-  private imeEnter(e: KeyboardEvent): boolean {
+  private swallowKey(e: KeyboardEvent): boolean {
+    if (e.repeat && this.refusedKey !== null && e.code === this.refusedKey) return true;
     return (
       decide({
         key: e.key,
@@ -253,18 +310,19 @@ export class AttachController {
   }
 
   private current(a: Attempt): boolean {
-    return !this.disposed && this.attempt === a && !a.ended;
+    return !this.stopped && this.attempt === a && !a.ended;
   }
 
-  private begin(): void {
+  private begin(generation: string | null | undefined): void {
     attempts += 1;
     const a: Attempt = {
       id: attempts,
-      generation: null,
+      generation: typeof generation === "string" ? generation : null,
       ended: false,
       ticket: null,
       socket: null,
       deadline: null,
+      resize: null,
       launch: null,
       sent: null,
     };
@@ -278,6 +336,14 @@ export class AttachController {
       reason: null,
       notice: null,
     });
+    if (a.generation === null) {
+      this.end("not paired");
+      return;
+    }
+    if (this.deps.credential.generation() !== a.generation) {
+      this.end("the pairing changed");
+      return;
+    }
     if (this.emulator !== null) {
       this.ticket(a);
       return;
@@ -286,36 +352,39 @@ export class AttachController {
       (ghostty) => {
         if (!this.current(a) || this.wrapper === null) return;
         try {
-          this.emulator = this.deps.createEmulator(this.wrapper, ghostty, (e) => this.imeEnter(e));
+          this.emulator = this.deps.createEmulator(this.wrapper, ghostty, (e) => this.swallowKey(e));
+          this.emulator.onData((d) => this.typed(d));
+          this.emulator.onContainerResize(() => this.resized());
         } catch {
-          this.fail(a, "load_failed");
+          this.fail();
           return;
         }
-        this.emulator.onData((d) => this.typed(d));
-        this.emulator.onContainerResize(() => this.resized());
         this.update({ phase: "connecting" });
         this.ticket(a);
       },
       () => {
-        if (this.current(a)) this.fail(a, "load_failed");
+        if (this.current(a)) this.fail();
       },
     );
   }
 
-  /** The emulator could not load: no ticket is asked for; the view offers Reload. */
-  private fail(a: Attempt, phase: "load_failed"): void {
-    a.ended = true;
-    this.update({ phase, reason: "the terminal could not load" });
+  /**
+   * The emulator could not load or start: everything acquired so far is released, no ticket
+   * is asked for, and the view offers Reload.
+   */
+  private fail(): void {
+    this.end(null);
+    this.release();
+    this.update({ phase: "load_failed", operate: false, reason: "the terminal could not load" });
   }
 
   private ticket(a: Attempt): void {
-    const gen = this.deps.credential.generation();
-    const token = typeof gen === "string" ? this.deps.credential.token(gen) : null;
-    if (typeof gen !== "string" || token === null) {
-      this.end("not paired");
+    const gen = a.generation;
+    const token = gen === null ? null : this.deps.credential.token(gen);
+    if (gen === null || token === null) {
+      this.end("the pairing changed");
       return;
     }
-    a.generation = gen;
     const ac = new AbortController();
     a.ticket = ac;
     void postTicket(this.deps.fetch, token, `attach:${this.thread}`, ac.signal).then((r) => {
@@ -401,7 +470,8 @@ export class AttachController {
         return;
       case "size":
         em.resize(m.cols, m.rows);
-        if (!m.ok) this.update({ degraded: true });
+        // A failed resize degrades the screen: Operate turns off until the owner turns it on.
+        if (!m.ok) this.update({ degraded: true, operate: false });
         return;
       case "paste_result":
         this.pasteResult(a, m);
@@ -430,11 +500,17 @@ export class AttachController {
     this.sendResize(a, em.proposeSize() ?? { cols: m.cols, rows: m.rows }, true);
   }
 
+  /** A container resize: debounced on the current attempt's own timer, cleared when it ends. */
   private resized(): void {
     const a = this.attempt;
-    if (a === null || !this.current(a) || a.launch === null) return;
-    const p = this.emulator?.proposeSize();
-    if (p !== undefined) this.sendResize(a, p, false);
+    if (a === null || !this.current(a)) return;
+    if (a.resize !== null) clearTimeout(a.resize);
+    a.resize = setTimeout(() => {
+      a.resize = null;
+      if (!this.current(a) || a.launch === null) return;
+      const p = this.emulator?.proposeSize();
+      if (p !== undefined) this.sendResize(a, p, false);
+    }, RESIZE_DEBOUNCE_MS);
   }
 
   /** Read-only views send resizes too (D9): only they, while Operate is off. */
@@ -459,7 +535,7 @@ export class AttachController {
   private typed(data: string): void {
     // Query replies (DSR, DA) are emitted inside write(): the daemon's VT is the one responder.
     if (this.writing) return;
-    this.dispatch({ kind: "raw" }, () => this.encoder.encode(data));
+    if (!this.dispatch({ kind: "raw" }, () => this.encoder.encode(data))) this.refusedKey = this.lastKey;
   }
 
   private paste(text: string): void {
@@ -469,23 +545,25 @@ export class AttachController {
 
   /**
    * The one dispatch check: the attempt current and attached, its generation still in use,
-   * the socket open, Operate on, then the latch.
+   * the socket open, Operate on, then the latch. True when the write was sent.
    */
-  private dispatch(w: Parameters<Latches["admit"]>[2], frame: () => string | Uint8Array<ArrayBuffer>): void {
+  private dispatch(w: Parameters<Latches["admit"]>[2], frame: () => string | Uint8Array<ArrayBuffer>): boolean {
     const a = this.attempt;
-    if (a === null || !this.current(a) || a.launch === null || !this.view.operate) return;
-    if (this.deps.credential.generation() !== a.generation) return;
+    if (a === null || !this.current(a) || a.launch === null || !this.view.operate) return false;
+    if (this.deps.credential.generation() !== a.generation) return false;
     const ws = a.socket;
-    if (ws?.readyState !== SOCKET_OPEN) return;
+    if (ws?.readyState !== SOCKET_OPEN) return false;
     const admitted = this.deps.latches.admit(this.thread, a.launch, w);
     if (admitted) ws.send(frame());
     this.refresh();
+    return admitted;
   }
 
   private pasteResult(a: Attempt, m: Extract<AttachServerMessage, { type: "paste_result" }>): void {
     if (a.launch === null) return;
     const outcome = m.outcome === "written" ? "written" : m.outcome === "incomplete" || m.outcome === "pending" ? "uncertain" : "zero";
-    this.deps.latches.reply(this.thread, a.launch, m.paste_id, outcome);
+    // A reply the latch does not take (a late one, another paste's) shows nothing.
+    if (!this.deps.latches.reply(this.thread, a.launch, m.paste_id, outcome)) return;
     const notice =
       m.outcome === "written"
         ? "Pasted."
@@ -497,15 +575,16 @@ export class AttachController {
     this.update({ notice });
   }
 
+  /** Any change of the page's credential generation retires the attempt, at any phase. */
   private credentialChanged(): void {
     const a = this.attempt;
-    if (a === null || !this.current(a) || a.generation === null) return;
+    if (a === null || !this.current(a)) return;
     if (this.deps.credential.generation() !== a.generation) this.end("the pairing changed");
   }
 
   /**
    * Ends the current attempt: closes what it opened, turns Operate off, and keeps the last
-   * screen. `reason` null is a Redraw, which starts the next attempt at once.
+   * screen. `reason` null leaves the view to the caller (Redraw starts the next attempt).
    */
   private end(reason: string | null): void {
     const a = this.attempt;
@@ -515,6 +594,8 @@ export class AttachController {
     a.ticket = null;
     if (a.deadline !== null) clearTimeout(a.deadline);
     a.deadline = null;
+    if (a.resize !== null) clearTimeout(a.resize);
+    a.resize = null;
     if (a.socket !== null) {
       a.socket.onmessage = null;
       a.socket.onclose = null;

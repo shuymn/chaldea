@@ -77,8 +77,11 @@ export class Latches {
     }
   }
 
-  /** The reply of request `id`. */
-  reply(thread: string, launch: string, id: string, outcome: Outcome): void {
+  /**
+   * The reply of request `id`; true when it was the outstanding request's awaited reply (only
+   * then may the view show its outcome).
+   */
+  reply(thread: string, launch: string, id: string, outcome: Outcome): boolean {
     const s = this.state(thread, launch);
     if (s.kind === "busy" && s.req.id === id) {
       this.set(
@@ -86,21 +89,32 @@ export class Latches {
         launch,
         outcome === "uncertain" ? { kind: "held", why: "uncertain", req: s.req, replied: true, uncertain: true } : OPEN,
       );
-    } else if (s.kind === "held" && s.req.id === id && !s.replied) {
-      this.set(thread, launch, { ...s, replied: true, uncertain: outcome === "uncertain" });
+      return true;
     }
+    if (s.kind === "held" && s.req.id === id && !s.replied) {
+      this.set(thread, launch, { ...s, replied: true, uncertain: outcome === "uncertain" });
+      return true;
+    }
+    return false;
   }
 
   /**
-   * The attempt ended (or a Redraw or Forget) with `launch`'s request outstanding. A paste's
-   * reply can no longer arrive (it was socket-local): that loss is its outcome, uncertain. A
-   * card request's reply still comes over HTTP.
+   * The attempt ended (socket end, Redraw, hide, Forget) with `launch`'s request outstanding.
+   *
+   * The socket-loss rule (docs/design/t2-terminal.md §6.0 "Write latch"): a paste's reply is
+   * socket-local and can no longer arrive, so the socket's end settles the matching paste as
+   * `uncertain`, from `busy` and from an unreplied `held` alike, keeping its identity; the
+   * latch is (or stays) `held`, and Continue becomes available. A card request's reply still
+   * comes over HTTP: it stays unreplied.
    */
   interrupt(thread: string, launch: string): void {
     const s = this.state(thread, launch);
-    if (s.kind !== "busy") return;
-    const lost = s.req.cause === "paste";
-    this.set(thread, launch, { kind: "held", why: "interrupted", req: s.req, replied: lost, uncertain: lost });
+    if (s.kind === "busy") {
+      const lost = s.req.cause === "paste";
+      this.set(thread, launch, { kind: "held", why: "interrupted", req: s.req, replied: lost, uncertain: lost });
+    } else if (s.kind === "held" && !s.replied && s.req.cause === "paste") {
+      this.set(thread, launch, { ...s, replied: true, uncertain: true });
+    }
   }
 
   /**

@@ -33,20 +33,32 @@ class LoadBoundary extends Component<{ children: ReactNode }, { failed: boolean 
 export function TerminalDisclosure(props: { thread: string; codex: boolean; credential: CredentialView }) {
   const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState(false);
+  // The credential generation of the latest open gesture, taken before the chunk or the WASM
+  // loads: the view's first attempt is scoped to it (attach.ts).
+  const [scope, setScope] = useState<string | null | undefined>(undefined);
   return (
     <details
       className="px-3 pb-3"
       onToggle={(e) => {
         const now = e.currentTarget.open;
+        if (now) {
+          setScope(props.credential.generation());
+          setOpened(true);
+        }
         setOpen(now);
-        if (now) setOpened(true);
       }}
     >
       <summary className="font-semibold">Terminal</summary>
       {opened && (
         <LoadBoundary>
           <Suspense fallback={<p className="text-sm">Loading the terminal…</p>}>
-            <TerminalView thread={props.thread} codex={props.codex} credential={props.credential} shown={open} />
+            <TerminalView
+              thread={props.thread}
+              codex={props.codex}
+              credential={props.credential}
+              shown={open}
+              scope={scope}
+            />
           </Suspense>
         </LoadBoundary>
       )}

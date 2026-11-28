@@ -76,7 +76,7 @@ describe("latch.states", () => {
     l.reply(T, L, "p1", "written");
     expect(l.state(T, L)).toEqual({ kind: "busy", req: paste("p2") });
     l.admit(T, L, raw);
-    l.reply(T, L, "p0", "zero");
+    expect(l.reply(T, L, "p0", "zero")).toBe(false);
     expect(l.state(T, L)).toMatchObject({ kind: "held", req: paste("p2"), replied: false });
     // A second reply for the held request after the first does not change its outcome.
     l.reply(T, L, "p2", "uncertain");
@@ -99,6 +99,13 @@ describe("latch.states", () => {
     c.reply(T, L, "c1", "zero");
     expect(c.state(T, L)).toMatchObject({ kind: "held", replied: true, uncertain: false });
     expect(c.continue(T, L)).toBe(true);
+    // Socket loss settles a held, unreplied paste the same way, keeping its identity.
+    const h = new Latches();
+    h.admit(T, L, request(paste("p1")));
+    h.admit(T, L, raw);
+    h.interrupt(T, L);
+    expect(h.state(T, L)).toEqual({ kind: "held", why: "refused", req: paste("p1"), replied: true, uncertain: true });
+    expect(canContinue(h.state(T, L))).toBe(true);
     // Interrupting an open or held latch changes nothing.
     c.interrupt(T, L);
     expect(c.state(T, L).kind).toBe("open");

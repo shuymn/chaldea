@@ -9,7 +9,7 @@ import type { Ghostty } from "ghostty-web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { AttachController, type AttachSocket, closeReason, type CredentialView } from "./attach";
-import type { Emulator, Size } from "./ghostty";
+import { type Emulator, RESIZE_DEBOUNCE_MS, type Size } from "./ghostty";
 import { Latches } from "./latch";
 
 const THREAD = "00000000-0000-4000-8000-000000000001";
@@ -82,6 +82,10 @@ class FakeEmulator implements Emulator {
     this.calls.push("focus");
   }
   recordReplay(): void {}
+  compositionResets = 0;
+  resetComposition(): void {
+    this.compositionResets += 1;
+  }
   dispose(): void {
     this.disposed = true;
   }
@@ -154,6 +158,9 @@ function setup(opts: { load?: () => Promise<Ghostty> } = {}) {
   const wrapper = document.createElement("div");
   document.body.append(wrapper);
   const ctl = new AttachController(THREAD, deps);
+  const exits: number[] = [];
+  /** The open gesture: scoped to the generation in use now, unless told otherwise. */
+  const start = (scope: string | null | undefined = generation) => ctl.start(wrapper, { generation: scope, exit: () => exits.push(1) });
   const flush = () => new Promise((ok) => setTimeout(ok, 0));
   const grant = async (i = tickets.length - 1) => {
     tickets[i]!.answer(new Response(JSON.stringify({ ticket: `tk${i}`, expires_in: 30 }), { status: 200 }));
@@ -161,16 +168,17 @@ function setup(opts: { load?: () => Promise<Ghostty> } = {}) {
   };
   /** Start, load, ticket, socket, `attached`: the attempt is live. */
   const live = async (attached = ATTACHED()) => {
-    ctl.start(wrapper);
+    start();
     await flush();
     await grant();
     sockets.at(-1)!.msg(attached);
     return sockets.at(-1)!;
   };
-  const paste = (text: string) => {
+  /** A paste on ghostty-web's textarea, or (`div`) on its mount, where its input handler listens. */
+  const paste = (text: string, on: "textarea" | "div" = "textarea") => {
     const e = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
     Object.defineProperty(e, "clipboardData", { value: { getData: () => text } });
-    const target = document.createElement("textarea");
+    const target = document.createElement(on);
     wrapper.append(target);
     const reached = vi.fn();
     target.addEventListener("paste", reached);
@@ -182,7 +190,8 @@ function setup(opts: { load?: () => Promise<Ghostty> } = {}) {
     generation = g;
     for (const l of listeners) l();
   };
-  return { ctl, deps, tickets, sockets, emulators, latches, wrapper, flush, grant, live, paste, setGeneration, unauthorized };
+  const listenerCount = () => listeners.size;
+  return { ctl, deps, tickets, sockets, emulators, latches, wrapper, flush, grant, live, paste, setGeneration, unauthorized, start, exits, listenerCount };
 }
 
 afterEach(() => {
@@ -206,7 +215,7 @@ describe("attach.initial", () => {
 
   test("with no proposal (a zero-size element) the first resize is attached's size", async () => {
     const t = setup();
-    t.ctl.start(t.wrapper);
+    t.start();
     await t.flush();
     t.emulators[0]!.proposal = undefined;
     await t.grant();
@@ -214,23 +223,35 @@ describe("attach.initial", () => {
     expect(t.sockets[0]!.frames()).toEqual([{ type: "resize", cols: 80, rows: 24 }]);
   });
 
-  test("later resizes are deduplicated per socket; a Redraw at the same size still sends one", async () => {
+  test("later resizes are debounced and deduplicated per socket; a Redraw at the same size still sends one", async () => {
     const t = setup();
     const ws = await t.live();
     const em = t.emulators[0]!;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     em.resizeListener!();
+    await vi.advanceTimersByTimeAsync(RESIZE_DEBOUNCE_MS);
     expect(ws.frames()).toHaveLength(1);
     em.proposal = { cols: 90, rows: 30 };
     em.resizeListener!();
+    await vi.advanceTimersByTimeAsync(RESIZE_DEBOUNCE_MS - 1);
+    expect(ws.frames()).toHaveLength(1);
     em.resizeListener!();
+    await vi.advanceTimersByTimeAsync(RESIZE_DEBOUNCE_MS);
     expect(ws.frames()).toEqual([
       { type: "resize", cols: 100, rows: 30 },
       { type: "resize", cols: 90, rows: 30 },
     ]);
+    // A resize pending at a Redraw is the old socket's: it never acts on the new one.
+    em.proposal = { cols: 70, rows: 30 };
+    em.resizeListener!();
     t.ctl.redraw();
-    await t.grant();
+    t.tickets[1]!.answer(new Response(JSON.stringify({ ticket: "tk1", expires_in: 30 }), { status: 200 }));
+    await vi.advanceTimersByTimeAsync(0);
+    em.proposal = { cols: 90, rows: 30 };
     t.sockets[1]!.msg(ATTACHED());
+    await vi.advanceTimersByTimeAsync(RESIZE_DEBOUNCE_MS * 2);
     expect(t.sockets[1]!.frames()).toEqual([{ type: "resize", cols: 90, rows: 30 }]);
+    expect(ws.frames()).toHaveLength(2);
     // One emulator per open view (D8), reset per socket.
     expect(t.emulators).toHaveLength(1);
     expect(em.calls.filter((c) => c === "reset")).toHaveLength(2);
@@ -273,7 +294,7 @@ describe("latch.gate", () => {
 
   test("Operate cannot turn on before attached, and turns off when the attempt ends", async () => {
     const t = setup();
-    t.ctl.start(t.wrapper);
+    t.start();
     await t.flush();
     t.ctl.setOperate(true);
     expect(t.ctl.getState().operate).toBe(false);
@@ -415,7 +436,7 @@ describe("attach.replies", () => {
 
   test("the replayed snapshot's replies are dropped too", async () => {
     const t = setup();
-    t.ctl.start(t.wrapper);
+    t.start();
     await t.flush();
     const em = t.emulators[0]!;
     em.duringWrite = () => em.type("\x1b[1;1R");
@@ -428,7 +449,7 @@ describe("attach.replies", () => {
 describe("attempt.lifecycle", () => {
   test("late_ticket: a ticket answered after the view closed opens nothing", async () => {
     const t = setup();
-    t.ctl.start(t.wrapper);
+    t.start();
     await t.flush();
     t.ctl.dispose();
     expect(t.tickets[0]!.signal.aborted).toBe(true);
@@ -438,7 +459,7 @@ describe("attempt.lifecycle", () => {
 
   test("a ticket answered after a Redraw opens only the new attempt's socket", async () => {
     const t = setup();
-    t.ctl.start(t.wrapper);
+    t.start();
     await t.flush();
     t.ctl.redraw();
     expect(t.tickets).toHaveLength(2);
@@ -485,7 +506,7 @@ describe("attempt.lifecycle", () => {
 
   test("a credential change while the ticket is out aborts it", async () => {
     const t = setup();
-    t.ctl.start(t.wrapper);
+    t.start();
     await t.flush();
     t.setGeneration("g2");
     expect(t.tickets[0]!.signal.aborted).toBe(true);
@@ -494,7 +515,7 @@ describe("attempt.lifecycle", () => {
 
   test("ticket 401 and close 1008 run the compare-and-delete with the attempt's generation, no retry", async () => {
     const t = setup();
-    t.ctl.start(t.wrapper);
+    t.start();
     await t.flush();
     t.tickets[0]!.answer(new Response("{}", { status: 401 }));
     await t.flush();
@@ -511,7 +532,7 @@ describe("attempt.lifecycle", () => {
 
   test("ticket 403 needs the owner pairing; transport is connection lost", async () => {
     const t = setup();
-    t.ctl.start(t.wrapper);
+    t.start();
     await t.flush();
     t.tickets[0]!.answer(new Response("{}", { status: 403 }));
     await t.flush();
@@ -522,7 +543,7 @@ describe("attempt.lifecycle", () => {
   test("the opening deadline ends a socket that never sends attached", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const t = setup();
-    t.ctl.start(t.wrapper);
+    t.start();
     await vi.advanceTimersByTimeAsync(0);
     t.tickets[0]!.answer(new Response(JSON.stringify({ ticket: "tk", expires_in: 30 }), { status: 200 }));
     await vi.advanceTimersByTimeAsync(0);
@@ -535,7 +556,7 @@ describe("attempt.lifecycle", () => {
   test("an invalid frame, a frame before attached, or a second attached is a protocol error", async () => {
     for (const bad of [{ type: "nope" }, "binary", "twice"] as const) {
       const t = setup();
-      t.ctl.start(t.wrapper);
+      t.start();
       await t.flush();
       await t.grant();
       const ws = t.sockets[0]!;
@@ -572,7 +593,7 @@ describe("attempt.lifecycle", () => {
 
   test("a load failure asks for no ticket and offers Reload", async () => {
     const t = setup({ load: () => Promise.reject(new Error("wasm")) });
-    t.ctl.start(t.wrapper);
+    t.start();
     await t.flush();
     expect(t.tickets).toHaveLength(0);
     expect(t.ctl.getState().phase).toBe("load_failed");
@@ -585,7 +606,7 @@ describe("attempt.lifecycle", () => {
     t.deps.createEmulator = () => {
       throw new Error("no canvas");
     };
-    t.ctl.start(t.wrapper);
+    t.start();
     await t.flush();
     expect(t.ctl.getState().phase).toBe("load_failed");
     expect(t.tickets).toHaveLength(0);
@@ -596,12 +617,12 @@ describe("attempt.lifecycle", () => {
     t.deps.openSocket = () => {
       throw new Error("blocked");
     };
-    t.ctl.start(t.wrapper);
+    t.start();
     await t.flush();
     await t.grant();
     expect(t.ctl.getState()).toMatchObject({ phase: "ended", reason: "connection lost" });
     const u = setup();
-    u.ctl.start(u.wrapper);
+    u.start();
     await u.flush();
     u.tickets[0]!.answer(Promise.reject(new TypeError("down")) as never);
     await u.flush();
@@ -612,7 +633,7 @@ describe("attempt.lifecycle", () => {
   test("a load that finishes after the view closed creates no emulator", async () => {
     let resolve: (g: Ghostty) => void = () => {};
     const t = setup({ load: () => new Promise((ok) => (resolve = ok)) });
-    t.ctl.start(t.wrapper);
+    t.start();
     t.ctl.dispose();
     resolve({} as Ghostty);
     await t.flush();
@@ -678,7 +699,7 @@ describe("the IME guard", () => {
       t.emulators.push(e);
       return e;
     }) as never;
-    t.ctl.start(t.wrapper);
+    t.start();
     await t.flush();
     return { t, swallow: (e: KeyboardEvent) => swallow(e) };
   }
@@ -708,5 +729,221 @@ describe("the IME guard", () => {
     t.wrapper.dispatchEvent(end);
     t.wrapper.dispatchEvent(new FocusEvent("focusin"));
     expect(swallow(enter({ keyCode: 13, timeStamp: 1010 }))).toBe(false);
+  });
+});
+
+/** A live, operating view whose emulator exposes the key hook ghostty-web would call. */
+async function operatingWithKeys() {
+  let swallow: (e: KeyboardEvent) => boolean = () => false;
+  const t = setup();
+  t.deps.createEmulator = ((_w: HTMLElement, _g: Ghostty, s: (e: KeyboardEvent) => boolean) => {
+    swallow = s;
+    const e = new FakeEmulator();
+    t.emulators.push(e);
+    return e;
+  }) as never;
+  const ws = await t.live();
+  t.ctl.setOperate(true);
+  const em = t.emulators[0]!;
+  const target = document.createElement("div");
+  t.wrapper.append(target);
+  /** One keydown as the browser delivers it: through the wrapper, then ghostty-web's hook and encoding. */
+  const keydown = (init: KeyboardEventInit & { code: string; bytes: string }) => {
+    const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+    let reached = false;
+    target.addEventListener("keydown", () => (reached = true), { once: true });
+    target.dispatchEvent(e);
+    if (reached && !swallow(e)) em.type(init.bytes);
+    return reached;
+  };
+  const keyup = (code: string) => target.dispatchEvent(new KeyboardEvent("keyup", { bubbles: true, code }));
+  return { t, ws, em, keydown, keyup, target };
+}
+
+describe("review r1", () => {
+  test("a failed resize while operating turns Operate off; nothing is written until it is on again", async () => {
+    const t = setup();
+    const ws = await t.live();
+    t.ctl.setOperate(true);
+    ws.msg({ type: "size", cols: 50, rows: 10, ok: false });
+    expect(t.ctl.getState()).toMatchObject({ degraded: true, operate: false });
+    expect(t.emulators[0]!.calls.at(-1)).toBe("resize 50x10");
+    t.emulators[0]!.type("x");
+    expect(ws.inputs()).toEqual([]);
+    t.ctl.setOperate(true);
+    t.emulators[0]!.type("y");
+    expect(ws.inputs()).toEqual([{ binary: "y" }]);
+  });
+
+  test("an open gesture under an older generation starts nothing", async () => {
+    const t = setup();
+    t.setGeneration("g2");
+    t.start("g1");
+    await t.flush();
+    expect(t.tickets).toHaveLength(0);
+    expect(t.ctl.getState()).toMatchObject({ phase: "ended", reason: "the pairing changed" });
+    // A Redraw is a fresh gesture, scoped to the generation in use then.
+    t.ctl.redraw();
+    await t.flush();
+    expect(t.tickets).toHaveLength(1);
+  });
+
+  test("a generation change while the WASM loads retires the attempt: no ticket after the load", async () => {
+    let resolve: (g: Ghostty) => void = () => {};
+    const t = setup({ load: () => new Promise((ok) => (resolve = ok)) });
+    t.start();
+    t.setGeneration("g2");
+    expect(t.ctl.getState()).toMatchObject({ phase: "ended", reason: "the pairing changed" });
+    resolve({} as Ghostty);
+    await t.flush();
+    expect(t.tickets).toHaveLength(0);
+  });
+
+  test("socket loss settles a held, unreplied paste as uncertain: Continue after the Redraw", async () => {
+    const t = setup();
+    const ws = await t.live();
+    t.ctl.setOperate(true);
+    t.paste("x");
+    t.emulators[0]!.type("\r");
+    expect(t.ctl.getState().latch).toMatchObject({ kind: "held", why: "refused", replied: false });
+    ws.end(1006);
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets[1]!.msg(ATTACHED());
+    expect(t.ctl.getState()).toMatchObject({
+      latch: { kind: "held", why: "refused", req: { id: "p1" }, replied: true, uncertain: true },
+      canContinue: true,
+    });
+  });
+
+  test("a stale paste reply changes neither the newer paste nor the notice", async () => {
+    const t = setup();
+    const ws = await t.live();
+    t.ctl.setOperate(true);
+    t.paste("a");
+    ws.msg({ type: "paste_result", paste_id: "p1", outcome: "rejected", bytes_written: 0, reason: "bracketed_paste_off" });
+    expect(t.ctl.getState().notice).toBe("Paste rejected: bracketed_paste_off.");
+    t.paste("b");
+    ws.msg({ type: "paste_result", paste_id: "p1", outcome: "written", bytes_written: 1, reason: null });
+    expect(t.ctl.getState()).toMatchObject({
+      notice: "Paste rejected: bracketed_paste_off.",
+      latch: { kind: "busy", req: { id: "p2" } },
+    });
+  });
+
+  test("a refused gesture's key repeats send nothing after Continue, until key-up or a fresh keydown", async () => {
+    const { t, ws, keydown, keyup } = await operatingWithKeys();
+    t.paste("x");
+    keydown({ key: "Enter", code: "Enter", bytes: "\r" });
+    ws.msg({ type: "paste_result", paste_id: "p1", outcome: "written", bytes_written: 1, reason: null });
+    t.ctl.continueWrites();
+    expect(t.ctl.getState().latch).toEqual({ kind: "open" });
+    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
+    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
+    expect(ws.inputs()).toHaveLength(1);
+    keyup("Enter");
+    keydown({ key: "Enter", code: "Enter", repeat: true, bytes: "\r" });
+    expect(ws.inputs()).toHaveLength(2);
+    // A fresh keydown of the refused key ends the suppression too.
+    t.paste("y");
+    keydown({ key: "a", code: "KeyA", bytes: "a" });
+    ws.msg({ type: "paste_result", paste_id: "p2", outcome: "written", bytes_written: 1, reason: null });
+    t.ctl.continueWrites();
+    keydown({ key: "a", code: "KeyA", bytes: "a" });
+    keydown({ key: "a", code: "KeyA", repeat: true, bytes: "a" });
+    expect(ws.inputs().slice(3)).toEqual([{ binary: "a" }, { binary: "a" }]);
+  });
+
+  test("read-only, no key reaches the emulator (native Tab); the exit key leaves while operating and writes nothing", async () => {
+    const t = setup();
+    const ws = await t.live();
+    const target = document.createElement("div");
+    t.wrapper.append(target);
+    const reaches = (init: KeyboardEventInit) => {
+      let reached = false;
+      target.addEventListener("keydown", () => (reached = true), { once: true });
+      const e = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, ...init });
+      target.dispatchEvent(e);
+      return { reached, prevented: e.defaultPrevented };
+    };
+    expect(reaches({ key: "Tab", code: "Tab" })).toEqual({ reached: false, prevented: false });
+    t.ctl.setOperate(true);
+    expect(reaches({ key: "Tab", code: "Tab" })).toEqual({ reached: true, prevented: false });
+    expect(reaches({ key: "F6", code: "F6", ctrlKey: true, shiftKey: true })).toEqual({ reached: false, prevented: true });
+    expect(t.exits).toHaveLength(1);
+    expect(ws.inputs()).toEqual([]);
+  });
+
+  test("focus boundaries reset ghostty-web's composing flag too", async () => {
+    const t = setup();
+    await t.live();
+    t.wrapper.dispatchEvent(new FocusEvent("focusin"));
+    t.wrapper.dispatchEvent(new FocusEvent("focusout"));
+    expect(t.emulators[0]!.compositionResets).toBe(2);
+  });
+
+  test("a throw while starting the emulator releases everything acquired so far", async () => {
+    const t = setup();
+    let em: FakeEmulator | null = null;
+    t.deps.createEmulator = (() => {
+      em = new FakeEmulator();
+      em.onContainerResize = () => {
+        throw new Error("no ResizeObserver");
+      };
+      return em;
+    }) as never;
+    t.start();
+    expect(t.listenerCount()).toBe(1);
+    await t.flush();
+    expect(t.ctl.getState().phase).toBe("load_failed");
+    expect(em!.disposed).toBe(true);
+    expect(t.listenerCount()).toBe(0);
+    expect(t.paste("x")).toEqual({ prevented: false, reachedTarget: true });
+    expect(t.tickets).toHaveLength(0);
+  });
+
+  test("a rejected load releases the wrapper listeners and the credential subscription", async () => {
+    const t = setup({ load: () => Promise.reject(new Error("wasm")) });
+    t.start();
+    await t.flush();
+    expect(t.listenerCount()).toBe(0);
+    expect(t.paste("x")).toEqual({ prevented: false, reachedTarget: true });
+  });
+
+  test("a ticket that succeeds after its attempt ended opens nothing", async () => {
+    const t = setup();
+    // A fetch that ignores the abort and answers anyway.
+    const late: ((r: Response) => void)[] = [];
+    t.deps.fetch = () => new Promise<Response>((ok) => late.push(ok));
+    t.start();
+    await t.flush();
+    t.ctl.redraw();
+    late[0]!(new Response(JSON.stringify({ ticket: "old", expires_in: 30 }), { status: 200 }));
+    await t.flush();
+    expect(t.sockets).toHaveLength(0);
+    t.ctl.dispose();
+    late[1]!(new Response(JSON.stringify({ ticket: "new", expires_in: 30 }), { status: 200 }));
+    await t.flush();
+    expect(t.sockets).toHaveLength(0);
+  });
+
+  test("a paste on the mount (ghostty-web's input handler) is taken like one on its textarea", async () => {
+    const t = setup();
+    const ws = await t.live();
+    t.ctl.setOperate(true);
+    expect(t.paste("on the mount", "div")).toEqual({ prevented: true, reachedTarget: false });
+    expect(ws.inputs()).toEqual([{ type: "paste", paste_id: "p1", text: "on the mount" }]);
+  });
+
+  test("output calls no state-facing callback", async () => {
+    const t = setup();
+    const ws = await t.live();
+    t.ctl.setOperate(true);
+    ws.bin("output");
+    ws.msg({ type: "size", cols: 70, rows: 20, ok: true });
+    t.paste("x");
+    ws.msg({ type: "paste_result", paste_id: "p1", outcome: "written", bytes_written: 1, reason: null });
+    ws.msg({ type: "input_dropped", bytes: 3, reason: "busy" });
+    expect(t.unauthorized).toEqual([]);
   });
 });

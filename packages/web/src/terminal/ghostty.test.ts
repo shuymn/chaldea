@@ -11,9 +11,12 @@ import { createRequire } from "node:module";
 import { Ghostty, type ITerminalOptions } from "ghostty-web";
 import { describe, expect, test, vi } from "vitest";
 
+import { REQUEST_POLICY } from "../http";
+import { AttachController } from "./attach";
 import {
   clampSize,
   createEmulator,
+  fetchGhostty,
   FONT_FAMILY,
   type GhosttyFactory,
   type GhosttyTerminal,
@@ -22,6 +25,7 @@ import {
   SCROLLBACK_BYTES,
   type ScreenRead,
 } from "./ghostty";
+import { Latches } from "./latch";
 import { type Attached, attachedBytes } from "./snapshot";
 
 function setup(proposal: { cols: number; rows: number } | null = { cols: 132, rows: 43 }) {
@@ -206,18 +210,134 @@ describe("the adapter's workarounds", () => {
   });
 });
 
-/** Ghostty from the package's own WASM file, through a stubbed fetch. */
+const WASM_BYTES = readFileSync(createRequire(import.meta.url).resolve("ghostty-web/ghostty-vt.wasm"));
+
+/** Ghostty from the package's own WASM file, through Chaldea's loader and a fake fetch. */
 async function realGhostty(): Promise<Ghostty> {
-  const req = createRequire(import.meta.url);
-  const bytes = readFileSync(req.resolve("ghostty-web/ghostty-vt.wasm"));
-  const real = globalThis.fetch;
-  globalThis.fetch = (async () => new Response(bytes)) as typeof fetch;
-  try {
-    return await Ghostty.load("/assets/ghostty-vt.wasm");
-  } finally {
-    globalThis.fetch = real;
-  }
+  return await fetchGhostty(async () => new Response(WASM_BYTES));
 }
+
+describe("the WASM fetch", () => {
+  test("follows W1's request policy: no cookie, no redirect, no referrer, a deadline", async () => {
+    let seen: RequestInit | undefined;
+    await fetchGhostty(async (_input, init) => {
+      seen = init;
+      return new Response(WASM_BYTES);
+    });
+    expect(seen).toMatchObject({ ...REQUEST_POLICY, method: "GET" });
+    expect(seen?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  test("a non-2xx answer is a load failure", async () => {
+    await expect(fetchGhostty(async () => new Response("", { status: 404 }))).rejects.toThrow("status 404");
+  });
+});
+
+/**
+ * A 2D context that accepts every call, so the real terminal opens in jsdom (which has no
+ * canvas backend), and the document listeners alive now.
+ */
+function realDom() {
+  const store: Record<PropertyKey, unknown> = {};
+  const metrics = { width: 8, actualBoundingBoxAscent: 10, actualBoundingBoxDescent: 3, fontBoundingBoxAscent: 10, fontBoundingBoxDescent: 3 };
+  const ctx = new Proxy(store, {
+    get: (o, k) => (k in o ? o[k] : k === "measureText" ? () => metrics : k === "getImageData" ? () => ({ data: new Uint8ClampedArray(4) }) : () => undefined),
+    set: (o, k, v) => {
+      o[k] = v;
+      return true;
+    },
+  });
+  const proto = HTMLCanvasElement.prototype as unknown as { getContext: unknown };
+  const getContext = proto.getContext;
+  proto.getContext = () => ctx;
+  const live = new Set<string>();
+  const ids = new WeakMap<object, number>();
+  let next = 0;
+  const key = (type: string, l: EventListenerOrEventListenerObject, o?: boolean | EventListenerOptions) =>
+    `${type}#${ids.get(l) ?? (ids.set(l, ++next), next)}#${typeof o === "boolean" ? o : (o?.capture ?? false)}`;
+  const add = Document.prototype.addEventListener;
+  const remove = Document.prototype.removeEventListener;
+  document.addEventListener = function (this: Document, type: string, l: EventListenerOrEventListenerObject | null, o?: boolean | AddEventListenerOptions) {
+    if (l) live.add(key(type, l, o));
+    add.call(this, type, l as EventListenerOrEventListenerObject, o);
+  } as typeof add;
+  document.removeEventListener = function (this: Document, type: string, l: EventListenerOrEventListenerObject | null, o?: boolean | EventListenerOptions) {
+    if (l) live.delete(key(type, l, o));
+    remove.call(this, type, l as EventListenerOrEventListenerObject, o);
+  } as typeof remove;
+  const restore = () => {
+    proto.getContext = getContext;
+    delete (document as { addEventListener?: unknown }).addEventListener;
+    delete (document as { removeEventListener?: unknown }).removeEventListener;
+  };
+  return { live, restore };
+}
+
+describe("the real emulator's teardown", () => {
+  test("dispose removes the document listeners open() added, mousedown and mouseup included", async () => {
+    const ghostty = await realGhostty();
+    const dom = realDom();
+    try {
+      const wrapper = document.createElement("div");
+      document.body.append(wrapper);
+      const em = createEmulator(wrapper, ghostty, () => false);
+      expect([...dom.live].map((k) => k.split("#")[0])).toEqual(expect.arrayContaining(["mousedown", "mouseup"]));
+      em.write("hi");
+      em.dispose();
+      expect(dom.live.size).toBe(0);
+    } finally {
+      dom.restore();
+    }
+  });
+
+  test("a throw in onContainerResize (no ResizeObserver) releases everything acquired so far", async () => {
+    const ghostty = await realGhostty();
+    const dom = realDom();
+    try {
+      expect(typeof globalThis.ResizeObserver).toBe("undefined");
+      const subscribed = new Set<() => void>();
+      let fetched = 0;
+      const ctl = new AttachController("00000000-0000-4000-8000-000000000001", {
+        fetch: async () => {
+          fetched++;
+          return new Response("{}");
+        },
+        openSocket: () => {
+          throw new Error("no socket expected");
+        },
+        socketUrl: (p) => p,
+        credential: {
+          generation: () => "g1",
+          token: () => "tok",
+          subscribe: (l) => {
+            subscribed.add(l);
+            return () => subscribed.delete(l);
+          },
+          unauthorized: () => {},
+        },
+        latches: new Latches(),
+        loadGhostty: async () => ghostty,
+        createEmulator: (w, g, s) => createEmulator(w, g, s),
+        pasteId: () => "p1",
+      });
+      const wrapper = document.createElement("div");
+      document.body.append(wrapper);
+      ctl.start(wrapper, { generation: "g1", exit: () => {} });
+      await new Promise((ok) => setTimeout(ok, 0));
+      expect(ctl.getState().phase).toBe("load_failed");
+      expect(dom.live.size).toBe(0);
+      expect(subscribed.size).toBe(0);
+      expect(wrapper.querySelector("canvas")).toBeNull();
+      expect(fetched).toBe(0);
+      // The wrapper's capture listeners are gone: a paste reaches its target untouched.
+      const e = new Event("paste", { bubbles: true, cancelable: true });
+      wrapper.dispatchEvent(e);
+      expect(e.defaultPrevented).toBe(false);
+    } finally {
+      dom.restore();
+    }
+  });
+});
 
 describe("attach.initial", () => {
   test("replaying attached gives the emulator the daemon's cells, cursor, and modes", async () => {

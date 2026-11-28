@@ -6,9 +6,11 @@
 import { FitAddon, Ghostty, type ITerminalOptions, Terminal } from "ghostty-web";
 import wasmUrl from "ghostty-web/ghostty-vt.wasm?url";
 
+import { type Fetch, READ_TIMEOUT_MS, REQUEST_POLICY } from "../http";
+
 /** Reused: 0.4.0 reads `scrollback` as a byte capacity, not lines; a fixed 1 MB budget. */
 export const SCROLLBACK_BYTES = 1_000_000;
-/** Reused: container resizes are debounced like FitAddon.observeResize. */
+/** Reused: container resizes are debounced like FitAddon.observeResize (attach.ts owns the timer). */
 export const RESIZE_DEBOUNCE_MS = 100;
 /** Not needed from kastty: a system stack needs no quoting and no web font to load first. */
 export const FONT_FAMILY = "ui-monospace, Menlo, monospace";
@@ -62,8 +64,10 @@ export interface Emulator {
   /** The size the container fits, clamped to the contract's bounds; never applied locally. */
   proposeSize(): Size | undefined;
   onData(listener: (data: string) => void): void;
-  /** `listener` after the container's size settles (debounced). */
+  /** `listener` on every container resize (the caller debounces). */
   onContainerResize(listener: () => void): void;
+  /** Ends ghostty-web's own composing flag, at the view's focus and view boundaries. */
+  resetComposition(): void;
   /** Focus on a deliberate gesture (a tap on the terminal or Operate turning on). */
   focus(): void;
   /** For the test build's handle: the local bytes the last `attached` was replayed as. */
@@ -75,10 +79,25 @@ let loading: Promise<Ghostty> | null = null;
 
 /**
  * Chaldea's own: the WASM from the hashed `/assets/` URL (CSP `'wasm-unsafe-eval'`, D6), never
- * `init()`'s `data:` URL or its root-path fallbacks. Once per page: a failure stays failed
- * until the page reloads.
+ * `init()`'s `data:` URL or its root-path fallbacks. It is fetched here under W1's request
+ * policy (no cookie, no redirect, no referrer; `Ghostty.load` would use a bare `fetch`) and
+ * instantiated with the import ghostty-web's own loader gives it.
  */
-export function loadGhostty(load: () => Promise<Ghostty> = () => Ghostty.load(wasmUrl)): Promise<Ghostty> {
+export async function fetchGhostty(fetchFn: Fetch = (i, init) => fetch(i, init)): Promise<Ghostty> {
+  const res = await fetchFn(wasmUrl, { ...REQUEST_POLICY, method: "GET", signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
+  if (!res.ok) throw new Error(`the emulator's WebAssembly: status ${res.status}`);
+  const bytes = await res.arrayBuffer();
+  let memory: WebAssembly.Memory | null = null;
+  const log = (ptr: number, len: number) => {
+    if (memory) console.log("[ghostty-vt]", new TextDecoder().decode(new Uint8Array(memory.buffer, ptr, len)));
+  };
+  const { instance } = await WebAssembly.instantiate(bytes, { env: { log } });
+  memory = instance.exports.memory as WebAssembly.Memory;
+  return new Ghostty(instance);
+}
+
+/** Once per page: a failure stays failed until the page reloads. */
+export function loadGhostty(load: () => Promise<Ghostty> = () => fetchGhostty()): Promise<Ghostty> {
   loading ??= load();
   return loading;
 }
@@ -134,19 +153,44 @@ export function resetTerminal(terminal: GhosttyTerminal): void {
   terminal.clearSelection();
 }
 
+type Listener = [string, EventListenerOrEventListenerObject, boolean | AddEventListenerOptions | undefined];
+
 /**
- * Chaldea's own: `open()` focuses the element now and again after a timeout. The instance's
- * `focus` is a no-op during `open()`, so neither call runs and nothing loses focus (a
- * composition in the composer included).
+ * `open()` with two of Chaldea's own fixes; returns what removes the document listeners.
+ *
+ * - `open()` focuses the element now and again after a timeout. The instance's `focus` is a
+ *   no-op during `open()`, so neither call runs and nothing loses focus (a composition in the
+ *   composer included).
+ * - `open()` adds document listeners that `dispose()` leaves behind: the selection manager's
+ *   anonymous `mousedown` (holding it and the renderer), and the terminal's `mouseup`, which
+ *   `dispose()` skips because it clears `isOpen` first. Every document listener added during
+ *   `open()` is recorded, and the returned function removes them all.
  */
-export function openWithoutFocus(terminal: GhosttyTerminal, mount: HTMLElement): void {
+export function openWithoutFocus(terminal: GhosttyTerminal, mount: HTMLElement): () => void {
+  const doc = mount.ownerDocument;
+  const added: Listener[] = [];
+  const own = Object.prototype.hasOwnProperty.call(doc, "addEventListener");
+  const native = doc.addEventListener;
+  doc.addEventListener = function (this: Document, type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) {
+    if (listener) added.push([type, listener, options]);
+    native.call(this, type, listener as EventListenerOrEventListenerObject, options);
+  } as typeof native;
   const t = terminal as unknown as { focus: () => void };
   t.focus = () => {};
+  const release = () => {
+    for (const [type, listener, options] of added.splice(0)) doc.removeEventListener(type, listener, options);
+  };
   try {
     terminal.open(mount);
+  } catch (e) {
+    release();
+    throw e;
   } finally {
     delete (t as { focus?: unknown }).focus;
+    if (own) doc.addEventListener = native;
+    else delete (doc as { addEventListener?: unknown }).addEventListener;
   }
+  return release;
 }
 
 const defaultFactory: GhosttyFactory = {
@@ -181,14 +225,16 @@ export function createEmulator(
   // Reused: only proposeDimensions(); fit() would resize the local terminal away from the
   // size the host decides (`size` frames).
   const fit = factory.createFitAddon();
+  let releaseDocument = () => {};
   try {
     terminal.loadAddon(fit);
-    openWithoutFocus(terminal, mount);
+    releaseDocument = openWithoutFocus(terminal, mount);
     installWheel(terminal, mount);
     terminal.attachCustomKeyEventHandler(swallowKey);
   } catch (e) {
     // A failure partway: nothing of this terminal stays behind.
     terminal.dispose();
+    releaseDocument();
     mount.remove();
     throw e;
   }
@@ -197,7 +243,6 @@ export function createEmulator(
     (mount as unknown as Record<symbol, unknown>)[READ_HANDLE] = () => readScreen(terminal, replay);
   }
   let observer: ResizeObserver | undefined;
-  let debounce: ReturnType<typeof setTimeout> | undefined;
   return {
     write: (data) => terminal.write(data),
     reset: () => resetTerminal(terminal),
@@ -211,11 +256,12 @@ export function createEmulator(
     },
     onContainerResize: (listener) => {
       observer?.disconnect();
-      observer = new ResizeObserver(() => {
-        clearTimeout(debounce);
-        debounce = setTimeout(listener, RESIZE_DEBOUNCE_MS);
-      });
+      observer = new ResizeObserver(() => listener());
       observer.observe(wrapper);
+    },
+    resetComposition: () => {
+      const input = (terminal as unknown as { inputHandler?: { isComposing: boolean } }).inputHandler;
+      if (input) input.isComposing = false;
     },
     focus: () => terminal.focus(),
     recordReplay: (bytes) => {
@@ -223,16 +269,15 @@ export function createEmulator(
     },
     dispose: () => {
       observer?.disconnect();
-      clearTimeout(debounce);
       if (__CHALDEA_TEST_BUILD__) delete (mount as unknown as Record<symbol, unknown>)[READ_HANDLE];
-      // Reused: a document listener keeps the renderer and its canvas after dispose(); free
-      // the bitmap at least.
+      // Reused: free the bitmap before dispose().
       const canvas = mount.querySelector("canvas");
       if (canvas) {
         canvas.width = 0;
         canvas.height = 0;
       }
       terminal.dispose();
+      releaseDocument();
     },
   };
 }

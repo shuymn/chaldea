@@ -55,9 +55,13 @@ export default function TerminalView(props: {
   credential: CredentialView;
   /** The disclosure is open; hiding ends the attempt and keeps the last screen (D5). */
   shown: boolean;
+  /** The credential generation of the open gesture that asked for the view. */
+  scope: string | null | undefined;
 }) {
-  const { thread, codex, credential, shown } = props;
+  const { thread, codex, credential, shown, scope } = props;
   const wrapper = useRef<HTMLDivElement>(null);
+  const operateRef = useRef<HTMLInputElement>(null);
+  const started = useRef(false);
   const [ctl, setCtl] = useState<AttachController | null>(null);
   useEffect(() => {
     const c = new AttachController(thread, {
@@ -71,12 +75,20 @@ export default function TerminalView(props: {
       pasteId: () => crypto.randomUUID(),
     });
     setCtl(c);
-    if (wrapper.current) c.start(wrapper.current);
+    started.current = false;
     return () => c.dispose();
   }, [thread, credential]);
+  // The disclosure's current intent: the first attempt starts only while it is open (closing
+  // it while the chunk loaded starts nothing); hiding ends the attempt.
   useEffect(() => {
-    if (!shown) ctl?.hide();
-  }, [shown, ctl]);
+    if (ctl === null) return;
+    if (shown && !started.current && wrapper.current) {
+      started.current = true;
+      ctl.start(wrapper.current, { generation: scope, exit: () => operateRef.current?.focus() });
+    } else if (!shown) {
+      ctl.hide();
+    }
+  }, [shown, ctl, scope]);
   const v = useSyncExternalStore(ctl?.subscribe ?? noSubscribe, ctl?.getState ?? initial);
   const held = heldText(v.latch);
   return (
@@ -88,7 +100,12 @@ export default function TerminalView(props: {
       data-attempt={v.attempt}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <OperateSwitch checked={v.operate} disabled={v.phase !== "live"} onChange={(on) => ctl?.setOperate(on)} />
+        <OperateSwitch
+          ref={operateRef}
+          checked={v.operate}
+          disabled={v.phase !== "live"}
+          onChange={(on) => ctl?.setOperate(on)}
+        />
         <button
           type="button"
           className="control"
@@ -114,6 +131,9 @@ export default function TerminalView(props: {
         {held !== null && <p data-held="">{held} Continue lets new input through; nothing held back is sent.</p>}
         {v.notice !== null && <p data-notice="">{v.notice}</p>}
       </div>
+      <p className="text-sm" id={`${thread}-terminal-keys`}>
+        While operating, every key goes to the CLI; Ctrl+Shift+F6 leaves the terminal for the Operate switch.
+      </p>
       {codex && <p className="text-sm">On Windows, Codex may lose typed non-ASCII text.</p>}
       <div ref={wrapper} className="terminal-wrap" data-disconnected={v.phase === "ended" ? "" : undefined} />
     </section>
