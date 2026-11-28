@@ -1424,6 +1424,8 @@ impl WriterObserver {
     #[must_use]
     pub fn published_last_started(&self, deadline: Option<Instant>) -> Option<[u64; 3]> {
         let read = || {
+            #[cfg(feature = "fake")]
+            self.probe.hit(crate::fake::ProbePoint::PositionRead);
             self.published.read_once(|| {
                 #[cfg(feature = "fake")]
                 self.probe

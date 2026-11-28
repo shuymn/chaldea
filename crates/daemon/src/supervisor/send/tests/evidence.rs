@@ -1102,13 +1102,20 @@ async fn cutoff_while_publication_odd() {
     );
     let odd_at_cutoff = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen = odd_at_cutoff.clone();
+    // Consistent read attempts after the hook's own one: the cutoff makes none, so it
+    // cannot wait for the section to end (the count is read again after the fence advance).
+    let reads = Arc::new(std::sync::Mutex::new((0u64, None::<u64>)));
+    let (r1, r2) = (reads.clone(), reads.clone());
+    let (p1, p2) = (probe.clone(), probe.clone());
     *crate::supervisor::send::lock(&sl.hooks.before_cutoff) = Some(Box::new(move |e| {
         seen.store(
             e.observe(None) == crate::supervisor::live::LaunchObservation::Unobservable,
             Ordering::SeqCst,
         );
+        crate::supervisor::send::lock(&r1).0 = p1.count(ProbePoint::PositionRead);
     }));
     *crate::supervisor::send::lock(&sl.hooks.observe) = Some(Box::new(move |e, f| {
+        crate::supervisor::send::lock(&r2).1 = Some(p2.count(ProbePoint::PositionRead));
         drop(park);
         e.observe(f)
     }));
@@ -1117,6 +1124,12 @@ async fn cutoff_while_publication_odd() {
     assert!(
         odd_at_cutoff.load(Ordering::SeqCst),
         "the cutoff read an odd section"
+    );
+    let (before, after) = *crate::supervisor::send::lock(&reads);
+    assert_eq!(
+        after,
+        Some(before),
+        "no consistent read between the cutoff and the fence advance"
     );
     assert_eq!(count(&rig, &live, "session_start"), 1, "readiness recorded");
     let basis = rig.launch(live.l).write_basis.unwrap();
