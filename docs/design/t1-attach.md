@@ -39,7 +39,7 @@ Admission (PR 7): an owner-only, single-use, 30 s `attach:<thread>` ticket (http
 | D3 | Initial screen: the snapshot, then the first resize's forced redraw (one-row nudge at equal size). T2 applies `modes`, keeps operate off after `grid: null` or a failed resize until the human enables it, and offers Redraw. | A daemon VT serializer (deferred). |
 | D4 | Clipboard text arrives only as `paste`; T2 intercepts paste and suppresses ghostty-web's query replies. | Recognising pastes in raw input: unmarked ones submit early on Codex for Windows. |
 | D5 | A paste on a bracketed-paste row needs DECSET 2004 on at encoding and dispatch. | Unwrapped text: CR newlines submit each line. |
-| D6 | One outstanding unit per socket; raw input joined; T2 holds submit and queue keys until `paste_result` and sends them only on `written`, else (or on disconnect) drops them. | One unit per frame: lost middle units, stale Enter after a failed paste. |
+| D6 | One outstanding unit per socket; raw input joined; T2 refuses later input per its write latch (`docs/design/t2-terminal.md` §2.3, §6.0): `busy` until `written` or a proven zero-byte result, then `held` after an uncertain outcome or a refused gesture until the owner continues; nothing unsent is ever sent late. | One unit per frame: lost middle units, stale Enter after a failed paste. |
 | D7 | One launch lease orders resizes against sends, outside the op lock. | A flag beside `running`. |
 | D8 | A lagging client gets the prefix, then 4002. | In-place resync. |
 | D9 | Raw input is written as sent; T2 notes typed non-ASCII may be lost on Codex for Windows; X2 decides keyed entry. | Keying raw input now. |
