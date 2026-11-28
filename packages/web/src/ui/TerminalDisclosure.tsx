@@ -94,10 +94,13 @@ export function TerminalDisclosure(props: {
   useEffect(() => {
     if (answer === null || answer.thread !== thread || answered.current === answer.seq) return;
     answered.current = answer.seq;
+    onAnswered(answer.seq);
+    // A click from before a re-pairing (another generation) is consumed and does nothing: the
+    // gesture is scoped to the credential it saw, as the button's is.
+    if (answer.generation !== props.credential.generation()) return;
     // An open view stays as it is (only Redraw reattaches, D5); a closed one opens.
     if (!intent.shown()) show(true, answer.generation);
     setBind({ approvalId: answer.approvalId, seq: answer.seq });
-    onAnswered(answer.seq);
   });
   return (
     <div className="px-3 pb-3">

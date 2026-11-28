@@ -73,25 +73,37 @@ describe("Answer in terminal (disclosure)", () => {
 
   test("opens the view through the button's intent, with the generation the click saw, and hands the card over once", async () => {
     const answered: number[] = [];
-    const props = { thread: T2, codex: false, credential: credential("g-now"), cards, onAnswered: (n: number) => answered.push(n) };
+    const props = { thread: T2, codex: false, credential: credential("g1"), cards, onAnswered: (n: number) => answered.push(n) };
     const view = render(<TerminalDisclosure {...props} answer={null} />);
     expect(screen.getByRole("button", { name: "Open terminal" }).getAttribute("aria-expanded")).toBe("false");
-    const answer: AnswerTarget = { thread: T2, approvalId: A1, generation: "g-click", seq: 1 };
+    const answer: AnswerTarget = { thread: T2, approvalId: A1, generation: "g1", seq: 1 };
     await act(async () => {
       view.rerender(<TerminalDisclosure {...props} answer={answer} />);
       await Promise.resolve();
     });
     await screen.findByText("view");
     expect(screen.getByRole("button", { name: "Close terminal" }).getAttribute("aria-expanded")).toBe("true");
-    expect(seen.at(-1)).toEqual({ shown: true, generation: "g-click", answer: { approvalId: A1, seq: 1 } });
+    expect(seen.at(-1)).toEqual({ shown: true, generation: "g1", answer: { approvalId: A1, seq: 1 } });
     expect(answered).toEqual([1]);
     // Already open: a second answer binds the card without closing or reopening the view.
-    const before = seen.length;
     await act(async () => {
-      view.rerender(<TerminalDisclosure {...props} answer={{ ...answer, approvalId: "a2", generation: "g-later", seq: 2 }} />);
+      view.rerender(<TerminalDisclosure {...props} answer={{ ...answer, approvalId: "a2", seq: 2 }} />);
       await Promise.resolve();
     });
-    expect(seen.slice(before).at(-1)).toEqual({ shown: true, generation: "g-click", answer: { approvalId: "a2", seq: 2 } });
+    expect(seen.at(-1)).toEqual({ shown: true, generation: "g1", answer: { approvalId: "a2", seq: 2 } });
+  });
+
+  test("a click from before a re-pairing is consumed and opens nothing", async () => {
+    const answered: number[] = [];
+    const props = { thread: T2, codex: false, credential: credential("g-now"), cards, onAnswered: (n: number) => answered.push(n) };
+    const view = render(<TerminalDisclosure {...props} answer={null} />);
+    await act(async () => {
+      view.rerender(<TerminalDisclosure {...props} answer={{ thread: T2, approvalId: A1, generation: "g-click", seq: 1 }} />);
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("button", { name: "Open terminal" }).getAttribute("aria-expanded")).toBe("false");
+    expect(seen).toEqual([]);
+    expect(answered).toEqual([1]);
   });
 
   test("an answer for another thread does nothing here", () => {
