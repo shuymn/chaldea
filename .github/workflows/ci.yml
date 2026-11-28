@@ -7,23 +7,39 @@ on:
   pull_request:
     branches:
       - main
+  # A dispatch or the daily schedule runs every test job `repeat` times on one SHA, to find
+  # rare failures; each repeat is a matrix entry `run`. The repeat count is
+  # `(github.event_name == 'schedule' && '5' || inputs.repeat || '1')`, written out in full
+  # where it is used (push and pull_request have no inputs, so they run once with the
+  # unsuffixed names the ruleset requires).
   workflow_dispatch:
+    inputs:
+      repeat:
+        description: Runs of each test job on this SHA
+        type: choice
+        options: ["1", "2", "3", "5", "10"]
+        default: "1"
+  schedule:
+    - cron: "17 18 * * *"
 
+# Dispatch and schedule runs get a group of their own, so they never cancel a push or pull
+# request run, or each other.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('repeat-{0}', github.run_id) || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions: {}
 
 jobs:
   workspace:
-    name: workspace (${{ matrix.os }})
+    name: "workspace (${{ matrix.os }})${{ (github.event_name == 'schedule' && '5' || inputs.repeat || '1') != '1' && format(' #{0}', matrix.run) || '' }}"
     strategy:
       fail-fast: false
       matrix:
         os:
           - macos-latest
           - windows-latest
+        run: ${{ fromJSON('{"1":[1],"2":[1,2],"3":[1,2,3],"5":[1,2,3,4,5],"10":[1,2,3,4,5,6,7,8,9,10]}')[(github.event_name == 'schedule' && '5' || inputs.repeat || '1')] }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     permissions:
@@ -240,8 +256,12 @@ jobs:
   # Playwright (Chromium and WebKit) against that release binary; then, when `changes` says
   # so, the release smoke. The golden cases they read are owned by the workspace job's tests.
   web:
-    name: web
+    name: "web${{ (github.event_name == 'schedule' && '5' || inputs.repeat || '1') != '1' && format(' #{0}', matrix.run) || '' }}"
     needs: changes
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON('{"1":[1],"2":[1,2],"3":[1,2,3],"5":[1,2,3,4,5],"10":[1,2,3,4,5,6,7,8,9,10]}')[(github.event_name == 'schedule' && '5' || inputs.repeat || '1')] }}
     runs-on: macos-latest
     timeout-minutes: 45
     permissions:
@@ -322,9 +342,13 @@ jobs:
 
   # The release smoke on Windows (docs/design/w1-pwa.md §2.1 "Release").
   web-smoke:
-    name: web-smoke
+    name: "web-smoke${{ (github.event_name == 'schedule' && '5' || inputs.repeat || '1') != '1' && format(' #{0}', matrix.run) || '' }}"
     needs: changes
     if: needs.changes.outputs.release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON('{"1":[1],"2":[1,2],"3":[1,2,3],"5":[1,2,3,4,5],"10":[1,2,3,4,5,6,7,8,9,10]}')[(github.event_name == 'schedule' && '5' || inputs.repeat || '1')] }}
     runs-on: windows-latest
     timeout-minutes: 45
     permissions:
@@ -367,7 +391,11 @@ jobs:
   # invariant, and the check that specs/traces/ equals what the spec exports. The traces
   # are replayed against core by the workspace job's tests, which need no Node.
   specs:
-    name: specs
+    name: "specs${{ (github.event_name == 'schedule' && '5' || inputs.repeat || '1') != '1' && format(' #{0}', matrix.run) || '' }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON('{"1":[1],"2":[1,2],"3":[1,2,3],"5":[1,2,3,4,5],"10":[1,2,3,4,5,6,7,8,9,10]}')[(github.event_name == 'schedule' && '5' || inputs.repeat || '1')] }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
