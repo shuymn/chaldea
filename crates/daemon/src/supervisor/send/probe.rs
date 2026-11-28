@@ -30,8 +30,8 @@ pub(crate) struct IntakeFactsV1 {
     pub inflight: Option<Inflight>,
     /// A lower bound per class of `last_started`, read before the intake point (the fence
     /// advance) with no wait: the positions a readiness basis is taken from, so a write
-    /// started after the intake is above that basis. Absent only in facts written before
-    /// it existed (no evidence).
+    /// started after the intake is above that basis. Facts from older probes may
+    /// omit it (no evidence).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cutoff: Option<[u64; 3]>,
 }
@@ -130,7 +130,12 @@ impl IntakeProbe for SupervisorProbe {
         // per class of the positions published so far (zeros before publication). Every
         // write it counts started before the fence advance, so a write started after the
         // intake is above a basis taken from it; a write it leaves out (one being published,
-        // or started before the fence advance) is above it too, which only fails closed.
+        // or started before the fence advance) can leave the latest counted position above
+        // that basis, which only fails closed.
+        #[cfg(test)]
+        if let Some(b) = super::lock(&sl.hooks.before_cutoff).take() {
+            b(&sl.entry);
+        }
         #[cfg(test)]
         let cutoff = match super::lock(&sl.hooks.cutoff).take() {
             Some(c) => c(&sl.entry),

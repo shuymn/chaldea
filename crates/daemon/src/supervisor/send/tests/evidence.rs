@@ -1069,10 +1069,11 @@ async fn basis_classes() {
 }
 
 /// CR-11 with the cutoff (sol r2): the binding `SessionStart`'s cutoff is read while the
-/// writer holds a reply in its odd publication section, and the reply is released before the
-/// observation after the fence advance, which succeeds: the cutoff needs no even section, so
-/// the binding still records `session_start` readiness, with a basis no higher than the
-/// counted positions observed.
+/// writer holds a reply in its odd publication section, after a completed attach write, and the
+/// reply is released before the observation after the fence advance, which succeeds: the
+/// production cutoff needs no even section and keeps the published positions, so the binding
+/// records `session_start` readiness with the attach's seq as its basis, and a send opens
+/// without `ready`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn cutoff_while_publication_odd() {
     use chaldea_pty_runtime::fake::ProbePoint;
@@ -1080,6 +1081,10 @@ async fn cutoff_while_publication_odd() {
     let (live, _) = rig.spawn(Agent::Claude, None).await;
     rig.paste(&live, true).await;
     let sl = rig.sl(&live);
+    let report = rig.attach(&live, b"x").await;
+    let _ = report.await;
+    let human = positions(&rig, &live)[chaldea_pty_runtime::OriginClass::Human.index()];
+    assert!(human > 0);
     let probe = rig.probe(&live).await;
     let n = probe.count(ProbePoint::Publishing);
     let park = probe.park(ProbePoint::Publishing);
@@ -1097,12 +1102,11 @@ async fn cutoff_while_publication_odd() {
     );
     let odd_at_cutoff = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let seen = odd_at_cutoff.clone();
-    *crate::supervisor::send::lock(&sl.hooks.cutoff) = Some(Box::new(move |e| {
+    *crate::supervisor::send::lock(&sl.hooks.before_cutoff) = Some(Box::new(move |e| {
         seen.store(
             e.observe(None) == crate::supervisor::live::LaunchObservation::Unobservable,
             Ordering::SeqCst,
         );
-        e.lower_bound()
     }));
     *crate::supervisor::send::lock(&sl.hooks.observe) = Some(Box::new(move |e, f| {
         drop(park);
@@ -1116,6 +1120,8 @@ async fn cutoff_while_publication_odd() {
     );
     assert_eq!(count(&rig, &live, "session_start"), 1, "readiness recorded");
     let basis = rig.launch(live.l).write_basis.unwrap();
-    assert_eq!(basis.position, 0, "{basis:?}");
+    assert_eq!(basis.position, human, "the attach's seq: {basis:?}");
+    let id = rig.send(&live, "after").await;
+    rig.until_input(id, InputState::Sent).await;
     rig.stop().await;
 }

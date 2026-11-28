@@ -505,7 +505,7 @@ async fn claude_human_before_dispatch() {
 
 /// PR10b-CL-5 with the cutoff (sol r2): an input unit queued behind a VT reply that the writer
 /// holds in its odd publication section, and a `PermissionRequest` taken in meanwhile. The
-/// schedule is enforced by test points, not timed: the cutoff is read while the reply is odd
+/// schedule is enforced by test points, not timed: the production cutoff is read while the reply is odd
 /// (and is present, a lower bound without the reply), the fence advances, and only then (the
 /// `observe` point, after the advance) is the reply released. So the unit reaches its
 /// permission after the advance: refused `FenceMoved`, `cancelled`, the reply's bytes the only
@@ -545,14 +545,13 @@ async fn fence_while_reply_odd() {
     );
     use crate::supervisor::live::LaunchObservation;
     let fence = sl.fence.load(std::sync::atomic::Ordering::SeqCst);
-    // The cutoff read: the reply still odd.
-    *lock(&sl.hooks.cutoff) = Some(Box::new(move |e| {
+    // Right before the production cutoff read: the reply still odd.
+    *lock(&sl.hooks.before_cutoff) = Some(Box::new(move |e| {
         assert_eq!(
             e.observe(None),
             LaunchObservation::Unobservable,
             "odd at the cutoff"
         );
-        e.lower_bound()
     }));
     // After the fence advance, still odd: release the reply, then observe.
     let word = sl.fence.clone();
