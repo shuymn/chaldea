@@ -468,8 +468,10 @@ async fn positional_anchor() {
 }
 
 /// PR10b-CL-9: the matcher over constructed rows: no match, one in-flight match (acked when
-/// written alone), two in-flight matches (none); and two long texts with the same preview and
-/// different tails, compared in full.
+/// written alone), two in-flight matches (none); a `Human` position above the unit's seq
+/// under either row mask (not acked), a `Reply` one (not acked where the row counts replies,
+/// acked where it does not); and two long texts with the same preview and different tails,
+/// compared in full.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn matcher() {
     use chaldea_core::event::TypedEvent;
@@ -479,10 +481,13 @@ async fn matcher() {
         Content, InputCreated, InputEncoding, InputInitialState, InputOrigin, InputStateChanged,
     };
 
+    use chaldea_pty_runtime::OriginClass;
+
     use crate::supervisor::send::attribution::attribute;
     use crate::supervisor::send::probe::{Inflight, IntakeFactsV1};
     use crate::supervisor::tests::support::event;
     use crate::supervisor::tests::support::hook::{register, reserve, start};
+    use chaldea_core::adapter::{Capabilities, HostOs, capabilities};
 
     let rig = SRig::new().await;
     let (t, l) = (ThreadId::from_u128(0x51), LaunchId::from_u128(0x52));
@@ -534,21 +539,41 @@ async fn matcher() {
             written: true,
             competing: false,
         }),
+        cutoff: None,
     };
-    let run = |prompt: &'static str, f: IntakeFactsV1| {
+    // The rows of the two masks: every class, and `Input` and `Human` only.
+    let all = capabilities(Agent::Claude, HostOs::Windows);
+    let no_reply = capabilities(Agent::Claude, HostOs::Macos);
+    let run_in = |row: &'static Capabilities, prompt: &'static str, f: IntakeFactsV1| {
         rig.srv.store.read(move |r| {
-            attribute(r, t, l, Agent::Claude, prompt, Some(&f), true)
+            attribute(r, t, l, row, prompt, Some(&f), true)
                 .map(|x| (x.matched.map(|m| m.input_id), x.attributable))
         })
     };
+    let run = |prompt: &'static str, f: IntakeFactsV1| run_in(all, prompt, f);
     assert_eq!(run("nothing", facts(a)), (None, false));
     assert_eq!(run("alpha", facts(a)), (Some(a), true));
     let mut competing = facts(a);
     competing.inflight.as_mut().unwrap().competing = true;
     assert_eq!(run("alpha", competing), (Some(a), false));
-    let mut late_human = facts(a);
-    late_human.last_started[1] = 6;
-    assert_eq!(run("alpha", late_human), (Some(a), false));
+    for (mask, reply_acks) in [(all, false), (no_reply, true)] {
+        let mut late_human = facts(a);
+        late_human.last_started[OriginClass::Human.index()] = 6;
+        assert_eq!(
+            run_in(mask, "alpha", late_human),
+            (Some(a), false),
+            "human, {:?}",
+            mask.os()
+        );
+        let mut late_reply = facts(a);
+        late_reply.last_started[OriginClass::Reply.index()] = 6;
+        assert_eq!(
+            run_in(mask, "alpha", late_reply),
+            (Some(a), reply_acks),
+            "reply, {:?}",
+            mask.os()
+        );
+    }
     rig.srv.append(sent(b, "alpha")).await;
     assert_eq!(run("alpha", facts(a)), (None, false), "two in flight");
     rig.stop().await;
@@ -572,21 +597,28 @@ async fn matcher() {
 
 /// SF-3: a VT reply permitted (dequeued) before a `UserPromptSubmit`'s first read of the
 /// published positions is in its facts, or its facts are missing. With the writer parked in
-/// the reply's odd section: released while the intake's observation waits, the facts show the
-/// reply after the input, and the hook acks nothing; held past the facts deadline, the facts
-/// are missing and nothing is acked. Control: no reply, and the input is acked. Released, the
-/// facts deadline outlasts every bound here, so the writer's section cannot outlive the wait.
+/// the reply's odd section, on a row that counts replies (Codex): released while the intake's
+/// observation waits, the facts show the reply after the input, and the hook acks nothing;
+/// held past the facts deadline, the facts are missing and nothing is acked. Control: no
+/// reply, and the input is acked. On (Claude, macOS), released, the facts show the reply after
+/// the input and the hook acks it (CR-10). Released, the facts deadline outlasts every bound
+/// here, so the writer's section cannot outlive the wait.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn reply_permitted_before_intake() {
     use crate::supervisor::live::LaunchObservation;
     use chaldea_pty_runtime::OriginClass;
-    for case in ["released", "held", "control"] {
-        let rig = if case == "released" {
+    for case in ["released", "held", "control", "claude_released"] {
+        let released_case = case == "released" || case == "claude_released";
+        let rig = if released_case {
             SRig::with_intake_wait(super::LONG_INTAKE_WAIT, |_| {}).await
         } else {
             SRig::new().await
         };
-        let live = rig.claude().await;
+        let live = if case == "claude_released" {
+            rig.claude().await
+        } else {
+            rig.bound(Agent::Codex).await
+        };
         let id = rig.send(&live, "X").await;
         rig.until_input(id, InputState::Sent).await;
         let sl = rig.sl(&live);
@@ -610,11 +642,7 @@ async fn reply_permitted_before_intake() {
         }
         let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
         let s2 = seen.clone();
-        let released = if case == "released" {
-            park.take()
-        } else {
-            None
-        };
+        let released = if released_case { park.take() } else { None };
         *crate::supervisor::send::lock(&sl.hooks.observe) = Some(Box::new(move |e, f| {
             if let Some(park) = released {
                 assert_eq!(
@@ -632,7 +660,7 @@ async fn reply_permitted_before_intake() {
         drop(park);
         let seen = seen.lock().unwrap().take().expect("observed");
         match case {
-            "released" => {
+            "released" | "claude_released" => {
                 let LaunchObservation::Started { last_started, .. } = seen else {
                     panic!("{seen:?}");
                 };
@@ -641,8 +669,13 @@ async fn reply_permitted_before_intake() {
                         > last_started[OriginClass::Input.index()],
                     "the reply after the input: {last_started:?}"
                 );
-                assert_eq!(last_ack(&rig, &live), None);
-                assert_ne!(rig.input(id).state, InputState::Acked);
+                if case == "released" {
+                    assert_eq!(last_ack(&rig, &live), None);
+                    assert_ne!(rig.input(id).state, InputState::Acked);
+                } else {
+                    assert_eq!(last_ack(&rig, &live), Some(id));
+                    assert_eq!(rig.input(id).state, InputState::Acked);
+                }
             }
             "held" => {
                 assert_eq!(seen, LaunchObservation::Unobservable, "facts missing");

@@ -677,7 +677,7 @@ mod tests {
             (Agent::Codex, BracketedPaste),
             (Agent::Codex, WinKeys),
         ] {
-            let row = Capabilities::new(agent, HostOs::Macos, encoding, encoding, delay);
+            let row = Capabilities::new(agent, HostOs::Macos, encoding, encoding, delay, true);
             assert_eq!(
                 encode_row(&row, "abc", Send).unwrap().submit,
                 Some(Submit {
@@ -973,6 +973,7 @@ mod tests {
             Positional,
             Positional,
             Duration::ZERO,
+            true,
         );
         for purpose in BOTH {
             assert_eq!(

@@ -1345,6 +1345,11 @@ fn published_positions() {
     let p = submit(&r.session, key(b"x"), open());
     assert!(probe.wait(ProbePoint::Publishing, n + 1, soon()));
     assert_eq!(obs.published_last_started(None), None, "one attempt");
+    assert_eq!(
+        obs.published_lower_bound(),
+        [i.seq, k.seq, 0],
+        "the lower bound, at once, without the write being published"
+    );
     let short = Instant::now() + Duration::from_millis(20);
     assert_eq!(
         obs.published_last_started(Some(short)),

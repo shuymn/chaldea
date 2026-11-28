@@ -85,6 +85,7 @@ impl HostOs {
 ///     pty_encoding: InputEncoding::Positional,
 ///     first_prompt: InputEncoding::Positional,
 ///     submit_delay: Duration::ZERO,
+///     counts_replies: true,
 /// };
 /// ```
 ///
@@ -109,6 +110,7 @@ impl HostOs {
 ///     InputEncoding::Positional,
 ///     InputEncoding::Positional,
 ///     Duration::ZERO,
+///     true,
 /// );
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,6 +120,7 @@ pub struct Capabilities {
     pty_encoding: InputEncoding,
     first_prompt: InputEncoding,
     submit_delay: Duration,
+    counts_replies: bool,
 }
 
 /// The wait between the text part and the submit part of a send unit, on every row.
@@ -132,6 +135,7 @@ impl Capabilities {
         pty_encoding: InputEncoding,
         first_prompt: InputEncoding,
         submit_delay: Duration,
+        counts_replies: bool,
     ) -> Self {
         Capabilities {
             agent,
@@ -139,6 +143,7 @@ impl Capabilities {
             pty_encoding,
             first_prompt,
             submit_delay,
+            counts_replies,
         }
     }
 
@@ -171,6 +176,15 @@ impl Capabilities {
         self.submit_delay
     }
 
+    /// Whether the daemon's VT replies (`OriginClass::Reply`) count against a readiness basis
+    /// and an input's ack, besides `Input` and `Human` writes: false only on `(Claude, Macos)`,
+    /// whose live record shows its startup replies leave the composer unchanged
+    /// (`docs/design/claude-replies.md`).
+    #[must_use]
+    pub fn counts_replies(&self) -> bool {
+        self.counts_replies
+    }
+
     /// The hook evidence that opens this row's gate: `StopSettle` on every row.
     #[must_use]
     pub fn readiness_mode(&self) -> ReadinessMode {
@@ -194,6 +208,7 @@ pub const CAPABILITIES: [Capabilities; 4] = [
         InputEncoding::BracketedPaste,
         InputEncoding::BracketedPaste,
         SUBMIT_DELAY,
+        false,
     ),
     Capabilities::new(
         Agent::Claude,
@@ -201,6 +216,7 @@ pub const CAPABILITIES: [Capabilities; 4] = [
         InputEncoding::BracketedPaste,
         InputEncoding::BracketedPaste,
         SUBMIT_DELAY,
+        true,
     ),
     Capabilities::new(
         Agent::Codex,
@@ -208,6 +224,7 @@ pub const CAPABILITIES: [Capabilities; 4] = [
         InputEncoding::BracketedPaste,
         InputEncoding::Positional,
         SUBMIT_DELAY,
+        true,
     ),
     Capabilities::new(
         Agent::Codex,
@@ -215,6 +232,7 @@ pub const CAPABILITIES: [Capabilities; 4] = [
         InputEncoding::WinKeys,
         InputEncoding::Positional,
         SUBMIT_DELAY,
+        true,
     ),
 ];
 
@@ -242,17 +260,30 @@ mod tests {
     fn table_rows() {
         use InputEncoding::{BracketedPaste, Positional, WinKeys};
         let want = [
-            (Agent::Claude, HostOs::Macos, BracketedPaste, BracketedPaste),
+            (
+                Agent::Claude,
+                HostOs::Macos,
+                BracketedPaste,
+                BracketedPaste,
+                false,
+            ),
             (
                 Agent::Claude,
                 HostOs::Windows,
                 BracketedPaste,
                 BracketedPaste,
+                true,
             ),
-            (Agent::Codex, HostOs::Macos, BracketedPaste, Positional),
-            (Agent::Codex, HostOs::Windows, WinKeys, Positional),
+            (
+                Agent::Codex,
+                HostOs::Macos,
+                BracketedPaste,
+                Positional,
+                true,
+            ),
+            (Agent::Codex, HostOs::Windows, WinKeys, Positional, true),
         ];
-        for (agent, os, pty, first) in want {
+        for (agent, os, pty, first, replies) in want {
             let r = capabilities(agent, os);
             assert_eq!(
                 (
@@ -260,9 +291,10 @@ mod tests {
                     r.os(),
                     r.pty_encoding(),
                     r.first_prompt(),
-                    r.submit_delay()
+                    r.submit_delay(),
+                    r.counts_replies(),
                 ),
-                (agent, os, pty, first, Duration::from_millis(300)),
+                (agent, os, pty, first, Duration::from_millis(300), replies),
                 "{agent:?} {os:?}"
             );
         }

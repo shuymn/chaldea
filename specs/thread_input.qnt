@@ -287,7 +287,8 @@ module thread_input {
     // A Codex launch after a CLI upgrade expects `Hooks need review` (mvp §2.7).
     upgraded: bool,
     // The origin classes the basis and attribution count (docs/design/pty-runtime.md §2.3
-    // "Basis"): all three for every adapter.
+    // "Basis"; docs/design/claude-replies.md §2.1): `Input` and `Human` for Claude on macOS,
+    // all three for Claude on Windows and for Codex.
     counted: Set[OriginClass],
   }
 
@@ -420,6 +421,9 @@ module thread_input {
     deathConfirmed: bool,
     // The current launch's `SessionStart` arrived (binding may still be pending).
     sessionStartSeen: bool,
+    // The counted writer position at that `SessionStart`'s intake: its evidence's basis,
+    // kept through binding (docs/design/supervisor-send.md §2.4).
+    sessionStartBasis: int,
     // Turns started in the current launch (bound `UserPromptSubmit`s).
     turnNo: int,
     // The launch's hooks fire: from the start, except a manual Codex launch, whose hooks
@@ -532,14 +536,20 @@ module thread_input {
     bracketedPasteOn: false,
   }
 
+  /// The classes a row that does not count VT replies counts (Claude on macOS).
+  pure val NO_REPLY_CLASSES: Set[OriginClass] = Set(ClassInput, ClassHuman)
+
+  /// Claude on macOS: VT replies are not counted (docs/design/claude-replies.md §2.1).
   pure val CLAUDE: LaunchConfig = {
-    adapter: Claude, mode: StopSettle, needsBracketedPaste: true, upgraded: false, counted: ALL_CLASSES,
+    adapter: Claude, mode: StopSettle, needsBracketedPaste: true, upgraded: false, counted: NO_REPLY_CLASSES,
   }
 
-  /// A launch configuration: Claude always uses bracketed paste and has no hook review;
-  /// Codex uses it on macOS and not on Windows (`win_keys`, mvp §2.7).
-  pure def config(a: Adapter, m: ReadinessMode, bp: bool, upgraded: bool): LaunchConfig =
-    if (a == Claude) { ...CLAUDE, mode: m }
+  /// A launch configuration: Claude always uses bracketed paste and has no hook review, and
+  /// counts VT replies when `countsReplies` (on Windows) and not otherwise (on macOS); Codex
+  /// uses bracketed paste on macOS and not on Windows (`win_keys`, mvp §2.7) and counts every
+  /// class.
+  pure def config(a: Adapter, m: ReadinessMode, bp: bool, upgraded: bool, countsReplies: bool): LaunchConfig =
+    if (a == Claude) { ...CLAUDE, mode: m, counted: if (countsReplies) ALL_CLASSES else NO_REPLY_CLASSES }
     else { adapter: a, mode: m, needsBracketedPaste: bp, upgraded: upgraded, counted: ALL_CLASSES }
 
   pure def initialState(task: bool): State = {
@@ -549,6 +559,7 @@ module thread_input {
     cfg: CLAUDE,
     deathConfirmed: true,
     sessionStartSeen: false,
+    sessionStartBasis: 0,
     turnNo: 0,
     hooksLive: false,
     stopCount: 0,
@@ -861,6 +872,7 @@ module thread_input {
       cfg: c,
       deathConfirmed: false,
       sessionStartSeen: false,
+      sessionStartBasis: 0,
       turnNo: 0,
       hooksLive: c.adapter != CodexManual,
       evidenceCandidate: NoEvidenceCandidate,
@@ -937,7 +949,8 @@ module thread_input {
     st.hooksLive,
     not(st.sessionStartSeen),
     commit(SessionStartHook, start({ ...st,
-      sessionStartSeen: true, evidenceCandidate: NoEvidenceCandidate, bufferedStop: 0 })),
+      sessionStartSeen: true, sessionStartBasis: countedLen(st),
+      evidenceCandidate: NoEvidenceCandidate, bufferedStop: 0 })),
   }
 
   /// A human starts the first turn of a manual Codex launch through attach (an attach
@@ -988,10 +1001,12 @@ module thread_input {
   }
 
   /// Readiness evidence from the adapter (mvp §2.3 "Gate", `readiness_evidence` modes);
-  /// `stop` names the `Stop` a settle completion was started for.
+  /// `stop` names the `Stop` a settle completion was started for. A `SessionStart`'s basis
+  /// is the position at its intake; the others' is the position now.
   action ready(ev: Evidence, stop: int): bool = all {
     readyAllowed(st, ev, stop),
-    commit(Ready({ kind: ev, stop: stop }), applyReady(start(st), ev, countedLen(st), evidenceTurnOf(st, ev))),
+    val basis = if (ev == SessionStart) st.sessionStartBasis else countedLen(st)
+    commit(Ready({ kind: ev, stop: stop }), applyReady(start(st), ev, basis, evidenceTurnOf(st, ev))),
   }
 
   /// Whether `chaldea ready` is taken: refused with `unit_running` while a unit of the
@@ -1107,7 +1122,8 @@ module thread_input {
     },
   }
 
-  /// A VT reply: a counted write with no event.
+  /// A VT reply: a write with no event, counted where the launch's `counted` holds
+  /// `ClassReply`.
   action vtReply: bool = all {
     alive(st),
     commit(VtReply, start({ ...st, writer: st.writer.append(WReply) })),
@@ -1431,7 +1447,8 @@ module thread_input {
     nondet m = Set(StopSettle, PostDecisionMode, OwnerOnly).oneOf()
     nondet bp = Bool.oneOf()
     nondet u = Bool.oneOf()
-    reserve(config(a, m, bp, u)),
+    nondet cr = Bool.oneOf()
+    reserve(config(a, m, bp, u, cr)),
     reserveRefused,
     confirmDeath,
     spawn,

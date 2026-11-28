@@ -138,6 +138,13 @@ impl PublishedPositions {
         self.seq.store(s.wrapping_add(2), Ordering::SeqCst);
     }
 
+    /// Each class's published position, read once with no consistency check or wait: a
+    /// lower bound per class (each class's position only grows), which may leave out a
+    /// write whose permission is being published during the read.
+    pub(crate) fn lower_bound(&self) -> [u64; 3] {
+        [0, 1, 2].map(|i| self.pos[i].load(Ordering::SeqCst))
+    }
+
     /// One read: the positions when no publication overlapped it, else `None`. `between`
     /// runs after the first position load.
     pub(crate) fn read_once(&self, between: impl FnOnce()) -> Option<[u64; 3]> {

@@ -19,6 +19,7 @@ use chaldea_core::state::{AttentionCause, StateInput, ThreadState, reduce};
 use chaldea_pty_runtime::OriginClass;
 
 use super::attribution::attribute;
+use super::driver::counted;
 use super::probe::IntakeFactsV1;
 use crate::hook::{
     AcceptedHook, BindingRule, HookAdapter, HookEvent, Interpretation, MvpHooks, TurnMark,
@@ -255,19 +256,15 @@ impl Events {
     }
 
     /// `readiness_observed` with its basis and its `status_changed`.
-    fn readiness(&mut self, kind: ReadinessEvidence, position: u64) {
+    fn readiness(&mut self, kind: ReadinessEvidence, basis: WriteBasis) {
         self.push_full(
             "readiness",
             TypedEvent::ReadinessObserved(ReadinessObserved {
-                launch_id: self.launch,
+                launch_id: basis.launch_id,
                 evidence: kind,
                 by: Actor::Daemon,
             }),
-            Some(EventAnnex::Readiness(WriteBasis {
-                launch_id: self.launch,
-                position,
-                counted: CountedClasses::ALL,
-            })),
+            Some(EventAnnex::Readiness(basis)),
             Vec::new(),
         );
         self.apply("readiness", &StateInput::ReadinessObserved);
@@ -279,18 +276,34 @@ impl SupervisorHooks {
         self.side.mode(capabilities(agent, self.host_os))
     }
 
+    /// The classes `agent`'s row counts on this host.
+    fn counted(&self, agent: Agent) -> CountedClasses {
+        counted(capabilities(agent, self.host_os))
+    }
+
     /// Hook evidence of `kind` is recorded: the row allows it, the delivery's facts are
-    /// reliable and present, and no input unit may still write.
+    /// reliable and present with a cutoff, and no input unit may still write. Its basis: the
+    /// cutoff's position over the row's counted classes, and those classes.
     fn evidence(
         &self,
         l: &LaunchRow,
         kind: ReadinessEvidence,
         hook: &AcceptedHook<'_>,
         facts: Option<&IntakeFactsV1>,
-    ) -> Option<u64> {
+    ) -> Option<WriteBasis> {
         let f = facts?;
-        (evidence_allowed(l.agent, self.mode(l.agent), kind) && hook.intake_reliable && !f.running)
-            .then(|| f.position())
+        let counted = self.counted(l.agent);
+        if !(evidence_allowed(l.agent, self.mode(l.agent), kind)
+            && hook.intake_reliable
+            && !f.running)
+        {
+            return None;
+        }
+        Some(WriteBasis {
+            launch_id: l.launch_id,
+            position: f.position(counted)?,
+            counted,
+        })
     }
 }
 
@@ -393,9 +406,9 @@ impl HookAdapter for SupervisorHooks {
                 // Only the binding `SessionStart` is evidence.
                 let binding = !hook.promoted && hook.binding_ordinal == hook.receipt_ordinal;
                 if binding
-                    && let Some(p) = self.evidence(l, ReadinessEvidence::SessionStart, hook, facts)
+                    && let Some(b) = self.evidence(l, ReadinessEvidence::SessionStart, hook, facts)
                 {
-                    ev.readiness(ReadinessEvidence::SessionStart, p);
+                    ev.readiness(ReadinessEvidence::SessionStart, b);
                 }
                 TurnMark::Other
             }
@@ -404,7 +417,7 @@ impl HookAdapter for SupervisorHooks {
                     tx,
                     thread,
                     l.launch_id,
-                    l.agent,
+                    capabilities(l.agent, self.host_os),
                     &prompt,
                     facts,
                     hook.intake_reliable,
@@ -555,8 +568,8 @@ impl HookAdapter for SupervisorHooks {
                 mark
             }
             HookFact::PostDecision => {
-                if let Some(p) = self.evidence(l, ReadinessEvidence::PostDecision, hook, facts) {
-                    ev.readiness(ReadinessEvidence::PostDecision, p);
+                if let Some(b) = self.evidence(l, ReadinessEvidence::PostDecision, hook, facts) {
+                    ev.readiness(ReadinessEvidence::PostDecision, b);
                 }
                 TurnMark::Other
             }

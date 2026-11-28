@@ -1,5 +1,6 @@
 //! Ack attribution (send §2.5 "Attribution") and the stored texts it compares, data only.
 
+use chaldea_core::adapter::Capabilities;
 use chaldea_core::ids::{Agent, LaunchId, StreamId, ThreadId};
 use chaldea_core::input::InputState;
 use chaldea_core::input::encode::prompt_matches;
@@ -65,7 +66,9 @@ fn matching(
     Ok(out)
 }
 
-/// Attribution of a `PromptSubmitted` with `prompt` (send §2.5 steps 1–2).
+/// Attribution of a `PromptSubmitted` with `prompt` on a launch of `row` (send §2.5 steps
+/// 1–2): the row's counted classes decide which writes after the unit make it
+/// non-attributable.
 ///
 /// # Errors
 ///
@@ -74,11 +77,12 @@ pub(crate) fn attribute(
     tx: &ReadTx<'_>,
     thread: ThreadId,
     launch: LaunchId,
-    agent: Agent,
+    row: &Capabilities,
     prompt: &str,
     facts: Option<&IntakeFactsV1>,
     reliable: bool,
 ) -> Result<Attribution, StoreError> {
+    let agent = row.agent();
     let in_flight = [
         InputState::Sending,
         InputState::Sent,
@@ -93,7 +97,7 @@ pub(crate) fn attribute(
     }
     let x = m.remove(0);
     let attributable = reliable
-        && facts.is_some_and(|f| written_alone(f, &x))
+        && facts.is_some_and(|f| written_alone(f, &x, row.counts_replies()))
         && !earlier_match(tx, thread, launch, agent, prompt)?;
     Ok(Attribution {
         matched: Some(x),
@@ -101,9 +105,9 @@ pub(crate) fn attribute(
     })
 }
 
-/// The facts show `x`'s unit (or, for a positional input, its argv) as the last counted
-/// write before the intake.
-fn written_alone(f: &IntakeFactsV1, x: &InputRow) -> bool {
+/// The facts show `x`'s unit (or, for a positional input, its argv) as the last write of the
+/// row's counted classes before the intake (`counts_replies`: whether a reply is one).
+fn written_alone(f: &IntakeFactsV1, x: &InputRow, counts_replies: bool) -> bool {
     if x.encoding == InputEncoding::Positional {
         // SB5: `Human` and `Input` writes above the publication count; replies do not.
         return f.at(OriginClass::Input) <= f.reference && f.at(OriginClass::Human) <= f.reference;
@@ -118,7 +122,7 @@ fn written_alone(f: &IntakeFactsV1, x: &InputRow) -> bool {
         && d.written
         && !d.competing
         && f.at(OriginClass::Human) < s
-        && f.at(OriginClass::Reply) < s
+        && (!counts_replies || f.at(OriginClass::Reply) < s)
 }
 
 /// An input of the launch that left flight without a hook ack (`acked` by the owner,

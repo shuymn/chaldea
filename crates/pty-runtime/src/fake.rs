@@ -953,6 +953,9 @@ pub enum ProbePoint {
     Publishing,
     /// A reader of the published positions loaded the first position, before the others.
     BetweenPositionLoads,
+    /// A reader of the published positions is about to make one consistent read attempt,
+    /// before its counter load.
+    PositionRead,
 }
 
 impl ProbePoint {
@@ -972,6 +975,7 @@ impl ProbePoint {
             ProbePoint::Subscribing => 11,
             ProbePoint::Publishing => 12,
             ProbePoint::BetweenPositionLoads => 13,
+            ProbePoint::PositionRead => 14,
         }
     }
 }
@@ -989,8 +993,8 @@ pub enum DeadlineSite {
 
 #[derive(Default)]
 struct ProbeState {
-    counts: [u64; 14],
-    armed: [Option<u64>; 14],
+    counts: [u64; 15],
+    armed: [Option<u64>; 15],
     released: Vec<u64>,
     next: u64,
     deadlines: Vec<(DeadlineSite, Instant)>,

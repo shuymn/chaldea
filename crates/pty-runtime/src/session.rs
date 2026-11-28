@@ -1407,6 +1407,15 @@ impl WriterObserver {
         lock(&self.q).last_started_each()
     }
 
+    /// A lower bound of [`WriterObserver::last_started_each`] per class, with no lock and no
+    /// wait: each class's published position, read without the consistency check, so a
+    /// write whose permission is being published during the read may be left out, never one
+    /// started after it counted.
+    #[must_use]
+    pub fn published_lower_bound(&self) -> [u64; 3] {
+        self.published.lower_bound()
+    }
+
     /// [`WriterObserver::last_started_each`] without the queue lock, from the positions the
     /// writer publishes with each write permission. `deadline: None` makes exactly one
     /// attempt; `Some(f)` retries, with sleeps capped by the time left to `f`, until one
@@ -1415,6 +1424,8 @@ impl WriterObserver {
     #[must_use]
     pub fn published_last_started(&self, deadline: Option<Instant>) -> Option<[u64; 3]> {
         let read = || {
+            #[cfg(feature = "fake")]
+            self.probe.hit(crate::fake::ProbePoint::PositionRead);
             self.published.read_once(|| {
                 #[cfg(feature = "fake")]
                 self.probe

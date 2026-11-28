@@ -259,6 +259,13 @@ impl LiveLaunch {
         self.stop_requested.load(Ordering::SeqCst)
     }
 
+    /// A lower bound per class of the positions the writer published, with no lock and no
+    /// wait; zeros before publication (`WriterObserver::published_lower_bound`).
+    pub(crate) fn lower_bound(&self) -> [u64; 3] {
+        self.published()
+            .map_or([0; 3], |p| p.observer.published_lower_bound())
+    }
+
     pub(crate) fn published(&self) -> Option<&Published> {
         self.published.get()
     }

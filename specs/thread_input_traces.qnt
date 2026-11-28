@@ -26,13 +26,17 @@ module thread_input_traces {
   /// A key sent from card `c` of the current launch.
   pure def cardKey(s: State, c: int): HumanOrigin = CardKey({ launch: s.launch, card: c })
 
-  // A bound, running Claude launch with `SessionStart` evidence (bracketed paste, 2004 on).
-  run readyLaunch =
+  // A running Claude launch (bracketed paste, 2004 on) whose `SessionStart` was taken in.
+  run claudeStarted =
     initWith(true)
       .then(reserve(CLAUDE))
       .then(spawn)
       .then(decset(true))
       .then(sessionStartHook)
+
+  // A bound, running Claude launch with `SessionStart` evidence (bracketed paste, 2004 on).
+  run readyLaunch =
+    claudeStarted
       .then(bind)
       .then(ready(SessionStart, 0))
       .expect(last.gate == Open)
@@ -161,20 +165,75 @@ module thread_input_traces {
       .then(prompt(Set(2)))
       .expect(stateOf(st, 2) == Acked)
 
-  /// docs/design/supervisor-send.md SB3: a VT reply after the evidence's basis is a
-  /// counted write with no event; the gate's projection is open, yet the input stays
-  /// `queued` with zero writes.
+  /// docs/design/supervisor-send.md SB3: on a row that counts VT replies (Codex), a reply
+  /// after the evidence's basis is a counted write with no event; the gate's projection is
+  /// open, yet the input stays `queued` with zero writes.
   run trace_stale_basis_keeps_queued =
-    readyLaunch
+    readyCodex
       .then(vtReply)
+      .then(send(2))
+      .expect(last.gate == Open and not(openAllowed(st, 2)))
+      .expect(stateOf(st, 2) == Queued and st.writeCount == Map())
+
+  /// docs/design/supervisor-send.md SB5: on a row that counts VT replies (Codex), a reply
+  /// after the dispatch of an input written through the PTY makes its hook not attributable
+  /// (`trace_positional_vt_reply_acked` is the positional contrast,
+  /// `trace_claude_reply_after_dispatch_acked` the Claude one).
+  run trace_reply_after_dispatch_not_attributable =
+    readyCodex
+      .then(send(2))
+      .then(open(2))
+      .then(dispatch(2))
+      .then(writerDone(2, true))
+      .then(outcome(2))
+      .then(vtReply)
+      .then(prompt(Set(2)))
+      .expect(stateOf(st, 2) == Unconfirmed)
+
+  /// docs/design/supervisor-send.md §2.4: the `SessionStart` basis is the counted position
+  /// at the hook's intake, kept through binding. An attach write after the intake and before
+  /// the binding is above it, so although the gate's projection is open (the write precedes
+  /// the evidence and the bind's turn start) the send stays `queued`.
+  run trace_human_write_before_bind_keeps_queued =
+    claudeStarted
+      .then(humanWrite(Attach))
+      .then(bind)
+      .then(ready(SessionStart, 0))
       .then(send(1))
       .expect(last.gate == Open and not(openAllowed(st, 1)))
       .expect(stateOf(st, 1) == Queued and st.writeCount == Map())
 
-  /// docs/design/supervisor-send.md SB5: a VT reply after the dispatch of an input written
-  /// through the PTY makes its hook not attributable (`trace_positional_vt_reply_acked`
-  /// is the positional contrast).
-  run trace_reply_after_dispatch_not_attributable =
+  /// docs/design/claude-replies.md CR-6: Claude on macOS does not count VT replies, so a
+  /// reply after the evidence's basis leaves the open allowed; the input is written and its
+  /// hook acks it.
+  run trace_claude_reply_after_evidence_opens =
+    readyLaunch
+      .then(vtReply)
+      .then(send(1))
+      .then(open(1))
+      .expect(stateOf(st, 1) == Sending)
+      .then(dispatch(1))
+      .then(writerDone(1, true))
+      .then(prompt(Set(1)))
+      .expect(stateOf(st, 1) == Acked)
+
+  /// docs/design/claude-replies.md CR-7: on Claude on macOS a VT reply between the open
+  /// and the dispatch leaves the writer's recheck passing; the input is written and acked.
+  run trace_claude_reply_before_dispatch =
+    readyLaunch
+      .then(send(1))
+      .then(open(1))
+      .then(vtReply)
+      .expect(recheckPasses(st, 1))
+      .then(dispatch(1))
+      .then(writerDone(1, true))
+      .then(prompt(Set(1)))
+      .expect(stateOf(st, 1) == Acked)
+
+  /// docs/design/claude-replies.md CR-10: on Claude on macOS a VT reply after the dispatch
+  /// does not make the hook non-attributable (`trace_reply_after_dispatch_not_attributable`
+  /// is the Codex contrast).
+  run trace_claude_reply_after_dispatch_acked =
     readyLaunch
       .then(send(1))
       .then(open(1))
@@ -183,7 +242,7 @@ module thread_input_traces {
       .then(outcome(1))
       .then(vtReply)
       .then(prompt(Set(1)))
-      .expect(stateOf(st, 1) == Unconfirmed)
+      .expect(stateOf(st, 1) == Acked)
 
   /// docs/design/supervisor-send.md SB1: a zero-byte attempt gives the launch its write
   /// position back, so the gate stays as it was and the next input opens.
@@ -445,19 +504,20 @@ module thread_input_traces {
       .then(dispatch(1))
       .expect(stateOf(st, 1) == Cancelled and st.writer == [WHuman])
 
-  /// Refused: a VT reply after the admitted basis; the recheck keeps the basis the send
-  /// relied on and cancels with zero bytes, and the next input stays `queued` until new
-  /// evidence, although the gate's projection is open again.
+  /// Refused: on a row that counts VT replies (Codex), a reply after the admitted basis;
+  /// the recheck keeps the basis the send relied on and cancels with zero bytes, and the
+  /// next input stays `queued` until new evidence, although the gate's projection is open
+  /// again.
   run trace_refused_recheck_reply_after_basis =
-    readyLaunch
-      .then(send(1))
-      .then(open(1))
-      .then(vtReply)
-      .expect(gate(recheckView(st, 1)) == Open and not(recheckPasses(st, 1)))
-      .then(dispatch(1))
-      .expect(stateOf(st, 1) == Cancelled and st.writer == [WReply])
+    readyCodex
       .then(send(2))
-      .expect(last.gate == Open and not(openAllowed(st, 2)) and stateOf(st, 2) == Queued)
+      .then(open(2))
+      .then(vtReply)
+      .expect(gate(recheckView(st, 2)) == Open and not(recheckPasses(st, 2)))
+      .then(dispatch(2))
+      .expect(stateOf(st, 2) == Cancelled and st.writer == [WReply])
+      .then(send(3))
+      .expect(last.gate == Open and not(openAllowed(st, 3)) and stateOf(st, 3) == Queued)
 
   /// Refused: a Codex interrupt is not a `Stop`, so no settle evidence of that turn
   /// exists and the gate stays closed (mvp §2.3:173, :175).

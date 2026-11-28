@@ -8,6 +8,7 @@ use chaldea_core::adapter::{HostOs, ReadinessMode};
 use chaldea_core::ids::{Agent, InputId};
 use chaldea_core::input::InputState;
 use chaldea_core::state::TurnState;
+use chaldea_pty_runtime::OriginClass;
 use serde_json::json;
 
 use super::gate::set;
@@ -172,14 +173,7 @@ async fn settle_timing() {
     assert_eq!(rig.thread(live.t).state.turn, TurnState::Idle);
     // The basis is sampled when the worker builds the job.
     let basis = rig.launch(live.l).write_basis.unwrap();
-    let pos = rig
-        .sup
-        .entry(live.l)
-        .unwrap()
-        .published()
-        .unwrap()
-        .observer
-        .last_started_each();
+    let pos = rig.last_started(&live);
     assert_eq!(basis.position, pos.into_iter().max().unwrap());
     assert!(basis.position >= 1);
     rig.stop().await;
@@ -929,4 +923,202 @@ async fn settle_removed_before_job() {
 async fn worker_ends(rig: &SRig, live: &Live) {
     rig.until("the worker ended", || rig.sup.send.launch(live.l).is_none())
         .await;
+}
+
+/// One `basis_classes` case: a launch of `agent` on `host` whose writes leave `highest` the
+/// highest counted class with a VT reply above both, then evidence of `kind`; the stored basis
+/// holds the row's mask and `last_started` over it.
+async fn basis_case(host: HostOs, agent: Agent, kind: &str, highest: OriginClass) {
+    let what = format!("{agent:?} {host:?} {kind} {highest:?}");
+    let mode = if kind == "post_decision" {
+        ReadinessMode::PostDecision
+    } else {
+        ReadinessMode::StopSettle
+    };
+    let rig = SRig::on(host, |c| c.readiness_mode = Some(mode)).await;
+    let (live, _) = rig.spawn(agent, None).await;
+    rig.paste(&live, true).await;
+    // An attach unit, recorded; or a send, written.
+    let human = || async {
+        let r = rig.attach(&live, b"x").await;
+        let _ = r.await;
+    };
+    let reply = || async {
+        let at = live.child.input().len();
+        live.child.emit(b"\x1b[6n");
+        rig.until("the reply was written", || live.child.input().len() > at)
+            .await;
+    };
+    let last_started = if kind == "session_start" {
+        let synthetic = [5, 3, 9];
+        if highest == OriginClass::Input {
+            // No send before the binding: the intake's cutoff positions are synthetic.
+            *crate::supervisor::send::lock(&rig.sl(&live).hooks.cutoff_override) = Some(synthetic);
+        } else {
+            human().await;
+            reply().await;
+        }
+        rig.hook(&live, "SessionStart", &json!({})).await;
+        if highest == OriginClass::Input {
+            synthetic
+        } else {
+            rig.last_started(&live)
+        }
+    } else {
+        rig.hook(&live, "SessionStart", &json!({})).await;
+        if agent == Agent::Codex {
+            rig.cmd_ok("ready", &json!({ "thread_id": live.t }), 200)
+                .await;
+        }
+        if highest == OriginClass::Input {
+            let id = rig.send(&live, "p").await;
+            rig.until_input(id, InputState::Sent).await;
+        } else {
+            human().await;
+        }
+        reply().await;
+        let at = rig.last_started(&live);
+        match kind {
+            "stop_settled" => {
+                rig.clock.stop();
+                turn(&rig, &live, "p").await;
+                advance(&rig, &live, SETTLE).await;
+            }
+            "post_decision" => {
+                rig.hook(&live, "PostDecision", &json!({})).await;
+            }
+            _ => {
+                rig.cmd_ok("ready", &json!({ "thread_id": live.t }), 200)
+                    .await;
+            }
+        }
+        at
+    };
+    assert_eq!(
+        evidences(&rig, &live).last().map(String::as_str),
+        Some(kind),
+        "{what}"
+    );
+    let [i, h, r] = last_started;
+    assert!(
+        r > i.max(h),
+        "{what}: the reply above both: {last_started:?}"
+    );
+    assert!(
+        if highest == OriginClass::Input {
+            i > h
+        } else {
+            h > i
+        },
+        "{what}: {last_started:?}"
+    );
+    let basis = rig.launch(live.l).write_basis.unwrap();
+    let (classes, position) = if (agent, host) == (Agent::Claude, HostOs::Macos) {
+        (json!(["input", "human"]), i.max(h))
+    } else {
+        (json!(["input", "human", "reply"]), r)
+    };
+    assert_eq!(
+        (serde_json::to_value(basis.counted).unwrap(), basis.position),
+        (classes, position),
+        "{what}"
+    );
+    rig.stop().await;
+}
+
+/// CR-11: every `readiness_observed` stores its row's counted classes with `position` =
+/// `last_started` over them: `["input","human"]` on (Claude, macOS), every class elsewhere;
+/// per agent, evidence kind, and host, with `Input` and then `Human` as the highest counted
+/// class and a VT reply above both.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn basis_classes() {
+    for host in [HostOs::Macos, HostOs::Windows] {
+        for agent in [Agent::Claude, Agent::Codex] {
+            let kinds: &[&str] = match agent {
+                Agent::Claude => &[
+                    "session_start",
+                    "stop_settled",
+                    "post_decision",
+                    "owner_asserted",
+                ],
+                Agent::Codex => &["stop_settled", "post_decision", "owner_asserted"],
+            };
+            for kind in kinds {
+                for highest in [OriginClass::Input, OriginClass::Human] {
+                    basis_case(host, agent, kind, highest).await;
+                }
+            }
+        }
+    }
+}
+
+/// CR-11 with the cutoff: the binding `SessionStart`'s cutoff is read while the
+/// writer holds a reply in its odd publication section, after a completed attach write, and the
+/// reply is released before the observation after the fence advance, which succeeds: the
+/// production cutoff needs no even section and keeps the published positions, so the binding
+/// records `session_start` readiness with the attach's seq as its basis, and a send opens
+/// without `ready`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cutoff_while_publication_odd() {
+    use chaldea_pty_runtime::fake::ProbePoint;
+    let rig = SRig::new().await;
+    let (live, _) = rig.spawn(Agent::Claude, None).await;
+    rig.paste(&live, true).await;
+    let sl = rig.sl(&live);
+    let report = rig.attach(&live, b"x").await;
+    let _ = report.await;
+    let human = rig.last_started(&live)[chaldea_pty_runtime::OriginClass::Human.index()];
+    assert!(human > 0);
+    let probe = rig.probe(&live).await;
+    let n = probe.count(ProbePoint::Publishing);
+    let park = probe.park(ProbePoint::Publishing);
+    live.child.emit(b"\x1b[c");
+    let p2 = probe.clone();
+    assert!(
+        tokio::task::spawn_blocking(move || p2.wait(
+            ProbePoint::Publishing,
+            n + 1,
+            Instant::now() + Duration::from_secs(10)
+        ))
+        .await
+        .unwrap(),
+        "the reply parked in its odd section"
+    );
+    let odd_at_cutoff = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = odd_at_cutoff.clone();
+    // Consistent read attempts after the hook's own one: the cutoff makes none, so it
+    // cannot wait for the section to end (the count is read again after the fence advance).
+    let reads = Arc::new(std::sync::Mutex::new((0u64, None::<u64>)));
+    let (r1, r2) = (reads.clone(), reads.clone());
+    let (p1, p2) = (probe.clone(), probe.clone());
+    *crate::supervisor::send::lock(&sl.hooks.before_cutoff) = Some(Box::new(move |e| {
+        seen.store(
+            e.observe(None) == crate::supervisor::live::LaunchObservation::Unobservable,
+            Ordering::SeqCst,
+        );
+        crate::supervisor::send::lock(&r1).0 = p1.count(ProbePoint::PositionRead);
+    }));
+    *crate::supervisor::send::lock(&sl.hooks.observe) = Some(Box::new(move |e, f| {
+        crate::supervisor::send::lock(&r2).1 = Some(p2.count(ProbePoint::PositionRead));
+        drop(park);
+        e.observe(f)
+    }));
+    let h = rig.hook_of(&live, "SessionStart", &json!({}));
+    assert_eq!(rig.post(&h).await.status, 200);
+    assert!(
+        odd_at_cutoff.load(Ordering::SeqCst),
+        "the cutoff read an odd section"
+    );
+    let (before, after) = *crate::supervisor::send::lock(&reads);
+    assert_eq!(
+        after,
+        Some(before),
+        "no consistent read between the cutoff and the fence advance"
+    );
+    assert_eq!(count(&rig, &live, "session_start"), 1, "readiness recorded");
+    let basis = rig.launch(live.l).write_basis.unwrap();
+    assert_eq!(basis.position, human, "the attach's seq: {basis:?}");
+    let id = rig.send(&live, "after").await;
+    rig.until_input(id, InputState::Sent).await;
+    rig.stop().await;
 }

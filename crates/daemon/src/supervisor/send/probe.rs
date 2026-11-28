@@ -12,6 +12,7 @@ use super::super::live::LaunchObservation;
 use super::{SendLaunch, SendSide, SendState, fence_advance, fence_release};
 use crate::deadline::Backoff;
 use crate::hook::{IntakeFacts, IntakeGuard, IntakeProbe, TurnMark};
+use crate::store::CountedClasses;
 
 /// The facts at a hook's intake, version 1.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +28,12 @@ pub(crate) struct IntakeFactsV1 {
     /// A human unit was submitted and not yet recorded.
     pub human_running: bool,
     pub inflight: Option<Inflight>,
+    /// A lower bound per class of `last_started`, read before the intake point (the fence
+    /// advance) with no wait: the positions a readiness basis is taken from, so a write
+    /// started after the intake is above that basis. Facts from older probes may
+    /// omit it (no evidence).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cutoff: Option<[u64; 3]>,
 }
 
 /// The launch's last dispatch.
@@ -53,9 +60,13 @@ impl IntakeFactsV1 {
         self.last_started[c.index()]
     }
 
-    /// `last_started` over every class (the basis of `ClassSet::ALL`).
-    pub(crate) fn position(&self) -> u64 {
-        self.last_started.iter().copied().max().unwrap_or(0)
+    /// The cutoff's `last_started` over the classes of `counted` (a readiness basis of that
+    /// mask); `None` without a cutoff.
+    pub(crate) fn position(&self, counted: CountedClasses) -> Option<u64> {
+        Some(super::driver::counted_max(
+            &self.cutoff?,
+            super::driver::classes(counted),
+        ))
     }
 }
 
@@ -111,6 +122,22 @@ impl IntakeProbe for SupervisorProbe {
             arm.arm();
         };
         sl.entry.await_published(f);
+        // The cutoff, read before the intake point with no lock and no wait: a lower bound
+        // per class of the positions published so far (zeros before publication). Every
+        // write it counts started before the fence advance, so a write started after the
+        // intake is above a basis taken from it; a write it leaves out (one being published,
+        // or started before the fence advance) can leave the latest counted position above
+        // that basis, which only fails closed.
+        #[cfg(test)]
+        if let Some(b) = super::lock(&sl.hooks.before_cutoff).take() {
+            b(&sl.entry);
+        }
+        #[cfg(test)]
+        let cutoff = super::lock(&sl.hooks.cutoff_override)
+            .take()
+            .unwrap_or_else(|| sl.entry.lower_bound());
+        #[cfg(not(test))]
+        let cutoff = sl.entry.lower_bound();
         let Some(st) = state_until(&sl, f) else {
             advance();
             return None;
@@ -167,6 +194,7 @@ impl IntakeProbe for SupervisorProbe {
             running,
             human_running,
             inflight,
+            cutoff: Some(cutoff),
         };
         #[cfg(test)]
         if let Some(sampled) = super::lock(&sl.hooks.sampled).take() {

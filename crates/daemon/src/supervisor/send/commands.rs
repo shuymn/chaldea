@@ -33,14 +33,14 @@ use super::super::events::{ThreadJob, command_key, refusal};
 use super::super::ops::{code, ok, refused_result};
 use super::super::record::{JobOf, Recorded, record};
 use super::super::{COMMAND_DEADLINE, Supervisor};
-use super::driver::readiness_in;
+use super::driver::{classes, counted, readiness_in};
 use super::{KEY_WAIT, KeyReport, READ_WAIT, fence_quiet};
 use crate::deadline::settle_before;
 use crate::http::{
     ApiError, Authorized, CommandEffect, CommandHandler, CommandRegistry, EffectOutcome, EffectRun,
     Intent, Prepared, deny_for, refused,
 };
-use crate::store::{JobError, ThreadRow, TokenKind, WriteTx, prepare_content};
+use crate::store::{JobError, ThreadRow, TokenKind, WriteBasis, WriteTx, prepare_content};
 
 /// Registers the five handlers.
 pub(crate) fn register(commands: &mut CommandRegistry, sup: &Arc<Supervisor>) {
@@ -272,9 +272,10 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
     let Some(entry) = sup.live(req.thread, req.launch) else {
         return done(ErrorCode::NoLiveLaunch);
     };
+    let mask = counted(sl.caps);
     let basis = match entry
         .with_session(&sup, sup.now() + READ_WAIT, |s| {
-            s.last_started(ClassSet::ALL)
+            s.last_started(classes(mask))
         })
         .await
     {
@@ -297,10 +298,13 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
         readiness_in(
             tx,
             &t,
-            launch,
             &command_key(cid, 0),
             ReadinessEvidence::OwnerAsserted,
-            basis,
+            WriteBasis {
+                launch_id: launch,
+                position: basis,
+                counted: mask,
+            },
             Some(cid),
         )?;
         Ok(Ok(()))
