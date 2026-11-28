@@ -507,9 +507,10 @@ fn read_request(c: &mut std::net::TcpStream) -> Option<(String, String, Value)> 
     Some((method, path, body))
 }
 
-/// §6.6 item 5: `stop --launch X` alone sends a plain stop pinned to `X` (no `assume_dead`);
-/// `--assume-dead --launch X` sends the owner's confirmation for `X`; `--assume-dead` alone
-/// is the preview, which sends no command; a plain stop sends neither field.
+/// T2 §6.3 `launch_pin_stale`, its `stop` request bodies: `stop --launch X` alone sends a
+/// plain stop pinned to `X` (no `assume_dead`); `--assume-dead --launch X` sends the owner's
+/// confirmation for `X`; `--assume-dead` alone is the preview, which sends no command; a plain
+/// stop sends neither field.
 fn stop_bodies() {
     let labels = Labels::new();
     let d = state();
