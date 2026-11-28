@@ -329,14 +329,14 @@ test("pending_held_continue", async ({ daemon, reports, page }) => {
 
 test("lost_reply_redraw", async ({ daemon, reports, page }) => {
   const tap = await attachTap(page);
-  tap.rewrite = (m) => (m.type === "paste_result" ? "drop" : m);
+  // The first socket's reply is lost whenever it arrives: it may reach the tap after the echo.
+  tap.rewrite = (m, socket) => (socket === 0 && m.type === "paste_result" ? "drop" : m);
   const thread = await attached(daemon, page);
   const echo = await echoOf(daemon, reports, thread);
   await operating(page);
   await pasteInto(page, "lost");
   await expect.poll(() => received(echo)).toContain(`${PASTE_ON}lost${PASTE_OFF}`);
   expect(await latchOf(page)).toBe("busy");
-  tap.rewrite = null;
   // Redraw on the same launch: the new attempt starts held, and Operate starts off.
   await redrawButton(page).click();
   await expect.poll(() => tap.opened()).toBe(2);
