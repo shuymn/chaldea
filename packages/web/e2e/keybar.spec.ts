@@ -1,0 +1,329 @@
+// The key bar and the cards on the release artifact (docs/design/t2-terminal.md §2.5, §2.6,
+// §6.3): T2-11 `card_key_answer`, `card_attempted_disabled`, `raw_keys_escape`, and the plain
+// bar's bytes (`keybar_plain`, arrows by DECCKM: the trust prompt's Down then Enter); T2-13
+// `card_banner`; T2-10 `notdone_retry` and `lost_card_reply_redraw` (a card request's reply
+// lost across a Redraw). FakeCli's `permission` and `permission-hold` directives open a real
+// card through Claude's `PermissionRequest` hook and a dialog that reads keys until a CR, a
+// digit, Ctrl-C, or a lone Escape answers it; `permission` then emits the tool's
+// `PostToolUse`, so its card closes as `ran`. Any later prompt line is a turn boundary that
+// supersedes an open card.
+
+import type { Page, Route } from "@playwright/test";
+
+import type { Daemon } from "./daemon";
+import { commandPosts, expect, openThread, SILENCE_MS, test } from "./harness";
+import type { Reports, Stream } from "./reports";
+import {
+  attachTap,
+  continueButton,
+  drawn,
+  latchOf,
+  openTerminal,
+  operate,
+  redrawButton,
+  tapTerminal,
+  terminalButton,
+  typedText,
+  view,
+} from "./terminal";
+
+const bar = (page: Page) => view(page).getByRole("toolbar");
+const barKey = (page: Page, name: string) => bar(page).getByRole("button", { name, exact: true });
+const barMode = (page: Page) => view(page).locator("[data-bar-mode]");
+const boundCard = (page: Page) => view(page).locator("[data-bound-card]");
+const cardResult = (page: Page) => view(page).locator("[data-card-result]");
+const banner = (page: Page) => page.getByRole("region", { name: "Attention" });
+
+/** What the CLI read, as text. */
+const received = (echo: Stream) => echo.input().toString("utf8");
+/** The chunks that answered FakeCli's dialogs, as text. */
+const answers = (echo: Stream) =>
+  echo.events.filter((e) => e.event === "dialog_answered").map((e) => Buffer.from(String(e.hex), "hex").toString("utf8"));
+
+/** Turns Operate on and focuses the terminal. */
+async function operating(page: Page) {
+  await operate(page).check();
+  await expect(operate(page)).toBeChecked();
+  await tapTerminal(page);
+}
+
+/** The open card ids of `thread`, from the daemon's events. */
+async function openCards(daemon: Daemon, thread: string): Promise<string[]> {
+  const open: string[] = [];
+  for (const e of await daemon.events(thread)) {
+    if (e.kind === "approval_requested") open.push(String(e.payload.approval_id));
+    if (e.kind === "approval_resolved") open.splice(open.indexOf(String(e.payload.approval_id)), 1);
+  }
+  return open;
+}
+
+/** Waits for a card of `thread` other than `not`, and returns it. */
+async function nextCard(daemon: Daemon, thread: string, not: string | null = null): Promise<string> {
+  let id = "";
+  await expect
+    .poll(
+      async () => {
+        const open = await openCards(daemon, thread);
+        id = open.find((c) => c !== not) ?? "";
+        return id !== "" && open.length === 1;
+      },
+      { message: "no new card opened", timeout: 20_000 },
+    )
+    .toBe(true);
+  return id;
+}
+
+/** A thread whose CLI opened a card (`word` is `permission` or `permission-hold`), and the card. */
+async function carded(daemon: Daemon, reports: Reports, word: "permission" | "permission-hold") {
+  const { thread, echo } = await drawn(daemon, reports, word);
+  return { thread, echo, card: await nextCard(daemon, thread) };
+}
+
+/** The page on `thread`, its view attached and operating, the bar bound to `card`. */
+async function bound(page: Page, daemon: Daemon, thread: string, card: string) {
+  await openThread(page, daemon, thread);
+  await openTerminal(page);
+  await operating(page);
+  await expect(barMode(page)).toHaveAttribute("data-bar-mode", "card");
+  await expect(boundCard(page)).toHaveAttribute("data-bound-card", card);
+}
+
+/** Types `@fake permission-hold` and Enter raw (the dialog answered): the old card is superseded, a new one opens. */
+async function nextDialog(page: Page, daemon: Daemon, thread: string, old: string): Promise<string> {
+  await tapTerminal(page);
+  await page.keyboard.type("@fake permission-hold");
+  await page.keyboard.press("Enter");
+  const card = await nextCard(daemon, thread, old);
+  await expect(boundCard(page)).toHaveAttribute("data-bound-card", card);
+  return card;
+}
+
+const keyArgs = (body: string | undefined) => (JSON.parse(body ?? "{}") as { args: Record<string, unknown> }).args;
+
+test("keybar_plain", async ({ daemon, reports, page }) => {
+  // `modes` sets DECCKM: the bar's arrows follow the emulator, as a trust prompt needs.
+  const { thread, echo } = await drawn(daemon, reports, "modes");
+  const tap = await attachTap(page);
+  const posts = commandPosts(page, "key");
+  await openThread(page, daemon, thread);
+  await openTerminal(page);
+  await expect(barMode(page)).toHaveAttribute("data-bar-mode", "plain");
+  // Read-only: every bar key is disabled and writes nothing.
+  await expect(barKey(page, "Down")).toHaveAttribute("aria-disabled", "true");
+  // `aria-disabled` keeps the key focusable; a forced click is ignored.
+  await barKey(page, "Down").click({ force: true });
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.inputs()).toEqual([]);
+  await operating(page);
+  const before = received(echo);
+  await barKey(page, "Down").click();
+  await barKey(page, "Enter").click();
+  await barKey(page, "1").click();
+  await expect.poll(() => typedText(tap.inputs())).toBe("\x1bOB\r1");
+  await expect.poll(() => received(echo)).toBe(`${before}\x1bOB\r1`);
+  // The terminal kept the focus.
+  expect(await page.evaluate(() => document.activeElement?.closest(".terminal-mount") !== null)).toBe(true);
+  expect(posts).toEqual([]);
+});
+
+test("card_key_answer", async ({ daemon, reports, page }) => {
+  const { thread, echo, card } = await carded(daemon, reports, "permission");
+  const tap = await attachTap(page);
+  const posts = commandPosts(page, "key");
+  await bound(page, daemon, thread, card);
+  await barKey(page, "Down").click();
+  await barKey(page, "Down").click();
+  await expect(view(page).locator("[data-staged]")).toHaveText("Staged: ↓ ↓");
+  await page.waitForTimeout(SILENCE_MS);
+  // No request per arrow, and nothing over attach.
+  expect(posts).toEqual([]);
+  await barKey(page, "1").click();
+  await expect(cardResult(page)).toContainText("Card key: written.");
+  expect(posts).toHaveLength(1);
+  const attached = tap.server.find((f) => f.kind === "text" && f.msg.type === "attached");
+  const launch = attached?.kind === "text" ? attached.msg.launch_id : null;
+  expect(keyArgs(posts[0])).toEqual({ thread_id: thread, launch_id: launch, keys: ["down", "down", { char: "1" }], approval_id: card });
+  expect(tap.inputs()).toEqual([]);
+  await expect.poll(() => answers(echo)).toEqual(["\x1b[B\x1b[B1"]);
+  const writes = (await daemon.events(thread)).filter((e) => e.kind === "human_write");
+  expect(writes.map((e) => [e.payload.origin, e.payload.approval_id])).toEqual([["card_key", card]]);
+  // The tool ran: the stream closes the card, and the bar leaves card mode.
+  await expect(barMode(page)).toHaveAttribute("data-bar-mode", "plain");
+  expect(await openCards(daemon, thread)).toEqual([]);
+});
+
+test("card_attempted_disabled", async ({ daemon, reports, page }) => {
+  test.setTimeout(120_000);
+  const { thread, echo, card: first } = await carded(daemon, reports, "permission-hold");
+  const tap = await attachTap(page);
+  const posts = commandPosts(page, "key");
+  // The daemon's reply as each case needs it: as it is, `pending`, or lost after it was written.
+  let mode: "written" | "pending" | "unknown" = "written";
+  await page.route("**/api/commands/key", async (route: Route) => {
+    const res = await route.fetch();
+    if (mode === "written") return route.fulfill({ response: res });
+    if (mode === "pending") return route.fulfill({ response: res, json: { outcome: "pending", bytes_written: null } });
+    return route.abort("failed");
+  });
+  await bound(page, daemon, thread, first);
+  let card = first;
+  const shown = { written: "Card key: written.", pending: "Card key: the outcome is unknown", unknown: "Card key: the outcome is unknown." };
+  for (const m of ["written", "pending", "unknown"] as const) {
+    mode = m;
+    const sent = posts.length;
+    await barKey(page, "Enter").click();
+    await expect(cardResult(page)).toContainText(shown[m]);
+    await expect.poll(() => answers(echo).length).toBe(sent + 1);
+    const bytes = received(echo);
+    // No further deciding key, and no automatic raw fallback, until the card closes.
+    for (const k of ["Enter", "1", "Escape"]) await expect(barKey(page, k)).toHaveAttribute("aria-disabled", "true");
+    await barKey(page, "1").click({ force: true });
+    await barKey(page, "Enter").click({ force: true });
+    await page.waitForTimeout(SILENCE_MS);
+    expect(posts).toHaveLength(sent + 1);
+    expect(tap.inputs().filter((f) => f.kind === "binary")).toEqual([]);
+    expect(received(echo)).toBe(bytes);
+    // `pending` and the lost reply leave the latch held; `written` opened it.
+    expect(await latchOf(page)).toBe(m === "written" ? "open" : "held");
+    if (m === "unknown") break;
+    if (m !== "written") await continueButton(page).click();
+    // A prompt line supersedes the card; the next card's keys are its own.
+    card = await nextDialog(page, daemon, thread, card);
+    await expect(barKey(page, "Enter")).toHaveAttribute("aria-disabled", "false");
+    for (const f of tap.inputs()) tap.client.splice(tap.client.indexOf(f), 1);
+  }
+});
+
+test("raw_keys_escape", async ({ daemon, reports, page }) => {
+  const { thread, echo, card } = await carded(daemon, reports, "permission-hold");
+  const tap = await attachTap(page);
+  const posts = commandPosts(page, "key");
+  await bound(page, daemon, thread, card);
+  // A human write after the card was observed: the dialog keeps it, and the card key is refused.
+  await page.keyboard.type("x");
+  await expect.poll(() => received(echo)).toMatch(/x$/);
+  const bytes = received(echo);
+  await barKey(page, "Enter").click();
+  await expect(cardResult(page)).toContainText("the key was not written");
+  expect(posts).toHaveLength(1);
+  expect(await latchOf(page)).toBe("open");
+  await page.waitForTimeout(SILENCE_MS);
+  expect(received(echo)).toBe(bytes);
+  // Leaving card context writes nothing and clears the staged keys.
+  await barKey(page, "Down").click();
+  await expect(view(page).locator("[data-staged]")).toHaveText("Staged: ↓");
+  const frames = tap.inputs().length;
+  await view(page).getByRole("button", { name: "Use raw terminal keys" }).click();
+  await expect(barMode(page)).toHaveAttribute("data-bar-mode", "unbound");
+  await expect(view(page).locator("[data-bar-label]")).toHaveText("Unbound terminal keys");
+  await expect(view(page).locator("[data-staged]")).toHaveCount(0);
+  await expect(view(page).getByRole("button", { name: "Retry" })).toHaveCount(0);
+  await page.waitForTimeout(SILENCE_MS);
+  expect([tap.inputs().length, posts.length, received(echo)]).toEqual([frames, 1, bytes]);
+  // Only a later, fresh tap writes: plain bytes over attach, recorded as `attach`.
+  await barKey(page, "Enter").click();
+  await expect.poll(() => typedText(tap.inputs())).toBe("x\r");
+  await expect.poll(() => answers(echo)).toEqual(["\r"]);
+  expect(posts).toHaveLength(1);
+  const writes = (await daemon.events(thread)).filter((e) => e.kind === "human_write");
+  expect(writes.length).toBeGreaterThan(0);
+  expect(writes.every((e) => e.payload.origin === "attach")).toBe(true);
+});
+
+test("card_banner", async ({ daemon, reports, page }) => {
+  // The card is on another thread than the selected one.
+  const other = (await drawn(daemon, reports, "cjk")).thread;
+  const { thread, echo, card } = await carded(daemon, reports, "permission");
+  await openThread(page, daemon, other);
+  const entry = banner(page).locator(`[data-card="${card}"]`);
+  await expect(entry.locator("[data-tool]")).toHaveText("Bash");
+  await expect(entry.locator("[data-tool-input]")).toHaveText('{"command":"echo card"}');
+  await entry.getByRole("button", { name: "Answer in terminal" }).click();
+  // The thread is selected, its view opened by the disclosure's gesture, the bar bound, and
+  // the Operate switch focused.
+  await expect(page.locator(`li[data-thread="${thread}"] [aria-current]`)).toHaveCount(1);
+  await expect(terminalButton(page)).toHaveAttribute("aria-expanded", "true");
+  await expect(view(page)).toHaveAttribute("data-phase", "live", { timeout: 20_000 });
+  await expect(boundCard(page)).toHaveAttribute("data-bound-card", card);
+  await expect(view(page).locator("[data-bar-label]")).toHaveText("Card keys: Bash");
+  await expect(operate(page)).toBeFocused();
+  await operate(page).check();
+  await barKey(page, "1").click();
+  await expect.poll(() => answers(echo)).toEqual(["1"]);
+  // `approval_resolved` (the tool ran) removes it from the banner.
+  await expect(entry).toHaveCount(0);
+  expect((await daemon.events(thread)).filter((e) => e.kind === "approval_resolved").map((e) => e.payload.outcome)).toEqual(["ran"]);
+});
+
+test("notdone_retry", async ({ daemon, reports, page }) => {
+  test.setTimeout(90_000);
+  const { thread, echo, card } = await carded(daemon, reports, "permission-hold");
+  const posts = commandPosts(page, "key");
+  let busy = true;
+  await page.route("**/api/commands/key", async (route: Route) => {
+    if (!busy) return route.continue();
+    busy = false;
+    return route.fulfill({ status: 503, json: { code: "busy", retry_after: 0 } });
+  });
+  await bound(page, daemon, thread, card);
+  await barKey(page, "1").click();
+  await expect(cardResult(page)).toContainText("Not done: the daemon is busy.");
+  expect(await latchOf(page)).toBe("open");
+  const retry = view(page).getByRole("button", { name: "Retry" });
+  await retry.click();
+  await expect(cardResult(page)).toContainText("Card key: written.");
+  // The same command: id, card, launch, and keys.
+  expect(posts).toHaveLength(2);
+  expect(posts[1]).toBe(posts[0]);
+  expect(keyArgs(posts[0])).toMatchObject({ approval_id: card, keys: [{ char: "1" }] });
+  await expect.poll(() => answers(echo)).toEqual(["1"]);
+
+  // Not done again on the next card; then the card changes, and its Retry is gone.
+  const second = await nextDialog(page, daemon, thread, card);
+  busy = true;
+  await barKey(page, "2").click();
+  await expect(retry).toBeVisible();
+  await tapTerminal(page);
+  await page.keyboard.press("Enter");
+  await nextDialog(page, daemon, thread, second);
+  await expect(retry).toHaveCount(0);
+  expect(posts).toHaveLength(3);
+});
+
+test("lost_card_reply_redraw", async ({ daemon, reports, page }) => {
+  test.setTimeout(90_000);
+  const { thread, echo, card } = await carded(daemon, reports, "permission-hold");
+  const tap = await attachTap(page);
+  const release = Promise.withResolvers<void>();
+  await page.route("**/api/commands/key", async (route: Route) => {
+    // Delivered to the daemon; its reply held past a Redraw.
+    const res = await route.fetch();
+    await release.promise;
+    await route.fulfill({ response: res });
+  });
+  await bound(page, daemon, thread, card);
+  await barKey(page, "Enter").click();
+  await expect.poll(() => answers(echo)).toEqual(["\r"]);
+  expect(await latchOf(page)).toBe("busy");
+  await redrawButton(page).click();
+  await expect.poll(() => tap.opened()).toBe(2);
+  await expect(view(page)).toHaveAttribute("data-phase", "live");
+  // The new attempt starts held, its reply not in: Continue is unavailable, nothing writes.
+  expect(await latchOf(page)).toBe("held");
+  await expect(continueButton(page)).toBeDisabled();
+  await operating(page);
+  await page.keyboard.type("x");
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.inputs(1)).toEqual([]);
+  release.resolve();
+  await expect(cardResult(page)).toContainText("Card key: written.");
+  await expect(continueButton(page)).toBeEnabled();
+  expect(await latchOf(page)).toBe("held");
+  // The deciding keys stay disabled until the stream closes the card, Continue or not.
+  await expect(barKey(page, "Enter")).toHaveAttribute("aria-disabled", "true");
+  await continueButton(page).click();
+  await expect.poll(() => latchOf(page)).toBe("open");
+  await expect(barKey(page, "Enter")).toHaveAttribute("aria-disabled", "true");
+  await nextDialog(page, daemon, thread, card);
+  await expect(barKey(page, "Enter")).toHaveAttribute("aria-disabled", "false");
+});

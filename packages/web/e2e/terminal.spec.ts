@@ -560,7 +560,7 @@ test("terminal_ime_enter_delayed_load", async ({ daemon, page, browserName }) =>
   }
 });
 
-test("request_policy_open", async ({ daemon, page }) => {
+test("request_policy_open", async ({ daemon, reports, page }) => {
   const sent: { method: string; url: string; provisional: boolean; headers: Promise<Record<string, string>> }[] = [];
   const record = (r: Request, provisional: boolean, h: Promise<Record<string, string>>) =>
     sent.push({ method: r.method(), url: r.url(), provisional, headers: h });
@@ -575,13 +575,23 @@ test("request_policy_open", async ({ daemon, page }) => {
   const sockets: string[] = [];
   page.on("websocket", (ws) => sockets.push(ws.url()));
 
-  const thread = await attached(daemon, page);
+  // A thread with an open card, so the key bar sends owner `key` POSTs.
+  const { thread } = await drawn(daemon, reports, "permission-hold");
+  await daemon.waitEvents(thread, (es) => es.some((e) => e.kind === "approval_requested"));
+  await openThread(page, daemon, thread);
+  await openTerminal(page);
   await operating(page);
   await page.keyboard.type("k");
   await pasteInto(page, "p");
   await expect(view(page).locator("[data-notice]")).toHaveText("Pasted.");
   await redrawButton(page).click();
   await expect(view(page)).toHaveAttribute("data-phase", "live");
+  // A card key from the bar: the only `key` POST, and only from the bar.
+  await operating(page);
+  await expect(view(page).locator("[data-bar-mode]")).toHaveAttribute("data-bar-mode", "card");
+  await view(page).getByRole("toolbar").getByRole("button", { name: "Enter", exact: true }).click();
+  await expect(view(page).locator("[data-card-result]")).toContainText("Card key:");
+  await expect(view(page).locator("[data-card-result]")).not.toContainText("sending");
 
   // The attach tickets (one per attempt) beside the events ones; nothing else.
   expect(tickets.filter((t) => t === `attach:${thread}`)).toHaveLength(2);
@@ -597,8 +607,8 @@ test("request_policy_open", async ({ daemon, page }) => {
   for (const r of started) {
     const u = new URL(r.url);
     expect(u.origin).toBe(daemon.origin);
-    expect(u.pathname.endsWith("/screen") || u.pathname === "/api/commands/key", u.pathname).toBe(false);
-    if (r.method !== "GET") expect(["/api/pair", "/api/ws-ticket"], `${r.method} ${u.pathname}`).toContain(u.pathname);
+    expect(u.pathname.endsWith("/screen"), u.pathname).toBe(false);
+    if (r.method !== "GET") expect(["/api/pair", "/api/ws-ticket", "/api/commands/key"], `${r.method} ${u.pathname}`).toContain(u.pathname);
     if (r.method === "GET" && u.pathname.startsWith("/api/")) expect(u.pathname).toBe("/api/events");
   }
   // W1's fetch policy on every request, the attach tickets and the terminal's assets included.
@@ -618,6 +628,10 @@ test("request_policy_open", async ({ daemon, page }) => {
     }
   }
   expect(sent.some((r) => /\/assets\/ghostty-vt-.*\.wasm$/.test(r.url))).toBe(true);
+  // The bar's one card key, an owner POST under the same policy (checked above).
+  expect(started.filter((r) => new URL(r.url).pathname === "/api/commands/key")).toEqual([
+    { method: "POST", url: `${daemon.origin}/api/commands/key` },
+  ]);
   expect(tokens.size).toBe(1);
   const [token] = [...tokens];
   for (const s of sockets) expect(s.includes(token!), "the token is in a socket URL").toBe(false);
