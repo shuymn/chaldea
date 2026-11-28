@@ -36,9 +36,9 @@
 //! §6.1, the cards of §2.6): `permission` and `permission-hold` emit a `PermissionRequest` for
 //! [`DIALOG_TOOL`] with [`DIALOG_INPUT`] (ok is false without `--emitter`, and no dialog opens),
 //! print `PERMISSION-DIALOG`, and open the dialog at the end of their line. Input is routed byte
-//! by byte, whatever the read boundaries: the dialog reads keys (an escape sequence split across
-//! reads stays one key; an Escape with nothing after it for [`ESC_WAIT`] is a lone Escape) until
-//! a CR, an ASCII digit, Ctrl-C, or a lone Escape answers it, reported as `dialog_answered`
+//! by byte, whatever the read boundaries and the gaps between reads: the dialog reads keys (an
+//! escape sequence split across reads waits for its rest and stays one key; an Escape answers
+//! nothing) until a CR, an ASCII digit, or Ctrl-C answers it, reported as `dialog_answered`
 //! (`hex`: every byte it read, the answer last); none of them reaches the prompts or the
 //! directives. Answering `permission` emits the tool's `PostToolUse`, so the card closes as
 //! `ran`; answering `permission-hold` emits nothing, so its card stays open until a turn
@@ -73,10 +73,6 @@ const PASTE_END: &[u8] = b"\x1b[201~";
 pub(crate) const DIALOG_TOOL: &str = "Bash";
 pub(crate) const DIALOG_INPUT: &str = "echo card";
 
-/// How long an Escape in a dialog waits for the rest of a sequence (`[` or `O` next) before it
-/// counts as a lone Escape.
-const ESC_WAIT: Duration = Duration::from_millis(100);
-
 pub(crate) fn run(o: &Opts) -> i32 {
     if o.nested_child {
         return nested_child(o);
@@ -96,33 +92,31 @@ pub(crate) fn run(o: &Opts) -> i32 {
         },
         None => None,
     };
-    // Reads on a thread, so a dialog's pending Escape can time out between reads.
-    let (tx, rx) = mpsc::channel::<Vec<u8>>();
-    std::thread::spawn(move || {
-        let mut stdin = std::io::stdin().lock();
-        let mut buf = vec![0u8; 64 * 1024];
-        while let Ok(n @ 1..) = stdin.read(&mut buf) {
-            if tx.send(buf[..n].to_vec()).is_err() {
-                return;
-            }
-        }
-    });
     let mut router = Router::new(o.directives);
     let mut handle = |step: Step| act(step, prompts.as_ref(), &rep);
-    loop {
-        let got = if router.escape_pending() {
-            rx.recv_timeout(ESC_WAIT)
-        } else {
-            rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        };
-        match got {
-            Ok(chunk) => {
-                rep.send(&json!({"event": "input", "hex": hex(&chunk)}));
-                router.feed(&chunk, &mut handle);
-            }
-            Err(RecvTimeoutError::Timeout) => router.idle(&mut handle),
-            Err(RecvTimeoutError::Disconnected) => return 0,
-        }
+    pump(
+        &mut std::io::stdin().lock(),
+        &mut router,
+        &mut handle,
+        &mut |chunk| {
+            rep.send(&json!({"event": "input", "hex": hex(chunk)}));
+        },
+    );
+    0
+}
+
+/// Reads input until EOF, reporting each read and routing it; whatever the gaps between reads,
+/// an escape sequence split across them waits for its rest.
+fn pump(
+    r: &mut impl Read,
+    router: &mut Router,
+    act: &mut impl FnMut(Step) -> bool,
+    input: &mut impl FnMut(&[u8]),
+) {
+    let mut buf = vec![0u8; 64 * 1024];
+    while let Ok(n @ 1..) = r.read(&mut buf) {
+        input(&buf[..n]);
+        router.feed(&buf[..n], act);
     }
 }
 
@@ -198,11 +192,12 @@ struct Dialog {
     read: Vec<u8>,
 }
 
-/// Where an Escape inside a dialog stands, across reads.
+/// Where an escape sequence inside a dialog stands, across reads: its parameter bytes (digits
+/// included) answer nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Esc {
     None,
-    /// An Escape, not yet known to start a sequence.
+    /// After an Escape: `[` or `O` starts a sequence; any other byte is a key of its own.
     Pending,
     /// Inside `ESC [` … final byte, or after `ESC O` (one final byte).
     Csi,
@@ -211,7 +206,7 @@ enum Esc {
 
 /// Routes input byte by byte, whatever the read boundaries: outside a dialog into lines (a
 /// prompt, then its directives, at each CR or LF); inside one, into keys, until a CR, a digit,
-/// Ctrl-C, or a lone Escape answers it. A dialog opens at its directive's line end, so the
+/// or Ctrl-C outside an escape sequence answers it. A dialog opens at its directive's line end, so the
 /// bytes after that line are the dialog's.
 struct Router {
     directives: bool,
@@ -230,19 +225,6 @@ impl Router {
         }
     }
 
-    /// A dialog holds an Escape that may still start a sequence.
-    fn escape_pending(&self) -> bool {
-        self.dialog.is_some() && self.esc == Esc::Pending
-    }
-
-    /// No byte came within [`ESC_WAIT`]: a pending Escape was a lone Escape.
-    fn idle(&mut self, act: &mut impl FnMut(Step) -> bool) {
-        if self.escape_pending() {
-            self.esc = Esc::None;
-            self.answer(act);
-        }
-    }
-
     fn feed(&mut self, bytes: &[u8], act: &mut impl FnMut(Step) -> bool) {
         for &b in bytes {
             if self.dialog.is_some() {
@@ -258,11 +240,8 @@ impl Router {
     /// One byte inside the dialog.
     fn key(&mut self, b: u8, act: &mut impl FnMut(Step) -> bool) {
         if self.esc == Esc::Pending && b != b'[' && b != b'O' {
-            // The Escape was alone; this byte comes after the answer.
+            // The Escape was a key of its own; this byte is the next key.
             self.esc = Esc::None;
-            self.answer(act);
-            self.feed(&[b], act);
-            return;
         }
         if let Some(d) = &mut self.dialog {
             d.read.push(b);
@@ -649,7 +628,6 @@ mod tests {
         for read in reads {
             r.feed(read, &mut act);
         }
-        r.idle(&mut act);
         steps
     }
 
@@ -704,12 +682,21 @@ mod tests {
             (b"1", b""),
             (b"\x1b[B\x1b[B3", b""),
             (b"\x03", b""),
-            (b"\x1bOA\x1b", b""),
+            // A digit inside a sequence's parameters answers nothing; the CR after does.
+            (b"\x1b[1;5A\x1b\r", b""),
         ] {
             let s = route(&[b"@fake permission\r", keys, rest]);
             assert_eq!(s.last(), Some(&answered(true, keys)), "{keys:?}");
         }
-        for keys in [&b"\x1b[B"[..], b"\x1bOA", b"x", b"\t", b""] {
+        for keys in [
+            &b"\x1b[B"[..],
+            b"\x1bOA",
+            b"\x1b",
+            b"\x1b[1;5A",
+            b"x",
+            b"\t",
+            b"",
+        ] {
             let s = route(&[b"@fake permission-hold\r", keys]);
             assert!(
                 !s.iter().any(|x| matches!(x, Step::Answered { .. })),
@@ -747,9 +734,53 @@ mod tests {
             b"after\r",
         ]);
         assert_eq!(&s[2..], [answered(false, b"\x1b[B\r"), prompt("after")]);
-        // An Escape followed by a non-sequence byte answers alone; the byte is the prompt's.
+        // An Escape followed by a non-sequence byte is a key of its own; the CR answers.
         let s = route(&[b"@fake permission-hold\r", b"\x1b", b"x\r"]);
-        assert_eq!(&s[2..], [answered(false, b"\x1b"), prompt("x")]);
+        assert_eq!(&s[2..], [answered(false, b"\x1bx\r")]);
+    }
+
+    /// The receive loop over reads that arrive `gap` apart; the steps, in order.
+    fn received(reads: &[&[u8]], gap: Duration) -> Vec<Step> {
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let reads: Vec<Vec<u8>> = reads.iter().map(|r| r.to_vec()).collect();
+        let sender = std::thread::spawn(move || {
+            for r in reads {
+                tx.send(r).unwrap();
+                std::thread::sleep(gap);
+            }
+        });
+        let mut router = Router::new(true);
+        let mut steps = Vec::new();
+        let mut act = |s: Step| {
+            let opens = matches!(&s, Step::Directive(w) if w.starts_with("permission"));
+            steps.push(s);
+            opens
+        };
+        /// Blocks on the next read, as stdin does.
+        struct Reads(Receiver<Vec<u8>>);
+        impl Read for Reads {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let Ok(r) = self.0.recv() else { return Ok(0) };
+                buf[..r.len()].copy_from_slice(&r);
+                Ok(r.len())
+            }
+        }
+        pump(&mut Reads(rx), &mut router, &mut act, &mut |_| {});
+        sender.join().unwrap();
+        steps
+    }
+
+    #[test]
+    fn a_split_arrow_stays_one_key_however_late_its_rest_arrives() {
+        let gap = Duration::from_millis(250);
+        let s = received(&[b"@fake permission-hold\r", b"\x1b", b"[B", b"\r"], gap);
+        assert_eq!(&s[2..], [answered(false, b"\x1b[B\r")]);
+        // An Escape alone never answers: only a CR, a digit, or Ctrl-C does.
+        let s = received(&[b"@fake permission-hold\r", b"\x1b", b"x"], gap);
+        assert!(
+            !s.iter().any(|x| matches!(x, Step::Answered { .. })),
+            "{s:?}"
+        );
     }
 
     #[test]
