@@ -1365,3 +1365,31 @@ describe("keybar.card", () => {
     expect(u.ctl.getState()).toMatchObject({ canContinue: true, bar: { mode: "card", decide: false } });
   });
 });
+
+describe("keybar.pin", () => {
+  test("a press pinned at its start to card A is dropped once the stream has moved to B, or to no card", async () => {
+    const t = await carded([CARD(1)]);
+    const onA = t.ctl.pin();
+    t.port.setCards([CARD(2)]);
+    t.ctl.barKey({ char: "1" }, 0, onA);
+    expect(t.port.sent).toEqual([]);
+    t.port.setCards([]);
+    t.ctl.barKey({ char: "1" }, 0, onA);
+    expect(t.ws.inputs()).toEqual([]);
+    // A plain press is dropped once a card opened, and one pinned to another attempt too.
+    const plain = t.ctl.pin();
+    t.port.setCards([CARD(3)]);
+    t.ctl.barKey({ char: "1" }, 0, plain);
+    expect(t.port.sent).toEqual([]);
+    const before = t.ctl.pin();
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets[1]!.msg(ATTACHED());
+    t.ctl.setOperate(true);
+    t.ctl.barKey({ char: "1" }, 0, before);
+    expect(t.port.sent).toEqual([]);
+    // Unchanged, it goes.
+    t.ctl.barKey({ char: "1" }, 0, t.ctl.pin());
+    expect(t.port.sent.map((x) => x.approval)).toEqual(["a3"]);
+  });
+});

@@ -96,6 +96,17 @@ export interface BarView {
   readonly result: string | null;
 }
 
+/**
+ * What a bar press acts on, taken when the press starts: the mode, the bound card, the
+ * launch, and the attempt. A press is dropped when any of them changed before it dispatches.
+ */
+export interface BarPin {
+  readonly mode: BarView["mode"];
+  readonly approval: string | null;
+  readonly launch: string | null;
+  readonly attempt: number | null;
+}
+
 const NO_BAR: BarView = {
   mode: "plain",
   enabled: false,
@@ -682,12 +693,17 @@ export class AttachController {
   }
 
   /**
-   * A key bar tap. Plain and unbound mode write the token's bytes over attach (arrows by the
+   * A key bar press, pinned (`BarPin`) when it started. Plain and unbound mode write the token's bytes over attach (arrows by the
    * emulator's DECCKM); card mode stages an arrow, and any other key sends the card request.
    * The bar's Enter is the IME's while W2's guard says so (it sends nothing).
    */
-  barKey(token: KeyToken, timeStamp: number): void {
+  barKey(token: KeyToken, timeStamp: number, pin: BarPin = this.pin()): void {
     if (barImeOwns(token, this.composing, timeStamp, this.lastCompositionEnd)) return;
+    // The press acts only on what it started on: never another card, nor raw input.
+    const now = this.pin();
+    if (now.mode !== pin.mode || now.approval !== pin.approval || now.launch !== pin.launch || now.attempt !== pin.attempt) {
+      return;
+    }
     const bar = this.view.bar;
     if (!bar.enabled || bar.mode === "stale") return;
     if (bar.mode === "card") {
@@ -702,6 +718,13 @@ export class AttachController {
     }
     const appCursor = this.emulator?.appCursor() ?? false;
     this.dispatch({ kind: "raw" }, () => this.encoder.encode(keyBytes(token, appCursor)));
+  }
+
+  /** What a press starting now acts on (`BarPin`). */
+  pin(): BarPin {
+    const bar = this.view.bar;
+    const a = this.attempt;
+    return { mode: bar.mode, approval: bar.bound?.approvalId ?? null, launch: this.view.launch, attempt: a?.id ?? null };
   }
 
   /** Binds the bar to the open card `approval` (the card picker, "Answer in terminal"). */
