@@ -31,6 +31,16 @@
 //! [`TICKER_GATE`] without the file it prints `TICK-GATE-TIMEOUT` instead). The report's
 //! `known` is false for an unknown word, and its `ok` is whether the word's output was
 //! written and flushed (always true for `ticker`, whose output comes later).
+//!
+//! Two directives open a permission dialog, as Claude's does (`docs/design/t2-terminal.md`
+//! §6.1, the cards of §2.6): `permission` and `permission-hold` emit a `PermissionRequest` for
+//! [`DIALOG_TOOL`] with [`DIALOG_INPUT`] (ok is false without `--emitter`), print
+//! `PERMISSION-DIALOG`, and then read every input chunk as the dialog's: one holding a CR, an
+//! ASCII digit, Ctrl-C, or that is a lone Escape answers it and is reported as `dialog_answered`
+//! (`hex`); other chunks (arrow keys, text) leave it open and reach neither the prompts nor the
+//! directives. Answering `permission` emits the tool's `PostToolUse`, so the card closes as
+//! `ran`; answering `permission-hold` emits nothing, so its card stays open until a turn
+//! boundary (the next prompt line) supersedes it.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
@@ -57,6 +67,14 @@ const TICKER_GO: &str = "tick-go";
 const NESTED_LIFE: Duration = Duration::from_secs(60);
 const PASTE_START: &[u8] = b"\x1b[200~";
 const PASTE_END: &[u8] = b"\x1b[201~";
+/// The tool the permission dialogs ask about, and its input.
+pub(crate) const DIALOG_TOOL: &str = "Bash";
+pub(crate) const DIALOG_INPUT: &str = "echo card";
+
+/// An open permission dialog: `ran` emits the tool's `PostToolUse` when it is answered.
+struct Dialog {
+    ran: bool,
+}
 
 pub(crate) fn run(o: &Opts) -> i32 {
     if o.nested_child {
@@ -80,28 +98,81 @@ pub(crate) fn run(o: &Opts) -> i32 {
     };
     let mut buf = vec![0u8; 64 * 1024];
     let mut line = Vec::new();
+    let mut dialog: Option<Dialog> = None;
     loop {
         match stdin.read(&mut buf) {
             Ok(0) | Err(_) => return 0,
             Ok(n) => {
-                rep.send(&json!({"event": "input", "hex": hex(&buf[..n])}));
+                let chunk = &buf[..n];
+                rep.send(&json!({"event": "input", "hex": hex(chunk)}));
+                // An open dialog reads the chunk: it never becomes a prompt or a directive.
+                if let Some(d) = dialog.take() {
+                    if answers(chunk) {
+                        rep.send(&json!({"event": "dialog_answered", "hex": hex(chunk)}));
+                        if let (true, Some(p)) = (d.ran, &prompts) {
+                            p.emit(&tool_hook(&p.session, "PostToolUse"), &rep);
+                        }
+                    } else {
+                        dialog = Some(d);
+                    }
+                    continue;
+                }
                 if let Some(p) = &mut prompts {
-                    p.feed(&buf[..n], &rep);
+                    p.feed(chunk, &rep);
                 }
                 if o.directives {
-                    directives(&buf[..n], &mut line, &rep);
+                    directives(chunk, &mut line, &rep, prompts.as_ref(), &mut dialog);
                 }
             }
         }
     }
 }
 
-/// Runs the `@fake` lines completed in `bytes`; `line` holds an unterminated one.
-fn directives(bytes: &[u8], line: &mut Vec<u8>, rep: &Reporter) {
+/// Whether an input chunk answers an open dialog: a CR, a digit, Ctrl-C, or a lone Escape.
+fn answers(chunk: &[u8]) -> bool {
+    chunk == b"\x1b"
+        || chunk
+            .iter()
+            .any(|b| *b == b'\r' || *b == 0x03 || b.is_ascii_digit())
+}
+
+/// A Claude tool hook of the dialogs' tool (`PermissionRequest`, `PostToolUse`).
+fn tool_hook(session: &str, name: &str) -> Value {
+    json!({
+        "hook_event_name": name,
+        "session_id": session,
+        "tool_name": DIALOG_TOOL,
+        "tool_input": {"command": DIALOG_INPUT},
+    })
+}
+
+/// Runs the `@fake` lines completed in `bytes`; `line` holds an unterminated one. A
+/// permission directive opens `dialog`.
+fn directives(
+    bytes: &[u8],
+    line: &mut Vec<u8>,
+    rep: &Reporter,
+    prompts: Option<&Prompts<'_>>,
+    dialog: &mut Option<Dialog>,
+) {
     for word in directive_words(bytes, line) {
-        let (known, ok) = match screen(&word, rep) {
-            Some(ok) => (true, ok),
-            None => (false, false),
+        let (known, ok) = match word.as_str() {
+            "permission" | "permission-hold" => {
+                let ok = prompts.is_some_and(|p| {
+                    p.emit(&tool_hook(&p.session, "PermissionRequest"), rep)
+                        && write_out("PERMISSION-DIALOG\r\n")
+                });
+                if ok {
+                    *dialog = Some(Dialog {
+                        ran: word == "permission",
+                    });
+                }
+                (true, ok)
+            }
+            _ => match screen(&word, rep) {
+                Some(ok) => (true, ok),
+                None => (false, false),
+            },
         };
         rep.send(&json!({"event": "directive", "word": word, "known": known, "ok": ok}));
     }
@@ -493,6 +564,16 @@ mod tests {
         assert!(directive_words(b"x\x1b[1;1R@fake alt\r", &mut line).is_empty());
         assert!(directive_words(b" @fake alt\r", &mut line).is_empty());
         assert!(line.is_empty());
+    }
+
+    #[test]
+    fn a_dialog_is_answered_by_a_deciding_key_only() {
+        for chunk in [&b"\r"[..], b"1", b"\x1b[B\x1b[B3", b"\x03", b"\x1b"] {
+            assert!(answers(chunk), "{chunk:?}");
+        }
+        for chunk in [&b"\x1b[B"[..], b"\x1bOA", b"x", b"\t", b""] {
+            assert!(!answers(chunk), "{chunk:?}");
+        }
     }
 
     #[test]
