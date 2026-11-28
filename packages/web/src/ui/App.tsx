@@ -3,18 +3,19 @@
 // and timeline (docs/design/w1-pwa.md, docs/design/w2-composer.md,
 // docs/design/t2-terminal.md).
 
-import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { CommandRunner } from "../commands/runner";
 import type { Runner } from "../sync/runner";
 import type { CredentialView } from "../terminal/attach";
 import { AttentionBanner } from "./AttentionBanner";
+import { cardPort } from "./cardPort";
 import { Composer } from "./Composer";
 import { Inputs } from "./Inputs";
 import { bindOps } from "./ops";
 import { SpawnForm } from "./SpawnForm";
 import { StatusBar } from "./StatusBar";
-import { TerminalDisclosure } from "./TerminalDisclosure";
+import { type AnswerTarget, TerminalDisclosure } from "./TerminalDisclosure";
 import { ThreadActions } from "./ThreadActions";
 import { ThreadList } from "./ThreadList";
 import { Timeline } from "./Timeline";
@@ -40,6 +41,22 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
     }),
     [runner],
   );
+  // "Answer in terminal": the click's generation is recorded here; another followed thread is
+  // selected first, since its disclosure mounts only for the selected thread.
+  const [answer, setAnswer] = useState<AnswerTarget | null>(null);
+  const answerSeq = useRef(0);
+  const answerCard = useCallback(
+    (thread: string, approvalId: string) => {
+      const s = runner.getState();
+      if (s.selected !== thread) runner.dispatch({ type: "select", thread });
+      answerSeq.current += 1;
+      setAnswer({ thread, approvalId, generation: s.generation, seq: answerSeq.current });
+    },
+    [runner],
+  );
+  const answered = useCallback((seq: number) => setAnswer((a) => (a?.seq === seq ? null : a)), []);
+  const selected = state.selected;
+  const cards = useMemo(() => (selected === null ? null : cardPort(runner, commands, selected)), [runner, commands, selected]);
   const host = state.streams.host;
   const agentOf = (thread: string) => (host?.copy?.kind === "host" ? (host.copy.threads[thread]?.info.agent ?? null) : null);
   return (
@@ -76,7 +93,7 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
         </main>
       ) : (
         <>
-          <AttentionBanner state={state} cmds={cmds} ops={ops} />
+          <AttentionBanner state={state} cmds={cmds} ops={ops} onAnswer={answerCard} />
           <div className="layout">
             {host?.error && (
               <p className="px-3 py-2">
@@ -97,11 +114,16 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
                   <ThreadActions state={state} cmds={cmds} thread={state.selected} ops={ops} />
                   <Inputs state={state} cmds={cmds} thread={state.selected} ops={ops} />
                   <Composer state={state} cmds={cmds} thread={state.selected} ops={ops} />
-                  <TerminalDisclosure
-                    thread={state.selected}
-                    codex={agentOf(state.selected) === "codex"}
-                    credential={credential}
-                  />
+                  {cards !== null && (
+                    <TerminalDisclosure
+                      thread={state.selected}
+                      codex={agentOf(state.selected) === "codex"}
+                      credential={credential}
+                      cards={cards}
+                      answer={answer}
+                      onAnswered={answered}
+                    />
+                  )}
                 </div>
               )}
               <Timeline
