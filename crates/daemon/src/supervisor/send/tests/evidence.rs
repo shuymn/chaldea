@@ -173,14 +173,7 @@ async fn settle_timing() {
     assert_eq!(rig.thread(live.t).state.turn, TurnState::Idle);
     // The basis is sampled when the worker builds the job.
     let basis = rig.launch(live.l).write_basis.unwrap();
-    let pos = rig
-        .sup
-        .entry(live.l)
-        .unwrap()
-        .published()
-        .unwrap()
-        .observer
-        .last_started_each();
+    let pos = rig.last_started(&live);
     assert_eq!(basis.position, pos.into_iter().max().unwrap());
     assert!(basis.position >= 1);
     rig.stop().await;
@@ -957,8 +950,7 @@ async fn basis_case(host: HostOs, agent: Agent, kind: &str, highest: OriginClass
         let synthetic = [5, 3, 9];
         if highest == OriginClass::Input {
             // No send before the binding: the intake's cutoff positions are synthetic.
-            *crate::supervisor::send::lock(&rig.sl(&live).hooks.cutoff) =
-                Some(Box::new(move |_| synthetic));
+            *crate::supervisor::send::lock(&rig.sl(&live).hooks.cutoff_override) = Some(synthetic);
         } else {
             human().await;
             reply().await;
@@ -967,7 +959,7 @@ async fn basis_case(host: HostOs, agent: Agent, kind: &str, highest: OriginClass
         if highest == OriginClass::Input {
             synthetic
         } else {
-            positions(&rig, &live)
+            rig.last_started(&live)
         }
     } else {
         rig.hook(&live, "SessionStart", &json!({})).await;
@@ -982,7 +974,7 @@ async fn basis_case(host: HostOs, agent: Agent, kind: &str, highest: OriginClass
             human().await;
         }
         reply().await;
-        let at = positions(&rig, &live);
+        let at = rig.last_started(&live);
         match kind {
             "stop_settled" => {
                 rig.clock.stop();
@@ -1031,17 +1023,6 @@ async fn basis_case(host: HostOs, agent: Agent, kind: &str, highest: OriginClass
     rig.stop().await;
 }
 
-/// `last_started` of `live`'s session now.
-fn positions(rig: &SRig, live: &Live) -> [u64; 3] {
-    rig.sup
-        .entry(live.l)
-        .unwrap()
-        .published()
-        .unwrap()
-        .observer
-        .last_started_each()
-}
-
 /// CR-11: every `readiness_observed` stores its row's counted classes with `position` =
 /// `last_started` over them: `["input","human"]` on (Claude, macOS), every class elsewhere;
 /// per agent, evidence kind, and host, with `Input` and then `Human` as the highest counted
@@ -1068,7 +1049,7 @@ async fn basis_classes() {
     }
 }
 
-/// CR-11 with the cutoff (sol r2): the binding `SessionStart`'s cutoff is read while the
+/// CR-11 with the cutoff: the binding `SessionStart`'s cutoff is read while the
 /// writer holds a reply in its odd publication section, after a completed attach write, and the
 /// reply is released before the observation after the fence advance, which succeeds: the
 /// production cutoff needs no even section and keeps the published positions, so the binding
@@ -1083,7 +1064,7 @@ async fn cutoff_while_publication_odd() {
     let sl = rig.sl(&live);
     let report = rig.attach(&live, b"x").await;
     let _ = report.await;
-    let human = positions(&rig, &live)[chaldea_pty_runtime::OriginClass::Human.index()];
+    let human = rig.last_started(&live)[chaldea_pty_runtime::OriginClass::Human.index()];
     assert!(human > 0);
     let probe = rig.probe(&live).await;
     let n = probe.count(ProbePoint::Publishing);

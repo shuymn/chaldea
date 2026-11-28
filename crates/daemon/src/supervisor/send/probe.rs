@@ -63,14 +63,7 @@ impl IntakeFactsV1 {
     /// The cutoff's `last_started` over the classes of `counted` (a readiness basis of that
     /// mask); `None` without a cutoff.
     pub(crate) fn position(&self, counted: CountedClasses) -> Option<u64> {
-        let cutoff = self.cutoff?;
-        Some(
-            super::driver::classes(counted)
-                .iter()
-                .map(|c| cutoff[c.index()])
-                .max()
-                .unwrap_or(0),
-        )
+        Some(super::driver::counted_max(&self.cutoff?, counted))
     }
 }
 
@@ -137,10 +130,9 @@ impl IntakeProbe for SupervisorProbe {
             b(&sl.entry);
         }
         #[cfg(test)]
-        let cutoff = match super::lock(&sl.hooks.cutoff).take() {
-            Some(c) => c(&sl.entry),
-            None => sl.entry.lower_bound(),
-        };
+        let cutoff = super::lock(&sl.hooks.cutoff_override)
+            .take()
+            .unwrap_or_else(|| sl.entry.lower_bound());
         #[cfg(not(test))]
         let cutoff = sl.entry.lower_bound();
         let Some(st) = state_until(&sl, f) else {

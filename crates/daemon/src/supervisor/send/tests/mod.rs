@@ -408,6 +408,17 @@ impl SRig {
         }
     }
 
+    /// `last_started` of `live`'s session now, per class.
+    pub(crate) fn last_started(&self, live: &Live) -> [u64; 3] {
+        self.sup
+            .entry(live.l)
+            .unwrap()
+            .published()
+            .unwrap()
+            .observer
+            .last_started_each()
+    }
+
     /// The session's test probe.
     pub(crate) async fn probe(&self, live: &Live) -> chaldea_pty_runtime::fake::Probe {
         let e = self.sup.entry(live.l).unwrap();

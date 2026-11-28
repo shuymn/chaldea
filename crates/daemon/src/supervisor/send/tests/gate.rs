@@ -26,8 +26,9 @@ pub(crate) fn set(
     }));
 }
 
-/// The rows that count VT replies against a basis (`docs/design/claude-replies.md` §2.1).
-pub(crate) const STRICT_ROWS: [(HostOs, Agent); 2] = [
+/// Two of the three rows that count VT replies against a basis, one per agent
+/// (`docs/design/claude-replies.md` §2.1).
+pub(crate) const REPLY_COUNTING_CASES: [(HostOs, Agent); 2] = [
     (HostOs::Macos, Agent::Codex),
     (HostOs::Windows, Agent::Claude),
 ];
@@ -57,21 +58,24 @@ fn pastes(live: &Live) -> usize {
         .count()
 }
 
-/// Collects `live`'s input units' records from now on (the `records` test point).
-pub(crate) fn records(rig: &SRig, live: &Live) -> Arc<Mutex<Vec<WriteRecord>>> {
-    let out = Arc::new(Mutex::new(Vec::new()));
-    let o = out.clone();
-    *lock(&rig.sl(live).hooks.records) = Some(Box::new(move |r: &WriteRecord| {
-        if matches!(r.origin, WriteOrigin::Input { .. }) {
-            lock(&o).push(r.clone());
-        }
-    }));
-    out
+/// The input units' records in `live`'s writer log.
+async fn input_records(rig: &SRig, live: &Live) -> Vec<WriteRecord> {
+    let e = rig.sup.entry(live.l).unwrap();
+    let all = e
+        .with_session(&rig.sup, rig.sup.now() + Duration::from_secs(5), |s| {
+            s.writes_after(0)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    all.into_iter()
+        .filter(|r| matches!(r.origin, WriteOrigin::Input { .. }))
+        .collect()
 }
 
-/// The one input record collected is `NotStarted(WriteSinceBasis)`.
-fn assert_since_basis(recs: &Mutex<Vec<WriteRecord>>, what: &str) {
-    let r = lock(recs);
+/// The launch's one input record is `NotStarted(WriteSinceBasis)`.
+async fn assert_since_basis(rig: &SRig, live: &Live, what: &str) {
+    let r = input_records(rig, live).await;
     assert_eq!(r.len(), 1, "{what}: {r:?}");
     assert!(
         matches!(
@@ -192,7 +196,7 @@ async fn each_condition_alone() {
 
     // A counted write after the basis with no event (a VT reply, on the rows that count
     // replies).
-    for (host, agent) in STRICT_ROWS {
+    for (host, agent) in REPLY_COUNTING_CASES {
         let rig = SRig::on(host, |_| {}).await;
         let live = rig.bound(agent).await;
         live.child.emit(b"\x1b[6n");
@@ -287,7 +291,7 @@ async fn fence() {
 async fn writer_checks() {
     // A DSR answered after the open job, before the unit dequeues (the rows that count
     // replies): refused `WriteSinceBasis`, the reply's bytes the only ones written.
-    for (host, agent) in STRICT_ROWS {
+    for (host, agent) in REPLY_COUNTING_CASES {
         let what = format!("{agent:?} {host:?}");
         let rig = SRig::on(host, |_| {}).await;
         let live = rig.bound(agent).await;
@@ -301,11 +305,10 @@ async fn writer_checks() {
                 std::thread::yield_now();
             }
         });
-        let input_records = records(&rig, &live);
         let id = rig.send(&live, "after-reply").await;
         rig.until_input(id, InputState::Cancelled).await;
         assert_eq!(live.child.input()[at..], *b"\x1b[1;1R", "{what}");
-        assert_since_basis(&input_records, &what);
+        assert_since_basis(&rig, &live, &what).await;
         rig.stop().await;
     }
 
@@ -348,7 +351,7 @@ async fn writer_checks() {
 async fn zero_byte_attempt() {
     let cases = [(HostOs::Macos, Agent::Claude, false)]
         .into_iter()
-        .chain(STRICT_ROWS.map(|(host, agent)| (host, agent, true)));
+        .chain(REPLY_COUNTING_CASES.map(|(host, agent)| (host, agent, true)));
     for (host, agent, stale) in cases {
         let what = format!("{agent:?} {host:?} stale: {stale}");
         let rig = SRig::on(host, |_| {}).await;
@@ -407,7 +410,7 @@ async fn modes_at_dispatch() {
     rig.stop().await;
 }
 
-/// CR-6 (the diagnosis's case 1): a (Claude, macOS) launch's kitty and DA1 replies written
+/// CR-6: a (Claude, macOS) launch's kitty and DA1 replies written
 /// after its `SessionStart` basis leave the next send open: written, then `acked`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn claude_replies_after_basis() {
@@ -427,7 +430,7 @@ async fn claude_replies_after_basis() {
     rig.stop().await;
 }
 
-/// CR-7 (the diagnosis's case 2): `spawn --prompt` on (Claude, macOS) whose kitty and DA1
+/// CR-7: `spawn --prompt` on (Claude, macOS) whose kitty and DA1
 /// replies start between the open job and the unit's first permission: the unit is written
 /// once and the hook acks it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -495,15 +498,14 @@ async fn claude_human_before_dispatch() {
             "the key was permitted"
         );
     });
-    let recs = records(&rig, &live);
     let id = rig.send(&live, "after-key").await;
     rig.until_input(id, InputState::Cancelled).await;
-    assert_since_basis(&recs, "a key before the dispatch");
+    assert_since_basis(&rig, &live, "a key before the dispatch").await;
     assert_eq!(live.child.input()[at..], *b"k");
     rig.stop().await;
 }
 
-/// PR10b-CL-5 with the cutoff (sol r2): an input unit queued behind a VT reply that the writer
+/// PR10b-CL-5 with the cutoff: an input unit queued behind a VT reply that the writer
 /// holds in its odd publication section, and a `PermissionRequest` taken in meanwhile. The
 /// schedule is enforced by test points, not timed: the production cutoff is read while the reply is odd
 /// (and is present, a lower bound without the reply), the fence advances, and only then (the
@@ -531,7 +533,6 @@ async fn fence_while_reply_odd() {
             "the reply parked in its odd section"
         );
     });
-    let recs = records(&rig, &live);
     let id = rig.send(&live, "behind-reply").await;
     let p3 = probe.clone();
     assert!(
@@ -582,7 +583,7 @@ async fn fence_while_reply_odd() {
     let reply = crate::supervisor::tests::support::http::spawn_send(&rig.srv, &h.req(&rig.srv));
     assert_eq!(reply.await.unwrap().status, 200);
     rig.until_input(id, InputState::Cancelled).await;
-    let r = lock(&recs).clone();
+    let r = input_records(&rig, &live).await;
     assert!(
         matches!(
             r.as_slice(),
@@ -598,14 +599,7 @@ async fn fence_while_reply_odd() {
     let c = c
         .expect("sampled")
         .expect("a cutoff read while the reply was odd");
-    let reply_seq = rig
-        .sup
-        .entry(live.l)
-        .unwrap()
-        .published()
-        .unwrap()
-        .observer
-        .last_started_each()[chaldea_pty_runtime::OriginClass::Reply.index()];
+    let reply_seq = rig.last_started(&live)[chaldea_pty_runtime::OriginClass::Reply.index()];
     assert!(
         c[chaldea_pty_runtime::OriginClass::Reply.index()] < reply_seq,
         "the held reply is not in the cutoff: {c:?}, reply {reply_seq}"

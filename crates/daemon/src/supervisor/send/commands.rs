@@ -298,7 +298,6 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
         readiness_in(
             tx,
             &t,
-            launch,
             &command_key(cid, 0),
             ReadinessEvidence::OwnerAsserted,
             WriteBasis {

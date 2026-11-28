@@ -930,17 +930,6 @@ fn gate_now(rig: &SRig, live: &Live) -> chaldea_core::input::GateDecision {
     })
 }
 
-/// `last_started` of `live`'s session now.
-fn last_started(rig: &SRig, live: &Live) -> [u64; 3] {
-    rig.sup
-        .entry(live.l)
-        .unwrap()
-        .published()
-        .unwrap()
-        .observer
-        .last_started_each()
-}
-
 /// CR-8 (the open job's mask): on (Claude, macOS), an attach write started after the binding
 /// `SessionStart`'s intake facts and recorded before its job commits leaves the projection
 /// open (the `human_write` precedes the evidence) with no human unit unsettled; the open job
@@ -953,22 +942,14 @@ async fn human_after_intake_before_commit() {
     let (live, _) = rig.spawn(chaldea_core::ids::Agent::Claude, None).await;
     rig.paste(&live, true).await;
     let sl = rig.sl(&live);
-    let (sampled_tx, sampled) = tokio::sync::oneshot::channel();
-    let (go, wait) = std::sync::mpsc::channel::<()>();
-    *crate::supervisor::send::lock(&sl.hooks.sampled) = Some(Box::new(move |_| {
-        let _ = sampled_tx.send(());
-        let _ = wait.recv_timeout(Duration::from_secs(30));
-    }));
+    let (sampled, go, point) = gate_point();
+    *crate::supervisor::send::lock(&sl.hooks.sampled) = Some(Box::new(move |_| point()));
     let h = rig.hook_of(&live, "SessionStart", &json!({}));
     let reply = crate::supervisor::tests::support::http::spawn_send(&rig.srv, &h.req(&rig.srv));
     sampled.await.unwrap();
-    let (recorded_tx, recorded) = tokio::sync::oneshot::channel();
-    set(&sl.hooks.after_human_record, move || {
-        let _ = recorded_tx.send(());
-    });
+    // The report follows the `human_write` commit and the unsettled count's decrease.
     let report = rig.attach(&live, b"typed").await;
-    recorded.await.unwrap();
-    let _ = report.await;
+    report.await.expect("the attach's report");
     assert_eq!(human_writes(&rig, &live), ["attach"]);
     go.send(()).unwrap();
     assert_eq!(reply.await.unwrap().status, 200);
@@ -983,7 +964,7 @@ async fn human_after_intake_before_commit() {
     );
     assert_eq!(sl.state().human_unsettled, 0);
     assert!(
-        last_started(&rig, &live)[OriginClass::Human.index()] > basis.position,
+        rig.last_started(&live)[OriginClass::Human.index()] > basis.position,
         "{basis:?}"
     );
     super::gate::stays_queued(&rig, &live, "a human write after the intake").await;
@@ -1043,12 +1024,12 @@ async fn trust_key_recorded_after_session_start() {
 }
 
 /// CR-8 (the intake point): on (Claude, macOS), an attach write started after the binding
-/// `SessionStart`'s fence advance and before its counter read, recorded before its job, with
+/// `SessionStart`'s fence advance and before its observation, recorded before its job, with
 /// a reply after it: the basis is the cutoff read before the fence advance, so the attach is
 /// above it and the send stays `queued`. The child's whole input is the attach and the reply:
 /// no prompt byte and no paste marker.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn human_after_fence_before_read() {
+async fn human_between_fence_and_observation() {
     use crate::supervisor::live::LaunchObservation;
     let rig = SRig::new().await;
     let (live, _) = rig.spawn(chaldea_core::ids::Agent::Claude, None).await;
@@ -1056,11 +1037,9 @@ async fn human_after_fence_before_read() {
     assert!(live.child.input().is_empty());
     let sl = rig.sl(&live);
     let fence = sl.fence.load(Ordering::SeqCst);
-    let (parked_tx, parked) = tokio::sync::oneshot::channel();
-    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let (parked, go, point) = gate_point();
     *crate::supervisor::send::lock(&sl.hooks.observe) = Some(Box::new(move |e, f| {
-        let _ = parked_tx.send(());
-        let _ = wait.recv_timeout(Duration::from_secs(30));
+        point();
         let o: LaunchObservation = e.observe(f);
         o
     }));
@@ -1095,7 +1074,7 @@ async fn human_after_fence_before_read() {
     assert_eq!(live.child.input(), b"draft\x1b[?6c", "the whole input");
     assert_eq!(rig.input(id).state, InputState::Queued);
     assert!(
-        last_started(&rig, &live)[chaldea_pty_runtime::OriginClass::Human.index()] > basis.position,
+        rig.last_started(&live)[chaldea_pty_runtime::OriginClass::Human.index()] > basis.position,
         "{basis:?}"
     );
     rig.stop().await;

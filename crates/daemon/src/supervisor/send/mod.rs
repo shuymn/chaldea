@@ -275,10 +275,6 @@ pub(crate) struct SendHooks {
     /// Runs inside a unit's completion (on the writer thread, after its last write call)
     /// before `written` is set and the record is handed to the worker.
     pub completion: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    /// Given each unit's record at its completion (on the thread that settles the unit),
-    /// before [`SendHooks::completion`]; it stays set.
-    #[allow(clippy::type_complexity, reason = "a test point")]
-    pub records: Mutex<Option<Box<dyn Fn(&WriteRecord) + Send>>>,
     /// Runs between the open job's commit and the unit's submission (async-free).
     pub before_submit: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs in an attach resize's blocking task right after it released the lease.
@@ -317,10 +313,9 @@ pub(crate) struct SendHooks {
     /// intake's blocking task); the read itself runs as in production.
     #[allow(clippy::type_complexity, reason = "a one-shot test point")]
     pub before_cutoff: Mutex<Option<Box<dyn FnOnce(&LiveLaunch) + Send>>>,
-    /// Takes the place of the probe's cutoff read (before the intake point) at one intake,
-    /// given the entry (on the intake's blocking task).
-    #[allow(clippy::type_complexity, reason = "a one-shot test point")]
-    pub cutoff: Mutex<Option<Box<dyn FnOnce(&LiveLaunch) -> [u64; 3] + Send>>>,
+    /// Taken by the probe's `facts` at one intake in place of its cutoff read (before the
+    /// intake point).
+    pub cutoff_override: Mutex<Option<[u64; 3]>>,
     /// Takes the place of the probe's observation of the launch after the intake point at one
     /// intake, given the entry and the facts deadline (on the intake's blocking task).
     #[allow(clippy::type_complexity, reason = "a one-shot test point")]
@@ -471,10 +466,6 @@ impl SendLaunch {
             let Some(me) = Weak::upgrade(&me) else {
                 return;
             };
-            #[cfg(test)]
-            if let Some(f) = lock(&me.hooks.records).as_ref() {
-                f(r);
-            }
             #[cfg(test)]
             run_hook(&me.hooks.completion);
             #[cfg(test)]

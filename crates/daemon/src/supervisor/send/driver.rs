@@ -390,11 +390,7 @@ async fn settle(sup: &Arc<Supervisor>, sl: &Arc<SendLaunch>, view: &View, now: I
     // One attempt with no lock: a publication or a removal in progress skips this pass.
     let mask = counted(sl.caps);
     let position = match sl.entry.observe(None) {
-        LaunchObservation::Started { last_started, .. } => classes(mask)
-            .iter()
-            .map(|c| last_started[c.index()])
-            .max()
-            .unwrap_or(0),
+        LaunchObservation::Started { last_started, .. } => counted_max(&last_started, mask),
         LaunchObservation::Reserved | LaunchObservation::Unobservable => return,
     };
     let me = sl.clone();
@@ -437,7 +433,6 @@ async fn settle(sup: &Arc<Supervisor>, sl: &Arc<SendLaunch>, view: &View, now: I
         readiness_in(
             tx,
             &t,
-            launch,
             &key,
             ReadinessEvidence::StopSettled,
             WriteBasis {
@@ -461,7 +456,6 @@ async fn settle(sup: &Arc<Supervisor>, sl: &Arc<SendLaunch>, view: &View, now: I
 pub(crate) fn readiness_in(
     tx: &mut crate::store::WriteTx<'_>,
     t: &ThreadRow,
-    launch: chaldea_core::ids::LaunchId,
     key: &IdempotencyKey,
     kind: ReadinessEvidence,
     basis: WriteBasis,
@@ -472,6 +466,7 @@ pub(crate) fn readiness_in(
     } else {
         (SourceKind::Daemon, chaldea_core::ids::Actor::Daemon)
     };
+    let launch = basis.launch_id;
     let mut job = ThreadJob::new(t.thread_id, t.agent, t.state.clone(), source, command);
     job.push_annex(
         key.clone(),
@@ -516,6 +511,16 @@ pub(crate) fn counted(caps: &Capabilities) -> CountedClasses {
     } else {
         CountedClasses::of(&[CountedClass::Input, CountedClass::Human])
     }
+}
+
+/// The highest of `positions` (indexed by `OriginClass::index`) over the classes of
+/// `counted`; 0 when none.
+pub(crate) fn counted_max(positions: &[u64; 3], counted: CountedClasses) -> u64 {
+    classes(counted)
+        .iter()
+        .map(|c| positions[c.index()])
+        .max()
+        .unwrap_or(0)
 }
 
 /// The classes of a stored basis.
@@ -606,13 +611,7 @@ fn open_job(
         let Some(basis) = l.write_basis.as_ref() else {
             return Ok(None);
         };
-        let counted = classes(basis.counted);
-        let last = counted
-            .iter()
-            .map(|c| last_started[c.index()])
-            .max()
-            .unwrap_or(0);
-        if last > basis.position {
+        if counted_max(&last_started, basis.counted) > basis.position {
             return Ok(None);
         }
         let text = content_text(&r, StreamId::Thread(thread), &q.text)?;
@@ -650,7 +649,7 @@ fn open_job(
         Ok(Some(Opened {
             basis: Basis {
                 seq: basis.position,
-                counted,
+                counted: classes(basis.counted),
             },
             epoch: modes.bracketed_paste_epoch,
             word,

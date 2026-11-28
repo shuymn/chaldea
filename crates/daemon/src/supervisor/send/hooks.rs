@@ -255,21 +255,16 @@ impl Events {
         Ok(())
     }
 
-    /// `readiness_observed` with its basis (`position` over `counted`) and its
-    /// `status_changed`.
-    fn readiness(&mut self, kind: ReadinessEvidence, position: u64, counted: CountedClasses) {
+    /// `readiness_observed` with its basis and its `status_changed`.
+    fn readiness(&mut self, kind: ReadinessEvidence, basis: WriteBasis) {
         self.push_full(
             "readiness",
             TypedEvent::ReadinessObserved(ReadinessObserved {
-                launch_id: self.launch,
+                launch_id: basis.launch_id,
                 evidence: kind,
                 by: Actor::Daemon,
             }),
-            Some(EventAnnex::Readiness(WriteBasis {
-                launch_id: self.launch,
-                position,
-                counted,
-            })),
+            Some(EventAnnex::Readiness(basis)),
             Vec::new(),
         );
         self.apply("readiness", &StateInput::ReadinessObserved);
@@ -295,7 +290,7 @@ impl SupervisorHooks {
         kind: ReadinessEvidence,
         hook: &AcceptedHook<'_>,
         facts: Option<&IntakeFactsV1>,
-    ) -> Option<(u64, CountedClasses)> {
+    ) -> Option<WriteBasis> {
         let f = facts?;
         let counted = self.counted(l.agent);
         if !(evidence_allowed(l.agent, self.mode(l.agent), kind)
@@ -304,7 +299,11 @@ impl SupervisorHooks {
         {
             return None;
         }
-        Some((f.position(counted)?, counted))
+        Some(WriteBasis {
+            launch_id: l.launch_id,
+            position: f.position(counted)?,
+            counted,
+        })
     }
 }
 
@@ -407,10 +406,9 @@ impl HookAdapter for SupervisorHooks {
                 // Only the binding `SessionStart` is evidence.
                 let binding = !hook.promoted && hook.binding_ordinal == hook.receipt_ordinal;
                 if binding
-                    && let Some((p, c)) =
-                        self.evidence(l, ReadinessEvidence::SessionStart, hook, facts)
+                    && let Some(b) = self.evidence(l, ReadinessEvidence::SessionStart, hook, facts)
                 {
-                    ev.readiness(ReadinessEvidence::SessionStart, p, c);
+                    ev.readiness(ReadinessEvidence::SessionStart, b);
                 }
                 TurnMark::Other
             }
@@ -570,9 +568,8 @@ impl HookAdapter for SupervisorHooks {
                 mark
             }
             HookFact::PostDecision => {
-                if let Some((p, c)) = self.evidence(l, ReadinessEvidence::PostDecision, hook, facts)
-                {
-                    ev.readiness(ReadinessEvidence::PostDecision, p, c);
+                if let Some(b) = self.evidence(l, ReadinessEvidence::PostDecision, hook, facts) {
+                    ev.readiness(ReadinessEvidence::PostDecision, b);
                 }
                 TurnMark::Other
             }

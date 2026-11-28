@@ -7,9 +7,8 @@ use chaldea_core::input::encode::prompt_matches;
 use chaldea_core::payload::{Content, Encoding, InputEncoding};
 use chaldea_pty_runtime::OriginClass;
 
-use super::driver::counted;
 use super::probe::IntakeFactsV1;
-use crate::store::{CountedClass, CountedClasses, InputRow, ReadTx, StoreError};
+use crate::store::{InputRow, ReadTx, StoreError};
 
 /// The stored text of `c` on `stream`: inline UTF-8, or the blob's bytes.
 ///
@@ -83,7 +82,7 @@ pub(crate) fn attribute(
     facts: Option<&IntakeFactsV1>,
     reliable: bool,
 ) -> Result<Attribution, StoreError> {
-    let (agent, counted) = (row.agent(), counted(row));
+    let agent = row.agent();
     let in_flight = [
         InputState::Sending,
         InputState::Sent,
@@ -98,7 +97,7 @@ pub(crate) fn attribute(
     }
     let x = m.remove(0);
     let attributable = reliable
-        && facts.is_some_and(|f| written_alone(f, &x, counted))
+        && facts.is_some_and(|f| written_alone(f, &x, row.counts_replies()))
         && !earlier_match(tx, thread, launch, agent, prompt)?;
     Ok(Attribution {
         matched: Some(x),
@@ -107,8 +106,8 @@ pub(crate) fn attribute(
 }
 
 /// The facts show `x`'s unit (or, for a positional input, its argv) as the last write of the
-/// row's `counted` classes before the intake.
-fn written_alone(f: &IntakeFactsV1, x: &InputRow, counted: CountedClasses) -> bool {
+/// row's counted classes before the intake (`counts_replies`: whether a reply is one).
+fn written_alone(f: &IntakeFactsV1, x: &InputRow, counts_replies: bool) -> bool {
     if x.encoding == InputEncoding::Positional {
         // SB5: `Human` and `Input` writes above the publication count; replies do not.
         return f.at(OriginClass::Input) <= f.reference && f.at(OriginClass::Human) <= f.reference;
@@ -123,7 +122,7 @@ fn written_alone(f: &IntakeFactsV1, x: &InputRow, counted: CountedClasses) -> bo
         && d.written
         && !d.competing
         && f.at(OriginClass::Human) < s
-        && (!counted.contains(CountedClass::Reply) || f.at(OriginClass::Reply) < s)
+        && (!counts_replies || f.at(OriginClass::Reply) < s)
 }
 
 /// An input of the launch that left flight without a hook ack (`acked` by the owner,
