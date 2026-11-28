@@ -1,10 +1,10 @@
 # Design: PWA Base and Read Path (MVP W1)
 
-`docs/mvp-design.md` §4 row W1 (mvp:437, :480, :607-608): PR 18, M1.
+`docs/mvp-design.md` §4 row W1 (mvp:438, :481, :608-609): PR 18, M1.
 
 ## 1. Scope
 
-**Adds** `packages/web` (React, Vite, Tailwind), decoder, PWA handler, pairing, sync, list, timeline, JS CI, a `chaldea open` check. **Leaves** commands to W2, the terminal to T2, blobs and surfaces to Deferred (mvp:446).
+**Adds** `packages/web` (React, Vite, Tailwind), decoder, PWA handler, pairing, sync, list, timeline, JS CI, a `chaldea open` check. **Leaves** commands to W2, the terminal to T2, blobs and surfaces to Deferred (mvp:447).
 
 ## 2. Contracts
 
