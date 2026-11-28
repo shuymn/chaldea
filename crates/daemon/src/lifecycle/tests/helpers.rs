@@ -275,10 +275,12 @@ fn live_reader_keeps_the_lock() {
             move |c| {
                 c.serving();
                 let store = c.store();
-                let owner = store.clone();
                 *sf.commit.lock().unwrap() = Some(CommitFault::IoErrAfterCommit);
                 let r = super::settle(store.submit(Instant::now() + WAIT, |_tx| Ok(())).unwrap());
                 assert!(r.is_err());
+                // The retired writer's exit is published before the stop, so the owner's
+                // report has it.
+                assert!(wait_for(WAIT, || store.writer_exit_published()));
                 let (tx, rx) = mpsc::channel();
                 std::thread::spawn(move || {
                     let _ = store.read(Instant::now() + WAIT, move |_r| -> Result<(), _> {
@@ -290,10 +292,14 @@ fn live_reader_keeps_the_lock() {
                 });
                 rx.recv_timeout(WAIT).unwrap();
                 c.stop();
-                // The owner's report, whenever it was published: a later `shutdown` call
-                // waits for it.
+                // What the coordinator's `Store::shutdown` call returned, whenever it did.
                 assert!(returned());
-                let s = owner.shutdown(Instant::now() + WAIT);
+                assert!(wait_for(WAIT, || c
+                    .faults
+                    .store_shutdown_report
+                    .get()
+                    .is_some()));
+                let s = c.faults.store_shutdown_report.get().unwrap();
                 report(&format!(
                     "store readers_returned={} writer_exited={}",
                     s.readers_returned, s.writer_exited

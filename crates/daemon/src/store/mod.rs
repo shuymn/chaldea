@@ -440,6 +440,11 @@ impl Store {
     pub(crate) fn faults(&self) -> &Faults {
         &self.inner.faults
     }
+
+    /// The writer thread has published its exit.
+    pub(crate) fn writer_exit_published(&self) -> bool {
+        lock(&self.inner.shared.stop).exit.is_some()
+    }
 }
 
 impl Store {
