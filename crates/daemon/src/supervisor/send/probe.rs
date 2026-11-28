@@ -63,7 +63,10 @@ impl IntakeFactsV1 {
     /// The cutoff's `last_started` over the classes of `counted` (a readiness basis of that
     /// mask); `None` without a cutoff.
     pub(crate) fn position(&self, counted: CountedClasses) -> Option<u64> {
-        Some(super::driver::counted_max(&self.cutoff?, counted))
+        Some(super::driver::counted_max(
+            &self.cutoff?,
+            super::driver::classes(counted),
+        ))
     }
 }
 

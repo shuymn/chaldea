@@ -390,7 +390,9 @@ async fn settle(sup: &Arc<Supervisor>, sl: &Arc<SendLaunch>, view: &View, now: I
     // One attempt with no lock: a publication or a removal in progress skips this pass.
     let mask = counted(sl.caps);
     let position = match sl.entry.observe(None) {
-        LaunchObservation::Started { last_started, .. } => counted_max(&last_started, mask),
+        LaunchObservation::Started { last_started, .. } => {
+            counted_max(&last_started, classes(mask))
+        }
         LaunchObservation::Reserved | LaunchObservation::Unobservable => return,
     };
     let me = sl.clone();
@@ -513,10 +515,10 @@ pub(crate) fn counted(caps: &Capabilities) -> CountedClasses {
     }
 }
 
-/// The highest of `positions` (indexed by `OriginClass::index`) over the classes of
-/// `counted`; 0 when none.
-pub(crate) fn counted_max(positions: &[u64; 3], counted: CountedClasses) -> u64 {
-    classes(counted)
+/// The highest of `positions` (indexed by `OriginClass::index`) over `counted`; 0 when
+/// none.
+pub(crate) fn counted_max(positions: &[u64; 3], counted: ClassSet) -> u64 {
+    counted
         .iter()
         .map(|c| positions[c.index()])
         .max()
@@ -611,7 +613,8 @@ fn open_job(
         let Some(basis) = l.write_basis.as_ref() else {
             return Ok(None);
         };
-        if counted_max(&last_started, basis.counted) > basis.position {
+        let counted = classes(basis.counted);
+        if counted_max(&last_started, counted) > basis.position {
             return Ok(None);
         }
         let text = content_text(&r, StreamId::Thread(thread), &q.text)?;
@@ -649,7 +652,7 @@ fn open_job(
         Ok(Some(Opened {
             basis: Basis {
                 seq: basis.position,
-                counted: classes(basis.counted),
+                counted,
             },
             epoch: modes.bracketed_paste_epoch,
             word,
