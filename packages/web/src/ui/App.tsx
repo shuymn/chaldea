@@ -50,7 +50,7 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
       const s = runner.getState();
       if (s.selected !== thread) runner.dispatch({ type: "select", thread });
       answerSeq.current += 1;
-      setAnswer({ thread, approvalId, generation: s.generation, seq: answerSeq.current });
+      setAnswer({ thread, approvalId, generation: s.generation, seq: answerSeq.current, from: document.activeElement });
     },
     [runner],
   );

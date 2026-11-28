@@ -94,16 +94,20 @@ export default function TerminalView(props: {
   const v = useSyncExternalStore(ctl?.subscribe ?? noSubscribe, ctl?.getState ?? initial);
   // "Answer in terminal": the bar binds to the card, and the Operate switch takes focus once
   // it can (it is disabled until the view is live).
-  const focusOperate = useRef<number | null>(null);
+  const focusOperate = useRef<AnswerRequest | null>(null);
   useEffect(() => {
     if (answer === null || ctl === null) return;
     ctl.bindCard(answer.approvalId);
-    focusOperate.current = answer.seq;
+    focusOperate.current = answer;
   }, [answer, ctl]);
   useEffect(() => {
-    if (focusOperate.current === null || v.phase !== "live") return;
+    const req = focusOperate.current;
+    if (req === null || v.phase !== "live") return;
     focusOperate.current = null;
-    operateRef.current?.focus();
+    // Only while focus is still where the click left it (or nowhere): the owner may have moved
+    // on, e.g. into the composer, while the view loaded.
+    const at = document.activeElement;
+    if (at === req.from || at === null || at === document.body) operateRef.current?.focus();
   }, [v.phase, answer, ctl]);
   const held = heldText(v.latch);
   return (

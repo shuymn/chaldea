@@ -76,21 +76,21 @@ describe("Answer in terminal (disclosure)", () => {
     const props = { thread: T2, codex: false, credential: credential("g1"), cards, onAnswered: (n: number) => answered.push(n) };
     const view = render(<TerminalDisclosure {...props} answer={null} />);
     expect(screen.getByRole("button", { name: "Open terminal" }).getAttribute("aria-expanded")).toBe("false");
-    const answer: AnswerTarget = { thread: T2, approvalId: A1, generation: "g1", seq: 1 };
+    const answer: AnswerTarget = { thread: T2, approvalId: A1, generation: "g1", seq: 1, from: null };
     await act(async () => {
       view.rerender(<TerminalDisclosure {...props} answer={answer} />);
       await Promise.resolve();
     });
     await screen.findByText("view");
     expect(screen.getByRole("button", { name: "Close terminal" }).getAttribute("aria-expanded")).toBe("true");
-    expect(seen.at(-1)).toEqual({ shown: true, generation: "g1", answer: { approvalId: A1, seq: 1 } });
+    expect(seen.at(-1)).toEqual({ shown: true, generation: "g1", answer: { approvalId: A1, seq: 1, from: null } });
     expect(answered).toEqual([1]);
     // Already open: a second answer binds the card without closing or reopening the view.
     await act(async () => {
-      view.rerender(<TerminalDisclosure {...props} answer={{ ...answer, approvalId: "a2", seq: 2 }} />);
+      view.rerender(<TerminalDisclosure {...props} answer={{ ...answer, approvalId: "a2", seq: 2, from: null }} />);
       await Promise.resolve();
     });
-    expect(seen.at(-1)).toEqual({ shown: true, generation: "g1", answer: { approvalId: "a2", seq: 2 } });
+    expect(seen.at(-1)).toEqual({ shown: true, generation: "g1", answer: { approvalId: "a2", seq: 2, from: null } });
   });
 
   test("a click from before a re-pairing is consumed and opens nothing", async () => {
@@ -98,7 +98,7 @@ describe("Answer in terminal (disclosure)", () => {
     const props = { thread: T2, codex: false, credential: credential("g-now"), cards, onAnswered: (n: number) => answered.push(n) };
     const view = render(<TerminalDisclosure {...props} answer={null} />);
     await act(async () => {
-      view.rerender(<TerminalDisclosure {...props} answer={{ thread: T2, approvalId: A1, generation: "g-click", seq: 1 }} />);
+      view.rerender(<TerminalDisclosure {...props} answer={{ thread: T2, approvalId: A1, generation: "g-click", seq: 1, from: null }} />);
       await Promise.resolve();
     });
     expect(screen.getByRole("button", { name: "Open terminal" }).getAttribute("aria-expanded")).toBe("false");
@@ -108,7 +108,7 @@ describe("Answer in terminal (disclosure)", () => {
 
   test("an answer for another thread does nothing here", () => {
     const props = { thread: T2, codex: false, credential: credential("g"), cards, onAnswered: () => {} };
-    render(<TerminalDisclosure {...props} answer={{ thread: "other", approvalId: A1, generation: "g", seq: 1 }} />);
+    render(<TerminalDisclosure {...props} answer={{ thread: "other", approvalId: A1, generation: "g", seq: 1, from: null }} />);
     expect(screen.getByRole("button", { name: "Open terminal" }).getAttribute("aria-expanded")).toBe("false");
     expect(seen).toEqual([]);
   });

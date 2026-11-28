@@ -1,8 +1,9 @@
 // The key bar and the cards on the release artifact (docs/design/t2-terminal.md §2.5, §2.6,
 // §6.3): T2-11 `card_key_answer`, `card_attempted_disabled`, `raw_keys_escape`, and the plain
 // bar's bytes (`keybar_plain`, arrows by DECCKM: the trust prompt's Down then Enter); T2-13
-// `card_banner`; T2-10 `notdone_retry` and `lost_card_reply_redraw` (a card request's reply
-// lost across a Redraw). FakeCli's `permission` and `permission-hold` directives open a real
+// `card_banner` and `answer_delayed_load` (a delayed view never takes focus from the composer);
+// T2-10 `notdone_retry`, `lost_card_reply_redraw` (a card request's reply lost across a Redraw),
+// and `refused_key_repeat_toolbar` (a refused bar key's repeats write nothing). FakeCli's `permission` and `permission-hold` directives open a real
 // card through Claude's `PermissionRequest` hook and a dialog that reads keys until a CR, a
 // digit, Ctrl-C, or a lone Escape answers it; `permission` then emits the tool's
 // `PostToolUse`, so its card closes as `ran`. Any later prompt line is a turn boundary that
@@ -11,7 +12,7 @@
 import type { Page, Route } from "@playwright/test";
 
 import type { Daemon } from "./daemon";
-import { commandPosts, expect, openThread, SILENCE_MS, test } from "./harness";
+import { commandPosts, composer, echoOf, expect, openGate, openThread, SILENCE_MS, test } from "./harness";
 import type { Reports, Stream } from "./reports";
 import {
   attachTap,
@@ -20,6 +21,7 @@ import {
   latchOf,
   openTerminal,
   operate,
+  pasteInto,
   redrawButton,
   tapTerminal,
   terminalButton,
@@ -327,4 +329,69 @@ test("lost_card_reply_redraw", async ({ daemon, reports, page }) => {
   await expect(barKey(page, "Enter")).toHaveAttribute("aria-disabled", "true");
   await nextDialog(page, daemon, thread, card);
   await expect(barKey(page, "Enter")).toHaveAttribute("aria-disabled", "false");
+});
+
+test("refused_key_repeat_toolbar", async ({ daemon, reports, page }) => {
+  const tap = await attachTap(page);
+  // The paste's reply held, so the bar's Enter is refused while it is in flight.
+  const held: (() => void)[] = [];
+  tap.rewrite = (msg) => (msg.type !== "paste_result" ? msg : new Promise((ok) => held.push(() => ok(msg))));
+  const thread = await openGate(daemon);
+  await openThread(page, daemon, thread);
+  const echo = await echoOf(daemon, reports, thread);
+  await openTerminal(page);
+  await operating(page);
+  await pasteInto(page, "hello ");
+  await expect.poll(() => held.length).toBe(1);
+  // The bar's Enter, activated from the keyboard and held down: refused.
+  await barKey(page, "Enter").focus();
+  await page.keyboard.down("Enter");
+  await expect.poll(() => latchOf(page)).toBe("held");
+  for (const release of held.splice(0)) release();
+  await expect(continueButton(page)).toBeEnabled();
+  // Continue without moving focus, the key still down; its repeats activate nothing.
+  await continueButton(page).evaluate((b: HTMLButtonElement) => b.click());
+  await expect.poll(() => latchOf(page)).toBe("open");
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.inputs()).toHaveLength(1);
+  expect(received(echo)).not.toContain("\r");
+  // A fresh activation writes once.
+  await page.keyboard.up("Enter");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => typedText(tap.inputs())).toBe("\r");
+});
+
+test("answer_delayed_load", async ({ daemon, reports, page, browserName }) => {
+  // The terminal chunk held after "Answer in terminal"; meanwhile the owner composes in the
+  // composer. When the view goes live, focus stays there.
+  const requested = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(/\/assets\/TerminalView-.*\.js$/, async (route) => {
+    requested.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  const { thread, card } = await carded(daemon, reports, "permission-hold");
+  await openThread(page, daemon, thread);
+  await banner(page).locator(`[data-card="${card}"]`).getByRole("button", { name: "Answer in terminal" }).click();
+  await requested.promise;
+  await composer(page).focus();
+  const cdp = browserName === "chromium" ? await page.context().newCDPSession(page) : null;
+  if (cdp) {
+    await cdp.send("Input.imeSetComposition", { text: "にほんご", selectionStart: 4, selectionEnd: 4 });
+  } else {
+    await composer(page).evaluate((ta) => ta.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })));
+  }
+  release.resolve();
+  await expect(view(page)).toHaveAttribute("data-phase", "live", { timeout: 20_000 });
+  await expect(boundCard(page)).toHaveAttribute("data-bound-card", card);
+  await page.waitForTimeout(SILENCE_MS);
+  const focused = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.id ?? "");
+  expect(await composer(page).evaluate((ta) => document.activeElement === ta), `focus moved to ${focused}`).toBe(true);
+  if (cdp) {
+    await cdp.send("Input.insertText", { text: "日本語" });
+    await expect(composer(page)).toHaveValue("日本語");
+  }
 });

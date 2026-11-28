@@ -67,6 +67,8 @@ export interface AnswerTarget {
   readonly approvalId: string;
   readonly generation: string | null | undefined;
   readonly seq: number;
+  /** What had focus at the click. */
+  readonly from: Element | null;
 }
 
 export function TerminalDisclosure(props: {
@@ -100,7 +102,7 @@ export function TerminalDisclosure(props: {
     if (answer.generation !== props.credential.generation()) return;
     // An open view stays as it is (only Redraw reattaches, D5); a closed one opens.
     if (!intent.shown()) show(true, answer.generation);
-    setBind({ approvalId: answer.approvalId, seq: answer.seq });
+    setBind({ approvalId: answer.approvalId, seq: answer.seq, from: answer.from });
   });
   return (
     <div className="px-3 pb-3">

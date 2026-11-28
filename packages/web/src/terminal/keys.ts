@@ -155,6 +155,11 @@ export interface AnswerRequest {
   readonly approvalId: string;
   /** Distinguishes repeated requests for the same card. */
   readonly seq: number;
+  /**
+   * What had focus at the click: Operate takes focus only while it still does (or nothing
+   * does), so a delayed view never pulls focus from where the owner moved it.
+   */
+  readonly from: Element | null;
 }
 
 /**
