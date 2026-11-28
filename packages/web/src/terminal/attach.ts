@@ -763,9 +763,12 @@ export class AttachController {
   private cardKey(token: KeyToken): void {
     const cards = this.deps.cards;
     const bound = this.view.bar.bound;
-    if (cards === undefined || bound === null || !this.view.bar.decide) return;
+    if (cards === undefined || bound === null) return;
     const d = this.dispatchable();
     if (d === null || bound.launch !== d.launch) return;
+    // A card whose request may have written takes no deciding key; while that request is in
+    // flight the latch still refuses the tap, so it holds (a gesture's tail never goes through).
+    if (!this.view.bar.decide && this.deps.latches.state(this.thread, d.launch).kind === "open") return;
     const id = cards.port.newId();
     const admitted = this.deps.latches.admit(this.thread, d.launch, { kind: "request", req: { cause: "card", id } });
     if (!admitted) {

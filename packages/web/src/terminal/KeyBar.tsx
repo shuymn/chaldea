@@ -129,7 +129,9 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
                     onClick={(e) => {
                       const p = pressed.current;
                       pressed.current = null;
-                      if (!off && ctl !== null) ctl.barKey(k.token, e.timeStamp, p?.label === k.label ? p.pin : ctl.pin());
+                      // A disabled deciding key still reaches the controller, so the latch can
+                      // refuse it while a request is in flight.
+                      if (bar.enabled && ctl !== null) ctl.barKey(k.token, e.timeStamp, p?.label === k.label ? p.pin : ctl.pin());
                     }}
                   >
                     {k.label}

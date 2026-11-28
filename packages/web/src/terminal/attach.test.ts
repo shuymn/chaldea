@@ -1429,3 +1429,21 @@ describe("keybar.slot", () => {
     expect(port.forgotten).toEqual(["c1"]);
   });
 });
+
+describe("keybar.refused", () => {
+  test("a second deciding tap on the in-flight card is refused through the latch: held, no second POST", async () => {
+    const t = await carded();
+    t.ctl.barKey("enter", 0);
+    t.ctl.barKey({ char: "1" }, 0);
+    expect(t.port.sent).toHaveLength(1);
+    expect(t.latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", why: "refused", req: { cause: "card", id: "c1" } });
+    // Its `written` reply makes Continue available; it never reopens the latch by itself.
+    t.port.reply("c1", { outcome: "written" });
+    expect(t.latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", replied: true });
+    expect(t.ctl.getState().canContinue).toBe(true);
+    // After the reply, a deciding tap on the attempted card changes nothing.
+    t.ctl.continueWrites();
+    t.ctl.barKey("enter", 0);
+    expect([t.port.sent.length, t.latches.state(THREAD, LAUNCH).kind]).toEqual([1, "open"]);
+  });
+});
