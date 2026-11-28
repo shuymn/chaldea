@@ -196,7 +196,7 @@ export class Runner {
         }
         const ac = new AbortController();
         this.tickets.set(sock, ac);
-        void postTicket(this.deps.fetch, token, ac.signal).then((result) => {
+        void postTicket(this.deps.fetch, token, "events", ac.signal).then((result) => {
           this.tickets.delete(sock);
           this.dispatch({ type: "ticket", socket: sock, result });
         });

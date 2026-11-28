@@ -69,7 +69,7 @@ describe("http", () => {
           },
         });
       const read = readEvents(async () => new Response(stalled(), { status }), req, "t", never, 1024);
-      const ticket = postTicket(async () => new Response(stalled(), { status }), "t", never);
+      const ticket = postTicket(async () => new Response(stalled(), { status }), "t", "events", never);
       setTimeout(() => deadline.abort(new DOMException("deadline", "TimeoutError")), 0);
       expect(await read).toEqual({ kind: "timeout" });
       expect(await ticket).toEqual({ kind: "transport" });
@@ -81,6 +81,24 @@ describe("http", () => {
   test("a network failure is transport, a bad body schema", async () => {
     expect(await readEvents(async () => Promise.reject(new TypeError("x")), req, "t", never, 1024)).toEqual({ kind: "transport" });
     expect(await readEvents(async () => new Response("{}", { status: 200 }), req, "t", never, 1024)).toEqual({ kind: "schema" });
-    expect(await postTicket(async () => Promise.reject(new TypeError("x")), "t", never)).toEqual({ kind: "transport" });
+    expect(await postTicket(async () => Promise.reject(new TypeError("x")), "t", "events", never)).toEqual({ kind: "transport" });
+  });
+
+  test("a ticket POST names its purpose: the events socket, or one thread's attach", async () => {
+    for (const purpose of ["events", "attach:0193abcd-ef01-7000-8000-000000000001"]) {
+      let body = "";
+      const r = await postTicket(
+        async (path, init) => {
+          expect(path).toBe("/api/ws-ticket");
+          body = String(init.body);
+          return new Response(JSON.stringify({ ticket: "tk", expires_in: 30 }), { status: 200 });
+        },
+        "t",
+        purpose,
+        never,
+      );
+      expect(r).toEqual({ kind: "ok", ticket: "tk" });
+      expect(JSON.parse(body)).toEqual({ purpose });
+    }
   });
 });
