@@ -1,6 +1,6 @@
 # Design: Terminal Replies in Claude's Send Gate
 
-A fix to `docs/design/supervisor-send.md` (PR 10b) and `docs/design/pty-runtime.md` D3 for M1. Claude Code 2.1.332 queries the terminal (DA1 `CSI c`, kitty keyboard `CSI ? u`) after its `SessionStart` hook, and the responder's `Reply` writes land after the readiness basis. The (Claude, macOS) row does not count those writes (§2.1), so its first prompt is written and `acked` (CR-6, CR-7); the rows that still count replies keep §1's limit. `sup-send:` cites `docs/design/supervisor-send.md`, `pty:` `docs/design/pty-runtime.md`, `mvp:` `docs/mvp-design.md`.
+A fix to `docs/design/supervisor-send.md` (PR 10b) and `docs/design/pty-runtime.md` D3 for M1. Claude Code 2.1.332 queries the terminal (DA1 `CSI c`, kitty keyboard `CSI ? u`) after its `SessionStart` hook, and the responder's `Reply` writes land after the readiness basis. The (Claude, macOS) row does not count those writes (§2.1), so they alone no longer hold its first prompt `queued` or make its acknowledgement unattributable (CR-6, CR-7); every other gate and acknowledgement check still applies (a human write after intake still holds the prompt, CR-8), and the rows that still count replies keep §1's limit. `sup-send:` cites `docs/design/supervisor-send.md`, `pty:` `docs/design/pty-runtime.md`, `mvp:` `docs/mvp-design.md`.
 
 ## 1. Scope
 
