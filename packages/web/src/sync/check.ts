@@ -72,6 +72,9 @@ export function problems(sim: Sim): string[] {
       const inputs = (xs: readonly { id: string; state: string }[]) => xs.map((x) => `${x.id}:${x.state}`).join();
       const wantInputs = inputs(t.inputs.map((x) => ({ id: x.input_id, state: x.state })));
       if (inputs(copy.inputs) !== wantInputs) out.push(`${key}: inputs ${inputs(copy.inputs)} != ${wantInputs}`);
+      const cards = copy.cards.map((c) => `${c.approvalId}:${c.launch}:${c.toolName}`).join();
+      const wantCards = t.approvals.map((a) => `${a.approval_id}:${a.launch_id}:${a.tool_name}`).join();
+      if (cards !== wantCards) out.push(`${key}: cards ${cards} != ${wantCards}`);
     }
   }
   // The followed set: every thread the server has and the client shows, within the cap.

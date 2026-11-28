@@ -4,6 +4,7 @@
 // thread's axes on its stream, membership and `closed` on the host stream), and its
 // sockets from http §2.6 (heads known per socket, frames built at send selection).
 
+import type { ApprovalRequested } from "@chaldea/contracts/generated/ApprovalRequested";
 import type { AttentionCause } from "@chaldea/contracts/generated/AttentionCause";
 import type { EventEnvelope } from "@chaldea/contracts/generated/EventEnvelope";
 import type { EventsResponse } from "@chaldea/contracts/generated/EventsResponse";
@@ -42,6 +43,8 @@ interface ThreadRec {
   launch: LaunchInfo | null;
   /** Inputs not yet terminal, in creation order. */
   inputs: InputInfo[];
+  /** Open approvals, in opening order (`proj_approvals` with no outcome). */
+  approvals: ApprovalRequested[];
 }
 
 const TERMINAL: readonly InputState[] = ["acked", "rejected", "cancelled", "dismissed"];
@@ -139,6 +142,7 @@ export class ModelServer {
       axes: { process: "exited", turn: "unknown", task: task ? "active" : "none", attention: [] },
       launch: null,
       inputs: [],
+      approvals: [],
     };
     this.db.threads.set(id, rec);
     this.db.logs.set(`thread:${id}`, []);
@@ -283,6 +287,31 @@ export class ModelServer {
       { input_id: input, from, to, reason, sent_after_seq: null, by },
       id,
     );
+  }
+
+  /** `approval_requested` for the current launch (a thread without one opens nothing). */
+  approvalRequested(id: string, approval: string, tool: string): void {
+    const t = this.db.threads.get(id);
+    const l = t?.launch;
+    if (!t || !l || t.approvals.some((a) => a.approval_id === approval)) return;
+    const a: ApprovalRequested = {
+      approval_id: approval,
+      launch_id: l.launch_id,
+      turn_ref: null,
+      tool_name: tool,
+      tool_input: { inline: JSON.stringify({ command: `run ${tool}` }), encoding: "utf8" },
+      correlation: null,
+    };
+    t.approvals.push(a);
+    this.append(`thread:${id}`, "approval_requested", a, id);
+  }
+
+  /** `approval_resolved` of an open card. */
+  approvalResolved(id: string, approval: string, outcome: "ran" | "expired" | "superseded"): void {
+    const t = this.db.threads.get(id);
+    if (!t?.approvals.some((a) => a.approval_id === approval)) return;
+    t.approvals = t.approvals.filter((a) => a.approval_id !== approval);
+    this.append(`thread:${id}`, "approval_resolved", { approval_id: approval, outcome }, id);
   }
 
   /**
@@ -441,7 +470,7 @@ export class ModelServer {
             last_turn_start_seq: null,
           },
           inputs: t.inputs.map((i) => ({ ...i })),
-          open_approvals: [],
+          open_approvals: t.approvals.map((a) => ({ ...a })),
           worktree: null,
           surfaces: [],
           vt_snapshot: null,

@@ -94,6 +94,18 @@ export interface InputView {
   readonly preview: string;
 }
 
+/**
+ * One open approval card (docs/design/t2-terminal.md §2.6): the snapshot's `open_approvals`,
+ * then the stream's `approval_requested` and `approval_resolved`.
+ */
+export interface CardView {
+  readonly approvalId: string;
+  readonly launch: string;
+  readonly toolName: string;
+  /** `tool_input` as text: inline, or the blob's preview. */
+  readonly preview: string;
+}
+
 /** Terminal transitions a copy keeps, newest last. */
 export const TERMINAL_INPUTS = 20;
 
@@ -115,6 +127,8 @@ export interface ThreadCopy {
   readonly done: readonly InputView[];
   /** The stream's `raw_unknown` events at or below `cursor`. */
   readonly rawUnknown: number;
+  /** Open approval cards, in opening order; never from attach output (T2-13). */
+  readonly cards: readonly CardView[];
 }
 
 export type Copy = HostCopy | ThreadCopy;
