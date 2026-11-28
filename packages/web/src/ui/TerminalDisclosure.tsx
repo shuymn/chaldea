@@ -1,10 +1,12 @@
-// The "Terminal" disclosure of the selected thread (docs/design/t2-terminal.md §2.1): closed
-// by default. Opening it loads the terminal chunk behind a `lazy()` boundary, so first paint
-// fetches neither its JS nor its WASM. Closing it hides the view, which ends its attempt and
-// keeps the last screen; showing it again does not reattach (only Redraw does, D5). A thread
-// switch unmounts it. A chunk that fails to load shows Reload and asks for no ticket.
+// The selected thread's terminal control (docs/design/t2-terminal.md §2.1): a button, closed
+// by default, with no native disclosure (`<details>`), so nothing but this button's click
+// opens or closes the view: no queued `toggle`, no find-in-page reveal. Opening loads the
+// terminal chunk behind a `lazy()` boundary, so first paint fetches neither its JS nor its
+// WASM. Closing hides the view (`hidden`), which ends its attempt and keeps the last screen;
+// opening again does not reattach (only Redraw does, D5). A thread switch unmounts it. A
+// chunk that fails to load shows Reload and asks for no ticket.
 
-import { Component, lazy, type ReactNode, Suspense, useRef, useState } from "react";
+import { Component, lazy, type ReactNode, Suspense, useState } from "react";
 
 import type { CredentialView, DisclosureIntent } from "../terminal/attach";
 
@@ -31,10 +33,8 @@ class LoadBoundary extends Component<{ children: ReactNode }, { failed: boolean 
 }
 
 /**
- * The disclosure's intent, owned here and set at the activation gesture itself: a summary
- * click (Enter and Space on it dispatch one too) runs before the `toggle` event, which the
- * browser queues and may coalesce. A toggle with no gesture (a script setting `open`) sets it
- * then.
+ * The view's intent, set only by the button's click: whether the view is wanted, and the
+ * credential generation that click saw. The view follows it synchronously.
  */
 class Intent implements DisclosureIntent {
   private open = false;
@@ -48,35 +48,43 @@ class Intent implements DisclosureIntent {
     return () => this.listeners.delete(l);
   };
 
-  set(open: boolean, generation: () => string | null | undefined): void {
-    if (open === this.open) return;
+  set(open: boolean, generation: string | null | undefined): void {
     this.open = open;
-    if (open) this.gen = generation();
+    if (open) this.gen = generation;
     for (const l of this.listeners) l();
   }
 }
 
 export function TerminalDisclosure(props: { thread: string; codex: boolean; credential: CredentialView }) {
+  const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState(false);
   const [intent] = useState(() => new Intent());
-  const details = useRef<HTMLDetailsElement>(null);
-  const set = (open: boolean) => {
-    if (open) setOpened(true);
-    intent.set(open, () => props.credential.generation());
-  };
+  const panel = `${props.thread}-terminal`;
   return (
-    <details ref={details} className="px-3 pb-3" onToggle={(e) => set(e.currentTarget.open)}>
-      {/* The click toggles `open` after this handler: the new intent is its opposite. */}
-      <summary className="font-semibold" onClick={() => set(!(details.current?.open ?? false))}>
-        Terminal
-      </summary>
-      {opened && (
-        <LoadBoundary>
-          <Suspense fallback={<p className="text-sm">Loading the terminal…</p>}>
-            <TerminalView thread={props.thread} codex={props.codex} credential={props.credential} intent={intent} />
-          </Suspense>
-        </LoadBoundary>
-      )}
-    </details>
+    <div className="px-3 pb-3">
+      <button
+        type="button"
+        className="control font-semibold"
+        aria-expanded={open}
+        aria-controls={panel}
+        onClick={() => {
+          const next = !open;
+          intent.set(next, props.credential.generation());
+          setOpen(next);
+          if (next) setOpened(true);
+        }}
+      >
+        {open ? "Close terminal" : "Open terminal"}
+      </button>
+      <div id={panel} hidden={!open}>
+        {opened && (
+          <LoadBoundary>
+            <Suspense fallback={<p className="text-sm">Loading the terminal…</p>}>
+              <TerminalView thread={props.thread} codex={props.codex} credential={props.credential} intent={intent} />
+            </Suspense>
+          </LoadBoundary>
+        )}
+      </div>
+    </div>
   );
 }

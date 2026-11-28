@@ -160,13 +160,8 @@ function setup(opts: { load?: () => Promise<Ghostty> } = {}) {
   const ctl = new AttachController(THREAD, deps);
   const exits: number[] = [];
   /** The open gesture: scoped to the generation in use now, unless told otherwise. */
-  let shown = true;
   const start = (scope: string | null | undefined = generation) =>
-    ctl.start(wrapper, { generation: scope, shown: () => shown, exit: () => exits.push(1), hint: "hint" });
-  /** The disclosure's intent changing at its gesture, before any `hide()` call. */
-  const setShown = (v: boolean) => {
-    shown = v;
-  };
+    ctl.start(wrapper, { generation: scope, exit: () => exits.push(1), hint: "hint" });
   const flush = () => new Promise((ok) => setTimeout(ok, 0));
   const grant = async (i = tickets.length - 1) => {
     tickets[i]!.answer(new Response(JSON.stringify({ ticket: `tk${i}`, expires_in: 30 }), { status: 200 }));
@@ -197,7 +192,7 @@ function setup(opts: { load?: () => Promise<Ghostty> } = {}) {
     for (const l of listeners) l();
   };
   const listenerCount = () => listeners.size;
-  return { ctl, deps, tickets, sockets, emulators, latches, wrapper, flush, grant, live, paste, setGeneration, unauthorized, start, exits, listenerCount, setShown };
+  return { ctl, deps, tickets, sockets, emulators, latches, wrapper, flush, grant, live, paste, setGeneration, unauthorized, start, exits, listenerCount };
 }
 
 afterEach(() => {
@@ -1004,15 +999,22 @@ describe("review r2", () => {
     expect(ws2.inputs()).toEqual([{ binary: "\r" }]);
   });
 
-  test("a ticket answered after the disclosure's closing gesture, before its hide, opens no socket", async () => {
-    const t = setup();
-    t.start();
-    await t.flush();
-    expect(t.tickets).toHaveLength(1);
-    // The closing click ran; the queued toggle (and the hide) has not.
-    t.setShown(false);
+  test("a composition begun before a Redraw commits nothing on the new attempt; a fresh one commits once", async () => {
+    const { t, em, target } = await operatingWithKeys();
+    // ghostty-web's own commit path: a nonempty compositionend on its mount sends the text.
+    target.addEventListener("compositionend", (e) => {
+      if (e.data !== "") em.type(e.data);
+    });
+    target.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    t.ctl.redraw();
     await t.grant();
-    expect(t.sockets).toHaveLength(0);
-    expect(t.ctl.getState()).toMatchObject({ phase: "ended", reason: "hidden" });
+    const ws2 = t.sockets.at(-1)!;
+    ws2.msg(ATTACHED());
+    t.ctl.setOperate(true);
+    target.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "日本語" }));
+    expect(ws2.inputs()).toEqual([]);
+    target.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    target.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "変換" }));
+    expect(ws2.inputs()).toEqual([{ binary: "変換" }]);
   });
 });

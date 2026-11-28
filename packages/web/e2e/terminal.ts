@@ -88,9 +88,12 @@ export const operate = (page: Page) => view(page).getByLabel("Operate");
 export const redrawButton = (page: Page) => view(page).getByRole("button", { name: "Redraw" });
 export const continueButton = (page: Page) => view(page).getByRole("button", { name: "Continue" });
 
-/** Opens the selected thread's Terminal disclosure and waits until the view is attached. */
+/** The selected thread's terminal button ("Open terminal" / "Close terminal"). */
+export const terminalButton = (page: Page) => page.getByRole("button", { name: /^(Open|Close) terminal$/ });
+
+/** Opens the selected thread's terminal and waits until the view is attached. */
 export async function openTerminal(page: Page): Promise<void> {
-  await page.locator("summary", { hasText: "Terminal" }).click();
+  await terminalButton(page).click();
   await expect(view(page)).toHaveAttribute("data-phase", "live", { timeout: 20_000 });
 }
 

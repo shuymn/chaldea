@@ -8,7 +8,7 @@
 // so showing a hidden view never takes the launch back from another view.
 //
 // Every attempt is scoped to the credential generation of the gesture that asked for it (the
-// disclosure's open, or Redraw), recorded before the chunk or the WASM loads; a change of
+// terminal button's open, or Redraw), recorded before the chunk or the WASM loads; a change of
 // generation retires it at any phase, so an attempt never attaches under a newer pairing.
 //
 // Nothing here feeds sync or command state (invariant 1, T2-13): the controller talks to the
@@ -126,15 +126,15 @@ interface Attempt {
 }
 
 /**
- * The keyboard exit while operating, Ctrl+Shift+Enter exactly (no Alt or Meta): the view
- * intercepts it, so it never reaches the CLI (ghostty-web 0.4.0 would encode it as a plain
- * Enter anyway); it writes nothing and moves focus to the Operate switch.
+ * The keyboard exit while operating, Ctrl+Shift+Enter exactly (no Alt or Meta): reserved by
+ * the view, so it never reaches the CLI (a CLI that binds `ESC[27;6;13~` loses that chord in
+ * the view, the accepted tradeoff); it writes nothing and moves focus to the Operate switch.
  */
 export const isExitKey = (e: KeyboardEvent) => e.key === "Enter" && e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey;
 
 /**
- * The disclosure's intent, set synchronously by its activation gesture (before the queued
- * `toggle` event): whether the view is wanted, and the credential generation that gesture saw.
+ * The view's intent, set only by the terminal button's click: whether the view is wanted, and
+ * the credential generation that click saw.
  */
 export interface DisclosureIntent {
   shown(): boolean;
@@ -143,10 +143,8 @@ export interface DisclosureIntent {
 }
 
 export interface StartOptions {
-  /** The credential generation of the gesture that asked for the view (the disclosure's activation). */
+  /** The credential generation of the gesture that asked for the view (the terminal button's click). */
   readonly generation: string | null | undefined;
-  /** The disclosure's current intent: false once its closing gesture ran, before any `toggle`. */
-  readonly shown: () => boolean;
   /** Where the keyboard exit moves focus (the Operate switch). */
   readonly exit: () => void;
   /** The id of the visible keyboard hint, set as the terminal's `aria-describedby`. */
@@ -161,7 +159,6 @@ export class AttachController {
   private emulator: Emulator | null = null;
   private wrapper: HTMLElement | null = null;
   private exit: () => void = () => {};
-  private shown: () => boolean = () => true;
   private hint = "";
   private writing = false;
   /** Nothing more starts: the view was disposed or its startup failed. */
@@ -175,6 +172,11 @@ export class AttachController {
    */
   private composing = false;
   private lastCompositionEnd: number | null = null;
+  /**
+   * The attempt current at the latest `compositionstart` (undefined before any): its commit is
+   * admitted only while that attempt is still the current, unended one.
+   */
+  private compositionAttempt: Attempt | null | undefined = undefined;
   /** The key code of the latest keydown, and those of refused gestures whose repeats are dropped. */
   private lastKey: string | null = null;
   private readonly refusedKeys = new Set<string>();
@@ -208,7 +210,6 @@ export class AttachController {
     if (this.stopped || this.wrapper !== null) return;
     this.wrapper = wrapper;
     this.exit = opts.exit;
-    this.shown = opts.shown;
     this.hint = opts.hint;
     this.acquired.push(this.deps.credential.subscribe(() => this.credentialChanged()));
     const on = <K extends keyof HTMLElementEventMap>(type: K, f: (e: HTMLElementEventMap[K]) => void) => {
@@ -247,8 +248,18 @@ export class AttachController {
     });
     on("compositionstart", () => {
       this.composing = true;
+      this.compositionAttempt = this.attempt;
     });
     on("compositionend", (e) => {
+      const from = this.compositionAttempt;
+      this.compositionAttempt = undefined;
+      // A composition begun under an attempt that is no longer current (a Redraw, a socket
+      // end): ghostty-web never sees its end, so its commit writes nothing.
+      if (from !== undefined && (from === null || from !== this.attempt || from.ended)) {
+        e.stopPropagation();
+        this.resetComposition();
+        return;
+      }
       this.composing = false;
       this.lastCompositionEnd = e.timeStamp;
     });
@@ -435,12 +446,6 @@ export class AttachController {
   }
 
   private connect(a: Attempt, ticket: string): void {
-    // The disclosure's closing gesture may precede its `toggle` (queued): no socket for a
-    // view the owner closed.
-    if (!this.shown()) {
-      this.end("hidden");
-      return;
-    }
     let ws: AttachSocket;
     try {
       ws = this.deps.openSocket(

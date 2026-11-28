@@ -1,5 +1,5 @@
 // The terminal view of one thread (docs/design/t2-terminal.md §2.1–§2.4), the lazy chunk's
-// entry: App.tsx imports it only when the Terminal disclosure opens, so first paint loads no
+// entry: App.tsx imports it only when the terminal button first opens it, so first paint loads no
 // terminal JS or WASM. It renders the attached PTY and passes deliberate input through
 // attach.ts; it dispatches nothing to the sync or command state (T2-13).
 
@@ -83,7 +83,6 @@ export default function TerminalView(props: {
         started = true;
         c.start(wrapper.current, {
           generation: intent.generation(),
-          shown: () => intent.shown(),
           exit: () => operateRef.current?.focus(),
           hint,
         });

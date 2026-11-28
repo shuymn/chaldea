@@ -5,7 +5,7 @@
 // T2-15 `layout_390`, `terminal_ime_enter`, `request_policy_open`; and `failed_resize_operating`,
 // `repair_while_loading`, `close_while_loading`, `refused_key_repeat`, `tab_traversal`,
 // `wasm_request_policy`, `wasm_redirect_refused`, `composition_focus_reset`,
-// `document_listeners_released`, `exit_key_composition`, `close_before_toggle`. What the CLI received comes
+// `document_listeners_released`, `exit_key_composition`, `close_before_ticket`, `stale_composition_redraw`. What the CLI received comes
 // from FakeCli's report (e2e/reports.ts); frames from the routed attach socket.
 
 import type { Browser, Page, Request, Route } from "@playwright/test";
@@ -24,6 +24,7 @@ import {
   pasteInto,
   redrawButton,
   tapTerminal,
+  terminalButton,
   typedText,
   view,
 } from "./terminal";
@@ -81,8 +82,8 @@ test("lazy_load", async ({ daemon, page }) => {
   });
   expect(handle).toBe("undefined");
   // Once per page: hiding, showing, and a Redraw load nothing again.
-  await page.locator("summary", { hasText: "Terminal" }).click();
-  await page.locator("summary", { hasText: "Terminal" }).click();
+  await terminalButton(page).click();
+  await terminalButton(page).click();
   await redrawButton(page).click();
   await expect(view(page)).toHaveAttribute("data-phase", "live");
   expect(assets.filter(terminalAsset)).toHaveLength(2);
@@ -104,7 +105,7 @@ for (const failing of ["chunk", "wasm"] as const) {
     });
     const thread = await openGate(daemon);
     await openThread(page, daemon, thread);
-    await page.locator("summary", { hasText: "Terminal" }).click();
+    await terminalButton(page).click();
     await expect(page.getByText("The terminal could not load.")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole("button", { name: "Reload" })).toBeVisible();
     expect(failed).toBe(1);
@@ -351,7 +352,7 @@ test("late_ticket", async ({ daemon, page }) => {
   });
   const tap = await attachTap(page);
   await openThread(page, daemon, a);
-  await page.locator("summary", { hasText: "Terminal" }).click();
+  await terminalButton(page).click();
   await asked.promise;
   await expect(view(page)).toHaveAttribute("data-phase", "connecting");
   // The thread switch ends the attempt while its ticket is out; the late reply opens nothing.
@@ -372,13 +373,13 @@ async function otherPage(browser: Browser, daemon: Daemon, thread: string) {
 test("hide_show_keeps_other", async ({ daemon, page, browser }) => {
   const thread = await attached(daemon, page);
   // Hide A: its attempt ends.
-  await page.locator("summary", { hasText: "Terminal" }).click();
+  await terminalButton(page).click();
   const other = await otherPage(browser, daemon, thread);
   try {
     await openTerminal(other.page);
     await operating(other.page);
     // Show A: the last screen, disconnected; no reattach takes B's slot.
-    await page.locator("summary", { hasText: "Terminal" }).click();
+    await terminalButton(page).click();
     await expect(view(page)).toHaveAttribute("data-phase", "ended");
     await expect(view(page).locator("[data-terminal-status]")).toHaveText("Disconnected · last screen (hidden)");
     await expect(operate(page)).toBeDisabled();
@@ -447,7 +448,7 @@ test("layout_390", async ({ daemon, page }, info) => {
   await operating(page);
   const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   expect(fits, "the page scrolls horizontally").toBe(true);
-  for (const c of [page.locator("summary", { hasText: "Terminal" }), operate(page), redrawButton(page), composer(page)]) {
+  for (const c of [terminalButton(page), operate(page), redrawButton(page), composer(page)]) {
     await c.scrollIntoViewIfNeeded();
     const b = (await c.boundingBox())!;
     expect(b.x).toBeGreaterThanOrEqual(0);
@@ -536,7 +537,7 @@ test("terminal_ime_enter_delayed_load", async ({ daemon, page, browserName }) =>
   });
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
-  await page.locator("summary", { hasText: "Terminal" }).click();
+  await terminalButton(page).click();
   await requested.promise;
   await composer(page).focus();
   const cdp = browserName === "chromium" ? await page.context().newCDPSession(page) : null;
@@ -671,7 +672,7 @@ for (const held of ["chunk", "wasm"] as const) {
     });
     const thread = await openGate(daemon);
     await openThread(page, daemon, thread);
-    await page.locator("summary", { hasText: "Terminal" }).click();
+    await terminalButton(page).click();
     await requested.promise;
     // Re-pairing in another tab while the view loads: the open gesture's generation is retired.
     const second = await context.newPage();
@@ -705,13 +706,13 @@ test("close_while_loading", async ({ daemon, page }) => {
   });
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
-  const summary = page.locator("summary", { hasText: "Terminal" });
+  const summary = terminalButton(page);
   await summary.click();
   await requested.promise;
   // Closed before the chunk arrives: the view mounts and starts nothing.
   await summary.click();
   release.open();
-  // Hidden in the closed disclosure, so not by its role.
+  // Hidden while the terminal is closed, so not by its role.
   await expect(page.locator('section[aria-label="Terminal view"]')).toHaveAttribute("data-phase", "loading");
   await page.waitForTimeout(SILENCE_MS);
   expect(tickets.filter((t) => t.startsWith("attach:"))).toEqual([]);
@@ -806,7 +807,7 @@ test("wasm_redirect_refused", async ({ daemon, page, browserName }) => {
   );
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
-  await page.locator("summary", { hasText: "Terminal" }).click();
+  await terminalButton(page).click();
   await expect(view(page).locator("[data-terminal-status]")).toHaveText("The terminal could not load.", { timeout: 20_000 });
   expect(followed).toEqual([]);
 });
@@ -885,9 +886,8 @@ test("exit_key_composition", async ({ daemon, reports, page, browserName }) => {
   expect(typedText(tap.inputs())).toBe("日本語");
 });
 
-test("close_before_toggle", async ({ daemon, page }) => {
-  // The closing click runs before the browser's queued `toggle`: a ticket answered in between
-  // opens no socket for the closed view.
+test("close_before_ticket", async ({ daemon, page }) => {
+  // Closing through the button while the ticket is out: its answer opens no socket.
   const held: Route[] = [];
   const asked = gate();
   await page.route("**/api/ws-ticket", async (route) => {
@@ -898,29 +898,45 @@ test("close_before_toggle", async ({ daemon, page }) => {
   const tap = await attachTap(page);
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
-  const summary = page.locator("summary", { hasText: "Terminal" });
-  await summary.click();
+  await terminalButton(page).click();
   await asked.promise;
-  // Hold every `toggle` (a capture listener on window stops it before the details element).
-  await page.evaluate(() => {
-    const w = window as unknown as { __holdToggle: (e: Event) => void };
-    w.__holdToggle = (e) => e.stopImmediatePropagation();
-    window.addEventListener("toggle", w.__holdToggle, true);
-  });
-  await summary.click();
+  await terminalButton(page).click();
+  await expect(terminalButton(page)).toHaveText("Open terminal");
   for (const r of held.splice(0)) await r.continue();
   await page.waitForTimeout(SILENCE_MS);
   expect(tap.opened()).toBe(0);
-  await expect(page.locator('section[aria-label="Terminal view"] [data-terminal-status]')).toHaveText(
-    "Disconnected · last screen (hidden)",
-  );
-  await page.evaluate(() => {
-    window.removeEventListener("toggle", (window as unknown as { __holdToggle: (e: Event) => void }).__holdToggle, true);
-  });
-  // A fresh open gesture shows the last screen; Redraw attaches.
-  await summary.click();
+  // Opening again shows the last screen; only Redraw attaches.
+  await terminalButton(page).click();
+  await expect(view(page).locator("[data-terminal-status]")).toHaveText("Disconnected · last screen (hidden)");
   await page.unroute("**/api/ws-ticket");
   await redrawButton(page).click();
   await expect(view(page)).toHaveAttribute("data-phase", "live", { timeout: 20_000 });
   expect(tap.opened()).toBe(1);
+});
+
+test("stale_composition_redraw", async ({ daemon, reports, page }) => {
+  const tap = await attachTap(page);
+  const thread = await attached(daemon, page);
+  const echo = await echoOf(daemon, reports, thread);
+  await operating(page);
+  const ta = page.locator(".terminal-mount textarea");
+  await ta.evaluate((t) => t.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })));
+  // Redraw, then Operate on again, both without moving focus off the terminal.
+  await redrawButton(page).evaluate((b: HTMLButtonElement) => b.click());
+  await expect.poll(() => tap.opened()).toBe(2);
+  await expect(view(page)).toHaveAttribute("data-phase", "live");
+  await operate(page).evaluate((i: HTMLInputElement) => i.click());
+  await expect(operate(page)).toBeChecked();
+  // The old composition's end commits nothing on the new attempt.
+  await ta.evaluate((t) => t.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "日本語" })));
+  await page.waitForTimeout(SILENCE_MS);
+  expect(tap.inputs(1)).toEqual([]);
+  // A fresh composition commits once.
+  await ta.evaluate((t) => {
+    t.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+    t.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "変換" }));
+  });
+  await expect.poll(() => typedText(tap.inputs(1))).toBe("変換");
+  await expect.poll(() => received(echo)).toMatch(/変換$/);
+  expect(received(echo)).not.toContain("日本語");
 });

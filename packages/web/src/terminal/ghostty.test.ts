@@ -347,7 +347,7 @@ describe("the real emulator's teardown", () => {
       });
       const wrapper = document.createElement("div");
       document.body.append(wrapper);
-      ctl.start(wrapper, { generation: "g1", shown: () => true, exit: () => {}, hint: "hint" });
+      ctl.start(wrapper, { generation: "g1", exit: () => {}, hint: "hint" });
       await new Promise((ok) => setTimeout(ok, 0));
       expect(ctl.getState().phase).toBe("load_failed");
       expect(dom.live.size).toBe(0);
