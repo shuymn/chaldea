@@ -26,9 +26,11 @@
 //! (reporting `bracketed_paste_off` or `bracketed_paste_on`); `alt` enters the alternate
 //! screen (1049) and prints `ALT-SCREEN`; `cjk` prints CJK, a wide emoji, and decomposed
 //! text; `modes` sets DECCKM, DECKPAM, Kitty flags 5, and hides the cursor; `scroll` prints
-//! `LINE-0` to `LINE-199`; `ticker` prints `TICK-0` now, then `TICK-<n>` every 100 ms for
-//! 5 s from another thread. The report's `known` is false for an unknown word, and its `ok`
-//! is whether the word's output was written and flushed.
+//! `LINE-0` to `LINE-199`; `ticker`, from another thread, waits until a `tick-go` file exists
+//! in the working directory, then prints `TICK-0` to `TICK-49` 100 ms apart (after
+//! [`TICKER_GATE`] without the file it prints `TICK-GATE-TIMEOUT` instead). The report's
+//! `known` is false for an unknown word, and its `ok` is whether the word's output was
+//! written and flushed (always true for `ticker`, whose output comes later).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
@@ -47,6 +49,10 @@ use crate::report::Reporter;
 const HANDSHAKE: Duration = Duration::from_secs(20);
 /// How long `--session-start-gate` is waited for.
 const SESSION_START_GATE: Duration = Duration::from_secs(60);
+/// How long the `ticker` directive waits for its [`TICKER_GO`] file.
+const TICKER_GATE: Duration = Duration::from_secs(30);
+/// The file, relative to the working directory, that starts the `ticker` directive's output.
+const TICKER_GO: &str = "tick-go";
 /// The longest the parent awaits the nested FakeCli from its launch.
 const NESTED_LIFE: Duration = Duration::from_secs(60);
 const PASTE_START: &[u8] = b"\x1b[200~";
@@ -146,14 +152,23 @@ fn screen(word: &str, rep: &Reporter) -> Option<bool> {
         "modes" => "\x1b[?1h\x1b=\x1b[>5u\x1b[?25l".to_owned(),
         "scroll" => (0..200).map(|i| format!("LINE-{i}\r\n")).collect(),
         "ticker" => {
-            let ok = write_out("TICK-0\r\n");
             std::thread::spawn(|| {
-                for i in 1..50 {
-                    std::thread::sleep(Duration::from_millis(100));
+                let end = Instant::now() + TICKER_GATE;
+                while !std::path::Path::new(TICKER_GO).exists() {
+                    if Instant::now() >= end {
+                        write_out("TICK-GATE-TIMEOUT\r\n");
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                for i in 0..50 {
+                    if i > 0 {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
                     write_out(&format!("TICK-{i}\r\n"));
                 }
             });
-            return Some(ok);
+            return Some(true);
         }
         _ => return None,
     };
