@@ -22,10 +22,11 @@ Run a command only when the human asked for that action on that thread, and only
 
 - `<inspected>` is frozen: take it, and any input id, from the inspection the human's request refers to, and keep it for that request. If an `inspect` you run before the command shows a different launch, hand back; the request was about the launch the human saw, not its replacement.
 - After the command, confirm it with what it printed (a resume's new `launch_id`). Any further action on a new launch needs the human's fresh request.
-- Pass each value as one literal argument, with no shell expansion: `<text>` after `--`, and `<path>` as an absolute path in `--cwd=<path>`. Quote with single quotes: in a POSIX shell `'…'` with an embedded `'` written as `'\''`; in PowerShell `'…'` with an embedded `'` written as `''`.
-  - When you can start a process with an argument array, pass the values that way, with no shell.
-  - On a PowerShell command line the rule holds only on PowerShell 7.3+ with `$PSNativeCommandArgumentPassing` set to `Standard` or `Windows`: Windows PowerShell 5.1 and `Legacy` mode can drop embedded `"`, and PowerShell also treats typographic quotes (`‘` `’`) as delimiters.
-  - If a value contains `"` or a typographic quote and you cannot pass it exactly, hand back.
+- Pass each value as exactly one literal argument, with no shell expansion: `<text>` after `--`, and `<path>` as an absolute path in `--cwd=<path>`. Use one of these ways, and hand back if none of them passes the value exactly:
+  - Start `chaldea` directly with an argument array, one element per argument, through a process API that passes each element unchanged. Not `Start-Process -ArgumentList` (it joins the elements into one command line), and not through a `.cmd` or `.bat` wrapper.
+  - In a POSIX shell, quote with single quotes, writing an embedded `'` as `'\''`.
+  - On a PowerShell command line, only a value with no quote character at all (no `'`, `"`, or typographic quote such as `‘ ’ ‚ ‛ “ ” „`), wrapped in single quotes. PowerShell's handling of quotes in native arguments depends on its version and mode, so any other value goes through an argument array or is handed back.
+- A value containing a NUL character cannot be passed as an argument: hand back.
 
 | Command | Pinned form | Confirm |
 |---|---|---|
