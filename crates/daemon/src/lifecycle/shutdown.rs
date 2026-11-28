@@ -701,6 +701,8 @@ impl Coordinator {
                 let r = store.shutdown(cutoff);
                 #[cfg(test)]
                 let _ = faults.store_shutdown_done.set(Instant::now());
+                #[cfg(test)]
+                let _ = faults.store_shutdown_report.set(r.clone());
                 r
             });
             #[cfg(test)]

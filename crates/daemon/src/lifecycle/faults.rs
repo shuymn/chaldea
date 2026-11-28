@@ -214,6 +214,8 @@ pub(crate) struct Faults {
     pub(crate) startup_returned: OnceLock<Instant>,
     /// When `Store::shutdown` returned on its blocking thread.
     pub(crate) store_shutdown_done: OnceLock<Instant>,
+    /// What that `Store::shutdown` call returned.
+    pub(crate) store_shutdown_report: OnceLock<crate::store::ShutdownReport>,
     /// Step 10's bind attempts.
     pub(crate) bind_attempts: AtomicU32,
     /// The run panics before its runtime exists.
