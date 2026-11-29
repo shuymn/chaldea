@@ -799,9 +799,10 @@ module thread_input {
     withState(o1, s => { ...s, evidenceCandidate: StopCandidate({ launch: s.launch, turn: turn, id: id }) })
 
   /// `readiness_observed` with the basis captured at the evidence's intake, consuming the
-  /// candidate that backs it.
-  pure def applyReady(o: Out, ev: Evidence, basis: int, turn: int): Out =
-    val o1 = red(bump(o), ReadinessObserved)
+  /// candidate that backs it; `i` is the reducer input (`ReadinessObserved`, or a
+  /// dismissal's `OwnerDismissedReady`).
+  pure def applyReady(o: Out, i: StateInput, ev: Evidence, basis: int, turn: int): Out =
+    val o1 = red(bump(o), i)
     withState(o1, s => {
       ...s,
       evidenceCandidate: NoEvidenceCandidate,
@@ -991,7 +992,7 @@ module thread_input {
       | BufStop(id) => applyStop(acc, acc.st.turnNo, id)
       | BufReady(r) =>
         if (evidenceBacked(acc.st, acc.st.evidenceCandidate, r.kind, r.stop))
-          applyReady(acc, r.kind, r.basis, evidenceTurnOf(acc.st, r.kind))
+          applyReady(acc, ReadinessObserved, r.kind, r.basis, evidenceTurnOf(acc.st, r.kind))
         else acc
     })
     // Replaying the buffer cannot revive a `Stop` that a later hook invalidated at intake:
@@ -1013,7 +1014,7 @@ module thread_input {
   action ready(ev: Evidence, stop: int): bool = all {
     readyAllowed(st, ev, stop),
     val basis = if (ev == SessionStart) st.sessionStartBasis else countedLen(st)
-    commit(Ready({ kind: ev, stop: stop }), applyReady(start(st), ev, basis, evidenceTurnOf(st, ev))),
+    commit(Ready({ kind: ev, stop: stop }), applyReady(start(st), ReadinessObserved, ev, basis, evidenceTurnOf(st, ev))),
   }
 
   /// A unit of the current launch may still write, or the writer's result for it is not
@@ -1049,19 +1050,9 @@ module thread_input {
     st.launch > 0,
     commit(OwnerReady(pin),
       if (ownerChecks(st, pin) and openCards(st).size() == 0)
-        applyReady(start(st), OwnerAsserted, countedLen(st), st.turnNo)
+        applyReady(start(st), ReadinessObserved, OwnerAsserted, countedLen(st), st.turnNo)
       else start(st)),
   }
-
-  /// A dismissal's card closure and owner readiness, in one job: the cards are superseded
-  /// and `OwnerDismissedReady` sets the turn `idle`.
-  pure def applyDismiss(o: Out, basis: int, turn: int): Out =
-    val o1 = red(bump(closeCards(o, CardSuperseded)), OwnerDismissedReady)
-    withState(o1, s => {
-      ...s,
-      evidenceCandidate: NoEvidenceCandidate,
-      gp: { ...s.gp, readinessSeq: s.seq, evidence: OwnerAsserted, basis: basis, evidenceLaunch: s.launch, evidenceTurn: turn },
-    })
 
   /// `chaldea ready` pinned to launch `pin` naming cards `dismiss`
   /// (docs/design/esc-orphan-card.md E2): it needs a pin, the checks of `ownerReady`, and
@@ -1071,7 +1062,8 @@ module thread_input {
     st.launch > 0,
     commit(OwnerDismiss({ pin: pin, cards: dismiss }),
       if (pin > 0 and ownerChecks(st, pin) and dismiss.size() > 0 and dismiss == openCards(st))
-        applyDismiss(start(st), countedLen(st), st.turnNo)
+        // The cards are superseded, then `OwnerDismissedReady` sets the turn `idle`, in one job.
+        applyReady(closeCards(start(st), CardSuperseded), OwnerDismissedReady, OwnerAsserted, countedLen(st), st.turnNo)
       else start(st)),
   }
 
@@ -1605,7 +1597,7 @@ module thread_input {
   action rawReadyUnbound(ev: Evidence): bool = all {
     alive(st),
     not(st.gp.bound),
-    commit(RawReadyUnbound(ev), applyReady(start(st), ev, countedLen(st), st.turnNo)),
+    commit(RawReadyUnbound(ev), applyReady(start(st), ReadinessObserved, ev, countedLen(st), st.turnNo)),
   }
 
   pure val RAW_INPUTS: Set[StateInput] = Set(
