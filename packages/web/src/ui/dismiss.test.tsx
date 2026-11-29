@@ -8,16 +8,11 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 
-import { canReady, canRetry, context, readyCards, refusal, slots, targetGate, threadLabel } from "../commands/controls";
-import { classify, type Reply } from "../commands/client";
+import { classify } from "../commands/client";
+import { canReady, canRetry, readyCards, slots, targetGate, threadLabel } from "../commands/controls";
 import { replyText } from "../commands/messages";
-import { type CmdAction, type CmdEffect, type CmdState, initialCmdState, reduceCommands } from "../commands/reducer";
-import type { CmdInput, CommandRunner } from "../commands/runner";
-import { threadId } from "../sync/model/server";
-import { seeded } from "../sync/ops";
-import type { Sim } from "../sync/sim";
 import { AttentionBanner } from "./AttentionBanner";
-import { bindOps } from "./ops";
+import { harness, I1, L1, L2, running, T } from "./commandFixture";
 import { cardPreview, PREVIEW_CHARS, visible } from "./preview";
 import { ThreadActions } from "./ThreadActions";
 
@@ -34,58 +29,8 @@ if (typeof HTMLDialogElement.prototype.showModal !== "function") {
   };
 }
 
-const T = threadId(2);
-const L1 = "0193cccc-0000-7000-8000-000000000001";
-const L2 = "0193cccc-0000-7000-8000-000000000002";
-const I1 = "0193dddd-0000-7000-8000-000000000001";
 const A = "0193eeee-0000-7000-8000-00000000000a";
 const B = "0193eeee-0000-7000-8000-00000000000b";
-const BUSY = { kind: "not_done", status: 503, code: "busy", retryAfter: 0 } as const;
-
-type Post = Extract<CmdEffect, { type: "post" }>;
-
-/** The command reducer against a live sim, behind a CommandRunner-shaped facade. */
-function harness(sim: Sim) {
-  let s: CmdState = initialCmdState(0);
-  const posts: Post[] = [];
-  const run = (a: CmdInput) => {
-    const [next, effects] = reduceCommands(s, { ...a, now: 0 } as CmdAction);
-    s = next;
-    for (const e of effects) if (e.type === "post") posts.push(e);
-  };
-  run({ type: "context", ctx: context(sim.state) });
-  const runner = {
-    getState: () => s,
-    dispatch: run,
-    gesture: (g: { slot: string; name: never; thread: string | null; args: Record<string, unknown>; allowed: (x: typeof sim.state) => boolean }) =>
-      run({
-        type: "gesture",
-        ...g,
-        label: g.thread === null ? null : threadLabel(sim.state, g.thread),
-        allowed: g.allowed(sim.state),
-        why: refusal(sim.state, g.name, g.thread),
-        commandId: `c${posts.length}`,
-        generation: "gen-1",
-      }),
-    retry: (slot: string, attempt: number, name: never, allowed: (x: typeof sim.state) => boolean) =>
-      run({ type: "retry", slot, attempt, name, allowed: allowed(sim.state), why: refusal(sim.state, name, s.slots[slot]?.thread ?? null, true) }),
-  } as unknown as CommandRunner;
-  const reply = (r: Reply = BUSY) => {
-    const last = posts.at(-1);
-    if (last) run({ type: "reply", attempt: last.attempt, reply: r });
-  };
-  const args = (k: number) => (JSON.parse(posts[k]!.body) as { args: Record<string, unknown> }).args;
-  return { ops: bindOps(runner), posts, reply, args, state: () => s, sync: () => run({ type: "context", ctx: context(sim.state) }) };
-}
-
-function running(): Sim {
-  const sim = seeded();
-  sim.server.status(T, "process", "running");
-  sim.server.launchReserved(T, L1);
-  sim.dispatch({ type: "select", thread: T });
-  sim.quiesce();
-  return sim;
-}
 
 /** The dialog titled `title` (by default Mark ready's), open or not. */
 const dialog = (title = "Mark the CLI ready?"): HTMLDialogElement => {
