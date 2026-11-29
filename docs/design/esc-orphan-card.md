@@ -31,7 +31,7 @@ Claude sends no hook for Esc on its permission dialog (`fixtures/claude/2.1.331/
   - `--dismiss-card` requires `--launch`; a plain `ready` keeps auto-pinning.
   - On `card_open`, exit 1 with the steps: no dialog and an empty composer in normal edit mode (a queued input may be written at once), `inspect --json` for the launch's cards, then the dismissal, or plain pinned `ready` when none is open.
 - **PWA, Mark ready:**
-  - The dialog lists the open cards, keeps the empty-composer warning, adds that confirming closes them only in Chaldea (§5 risk), and sends the set; submit and Retry require it unchanged (empty for plain); a change closes only this dialog, with a status line.
+  - The dialog lists the open cards, keeps the empty-composer warning, states the §5 risk and, with cards, that confirming closes them only in Chaldea, and sends the set; submit and Retry require it unchanged (empty for plain); a change closes it, as stated.
   - `card_open` says the cards changed or were unreadable: check, then Mark ready again.
   - On `input_gate_timeout` with the turn `unknown`, the banner says one more Mark ready may be needed (SB14).
 - **Recovery** (the rescue skill states it):
