@@ -117,9 +117,10 @@ test("draft_edit_during_send", async ({ daemon, page }) => {
   await composer(page).press("Backspace");
   await composer(page).pressSequentially(draft);
   await expect(composer(page)).toHaveValue(draft);
-  await clickRow(page, other);
+  // Both switches stay inside the held send's 10 s deadline (src/http.ts READ_TIMEOUT_MS).
+  await clickRow(page, other, 2_500);
   await expect(composer(page)).toHaveValue("");
-  await selectThread(page, thread);
+  await selectThread(page, thread, 4_000);
   await expect(composer(page)).toHaveValue(draft);
   const [i] = await daemon.waitInputs(thread, (is) => is[0]?.state === "acked");
   await expect(page.locator(`[data-input="${i!.input_id}"]`).first()).toHaveAttribute("data-state", "acked");

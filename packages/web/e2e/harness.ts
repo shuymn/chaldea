@@ -100,24 +100,40 @@ export async function openThread(page: Page, daemon: Daemon, thread: string): Pr
   await expect(statusOf(page)).toHaveText("live");
 }
 
-/** Selects `thread` in the list and waits until its composer is mounted and caught up. */
-export async function selectThread(page: Page, thread: string): Promise<void> {
-  await clickRow(page, thread);
-  await caughtUp(page, thread);
+/**
+ * Selects `thread` in the list and waits until its composer is mounted and caught up, both
+ * within one deadline of `ms`.
+ */
+export async function selectThread(page: Page, thread: string, ms = 20_000): Promise<void> {
+  const by = Date.now() + ms;
+  await clickRow(page, thread, ms);
+  await caughtUp(page, thread, 0, Math.max(1, by - Date.now()));
 }
 
 /**
- * Clicks `thread`'s row until it is the selected one. A banner that mounts above the list
- * between the click's mousedown and mouseup moves the row from under the pointer: the click
- * reaches no row, yet Playwright's click resolves (its hit-target check covers the first
- * event only). Clicking the selected row again changes nothing, so a retry is safe.
+ * Clicks `thread`'s row until it is the selected one, within `ms`; each click is capped by
+ * the time left. A banner that mounts above the list between the click's mousedown and
+ * mouseup moves the row from under the pointer: the click reaches no row, yet Playwright's
+ * click resolves (it checks the hit target on the first qualifying pointer event only).
+ * Selecting the selected row again keeps the selection and its timeline (the dispatch still
+ * runs the sync scheduler, src/sync/reducer.ts), so a retry is safe.
  */
-export async function clickRow(page: Page, thread: string): Promise<void> {
+export async function clickRow(page: Page, thread: string, ms = 20_000): Promise<void> {
+  const by = Date.now() + ms;
   const row = page.locator(`li[data-thread="${thread}"] button`).first();
-  await expect(async () => {
-    await row.click();
-    await expect(row).toHaveAttribute("aria-current", "true", { timeout: 1_000 });
-  }).toPass({ timeout: 20_000 });
+  for (;;) {
+    await row.click({ timeout: Math.max(1, by - Date.now()) });
+    const left = by - Date.now();
+    if (left <= 0) break;
+    try {
+      await expect(row).toHaveAttribute("aria-current", "true", { timeout: Math.min(1_000, left) });
+      return;
+    } catch {
+      if (Date.now() >= by) break;
+    }
+  }
+  if ((await row.getAttribute("aria-current").catch(() => null)) === "true") return;
+  throw new Error(`the thread's row never became selected within ${ms} ms`);
 }
 
 /** The composer's hint when sending is not locked (Composer.tsx). */
@@ -130,14 +146,14 @@ const READY_HINT = "Enter sends on a desktop pointer";
  * A gesture made earlier is refused with a notice, and typing into a just-mounted composer
  * can be lost to WebKit's fill.
  */
-export async function caughtUp(page: Page, thread: string, seq = 0): Promise<void> {
+export async function caughtUp(page: Page, thread: string, seq = 0, ms = 20_000): Promise<void> {
   try {
-    await caughtUpPoll(page, thread, seq);
+    await caughtUpPoll(page, thread, seq, ms);
   } catch (e) {
     if (!timedOut(e)) throw e;
     const report = probe(page).report();
     const state = await pageState(() => readyState(page, thread));
-    throw new Error(redact(`the thread's composer never became ready through #${seq} within 20 s: page ${state}\n${report}`));
+    throw new Error(redact(`the thread's composer never became ready through #${seq} within ${ms} ms: page ${state}\n${report}`));
   }
 }
 
@@ -167,7 +183,7 @@ function readyState(page: Page, thread: string) {
   }, thread);
 }
 
-function caughtUpPoll(page: Page, thread: string, seq: number): Promise<void> {
+function caughtUpPoll(page: Page, thread: string, seq: number, ms: number): Promise<void> {
   return expect
     .poll(
       () =>
@@ -184,7 +200,7 @@ function caughtUpPoll(page: Page, thread: string, seq: number): Promise<void> {
           },
           { thread, seq, hint: READY_HINT },
         ),
-      { timeout: 20_000, message: `the thread's composer never became ready through #${seq}` },
+      { timeout: ms, message: `the thread's composer never became ready through #${seq}` },
     )
     .toBe(true);
 }

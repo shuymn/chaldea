@@ -10,8 +10,9 @@
 
 import type { Browser, Page, Request, Route } from "@playwright/test";
 
+import { READ_TIMEOUT_MS } from "../src/http";
 import { COMPOSITION_WINDOW_MS } from "../src/ui/keys";
-import { composer, Daemon, echoOf, expect, openGate, openLink, openThread, SILENCE_MS, selectThread, test } from "./harness";
+import { clickRow, composer, Daemon, echoOf, expect, openGate, openLink, openThread, SILENCE_MS, selectThread, test } from "./harness";
 import {
   attachTap,
   continueButton,
@@ -342,10 +343,14 @@ test("late_ticket", async ({ daemon, page }) => {
   await openThread(page, daemon, a);
   await terminalButton(page).click();
   await asked;
+  const askedAt = Date.now();
   await expect(view(page)).toHaveAttribute("data-phase", "connecting");
   // The thread switch ends the attempt while its ticket is out; the late reply opens nothing.
-  await selectThread(page, b);
+  // The switch and the release come well inside the ticket's deadline (READ_TIMEOUT_MS),
+  // so the reply is late, not timed out.
+  await clickRow(page, b, 5_000);
   for (const r of held) await r.continue().catch(() => {});
+  expect(Date.now() - askedAt, "the ticket was released after its deadline").toBeLessThan(READ_TIMEOUT_MS);
   await page.waitForTimeout(SILENCE_MS);
   expect(tap.opened()).toBe(0);
 });
