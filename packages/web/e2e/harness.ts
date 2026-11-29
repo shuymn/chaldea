@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { test as base, expect, type Page, type WebSocketRoute } from "@playwright/test";
 
 import { Daemon, freePort, ROOT } from "./daemon";
-import { probe } from "./probe";
+import { pathShape, probe } from "./probe";
+import { redact } from "./proc";
 import { Reports, type Stream } from "./reports";
 
 export { Daemon, expect };
@@ -32,20 +33,46 @@ export async function openLink(page: Page, url: string): Promise<void> {
       timeout: 20_000,
     });
   } catch (e) {
-    const where = await page
-      .evaluate(() => ({
+    if (!timedOut(e)) throw e;
+    const report = probe(page).report();
+    const where = await pageState(() =>
+      page.evaluate(() => ({
         pathname: location.pathname,
         readyState: document.readyState,
-        root: document.getElementById("root") !== null,
+        // `#root` is in the static index.html: this says the HTML shell parsed, not that the app ran.
+        htmlShell: document.getElementById("root") !== null,
         visibility: document.visibilityState,
-      }))
-      .then((w) => JSON.stringify(w), unreadable);
-    throw new Error(`the pairing link never loaded the app: page ${where}\n${probe(page).report()}`, { cause: e });
+      })),
+    );
+    throw new Error(redact(`the pairing link never loaded the app within 20 s: page ${where}\n${report}`));
   }
 }
 
-/** A diagnostic read that failed (the page gone or navigating): its error's first line. */
-const unreadable = (err: unknown) => `unreadable (${err instanceof Error ? err.message.split("\n")[0] : String(err)})`;
+/** How long a timeout report waits for the page's own state. */
+const PAGE_STATE_MS = 2_000;
+
+/** Whether `e` is a Playwright timeout (the wait's own deadline), not another failure. */
+const timedOut = (e: unknown) => e instanceof Error && /Timeout \d+ms exceeded/.test(e.message);
+
+/**
+ * The page's state for a timeout report, as JSON with its `pathname` reduced to a shape, or a
+ * fixed fallback when the page does not answer within PAGE_STATE_MS or the read fails.
+ */
+async function pageState(read: () => Promise<Record<string, unknown>>): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<string>((ok) => {
+    timer = setTimeout(() => ok(`unavailable (no answer within ${PAGE_STATE_MS} ms)`), PAGE_STATE_MS);
+  });
+  const answer = read().then(
+    (st) => JSON.stringify({ ...st, pathname: pathShape(String(st.pathname)) }),
+    () => "unavailable (the read failed)",
+  );
+  try {
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Whether the page's URL still holds a pairing fragment (only the boolean leaves the page). */
 export const hasFragment = (page: Page) => page.evaluate(() => location.hash !== "");
@@ -93,8 +120,10 @@ export async function caughtUp(page: Page, thread: string, seq = 0): Promise<voi
   try {
     await caughtUpPoll(page, thread, seq);
   } catch (e) {
-    const state = await readyState(page, thread).then((st) => JSON.stringify(st), unreadable);
-    throw new Error(`the thread's composer never became ready through #${seq}: page ${state}\n${probe(page).report()}`, { cause: e });
+    if (!timedOut(e)) throw e;
+    const report = probe(page).report();
+    const state = await pageState(() => readyState(page, thread));
+    throw new Error(redact(`the thread's composer never became ready through #${seq} within 20 s: page ${state}\n${report}`));
   }
 }
 
