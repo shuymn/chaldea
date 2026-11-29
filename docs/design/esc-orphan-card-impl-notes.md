@@ -108,17 +108,15 @@ Companion to `esc-orphan-card.md`: where the code goes, the ordering argument, a
 
 ## PWA (`packages/web`)
 
-Implement only after the coordinator's go: the `t2c-raw-arrival` branch changes `src/terminal` and `src/sync`.
-
+- **`commands/controls.ts`:** `readyCards(s, t, launch)` is the launch's open cards, sorted (another launch's never count); `canReady(s, t, launch, cards)` needs `readyLaunch(s, t) === launch` and those cards equal to `cards` (`[]` for a plain `ready`). `targetGate`'s `case "ready"` reads `dismiss_approval_ids` from the frozen body and applies `canReady`, so a Retry with a changed set is refused (as `case "key"` applies `canKey`).
+- **`ui/ops.ts` `ready(thread, launch, cards)`:** sends `dismiss_approval_ids` only when `cards` is non-empty; `allowed` is `canReady`.
 - **`ui/ThreadActions.tsx` `useLaunchConfirm`:**
-  - The ready pin adds the frozen sorted card ids of the pinned launch, taken from the synced open cards.
-  - A changed set or launch closes only the ready dialog.
-  - The text keeps the empty-composer warning and adds that the cards close and queued prompts may be written at once.
-- **`ui/ops.ts` `ready(thread, launch, cards)`:** the `allowed` predicate requires `readyLaunch(s, t) === launch` and that the current open cards equal `cards` (`[]` for a plain `ready`).
-- **`commands/controls.ts` `targetGate` `case "ready"`:** the same check, so Retry with a stale set is refused. Mirror `case "key"`'s `canKey`.
-- **`commands/messages.ts` `CODES.card_open`:** "the open permission cards changed", lowercase like its neighbours.
-- **`ui/AttentionBanner.tsx`:** on `input_gate_timeout` with the turn `unknown`, a generic hint that one more Mark ready may be needed (SB14). It needs no record of a dismissal and survives a snapshot fallback.
-- **Tests:** both Mark ready entry points; cards added and removed; a launch change; a stale Retry; the HTTP `card_open` message; the banner hint.
+  - The ready pin holds the launch and its `readyCards` when the dialog opens; the dialog closes when `canReady` stops holding (a card opened or closed, the launch changed, or the copy fell behind). Stop's pin is unchanged.
+  - The text keeps the empty-composer warning, adds that queued prompts may be written at once, and, with cards, lists them (`aria-label="Open cards"`, tool and `tool_input` preview) and says confirming closes them, to do only once the terminal shows no permission dialog.
+  - The banner's Mark ready uses the same hook, so both entry points pin the cards.
+- **`commands/messages.ts` `CODES.card_open`:** "the open permission cards changed, or could not be read in time; nothing was closed. Check the terminal and the listed cards, then Mark ready again". Mark ready again is a new command id; a settled 409 offers no Retry, which would replay it. A plain `ready` sent while the page did not yet hold a card shows the same text.
+- **`ui/AttentionBanner.tsx`:** on `input_gate_timeout` with the turn `unknown`, a generic hint (`data-ready-hint`) that one more Mark ready may be needed (SB14). It needs no record of a dismissal and survives a snapshot fallback.
+- **Tests:** `src/ui/dismiss.test.tsx` (the set and the gate, both Mark ready entry points, cards added and removed, a launch change, a stale Retry, the `card_open` text, the banner hint); `e2e/dismiss.spec.ts` `dismiss_confirm` and `dismiss_cancel` on FakeCli's `permission-hold` card.
 
 ## Docs
 

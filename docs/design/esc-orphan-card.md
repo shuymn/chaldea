@@ -25,14 +25,14 @@ Claude sends no hook for Esc on its permission dialog (`fixtures/claude/2.1.331/
   - Intent: `bad_args`, then the target codes.
   - The effect may answer `no_live_launch`, `unit_running`, or 504 `launch_busy` first. A dismissal's fresh read answers nothing; without the exact set it skips the fence and the job only refuses.
   - The job: the target codes again, `unit_running`, then `card_open` when the launch's open cards differ from the given set (plain: empty).
-- **New code:** 409 `card_open`. A refusal appends no event and writes no byte. A fresh read that fails or times out also ends `card_open` (set unchanged); retry with a new command id once reads recover, as the same id replays the 409.
+- **New code:** 409 `card_open`. A refusal appends no event and writes no byte. A fresh read that fails or times out also ends `card_open`; retry with a new command id once reads recover (the same id replays the 409).
 - **Receipts:** the runner's rules; one transaction.
 - **CLI:** `chaldea ready <thread> [--launch <id>] [--dismiss-card <approval_id>]...`.
   - `--dismiss-card` requires `--launch`; a plain `ready` keeps auto-pinning.
   - On `card_open`, exit 1 with the steps: no dialog and an empty composer in normal edit mode (a queued input may be written at once), `inspect --json` for the launch's cards, then the dismissal, or plain pinned `ready` when none is open.
 - **PWA, Mark ready:**
   - The dialog lists the open cards, keeps the empty-composer warning, says confirming closes them and queued prompts may be written at once, and sends the set; submit and Retry require it unchanged (empty for plain); a change closes only this dialog.
-  - `card_open` reads "the open permission cards changed".
+  - `card_open` says the cards changed or were unreadable: check, then Mark ready again.
   - On `input_gate_timeout` with the turn `unknown`, the banner says one more Mark ready may be needed (SB14).
 - **Recovery** (the rescue skill states it):
   - Recommended: Esc as a card key (`chaldea key <t> escape --approval <c>`, or the PWA key bar): not gate-closing, so the released send can end `acked`.
@@ -62,17 +62,17 @@ Claude sends no hook for Esc on its permission dialog (`fixtures/claude/2.1.331/
 | EC-6 | A replayed request shall follow the receipt rules. | `dismiss_receipts` |
 | EC-7 | If a card key is unrecorded, then `unit_running` shall answer before `card_open`; a key whose writer recheck follows the advance, or arriving while held, shall write zero bytes; one past its recheck may still write after the advance, the dismissal answering `unit_running` until it is recorded. | `dismiss_vs_card_key_in_write`, `dismiss_unit_running_before_card_open`, `dismiss_vs_card_key_parked`, `card_key_during_dismissal`, `card_key_while_dismissal_commits` |
 | EC-8 | A send open and unsubmitted during a dismissal shall still be written; a plain `ready` shall not move the card fence. | `dismiss_keeps_open_send`, `plain_ready_leaves_card_fence` |
-| EC-9 | When a dismissal commits, the sleeping worker shall dispatch, clock stopped. | `dismiss_wakes_worker` |
+| EC-9 | A dismissal's commit shall wake the sleeping worker, clock stopped. | `dismiss_wakes_worker` |
 | EC-10 | If a card key names a dismissed card, then it shall get `card_closed`, zero bytes. | `card_key_after_dismiss` |
 | EC-11 | When a `PostToolUse` for a dismissed card arrives, the card shall stay `superseded`, the turn unchanged, its `tool_activity` kept; both intake orders against a newer identical card are pinned (E8). | `post_tool_use_after_dismiss`, `late_completion_vs_new_card`, `claude::post_tool_use_after_dismiss_keeps_activity` |
-| EC-12 | While another launch's card is open, `ready` shall ignore it: naming it is refused; naming only current cards succeeds. | `old_launch_card_ignored` |
+| EC-12 | `ready` shall ignore another launch's open card: naming it is refused; naming only current cards succeeds. | `old_launch_card_ignored` |
 | EC-13 | When the released turn stops after a dismissal, it shall not settle; with the prior input resolved one `ready` releases the next send. | `dismiss_then_sb14_ready`, `dismiss_after_raw_esc_resolved_then_ready` |
 | EC-14 | When a `Stop` follows a typed prompt or hookless end, it shall not settle. | `typed_prompt_after_orphan_card_does_not_settle`, `typed_prompt_after_unhooked_end_does_not_settle` |
 | EC-15 | EC-1, 2, 4 shall hold on both Codex rows. | `dismiss_codex_rows` |
 | EC-16 | If an agent token dismisses, then it shall be refused. | `dismiss_refused_for_agent_token` |
-| EC-17 | Quint shall model both forms with the pin, running-launch, and unit-recorded checks, asserting refusals, outcomes, atomicity. | Quint traces, `quint_traces.rs` |
+| EC-17 | Quint shall model both forms with the pin, running-launch, and unit-recorded checks, asserting refusals and outcomes. | Quint traces, `quint_traces.rs` |
 | EC-18 | The CLI shall require `--launch` with `--dismiss-card` and print the steps. | `crates/cli` ready tests |
-| EC-19 | The PWA shall list, freeze, recheck on Retry, and invalidate the set, and show the message and SB14 hint. | `packages/web` tests |
+| EC-19 | The PWA shall list, freeze, recheck on Retry, and invalidate the set, and show the message and SB14 hint. | `ui/dismiss.test.tsx`, `e2e/dismiss.spec.ts` |
 
 ## 4. Invariants kept
 
