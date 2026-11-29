@@ -4,7 +4,7 @@ The evidence record of `docs/design/claude-replies.md` §4 (CR-1 to CR-5) and of
 `docs/design/pty-runtime.md` D3 for the (Claude, macOS) row's `counts_replies = false`.
 Captured on 2026-11-28 on macOS with a real `claude` 2.1.332 (`claude --version`:
 `2.1.332 (Claude Code)`), launched by the daemon of branch `feat/claude-replies` (the
-(Claude, macOS) row counting `input` and `human`), and repeated for the M1 check on
+(Claude, macOS) row counting `input` and `human`), and repeated for a partial M1 rerun on
 2026-11-29 (Runs 1b, 2c, and 4b) with the daemon of `main` at 4368bc5; both used the
 capture patch of `docs/design/claude-replies.md` §6.4, which is not committed: a
 writer-boundary trace of each write (seq, class, origin or `ReplyKind`, the bytes, the
@@ -71,14 +71,13 @@ Run 1b had the same writes in a different order against the intake: OSC 11 (seq 
 ## Run 2: fresh folder, trust key, PWA composer (CR-1, CR-3)
 
 The screen showed the trust dialog (`❯ No, exit` / `Yes, I trust this folder`, no numbers);
-`chaldea key <t> down enter` answered it (`written`, 4 bytes). All three fresh-folder runs had
-the same order:
+`chaldea key <t> down enter` answered it (`written`, 4 bytes). The writer and intake order was the
+same in all three fresh-folder runs:
 
 | Step | Record |
 |---|---|
 | writer seq 1–4 | replies OSC 11, DA1, kitty, DA1 (before the trust answer) |
 | writer seq 5 | `Key` unit `ESC[B` `CR`, `Written` |
-| events | `human_write` (key) at event seq 5, then `session_bound` 6, `readiness_observed` (`session_start`) 7: the key's record precedes the evidence |
 | `SessionStart` intake (ordinal 1) | `last_started [0,5,4]`, `human_running false`; basis `position 5`, `counted ["input","human"]` |
 | writer seq 6 | reply DA1, `Written` (after the intake) |
 | open | `Basis { seq: 5, counted: {Input, Human} }` |
@@ -87,8 +86,9 @@ the same order:
 | hook prompt | `say hi`; attributed; `queued → sending → sent → acked` without `ready` |
 
 CR-3: DA1 seq 6 satisfies `4 < 6 < 7`. Before this change this order kept the input `queued`
-until `input_gate_timeout` (diagnosis case 1). Neither run is inside the trust-key window of
-§5.
+until `input_gate_timeout` (diagnosis case 1). In Run 2c the durable events were `human_write`
+(key) at event seq 5, then `session_bound` 6 and `readiness_observed` (`session_start`) 7: the
+key's record precedes the evidence. None of the three runs fell inside §5's trust-key window.
 
 ## Run 3: timing windows (CR-4)
 
@@ -123,8 +123,8 @@ three seconds later the screen was read again.
   `UserPromptSubmit` with `say hi`; `acked`.
 
 Run 4b repeated it with startup writes up to seq 4 and the same injection (DA1 seq 5, kitty
-seq 6, `Written`): the snapshots before and after were identical (composer `❯ `, cursor row
-36, column 2, same modes), and `send "say yes"` was one dispatch (seq 7), one
+seq 6, `Written`): the snapshots before and after were identical (the placeholder
+`❯ Try "create a util logging.py that…"`, cursor row 36, column 2, same modes), and `send "say yes"` was one dispatch (seq 7), one
 `UserPromptSubmit` with `say yes`, attributed, `acked`. Its Human control was not repeated.
 
 Human control: the same bytes (`ESC[?6c` then `ESC[?0u`) as one binary frame on the attach
