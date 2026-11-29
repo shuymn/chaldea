@@ -1,5 +1,10 @@
 {
   "$defs": {
+    "ApprovalId": {
+      "description": "One approval card (§2.10).",
+      "format": "uuid",
+      "type": "string"
+    },
     "LaunchId": {
       "description": "A launch: one process lifetime of a thread.",
       "format": "uuid",
@@ -15,6 +20,16 @@
   "additionalProperties": false,
   "description": "The arguments of `ready`.",
   "properties": {
+    "dismiss_approval_ids": {
+      "description": "The open cards of the expected launch the owner confirmed are gone from the screen:\nthe command closes them as `superseded` and asserts readiness, only when they are\nexactly the launch's open cards (`card_open` otherwise). Requires\n`expected_launch_id`; distinct and non-empty.",
+      "items": {
+        "$ref": "#/$defs/ApprovalId"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
     "expected_launch_id": {
       "anyOf": [
         {

@@ -271,6 +271,13 @@ pub struct ReadyArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub expected_launch_id: Option<LaunchId>,
+    /// The open cards of the expected launch the owner confirmed are gone from the screen:
+    /// the command closes them as `superseded` and asserts readiness, only when they are
+    /// exactly the launch's open cards (`card_open` otherwise). Requires
+    /// `expected_launch_id`; distinct and non-empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub dismiss_approval_ids: Option<Vec<ApprovalId>>,
 }
 
 /// The success body of `ready`.

@@ -178,6 +178,9 @@ pub enum StateInput {
     DeathConfirmed,
     /// `readiness_observed` (from the adapter's `readiness_evidence` or `chaldea ready`).
     ReadinessObserved,
+    /// The owner's `readiness_observed` from a `ready` that closed the launch's open cards
+    /// in the same job: the turn becomes `idle` even from `awaiting_approval`.
+    OwnerDismissedReady,
     /// A bound `UserPromptSubmit`.
     PromptSubmitted,
     /// Only from an explicit interrupt event (Codex `Interrupt` hook).
@@ -207,7 +210,9 @@ impl StateInput {
             StateInput::StopRequested => StatusCause::StopRequested,
             StateInput::Exited { .. } => StatusCause::Exited,
             StateInput::DeathConfirmed => StatusCause::DeathConfirmed,
-            StateInput::ReadinessObserved => StatusCause::ReadinessObserved,
+            StateInput::ReadinessObserved | StateInput::OwnerDismissedReady => {
+                StatusCause::ReadinessObserved
+            }
             StateInput::PromptSubmitted => StatusCause::PromptSubmitted,
             StateInput::Interrupted => StatusCause::Interrupted,
             StateInput::TurnStopped => StatusCause::TurnStopped,
@@ -228,6 +233,7 @@ impl StateInput {
             StateInput::Exited { .. } => "exited",
             StateInput::DeathConfirmed => "death_confirmed",
             StateInput::ReadinessObserved => "readiness_observed",
+            StateInput::OwnerDismissedReady => "owner_dismissed_ready",
             StateInput::PromptSubmitted => "prompt_submitted",
             StateInput::Interrupted => "interrupted",
             StateInput::TurnStopped => "turn_stopped",
@@ -339,6 +345,13 @@ pub fn reduce(
             if s.turn != T::AwaitingApproval {
                 n.turn = T::Idle;
             }
+        }
+        StateInput::OwnerDismissedReady => {
+            if !alive {
+                return Err(invalid("readiness needs a live launch"));
+            }
+            // The same job closed the cards that kept the turn `awaiting_approval`.
+            n.turn = T::Idle;
         }
         StateInput::PromptSubmitted => {
             if !alive {

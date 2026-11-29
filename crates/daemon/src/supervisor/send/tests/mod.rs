@@ -9,6 +9,7 @@ pub(crate) mod gate;
 mod human;
 mod interval;
 mod lease;
+mod orphan_card;
 mod outcomes;
 pub(crate) mod probe;
 mod timers;

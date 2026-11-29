@@ -795,6 +795,15 @@ fn golden_round_trip_for_send_commands() {
         &ReadyArgs {
             thread_id: THREAD,
             expected_launch_id: Some(LAUNCH),
+            dismiss_approval_ids: None,
+        },
+    );
+    round_trip(
+        "commands/ready_args_dismiss",
+        &ReadyArgs {
+            thread_id: THREAD,
+            expected_launch_id: Some(LAUNCH),
+            dismiss_approval_ids: Some(vec![APPROVAL]),
         },
     );
     round_trip("commands/ready_result", &ReadyResult { launch_id: LAUNCH });

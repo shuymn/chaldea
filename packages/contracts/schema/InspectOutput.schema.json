@@ -556,7 +556,12 @@
         },
         {
           "const": "unit_running",
-          "description": "409: `ready` while an input unit of the launch may still write.",
+          "description": "409: `ready` while an input unit of the launch may still write (or, for a card\ndismissal, a human unit is not yet recorded).",
+          "type": "string"
+        },
+        {
+          "const": "card_open",
+          "description": "409: `ready` while the launch's open cards are not exactly the cards it dismisses\n(none for a plain `ready`).",
           "type": "string"
         }
       ]

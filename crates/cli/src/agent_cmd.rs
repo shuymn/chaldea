@@ -392,6 +392,17 @@ fn not_done(e: CommandEnd, err: &mut dyn Write) -> ExitCode {
     }
 }
 
+/// `card_open`'s message: a permission card of launch `l` is open, or the named cards
+/// are not exactly the open ones.
+fn card_open_steps(t: ThreadId, l: LaunchId) -> String {
+    format!(
+        "a permission card of this launch is open, or the open cards are not the ones named; \
+         nothing was done. Check the terminal, list the open cards with `chaldea inspect {t}`, \
+         and once no dialog shows, run `chaldea ready {t} --launch {l} --dismiss-card <card> \
+         [--dismiss-card <card>]...` naming every open card"
+    )
+}
+
 /// A refusal's message and exit code; `death_unconfirmed` is the caller's.
 fn refused(status: u16, c: Option<ErrorCode>, err: &mut dyn Write) -> ExitCode {
     let name = c
@@ -719,11 +730,13 @@ impl Client<'_> {
         }
     }
 
-    /// `chaldea ready`, pinned to `launch` when given, else to the current launch.
+    /// `chaldea ready`, pinned to `launch` when given, else to the current launch; with
+    /// `dismiss` (which the parser allows only with `launch`), the cards it closes.
     pub(crate) fn ready(
         &self,
         t: ThreadId,
         launch: Option<LaunchId>,
+        dismiss: Vec<ApprovalId>,
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> ExitCode {
@@ -735,11 +748,16 @@ impl Client<'_> {
         let args = ReadyArgs {
             thread_id: t,
             expected_launch_id: Some(l),
+            dismiss_approval_ids: (!dismiss.is_empty()).then_some(dismiss),
         };
         match self.command::<_, ReadyResult>(cutoff, "ready", &args) {
             Ok(v) => {
                 print(out, &v);
                 ExitCode::Ok
+            }
+            Err(CommandEnd::Refused(_, Some(ErrorCode::CardOpen))) => {
+                say(err, &card_open_steps(t, l));
+                ExitCode::Failed
             }
             Err(e) => not_done(e, err),
         }
@@ -958,6 +976,8 @@ pub(crate) enum Verb {
     Ready {
         thread: ThreadId,
         launch: Option<LaunchId>,
+        /// The cards to dismiss (`--dismiss-card`), which requires `launch`.
+        dismiss: Vec<ApprovalId>,
     },
     Key {
         thread: ThreadId,
@@ -1039,7 +1059,11 @@ pub(crate) fn run(dir: &Path, verb: Verb) -> ExitCode {
             launch,
         } => c.resume(thread, prompt, launch, out, err),
         Verb::Send { thread, text } => c.send(thread, text, out, err),
-        Verb::Ready { thread, launch } => c.ready(thread, launch, out, err),
+        Verb::Ready {
+            thread,
+            launch,
+            dismiss,
+        } => c.ready(thread, launch, dismiss, out, err),
         Verb::Key {
             thread,
             keys,

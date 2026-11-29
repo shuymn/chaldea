@@ -113,8 +113,12 @@ pub enum ErrorCode {
     KeyNotWritten,
     /// 409: `input_resolve` of an input not `unconfirmed`, `input_cancel` of one not `queued`.
     InputState,
-    /// 409: `ready` while an input unit of the launch may still write.
+    /// 409: `ready` while an input unit of the launch may still write (or, for a card
+    /// dismissal, a human unit is not yet recorded).
     UnitRunning,
+    /// 409: `ready` while the launch's open cards are not exactly the cards it dismisses
+    /// (none for a plain `ready`).
+    CardOpen,
 }
 
 /// The body of every rejection the daemon decides. `retry_after` is whole seconds and

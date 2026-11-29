@@ -158,6 +158,7 @@ fn handler_code(code: ErrorCode) -> Option<HandlerCode> {
         ErrorCode::NoLiveLaunch
         | ErrorCode::NotBound
         | ErrorCode::CardClosed
+        | ErrorCode::CardOpen
         | ErrorCode::KeyNotWritten
         | ErrorCode::InputState
         | ErrorCode::UnitRunning => at(StatusCode::CONFLICT),
