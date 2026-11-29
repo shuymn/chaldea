@@ -23,13 +23,13 @@ Companion to `esc-orphan-card.md`: where the code goes, the ordering argument, a
 
 ## Daemon (`crates/daemon/src/supervisor/send`)
 
-- **Card fence (E5):** `SendLaunch.card_fence: AtomicU64`, driven by the existing `fence_advance`, `fence_release`, and `fence_quiet` helpers. It is never the launch fence, and a plain `ready` never touches it.
+- **Card fence (E5):** `SendLaunch.card_fence: Arc<AtomicU64>` (cloned into the card key's recheck), driven by the existing `fence_advance`, `fence_release`, and `fence_quiet` helpers. It is never the launch fence, and a plain `ready` never touches it.
   - **Card keys:**
     - Before its store reads, a card key loads the word (`Acquire`) and answers `key_not_written` unless it is quiet.
     - Its `Guard.recheck` closure compares a `SeqCst` load with that word. A mismatch is `Err("card_dismissed")`, a zero-byte refusal that answers `key_not_written`.
     - Raw keys, sends, and attach never read the word.
   - **Dismissal:**
-    1. A read checks the target and the set; a failure answers its code.
+    1. A bounded read checks the target and the set; a failure answers its code. A read that cannot complete in time decides nothing: the job decides.
     2. Advance the word (`SeqCst`). A drop guard releases it after `record()` returns, so the advance is held through commit or rollback.
     3. Sample the basis and submit the job. The job reads `human_flag` (`SeqCst`) after its checks.
   - **Why this is enough:**
@@ -59,7 +59,7 @@ Companion to `esc-orphan-card.md`: where the code goes, the ordering argument, a
 | Test | Fixture and assertions |
 |---|---|
 | `plain_ready_refused_with_card_open` | Replaces `orphan_card_blocks_ready`. Asserts the exact 409 body, an unchanged thread head and PTY bytes, the card still open, and the input still queued after passes. |
-| `dismiss_closes_confirmed_cards` | Two cards. Asserts exact event order and counts. A commit-fault rollback proves the single transaction. |
+| `dismiss_closes_confirmed_cards` | Two cards. Asserts exact event order and counts. A refused `COMMIT` (`BusyBeforeCommit`) answers 503 `busy` and leaves none of the events; the retry with the same `command_id` appends each once. |
 | `dismiss_after_raw_esc_unconfirmed` | Raw Esc, then dismissal. One write, `unconfirmed` after the matching hook, no resend. |
 | `dismiss_after_card_esc_acked` | `chaldea key escape --approval <c>` is written (origin `card_key`, leaving `last_human_write_seq` unchanged), then the dismissal: the released send ends `acked`. |
 | `dismiss_paste_off_then_on` | `queued` while DECSET 2004 is off; turning it on releases the same input. |
@@ -80,7 +80,7 @@ Companion to `esc-orphan-card.md`: where the code goes, the ordering argument, a
 | `typed_prompt_after_unhooked_end_does_not_settle` | Kept as the SB14 limit test, with its settle control. |
 | `dismiss_codex_rows` | `SRig::on(HostOs::Macos / Windows)` with `Agent::Codex` and FakeDecoder. The cards are proven open first. The real-unbound `not_bound` path is kept. |
 
-- **Authorization:** in the real-router authorization tests, a dismissal with valid args and an open card sent with an agent token is refused. No thread event, no PTY write.
+- **Authorization:** `dismiss_refused_for_agent_token`. Through the router, a dismissal with valid args and an open card sent with an agent token is refused with 403. No thread event, no PTY write.
 
 ## Quint (`specs/thread_input.qnt`, `thread_input_traces.qnt`)
 
@@ -96,7 +96,7 @@ Companion to `esc-orphan-card.md`: where the code goes, the ordering argument, a
 
 ## CLI (`crates/cli`)
 
-- `ready`: a repeatable `--dismiss-card`. When it is given without `--launch`, refuse locally with usage exit 2 and send nothing.
+- `ready`: a repeatable `--dismiss-card` with clap's `requires = "launch"`. When it is given without `--launch`, the parser refuses it (usage exit 2) and nothing is sent. Test: `agent_cmd::tests::ready_dismisses_cards`.
 - On `card_open`: exit 1. The message names the thread and the launch, and shows the repeated `--dismiss-card` form.
 
 ## PWA (`packages/web`)

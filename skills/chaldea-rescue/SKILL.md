@@ -30,7 +30,7 @@ Run a command only when the human asked for that action on that thread, and only
 
 | Command | Pinned form | Confirm |
 |---|---|---|
-| ready | `chaldea ready <thread> --launch <inspected>` | `inspect` shows the readiness on that launch |
+| ready | `chaldea ready <thread> --launch <inspected>`; while the inspected launch has open cards whose dialog the human confirmed is gone from the screen, `chaldea ready <thread> --launch <inspected> --dismiss-card <approval>`, with one `--dismiss-card` for each open card | `inspect` shows the readiness on that launch, and each dismissed card closed |
 | stop | `chaldea stop <thread> --launch <inspected>` | its exit code; `inspect` shows the launch stopping or exited |
 | resume | `chaldea resume <thread> --launch <inspected>` (the inspected launch has exited) | the printed `launch_id` and `outcome: "started"`; `inspect` shows that launch as the current one (its `launch_started` event, or its state, already past `starting`) |
 | close | `chaldea close <thread> --launch <inspected>`; to stop a live launch first, only if the human asked, `chaldea close <thread> --stop --launch <inspected>` | `inspect` shows `closed` |
@@ -40,6 +40,8 @@ Run a command only when the human asked for that action on that thread, and only
 | spawn | `chaldea spawn --agent <agent> --cwd='<path>'` | the printed new thread |
 
 - "the thread's current launch changed" (exit 1) or `thread_closed`: hand back. Refused at the pin check, either means nothing was done. `close --stop` stops the launch first and closes after, so either refusal from it can come after the inspected launch was stopped: tell the human it may already be stopped (check with `inspect`).
+- `card_open` from `ready`: a card of the launch is open, or the cards named are not exactly the open ones. Nothing was done. `inspect` again and hand back; dismiss only the cards the human confirmed, and only while the screen shows no dialog.
+- After an Esc on a permission dialog, the CLI sends no hook and the card stays open until a dismissal. An Esc sent as the card's key (`--approval <approval>`) leaves the next prompt free to be confirmed. After a raw Esc, the first prompt written after the dismissal ends `unconfirmed`, and it is never sent again: resolve it only with the evidence below. If a later prompt then stays queued after that turn ended, it takes one more `ready`.
 - An unknown outcome (a timeout, `pending`, `incomplete`, a lost reply) is final for you: hand back rather than repeat the command.
 - `send` cannot be pinned: hand back every request to send to a specific launch.
 - `input resolve` needs evidence for that input and that launch (its `user_message`, or the human's confirmation). An empty composer does not prove a prompt was absent, and matching text in history does not prove which submission arrived.

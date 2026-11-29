@@ -69,7 +69,7 @@ Claude sends no hook for Esc on its permission dialog (`fixtures/claude/2.1.331/
 | EC-13 | When the released turn stops after a dismissal, no settle shall follow, and with the prior input resolved one `ready` shall release the next send. | `dismiss_then_sb14_ready` |
 | EC-14 | When a `Stop` follows a typed prompt or hookless end, it shall not settle. | `typed_prompt_after_orphan_card_does_not_settle`, `typed_prompt_after_unhooked_end_does_not_settle` |
 | EC-15 | EC-1, 2, 4 shall hold on both Codex rows. | `dismiss_codex_rows` |
-| EC-16 | If an agent token dismisses, then it shall be refused. | router authorization case |
+| EC-16 | If an agent token dismisses, then it shall be refused. | `dismiss_refused_for_agent_token` |
 | EC-17 | Quint shall model plain `ready` and dismissal as separate guarded branches, asserting refusal, outcomes, pins, atomicity. | Quint tests, `quint_traces.rs` |
 | EC-18 | The CLI shall require `--launch` with `--dismiss-card` and print the steps. | `crates/cli` ready tests |
 | EC-19 | The PWA shall list, freeze, recheck on Retry, and invalidate the set, and show the message and SB14 hint. | `packages/web` tests |
