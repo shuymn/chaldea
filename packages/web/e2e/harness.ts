@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { test as base, expect, type Page, type WebSocketRoute } from "@playwright/test";
 
 import { Daemon, freePort, ROOT } from "./daemon";
+import { probe } from "./probe";
 import { Reports, type Stream } from "./reports";
 
 export { Daemon, expect };
@@ -19,12 +20,32 @@ export { Daemon, expect };
  * call log would print the fragment: the page navigates itself from `about:blank`.
  */
 export async function openLink(page: Page, url: string): Promise<void> {
+  probe(page);
   await page.goto("about:blank");
   await page.evaluate((u) => {
     location.href = u;
   }, url);
-  await page.waitForFunction(() => location.pathname === "/" && document.getElementById("root") !== null);
+  // Polled on a timer, not on animation frames; a timeout says where the page stopped.
+  try {
+    await page.waitForFunction(() => location.pathname === "/" && document.getElementById("root") !== null, undefined, {
+      polling: 100,
+      timeout: 20_000,
+    });
+  } catch (e) {
+    const where = await page
+      .evaluate(() => ({
+        pathname: location.pathname,
+        readyState: document.readyState,
+        root: document.getElementById("root") !== null,
+        visibility: document.visibilityState,
+      }))
+      .then((w) => JSON.stringify(w), unreadable);
+    throw new Error(`the pairing link never loaded the app: page ${where}\n${probe(page).report()}`, { cause: e });
+  }
 }
+
+/** A diagnostic read that failed (the page gone or navigating): its error's first line. */
+const unreadable = (err: unknown) => `unreadable (${err instanceof Error ? err.message.split("\n")[0] : String(err)})`;
 
 /** Whether the page's URL still holds a pairing fragment (only the boolean leaves the page). */
 export const hasFragment = (page: Page) => page.evaluate(() => location.hash !== "");
@@ -69,7 +90,42 @@ const READY_HINT = "Enter sends on a desktop pointer";
  * can be lost to WebKit's fill.
  */
 export async function caughtUp(page: Page, thread: string, seq = 0): Promise<void> {
-  await expect
+  try {
+    await caughtUpPoll(page, thread, seq);
+  } catch (e) {
+    const state = await readyState(page, thread).then((st) => JSON.stringify(st), unreadable);
+    throw new Error(`the thread's composer never became ready through #${seq}: page ${state}\n${probe(page).report()}`, { cause: e });
+  }
+}
+
+/**
+ * Each part of `caughtUp`'s check, read in one evaluate, plus what the page shows about its
+ * sync state: the status, the composer's hint (it names the lock: live or caught up), and the
+ * row's read failure or retry text.
+ */
+function readyState(page: Page, thread: string) {
+  return page.evaluate((thread) => {
+    const li = document.querySelector(`li[data-thread="${thread}"]`);
+    const box = document.querySelector('form[aria-label="Composer"] textarea');
+    const hintId = box?.getAttribute("aria-describedby")?.split(" ")[0] ?? "";
+    const seqs = document.querySelectorAll("main ol > li p:first-child > span:first-child");
+    return {
+      rows: document.querySelectorAll("li[data-thread]").length,
+      row: li !== null,
+      rowCurrent: li?.querySelector("button")?.getAttribute("aria-current") ?? null,
+      rowNotes: [...(li?.querySelectorAll("button > span.italic, p > span") ?? [])].map((n) => n.textContent ?? ""),
+      composer: box !== null,
+      hint: hintId === "" ? null : (document.getElementById(hintId)?.textContent ?? null),
+      status: document.querySelector("[data-status]")?.textContent ?? null,
+      lastShown: seqs[seqs.length - 1]?.textContent ?? null,
+      pathname: location.pathname,
+      visibility: document.visibilityState,
+    };
+  }, thread);
+}
+
+function caughtUpPoll(page: Page, thread: string, seq: number): Promise<void> {
+  return expect
     .poll(
       () =>
         page.evaluate(
@@ -315,6 +371,8 @@ export const test = base.extend<{ daemon: Daemon; claude: "echo" | "missing"; re
   // other row runs the release artifact the daemon embeds.
   testBuild: [false, { option: true }],
   page: async ({ page, testBuild, daemon }, use) => {
+    // Before any load, so the probe sees the page's first reads and sockets.
+    probe(page);
     if (testBuild) await serveTestBuild(page, daemon.origin);
     await use(page);
   },
