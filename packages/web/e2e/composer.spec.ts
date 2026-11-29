@@ -13,6 +13,7 @@ import {
   commandPosts,
   composer,
   countSubmits,
+  deadline,
   expect,
   openGate,
   openLink,
@@ -117,8 +118,9 @@ test("draft_edit_during_send", async ({ daemon, page }) => {
   await composer(page).press("Backspace");
   await composer(page).pressSequentially(draft);
   await expect(composer(page)).toHaveValue(draft);
-  // Both switches stay inside the held send's 10 s deadline (src/http.ts READ_TIMEOUT_MS).
-  await clickRow(page, other, 2_500);
+  // The switches are capped to leave room inside the held send's 10 s deadline (src/http.ts
+  // READ_TIMEOUT_MS), which the typing and the other waits use too.
+  await clickRow(page, other, deadline(2_500));
   await expect(composer(page)).toHaveValue("");
   await selectThread(page, thread, 4_000);
   await expect(composer(page)).toHaveValue(draft);
