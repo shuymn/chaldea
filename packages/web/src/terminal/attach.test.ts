@@ -1436,7 +1436,8 @@ describe("keybar.modes", () => {
   test("the bound card closing, and the last card closing, leave the bar in choose", async () => {
     const t = await carded([CARD(1), CARD(2)]);
     t.port.setCards([CARD(2)]);
-    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", bound: null, cause: CHOOSE_ENDED });
+    // Another card is open, so the cause names that one.
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", bound: null, cause: CHOOSE_OPENED });
     t.ctl.pickCard("a2");
     t.port.setCards([]);
     expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cards: [], cause: CHOOSE_ENDED });
@@ -1452,6 +1453,19 @@ describe("keybar.modes", () => {
     expect(t.ctl.getState().bar).toMatchObject({ mode: "plain", cause: null });
     t.ctl.barKey("enter", 0);
     expect(t.ws.inputs()).toEqual([{ binary: "\r" }]);
+  });
+
+  test("the cause follows the state, whatever order the bound card's end and the next card arrive in", async () => {
+    // One batch (A resolved and B requested in one copy change), A first, or B first.
+    for (const steps of [[[CARD(2)]], [[], [CARD(2)]], [[CARD(1), CARD(2)], [CARD(2)]]]) {
+      const t = await carded([CARD(1)]);
+      for (const cards of steps) t.port.setCards(cards);
+      expect.soft(t.ctl.getState().bar, JSON.stringify(steps.map((c) => c.map((x) => x.approvalId)))).toMatchObject({
+        mode: "choose",
+        cause: CHOOSE_OPENED,
+      });
+      t.ctl.dispose();
+    }
   });
 
   test("a raw choice ends when a new card opens, and goes plain when the last card closes", async () => {
@@ -1532,6 +1546,9 @@ describe("keybar.answer", () => {
     t.ctl.answerCard("a2");
     expect(t.ctl.getState().bar).toMatchObject({ mode: "card", bound: CARD(2) });
     t.ctl.answerCard("a9");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", bound: null, cause: CHOOSE_OPENED });
+    // With no card open, the cause says it ended.
+    t.port.setCards([]);
     expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
   });
 

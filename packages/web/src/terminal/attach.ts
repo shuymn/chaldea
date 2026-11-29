@@ -99,7 +99,7 @@ export interface BarView {
   readonly forget: boolean;
   /** The last card request's result line. */
   readonly result: string | null;
-  /** Why the bar entered `choose`, announced; null otherwise. */
+  /** What `choose` announces (a card open, else why none is); null in other modes. */
   readonly cause: string | null;
   /**
    * The activation guard's generation: it advances on every change of mode, binding, open-card
@@ -951,7 +951,9 @@ export class AttachController {
       retry,
       forget: cmd?.unknown === true,
       result: cmd?.text ?? null,
-      cause: this.mode === "choose" ? this.cause : null,
+      // A function of the state, not of the order cards came and went in: a card to choose
+      // while one is open, else why none is (it ended, or the terminal reattached).
+      cause: this.mode !== "choose" ? null : open.length > 0 ? CHOOSE_OPENED : this.cause,
       generation: this.generation,
     };
   }
