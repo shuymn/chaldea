@@ -103,8 +103,9 @@ export interface BarView {
   readonly cause: string | null;
   /**
    * The activation guard's generation: it advances on every change of mode, binding, open-card
-   * set, launch, attempt, Operate, stale/current, Continue, or `key` slot, and a press observed
-   * starting under an older one never acts (§2.5 "Activation guard").
+   * set, launch, attempt, Operate, stale/current, Continue, or `key` slot, and in `choose` of
+   * the arrival marks; a press observed starting under an older one never acts (§2.5
+   * "Activation guard").
    */
   readonly generation: number;
 }
@@ -274,12 +275,11 @@ export class AttachController {
   };
   /**
    * The arrival marks the bar last observed (§2.5), from the controller's construction on and
-   * across attempts; the card ids open at construction, until an attempt is attached; and the
-   * cause of an arrival or resync not yet acknowledged by leaving `choose`.
+   * across attempts; and the cards open at construction (id to launch), until the first
+   * attached launch is known.
    */
   private marks: Pick<CardCopy, "requested" | "replaced">;
-  private initialOpen: ReadonlySet<string> | null;
-  private unacked: string | null = null;
+  private initialOpen: ReadonlyMap<string, string> | null;
   /** "Answer in terminal"'s card, used once on its attempt (null: the first, not started yet). */
   private answer: { readonly id: string; attempt: number | null } | null = null;
   /** The guard's generation, and the state it was last advanced for. */
@@ -305,7 +305,7 @@ export class AttachController {
     // The bar starts from the records at construction: what came before is history.
     const copy = cards?.port.copy() ?? NO_COPY;
     this.marks = { requested: copy.requested, replaced: copy.replaced };
-    this.initialOpen = new Set(copy.cards.map((c) => c.approvalId));
+    this.initialOpen = new Map(copy.cards.map((c) => [c.approvalId, c.launch]));
     if (cards !== undefined) {
       // Card replies come over HTTP, whatever the attempt: they settle the latch even after
       // it ended, and a later view catches up on one that arrived while none was mounted.
@@ -801,7 +801,6 @@ export class AttachController {
   }
 
   private setMode(mode: BarMode, bound: string | null, cause: string | null): void {
-    if (mode !== "choose") this.unacked = null;
     this.mode = mode;
     this.boundId = bound;
     this.cause = cause;
@@ -897,34 +896,36 @@ export class AttachController {
     const open = launch === null ? [] : copy.cards.filter((c) => c.launch === launch);
     const ids = new Set(open.map((c) => c.approvalId));
     // A card that arrived and may have closed unseen (its request applied, the copy replaced,
-    // or a card open at construction gone before the attach) stops a raw bar, in every
-    // phase of the attempt; `card` mode keeps its binding (its own rules below still apply).
-    const all = new Set(copy.cards.map((c) => c.approvalId));
+    // or a card of the first attached launch open at construction and gone by the attach)
+    // stops a raw bar, in every phase of the attempt; `card` mode keeps its binding (its own
+    // rules below still apply).
     const requested = copy.requested > this.marks.requested;
     const replaced = copy.replaced > this.marks.replaced;
-    const ended = this.initialOpen !== null && [...this.initialOpen].some((id) => !all.has(id));
+    let ended = false;
+    if (this.initialOpen !== null && launch !== null) {
+      const all = new Set(copy.cards.map((c) => c.approvalId));
+      ended = [...this.initialOpen].some(([id, l]) => l === launch && !all.has(id));
+      this.initialOpen = null;
+    }
+    // A replacement takes precedence: it leaves unknown whether a card ended or why.
+    const ending = replaced ? CHOOSE_RESYNCED : CHOOSE_ENDED;
     if (requested || replaced || ended) {
-      // A replacement leaves it unknown whether a card ended.
-      const cause = replaced && !requested ? CHOOSE_RESYNCED : CHOOSE_ENDED;
-      if (this.mode === "plain" || this.mode === "unbound") this.setMode("choose", null, cause);
-      else if (this.mode === "choose") this.cause = cause;
-      if (this.mode === "choose") this.unacked = cause;
+      if (this.mode === "plain" || this.mode === "unbound") this.setMode("choose", null, ending);
+      else if (this.mode === "choose") this.cause = ending;
     }
     this.marks = { requested: copy.requested, replaced: copy.replaced };
-    if (ended || launch !== null) this.initialOpen = null;
     if (launch !== this.seen.launch || attempt !== this.seen.attempt) {
-      // Nothing carries over to another launch or attempt: the owner chooses again; an
-      // arrival not yet acknowledged keeps its cause (a visible card shows its own).
-      if (this.mode !== "plain" || ids.size > 0) {
-        this.setMode("choose", null, ids.size > 0 ? CHOOSE_OPENED : (this.unacked ?? CHOOSE_REATTACHED));
-      }
+      // Nothing carries over to another launch or attempt: the owner chooses again. A
+      // `choose` already announcing why a card is gone keeps it (a visible card shows its own).
+      const why = this.mode === "choose" && (this.cause === CHOOSE_ENDED || this.cause === CHOOSE_RESYNCED) ? this.cause : null;
+      if (this.mode !== "plain" || ids.size > 0) this.setMode("choose", null, ids.size > 0 ? CHOOSE_OPENED : (why ?? CHOOSE_REATTACHED));
     } else if (this.mode === "card" && (this.boundId === null || !ids.has(this.boundId))) {
-      this.setMode("choose", null, CHOOSE_ENDED);
+      this.setMode("choose", null, ending);
     } else if (this.mode !== "card" && [...ids].some((id) => !this.seen.open.has(id))) {
       // A new card stops a plain or unbound bar (a raw choice ends), and is announced in `choose`.
       this.setMode("choose", null, CHOOSE_OPENED);
     } else if (this.mode === "choose" && [...this.seen.open].some((id) => !ids.has(id))) {
-      this.cause = CHOOSE_ENDED;
+      this.cause = ending;
     }
     if (this.mode === "unbound" && ids.size === 0) this.setMode("plain", null, null);
     this.seen = { launch, attempt, open: ids };

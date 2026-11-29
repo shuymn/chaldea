@@ -1797,6 +1797,83 @@ describe("keybar.arrival", () => {
     expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
   });
 
+  test("a card open at construction for an earlier launch, gone before the attach of the next, leaves the bar plain", async () => {
+    const port = new FakePort();
+    port.setCards([CARD(1, "00000000-0000-4000-8000-0000000000a0")]);
+    const t = setup({ port });
+    t.start();
+    await t.flush();
+    // A contiguous replay: the old launch exits, its card expires, the next launch is reserved.
+    t.port.setCards([]);
+    await t.grant();
+    t.sockets[0]!.msg(ATTACHED());
+    t.ctl.setOperate(true);
+    expect(t.ctl.getState().bar.mode).toBe("plain");
+    t.ctl.barKey("enter", 0);
+    expect(t.sockets[0]!.inputs()).toEqual([{ binary: "\r" }]);
+  });
+
+  test("a card open at construction that a replacement drops before the attach: the attach finds it ended", async () => {
+    const port = new FakePort();
+    port.setCards([CARD(1)]);
+    const t = setup({ port });
+    t.start();
+    await t.flush();
+    t.port.state = { ...t.port.state, replaced: t.port.state.replaced + 1 };
+    t.port.setCards([]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_RESYNCED });
+    // The check of the cards open at construction runs at the attach, the latest fact.
+    await t.grant();
+    t.sockets[0]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
+  });
+
+  test("a replacement before attached keeps its cause through the attach", async () => {
+    const t = setup();
+    t.start();
+    await t.flush();
+    t.port.mark("replaced");
+    await t.grant();
+    t.sockets[0]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_RESYNCED });
+  });
+
+  test("an arrival while the attempt has ended keeps its cause through the Redraw", async () => {
+    const t = setup();
+    const ws = await t.live();
+    ws.end(1006);
+    expect(t.ctl.getState().phase).toBe("ended");
+    t.port.mark("requested");
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets[1]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
+  });
+
+  test("a replacement dropping the open card in one update announces the resync, not the card's end", async () => {
+    const t = setup();
+    t.port.setCards([CARD(1)]);
+    await t.live();
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_OPENED });
+    t.port.state = { ...t.port.state, replaced: t.port.state.replaced + 1 };
+    t.port.setCards([]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cards: [], cause: CHOOSE_RESYNCED });
+  });
+
+  test("a replacement keeping the card, then the card's own close, then a Redraw: the card ended", async () => {
+    const t = setup();
+    t.port.setCards([CARD(1)]);
+    await t.live();
+    t.port.mark("replaced");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_OPENED });
+    t.port.setCards([]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets[1]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
+  });
+
   test("raw to choose on a marks-only notification advances the generation, freshness and open set fixed", async () => {
     const t = await carded([CARD(1)]);
     t.ctl.useRawKeys();
