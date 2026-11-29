@@ -58,22 +58,20 @@ export function useLaunchConfirm(state: State, thread: string, ops: Ops) {
           permission dialog, a queued prompt and its Enter can answer it: Cancel, dismiss it in the terminal, and check
           the composer is empty.
         </p>
+        {/* Scrolls by itself so the actions stay reachable; focusable so keys can scroll it. */}
         {cards.length > 0 && (
-          <>
-            {/* Scrolls by itself so the actions stay reachable; focusable so keys can scroll it. */}
-            <ul
-              className="mt-1 max-h-48 list-disc space-y-1 overflow-y-auto pl-5"
-              role="list"
-              tabIndex={0}
-              aria-label="Open cards"
-            >
-              {cards.map((k) => (
-                <li key={k.approvalId} data-card={k.approvalId} className="break-all">
-                  <span className="font-semibold">{visible(k.toolName)}</span> <code dir="auto">{cardPreview(k.preview)}</code>
-                </li>
-              ))}
-            </ul>
-          </>
+          <ul
+            className="mt-1 max-h-48 list-disc space-y-1 overflow-y-auto pl-5"
+            role="list"
+            tabIndex={0}
+            aria-label="Open cards"
+          >
+            {cards.map((k) => (
+              <li key={k.approvalId} data-card={k.approvalId} className="break-all">
+                <span className="font-semibold">{visible(k.toolName)}</span> <code dir="auto">{cardPreview(k.preview)}</code>
+              </li>
+            ))}
+          </ul>
         )}
         <p className="mt-1">
           If this page sees the open cards or the launch change before you confirm, this closes and nothing is sent.
