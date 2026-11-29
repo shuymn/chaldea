@@ -477,13 +477,22 @@ async function overlap(page: Page, daemon: Daemon, reports: Reports) {
   await bound(page, daemon, thread, card);
   await page.keyboard.press("Enter");
   await expect.poll(() => answers(echo)).toEqual(["\r"]);
-  // Counts the clicks that reach the key `1`, so each case shows its old gesture did click it.
+  // Records the clicks that reach the key `1`, so each case shows its old gesture did click it.
   await page.evaluate(() => {
-    const w = window as unknown as { oneClicks: number };
-    w.oneClicks = 0;
-    window.addEventListener("click", (e) => (w.oneClicks += (e.target as Element).closest?.('[data-key="1"]') ? 1 : 0), true);
+    // Each one's `aria-disabled` as the click lands: the key was operable then, so only the guard
+    // can have dropped it (not a stale copy or `choose`).
+    const w = window as unknown as { oneClicks: string[] };
+    w.oneClicks = [];
+    window.addEventListener(
+      "click",
+      (e) => {
+        const one = (e.target as Element).closest?.('[data-key="1"]');
+        if (one) w.oneClicks.push(one.getAttribute("aria-disabled") ?? "");
+      },
+      true,
+    );
   });
-  const oneClicks = () => page.evaluate(() => (window as unknown as { oneClicks: number }).oneClicks);
+  const oneClicks = () => page.evaluate(() => (window as unknown as { oneClicks: string[] }).oneClicks);
   const supersede = async () => {
     tap.type(0, "@fake permission-hold\r");
     const b = await nextCard(daemon, thread, card);
@@ -532,7 +541,7 @@ for (const rearm of ["card", "raw"] as const) {
     if (rearm === "card") await o.answerB(b);
     else await o.raw();
     await page.mouse.up();
-    expect(await o.oneClicks()).toBe(1);
+    expect(await o.oneClicks()).toEqual(["false"]);
     await o.nothing();
     // A fresh activation acts under the new binding.
     await barKey(page, "1").click();
@@ -561,7 +570,7 @@ test.describe("touch", () => {
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [one] });
     await o.raw();
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await expect.poll(() => o.oneClicks()).toBe(1);
+    await expect.poll(() => o.oneClicks()).toEqual(["false"]);
     await o.nothing();
     // A fresh tap writes once, raw.
     await page.touchscreen.tap(one.x, one.y);
@@ -580,7 +589,7 @@ test("press_overlap (Space)", async ({ daemon, reports, page }) => {
   await o.answerB(b);
   await expect(barKey(page, "1")).toBeFocused();
   await page.keyboard.up(" ");
-  expect(await o.oneClicks()).toBe(1);
+  expect(await o.oneClicks()).toEqual(["false"]);
   await o.nothing();
   await page.keyboard.press(" ");
   await expect.poll(() => o.posts.length).toBe(1);
@@ -597,8 +606,8 @@ test("press_overlap (Enter repeat)", async ({ daemon, reports, page }) => {
   await o.answerB(b);
   await page.keyboard.down("Enter");
   await page.keyboard.down("Enter");
-  // Only the first keydown clicked.
-  expect(await o.oneClicks()).toBe(1);
+  // Only the first keydown clicked (while choosing, so it was disabled).
+  expect(await o.oneClicks()).toEqual(["true"]);
   await o.nothing();
   await page.keyboard.up("Enter");
   await page.keyboard.press("Enter");
