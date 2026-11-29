@@ -396,10 +396,13 @@ fn not_done(e: CommandEnd, err: &mut dyn Write) -> ExitCode {
 /// are not exactly the open ones.
 fn card_open_steps(t: ThreadId, l: LaunchId) -> String {
     format!(
-        "a permission card of this launch is open, or the open cards are not the ones named; \
-         nothing was done. Check the terminal, list the open cards with `chaldea inspect {t}`, \
-         and once no dialog shows, run `chaldea ready {t} --launch {l} --dismiss-card <card> \
-         [--dismiss-card <card>]...` naming every open card"
+        "a permission card of launch {l} is open, or the open cards are not the ones named; \
+         nothing was done. A queued input can be written as soon as the cards close, so go on \
+         only while the terminal shows no dialog and an empty composer in normal edit mode. \
+         List the open cards with `chaldea inspect {t} --json` and keep those whose \
+         `launch_id` is {l}; run `chaldea ready {t} --launch {l} --dismiss-card <card> \
+         [--dismiss-card <card>]...` naming every one, or `chaldea ready {t} --launch {l}` \
+         when none is open"
     )
 }
 

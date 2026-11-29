@@ -884,11 +884,16 @@ fn ready_dismisses_cards() {
         "a plain ready keeps its canonical form: {:?}",
         posts[0].body
     );
-    for needle in [
-        format!("chaldea inspect {t}"),
-        format!("chaldea ready {t} --launch {l} --dismiss-card <card>"),
-        "[--dismiss-card <card>]...".to_owned(),
-    ] {
-        assert!(err.contains(&needle), "{needle}: {err}");
-    }
+    assert_eq!(
+        err,
+        format!(
+            "chaldea: a permission card of launch {l} is open, or the open cards are not the \
+             ones named; nothing was done. A queued input can be written as soon as the cards \
+             close, so go on only while the terminal shows no dialog and an empty composer in \
+             normal edit mode. List the open cards with `chaldea inspect {t} --json` and keep \
+             those whose `launch_id` is {l}; run `chaldea ready {t} --launch {l} --dismiss-card \
+             <card> [--dismiss-card <card>]...` naming every one, or `chaldea ready {t} --launch \
+             {l}` when none is open\n"
+        )
+    );
 }
