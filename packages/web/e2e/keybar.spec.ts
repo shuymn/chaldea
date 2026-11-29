@@ -35,6 +35,9 @@ const barKey = (page: Page, name: string) => bar(page).getByRole("button", { nam
 const barMode = (page: Page) => view(page).locator("[data-bar-mode]");
 const boundCard = (page: Page) => view(page).locator("[data-bound-card]");
 const cardResult = (page: Page) => view(page).locator("[data-card-result]");
+const picker = (page: Page) => view(page).getByRole("combobox", { name: "Card" });
+const rawKeys = (page: Page) => view(page).getByRole("button", { name: "Use raw terminal keys" });
+const cause = (page: Page) => view(page).locator("[data-bar-cause]");
 const banner = (page: Page) => page.getByRole("region", { name: "Attention" });
 
 /** What the CLI read, as text. */
@@ -82,22 +85,34 @@ async function carded(daemon: Daemon, reports: Reports, word: "permission" | "pe
   return { thread, echo, card: await nextCard(daemon, thread) };
 }
 
-/** The page on `thread`, its view attached and operating, the bar bound to `card`. */
+/** Picks `card` in the bar's picker (the bar never binds by itself), then focuses the terminal. */
+async function pick(page: Page, card: string) {
+  await picker(page).selectOption(card);
+  await expect(barMode(page)).toHaveAttribute("data-bar-mode", "card");
+  await expect(boundCard(page)).toHaveAttribute("data-bound-card", card);
+  await tapTerminal(page);
+}
+
+/** The page on `thread`, its view attached and operating, the bar bound to `card` by a pick. */
 async function bound(page: Page, daemon: Daemon, thread: string, card: string) {
   await openThread(page, daemon, thread);
   await openTerminal(page);
   await operating(page);
-  await expect(barMode(page)).toHaveAttribute("data-bar-mode", "card");
-  await expect(boundCard(page)).toHaveAttribute("data-bound-card", card);
+  await expect(barMode(page)).toHaveAttribute("data-bar-mode", "choose");
+  await pick(page, card);
 }
 
-/** Types `@fake permission-hold` and Enter raw (the dialog answered): the old card is superseded, a new one opens. */
+/**
+ * Types `@fake permission-hold` and Enter raw (the dialog answered): the old card is
+ * superseded, a new one opens, the bar asks for a choice, and the new card is picked.
+ */
 async function nextDialog(page: Page, daemon: Daemon, thread: string, old: string): Promise<string> {
   await tapTerminal(page);
   await page.keyboard.type("@fake permission-hold");
   await page.keyboard.press("Enter");
   const card = await nextCard(daemon, thread, old);
-  await expect(boundCard(page)).toHaveAttribute("data-bound-card", card);
+  await expect(barMode(page)).toHaveAttribute("data-bar-mode", "choose");
+  await pick(page, card);
   return card;
 }
 
@@ -150,8 +165,9 @@ test("card_key_answer", async ({ daemon, reports, page }) => {
   await expect.poll(() => answers(echo)).toEqual(["\x1b[B\x1b[B1"]);
   const writes = (await daemon.events(thread)).filter((e) => e.kind === "human_write");
   expect(writes.map((e) => [e.payload.origin, e.payload.approval_id])).toEqual([["card_key", card]]);
-  // The tool ran: the stream closes the card, and the bar leaves card mode.
-  await expect(barMode(page)).toHaveAttribute("data-bar-mode", "plain");
+  // The tool ran: the stream closes the card, and the bar asks for a choice (none is left).
+  await expect(barMode(page)).toHaveAttribute("data-bar-mode", "choose");
+  await expect(cause(page)).toHaveText("Card ended — choose a card");
   expect(await openCards(daemon, thread)).toEqual([]);
 });
 
@@ -216,7 +232,7 @@ test("raw_keys_escape", async ({ daemon, reports, page }) => {
   await barKey(page, "Down").click();
   await expect(view(page).locator("[data-staged]")).toHaveText("Staged: ↓");
   const frames = tap.inputs().length;
-  await view(page).getByRole("button", { name: "Use raw terminal keys" }).click();
+  await rawKeys(page).click();
   await expect(barMode(page)).toHaveAttribute("data-bar-mode", "unbound");
   await expect(view(page).locator("[data-bar-label]")).toHaveText("Unbound terminal keys");
   await expect(view(page).locator("[data-staged]")).toHaveCount(0);
@@ -323,7 +339,10 @@ test("lost_card_reply_redraw", async ({ daemon, reports, page }) => {
   await expect(cardResult(page)).toContainText("Card key: written.");
   await expect(continueButton(page)).toBeEnabled();
   expect(await latchOf(page)).toBe("held");
-  // The deciding keys stay disabled until the stream closes the card, Continue or not.
+  // The new attempt asks for a choice; the re-picked card's deciding keys stay disabled until
+  // the stream closes it, Continue or not.
+  await expect(barMode(page)).toHaveAttribute("data-bar-mode", "choose");
+  await pick(page, card);
   await expect(barKey(page, "Enter")).toHaveAttribute("aria-disabled", "true");
   await continueButton(page).click();
   await expect.poll(() => latchOf(page)).toBe("open");
@@ -423,10 +442,11 @@ test("press_retarget", async ({ daemon, reports, page }) => {
   const one = (await barKey(page, "1").boundingBox())!;
   await page.mouse.move(one.x + one.width / 2, one.y + one.height / 2);
   await page.mouse.down();
-  // The stream replaces A with B (a prompt line typed into the CLI supersedes A, opens B).
+  // The stream replaces A with B (a prompt line typed into the CLI supersedes A, opens B): the
+  // bar asks for a choice.
   tap.type(0, "@fake permission-hold\r");
   const b = await nextCard(daemon, thread, card);
-  await expect(boundCard(page)).toHaveAttribute("data-bound-card", b);
+  await expect(barMode(page)).toHaveAttribute("data-bar-mode", "choose");
   // Enter on the key that was focused, then the pointer released on `1`: neither lands on B,
   // and nothing goes out as raw input.
   await page.keyboard.press("Enter");
@@ -434,9 +454,11 @@ test("press_retarget", async ({ daemon, reports, page }) => {
   await page.waitForTimeout(SILENCE_MS);
   expect(posts).toEqual([]);
   expect(typedText(tap.inputs())).toBe("\r");
+  // A fresh press on B, once picked, goes to B.
+  await pick(page, b);
   await expect(view(page).locator("[data-staged]")).toHaveText("Staged: none");
-  // A fresh press on B goes to B.
   await barKey(page, "1").click();
   await expect.poll(() => posts.length).toBe(1);
   expect(keyArgs(posts[0])).toMatchObject({ approval_id: b, keys: [{ char: "1" }] });
 });
+

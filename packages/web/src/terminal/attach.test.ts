@@ -10,9 +10,28 @@ import type { KeyToken } from "@chaldea/contracts/generated/KeyToken";
 import type { Ghostty } from "ghostty-web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { AttachController, type AttachSocket, closeReason, type CredentialView, RESIZE_DEBOUNCE_MS } from "./attach";
+import {
+  AttachController,
+  type AttachSocket,
+  CHOOSE_ENDED,
+  CHOOSE_OPENED,
+  CHOOSE_REATTACHED,
+  closeReason,
+  type CredentialView,
+  RESIZE_DEBOUNCE_MS,
+} from "./attach";
 import type { Emulator, Size } from "./ghostty";
-import { type Card, type CardCommand, type CardCopy, CardMemory, type CardPort, keyBytes, MAX_STAGED } from "./keys";
+import {
+  ActivationGuard,
+  type Card,
+  type CardCommand,
+  type CardCopy,
+  CardMemory,
+  type CardPort,
+  CLICK_WINDOW_MS,
+  keyBytes,
+  MAX_STAGED,
+} from "./keys";
 import { Latches } from "./latch";
 
 const THREAD = "00000000-0000-4000-8000-000000000001";
@@ -1102,12 +1121,14 @@ const CARD = (n = 1, launch = LAUNCH): Card => ({
   preview: `{"command":"echo ${n}"}`,
 });
 
-/** A live, operating view whose thread has `cards` open. */
+/** A live, operating view whose thread has `cards` open, the first of them picked. */
 async function carded(cards: Card[] = [CARD()], o: Parameters<typeof setup>[0] = {}) {
   const t = setup(o);
   t.port.setCards(cards);
   const ws = await t.live();
   t.ctl.setOperate(true);
+  const first = cards.find((c) => c.launch === LAUNCH);
+  if (first !== undefined) t.ctl.pickCard(first.approvalId);
   return { ...t, ws };
 }
 
@@ -1126,7 +1147,7 @@ describe("keybar.encode", () => {
     const em = t.emulators[0]!;
     for (const decckm of [false, true]) {
       em.decckm = decckm;
-      for (const [tok] of TOKENS) t.ctl.barKey(tok, 0, t.ctl.getState().bar.binding);
+      for (const [tok] of TOKENS) t.ctl.barKey(tok, 0);
     }
     expect(ws.inputs()).toEqual(
       [...TOKENS.map(([, n]) => n), ...TOKENS.map(([, , a]) => a)].map((b) => ({ binary: b })),
@@ -1138,11 +1159,11 @@ describe("keybar.encode", () => {
   test("while Operate is off, or the attempt ended, the bar writes nothing", async () => {
     const t = setup();
     const ws = await t.live();
-    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0, t.ctl.getState().bar.binding);
+    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0);
     expect(t.ctl.getState().bar.enabled).toBe(false);
     t.ctl.setOperate(true);
     t.ctl.hide();
-    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0, t.ctl.getState().bar.binding);
+    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0);
     expect(ws.inputs()).toEqual([]);
   });
 
@@ -1151,14 +1172,14 @@ describe("keybar.encode", () => {
     const ws = await t.live();
     t.ctl.setOperate(true);
     t.wrapper.dispatchEvent(new CompositionEvent("compositionstart"));
-    t.ctl.barKey("enter", 10, t.ctl.getState().bar.binding);
-    t.ctl.barKey("tab", 10, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 10);
+    t.ctl.barKey("tab", 10);
     const ce = new CompositionEvent("compositionend", { data: "" });
     t.wrapper.dispatchEvent(ce);
     const end = ce.timeStamp;
-    t.ctl.barKey("enter", end + 10, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", end + 10);
     expect(ws.inputs()).toEqual([{ binary: "\t" }]);
-    t.ctl.barKey("enter", end + 100, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", end + 100);
     expect(ws.inputs()).toEqual([{ binary: "\t" }, { binary: "\r" }]);
   });
 
@@ -1167,7 +1188,7 @@ describe("keybar.encode", () => {
     const ws = await t.live();
     t.ctl.setOperate(true);
     t.paste("p");
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
     expect(ws.inputs()).toEqual([{ type: "paste", paste_id: "p1", text: "p" }]);
     expect(t.latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", why: "refused" });
   });
@@ -1177,24 +1198,24 @@ describe("keybar.card", () => {
   test("arrows stage; one deciding key sends one key request with the staged arrows, no attach byte", async () => {
     const t = await carded();
     expect(t.ctl.getState().bar).toMatchObject({ mode: "card", bound: CARD(), decide: true });
-    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
-    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("down", 0);
+    t.ctl.barKey("down", 0);
     expect(t.ctl.getState().bar.staged).toEqual(["down", "down"]);
     expect(t.port.sent).toEqual([]);
-    t.ctl.barKey({ char: "1" }, 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey({ char: "1" }, 0);
     expect(t.port.sent).toEqual([{ id: "c1", launch: LAUNCH, keys: ["down", "down", { char: "1" }], approval: "a1" }]);
     expect(t.ws.inputs()).toEqual([]);
     expect(t.latches.state(THREAD, LAUNCH)).toEqual({ kind: "busy", req: { cause: "card", id: "c1" } });
     expect(t.ctl.getState().bar.staged).toEqual([]);
     // In flight: deciding keys are disabled, and a tap sends nothing more.
     expect(t.ctl.getState().bar.decide).toBe(false);
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
     expect(t.port.sent).toHaveLength(1);
   });
 
   test("at most 31 arrows stage; Clear drops them", async () => {
     const t = await carded();
-    for (let i = 0; i < MAX_STAGED + 3; i++) t.ctl.barKey("up", 0, t.ctl.getState().bar.binding);
+    for (let i = 0; i < MAX_STAGED + 3; i++) t.ctl.barKey("up", 0);
     expect(t.ctl.getState().bar.staged).toHaveLength(31);
     t.ctl.clearStaged();
     expect(t.ctl.getState().bar.staged).toEqual([]);
@@ -1202,18 +1223,19 @@ describe("keybar.card", () => {
 
   test("staged arrows clear on a card, Operate, or socket change", async () => {
     const t = await carded([CARD(1), CARD(2)]);
-    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
-    t.ctl.bindCard("a2");
+    t.ctl.barKey("down", 0);
+    t.ctl.pickCard("a2");
     expect(t.ctl.getState().bar).toMatchObject({ bound: CARD(2), staged: [] });
-    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("down", 0);
     t.ctl.setOperate(false);
     t.ctl.setOperate(true);
     expect(t.ctl.getState().bar.staged).toEqual([]);
-    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
-    // The bound card closes: the bar binds the next one, nothing staged.
+    t.ctl.barKey("down", 0);
+    // The bound card closes: the bar asks for a choice, nothing staged.
     t.port.setCards([CARD(1)]);
-    expect(t.ctl.getState().bar).toMatchObject({ bound: CARD(1), staged: [] });
-    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", bound: null, staged: [] });
+    t.ctl.pickCard("a1");
+    t.ctl.barKey("down", 0);
     t.ctl.redraw();
     await t.grant();
     t.sockets[1]!.msg(ATTACHED());
@@ -1223,24 +1245,25 @@ describe("keybar.card", () => {
 
   test("written: the latch opens, and deciding keys stay disabled until the stream closes the card", async () => {
     const t = await carded();
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
     t.port.reply("c1", { outcome: "written" });
     expect(t.latches.state(THREAD, LAUNCH)).toEqual({ kind: "open" });
     expect(t.ctl.getState().bar).toMatchObject({ mode: "card", decide: false });
-    t.ctl.barKey({ char: "2" }, 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey({ char: "2" }, 0);
     expect(t.port.sent).toHaveLength(1);
     // No automatic raw fallback either.
     expect(t.ws.inputs()).toEqual([]);
     // Superseded (the stream closed it): no card is bound, and a later card is a fresh one.
     t.port.setCards([]);
-    expect(t.ctl.getState().bar).toMatchObject({ mode: "plain", bound: null });
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", bound: null, cause: CHOOSE_ENDED });
     t.port.setCards([CARD(2)]);
+    t.ctl.pickCard("a2");
     expect(t.ctl.getState().bar).toMatchObject({ mode: "card", bound: CARD(2), decide: true });
   });
 
   test("an uncertain reply holds the latch and keeps deciding keys disabled", async () => {
     const t = await carded();
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
     t.port.reply("c1", { outcome: "uncertain", unknown: true });
     expect(t.latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", why: "uncertain", req: { cause: "card", id: "c1" } });
     expect(t.ctl.getState().bar).toMatchObject({ decide: false, forget: true });
@@ -1254,7 +1277,7 @@ describe("keybar.card", () => {
 
   test("a zero-byte reply (key_not_written) opens the latch and the deciding keys again", async () => {
     const t = await carded();
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
     t.port.reply("c1", { outcome: "zero" });
     expect(t.latches.state(THREAD, LAUNCH)).toEqual({ kind: "open" });
     expect(t.ctl.getState().bar.decide).toBe(true);
@@ -1263,7 +1286,7 @@ describe("keybar.card", () => {
   test("W2 refusing the gesture sends nothing and leaves the latch open", async () => {
     const t = await carded();
     t.port.refuse = true;
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
     expect(t.latches.state(THREAD, LAUNCH)).toEqual({ kind: "open" });
     expect(t.ctl.getState().bar.decide).toBe(true);
   });
@@ -1271,26 +1294,26 @@ describe("keybar.card", () => {
   test("a card tap while a paste is in flight is refused and holds the latch; no request", async () => {
     const t = await carded();
     t.paste("p");
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
     expect(t.port.sent).toEqual([]);
     expect(t.latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", why: "refused", req: { cause: "paste" } });
   });
 
   test("while Operate is off, no card key or Retry sends", async () => {
     const t = await carded();
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
     t.port.reply("c1", { outcome: "zero", retryable: true });
     expect(t.ctl.getState().bar.retry).toBe(true);
     t.ctl.setOperate(false);
     expect(t.ctl.getState().bar.retry).toBe(false);
     t.ctl.retryCard();
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
     expect([t.port.sent.length, t.port.retried]).toEqual([1, []]);
   });
 
   test("Retry of a not-done request: from open, the same command; a changed card, launch, or attempt disables it", async () => {
     const t = await carded([CARD(1), CARD(2)]);
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
     t.port.reply("c1", { outcome: "zero", retryable: true });
     expect(t.ctl.getState().bar.retry).toBe(true);
     t.ctl.retryCard();
@@ -1298,15 +1321,15 @@ describe("keybar.card", () => {
     expect(t.latches.state(THREAD, LAUNCH)).toEqual({ kind: "busy", req: { cause: "card", id: "c1" } });
     t.port.reply("c1", { outcome: "zero", retryable: true });
     // Another card bound: disabled.
-    t.ctl.bindCard("a2");
+    t.ctl.pickCard("a2");
     expect(t.ctl.getState().bar.retry).toBe(false);
     t.ctl.retryCard();
     expect(t.port.retried).toEqual(["c1"]);
-    t.ctl.bindCard("a1");
+    t.ctl.pickCard("a1");
     expect(t.ctl.getState().bar.retry).toBe(true);
     // Not from held.
     t.paste("p");
-    t.ctl.barKey("tab", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("tab", 0);
     expect(t.ctl.getState().bar.retry).toBe(false);
     t.ws.msg({ type: "paste_result", paste_id: "p1", outcome: "written", bytes_written: 1, reason: null });
     t.ctl.continueWrites();
@@ -1316,7 +1339,8 @@ describe("keybar.card", () => {
     await t.grant();
     t.sockets[1]!.msg(ATTACHED());
     t.ctl.setOperate(true);
-    expect(t.ctl.getState().bar.retry).toBe(false);
+    t.ctl.pickCard("a1");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "card", retry: false });
     t.ctl.retryCard();
     expect(t.port.retried).toEqual(["c1"]);
   });
@@ -1324,32 +1348,33 @@ describe("keybar.card", () => {
   test("a card of another launch, or none: plain mode", async () => {
     const t = await carded([CARD(1, "other-launch")]);
     expect(t.ctl.getState().bar).toMatchObject({ mode: "plain", bound: null });
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
     expect(t.ws.inputs()).toEqual([{ binary: "\r" }]);
     expect(t.port.sent).toEqual([]);
   });
 
-  test("a stale copy while bound disables the bar; it never unbinds", async () => {
+  test("a stale copy disables the key row and keeps the binding", async () => {
     const t = await carded();
     t.port.setCards([CARD()], false);
-    expect(t.ctl.getState().bar).toMatchObject({ mode: "stale", bound: CARD() });
-    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0, t.ctl.getState().bar.binding);
-    t.ctl.useRawKeys();
-    expect([t.port.sent, t.ws.inputs(), t.ctl.getState().bar.mode]).toEqual([[], [], "stale"]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "card", current: false, bound: CARD() });
+    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0);
+    expect([t.port.sent, t.ws.inputs()]).toEqual([[], []]);
     t.port.setCards([CARD()], true);
-    expect(t.ctl.getState().bar.mode).toBe("card");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "card", current: true });
+    t.ctl.barKey("enter", 0);
+    expect(t.port.sent).toHaveLength(1);
   });
 
   test("Use raw terminal keys writes nothing, clears staged keys and Retry; the next tap is plain bytes", async () => {
     const t = await carded();
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
     t.port.reply("c1", { outcome: "zero", retryable: true });
-    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("down", 0);
     t.ctl.useRawKeys();
     expect(t.ctl.getState().bar).toMatchObject({ mode: "unbound", staged: [], retry: false });
     expect(t.ws.inputs()).toEqual([]);
-    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("down", 0);
+    t.ctl.barKey("enter", 0);
     expect(t.ws.inputs()).toEqual([{ binary: "\x1b[B" }, { binary: "\r" }]);
     expect(t.port.sent).toHaveLength(1);
   });
@@ -1359,7 +1384,7 @@ describe("keybar.card", () => {
     const memory = new CardMemory();
     const port = new FakePort();
     const t = await carded([CARD()], { latches, memory, port });
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
     t.ctl.redraw();
     expect(latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", why: "interrupted", replied: false });
     t.ctl.dispose();
@@ -1370,35 +1395,225 @@ describe("keybar.card", () => {
     const u = setup({ latches, memory, port });
     expect(latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", replied: true, uncertain: false });
     await u.live();
-    expect(u.ctl.getState()).toMatchObject({ canContinue: true, bar: { mode: "card", decide: false } });
+    u.ctl.setOperate(true);
+    expect(u.ctl.getState()).toMatchObject({ canContinue: true, bar: { mode: "choose", cause: CHOOSE_OPENED } });
+    u.ctl.pickCard("a1");
+    expect(u.ctl.getState().bar).toMatchObject({ mode: "card", decide: false });
   });
 });
 
-describe("keybar.binding", () => {
-  test("a press rendered for card A is dropped once the stream has moved to B, or to no card", async () => {
-    const t = await carded([CARD(1)]);
-    const onA = t.ctl.getState().bar.binding;
+describe("keybar.modes", () => {
+  test("a card arriving while plain stops the bar in choose: every key sends nothing until a pick", async () => {
+    const t = setup();
+    const ws = await t.live();
+    t.ctl.setOperate(true);
+    t.port.setCards([CARD(1)]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", bound: null, cause: CHOOSE_OPENED });
+    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0);
+    expect([t.port.sent, ws.inputs()]).toEqual([[], []]);
+    t.ctl.pickCard("a1");
+    t.ctl.barKey({ char: "1" }, 0);
+    expect(t.port.sent.map((x) => x.approval)).toEqual(["a1"]);
+    expect(ws.inputs()).toEqual([]);
+  });
+
+  test("the bound card closing, and the last card closing, leave the bar in choose", async () => {
+    const t = await carded([CARD(1), CARD(2)]);
     t.port.setCards([CARD(2)]);
-    t.ctl.barKey({ char: "1" }, 0, onA);
-    expect(t.port.sent).toEqual([]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", bound: null, cause: CHOOSE_ENDED });
+    t.ctl.pickCard("a2");
     t.port.setCards([]);
-    t.ctl.barKey({ char: "1" }, 0, onA);
-    expect(t.ws.inputs()).toEqual([]);
-    // A plain press is dropped once a card opened, and one rendered for another attempt too.
-    const plain = t.ctl.getState().bar.binding;
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cards: [], cause: CHOOSE_ENDED });
+    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0);
+    expect([t.port.sent, t.ws.inputs()]).toEqual([[], []]);
+    // While choosing, each change is announced.
     t.port.setCards([CARD(3)]);
-    t.ctl.barKey({ char: "1" }, 0, plain);
-    expect(t.port.sent).toEqual([]);
-    const before = t.ctl.getState().bar.binding;
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_OPENED });
+    t.port.setCards([]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
+    // With no card open, raw keys return the bar to plain.
+    t.ctl.useRawKeys();
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "plain", cause: null });
+    t.ctl.barKey("enter", 0);
+    expect(t.ws.inputs()).toEqual([{ binary: "\r" }]);
+  });
+
+  test("a raw choice ends when a new card opens, and goes plain when the last card closes", async () => {
+    const t = await carded([CARD(1)]);
+    t.ctl.useRawKeys();
+    expect(t.ctl.getState().bar.mode).toBe("unbound");
+    // An unchanged card set keeps it.
+    t.port.setCards([CARD(1)]);
+    expect(t.ctl.getState().bar.mode).toBe("unbound");
+    t.port.setCards([CARD(1), CARD(2)]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_OPENED });
+    t.ctl.useRawKeys();
+    t.port.setCards([]);
+    expect(t.ctl.getState().bar.mode).toBe("plain");
+  });
+
+  test("a launch or attempt change enters choose, also with no card left; a plain bar with no card stays plain", async () => {
+    const t = await carded([CARD(1)]);
     t.ctl.redraw();
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_REATTACHED });
     await t.grant();
     t.sockets[1]!.msg(ATTACHED());
     t.ctl.setOperate(true);
-    t.ctl.barKey({ char: "1" }, 0, before);
-    expect(t.port.sent).toEqual([]);
-    // Unchanged, it goes.
-    t.ctl.barKey({ char: "1" }, 0, t.ctl.getState().bar.binding);
-    expect(t.port.sent.map((x) => x.approval)).toEqual(["a3"]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_OPENED });
+    t.port.setCards([]);
+    t.ctl.useRawKeys();
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets[2]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar.mode).toBe("plain");
+    // Unbound on one attempt does not carry to the next.
+    t.port.setCards([CARD(3)]);
+    t.ctl.useRawKeys();
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets[3]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar.mode).toBe("choose");
+  });
+
+  test("picking writes zero bytes; a held latch stays held; a re-pick keeps the may-have-written lockout", async () => {
+    const t = await carded([CARD(1), CARD(2)]);
+    t.ctl.barKey("enter", 0);
+    t.port.reply("c1", { outcome: "written" });
+    t.paste("p");
+    t.ctl.barKey("tab", 0);
+    expect(t.latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held" });
+    const inputs = t.ws.inputs().length;
+    t.ctl.pickCard("a2");
+    t.ctl.pickCard("a1");
+    t.ctl.useRawKeys();
+    t.ctl.pickCard("a1");
+    expect(t.latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held" });
+    expect([t.ws.inputs().length, t.port.sent.length]).toEqual([inputs, 1]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "card", decide: false });
+    // A card that is not open is not picked.
+    t.ctl.pickCard("a9");
+    expect(t.ctl.getState().bar.bound).toEqual(CARD(1));
+  });
+});
+
+describe("keybar.answer", () => {
+  test("Answer in terminal binds on the attempt that opens the view, once it is live", async () => {
+    const t = setup();
+    t.port.setCards([CARD(1), CARD(2)]);
+    t.ctl.answerCard("a2");
+    await t.live();
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "card", bound: CARD(2) });
+    // Used once: a later attempt chooses again.
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets[1]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar.mode).toBe("choose");
+  });
+
+  test("on a live view it binds at once; a card no longer open gives choose", async () => {
+    const t = await carded([CARD(1), CARD(2)]);
+    t.ctl.useRawKeys();
+    t.ctl.answerCard("a2");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "card", bound: CARD(2) });
+    t.ctl.answerCard("a9");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
+  });
+
+  test("dropped when its attempt ends before it is live", async () => {
+    const t = setup();
+    t.port.setCards([CARD(1)]);
+    t.start();
+    await new Promise((ok) => setTimeout(ok, 0));
+    expect(t.ctl.getState().phase).toBe("connecting");
+    t.ctl.answerCard("a1");
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets.at(-1)!.msg(ATTACHED());
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", bound: null });
+  });
+});
+
+describe("keybar.generation", () => {
+  test("it advances on each mode, binding, open-set, launch, attempt, Operate, stale, Continue, and slot change, and only then", async () => {
+    const t = await carded([CARD(1), CARD(2)]);
+    const gen = () => t.ctl.getState().bar.generation;
+    const steps: [string, () => unknown][] = [
+      ["binding", () => t.ctl.pickCard("a2")],
+      ["mode", () => t.ctl.useRawKeys()],
+      ["open set", () => t.port.setCards([CARD(1), CARD(2), CARD(3)])],
+      ["binding again", () => t.ctl.pickCard("a3")],
+      ["stale", () => t.port.setCards([CARD(1), CARD(2), CARD(3)], false)],
+      ["current", () => t.port.setCards([CARD(1), CARD(2), CARD(3)], true)],
+      ["Operate", () => t.ctl.setOperate(false)],
+      ["Operate on", () => t.ctl.setOperate(true)],
+      ["slot", () => t.ctl.barKey("enter", 0)],
+      ["slot reply", () => t.port.reply("c1", { outcome: "uncertain", unknown: true })],
+      ["Continue", () => t.ctl.continueWrites()],
+    ];
+    for (const [what, step] of steps) {
+      const before = gen();
+      step();
+      expect(gen(), what).toBeGreaterThan(before);
+    }
+    // The same set in another order, staging, and Clear are not changes.
+    const before = gen();
+    t.port.setCards([CARD(3), CARD(2), CARD(1)]);
+    t.ctl.barKey("down", 0);
+    t.ctl.clearStaged();
+    expect(gen()).toBe(before);
+    t.ctl.redraw();
+    expect(gen()).toBeGreaterThan(before);
+  });
+});
+
+describe("keybar.guard", () => {
+  test("a click with no observed start acts", () => {
+    const g = new ActivationGuard();
+    expect(g.click("1", 5, 0)).toBe(true);
+  });
+
+  test("a press acts only if its click completes on the same key under the same generation", () => {
+    const g = new ActivationGuard();
+    g.start("p1", "1", 5);
+    g.release("p1", 10);
+    expect(g.click("1", 5, 12)).toBe(true);
+    // Consumed: the next click has no start.
+    expect(g.click("1", 6, 13)).toBe(true);
+    g.start("p1", "1", 5);
+    g.release("p1", 20);
+    expect(g.click("1", 6, 22)).toBe(false);
+    g.start("p1", "1", 7);
+    g.release("p1", 30);
+    expect(g.click("2", 7, 31)).toBe(false);
+  });
+
+  test("a keyboard press: Enter clicks before keyup, Space after it; held across a change it is dropped", () => {
+    const g = new ActivationGuard();
+    g.start("kbd", "Enter", 1);
+    expect(g.click("Enter", 1, 0)).toBe(true);
+    g.release("kbd", 1);
+    g.start("kbd", "1", 1);
+    g.release("kbd", 100);
+    expect(g.click("1", 2, 100)).toBe(false);
+  });
+
+  test("any other click while a press is held is dropped; a cancel or blur clears the starts", () => {
+    const g = new ActivationGuard();
+    g.start("p1", "1", 1);
+    expect(g.click("2", 1, 0)).toBe(false);
+    g.cancel("p1");
+    expect(g.click("2", 1, 0)).toBe(true);
+    g.start("p1", "1", 1);
+    g.start("kbd", "2", 1);
+    g.cancel();
+    expect(g.click("3", 1, 0)).toBe(true);
+  });
+
+  test("a released start waits for its click only within the window", () => {
+    const g = new ActivationGuard();
+    g.start("p1", "1", 1);
+    g.release("p1", 0);
+    expect(g.click("2", 1, CLICK_WINDOW_MS + 1)).toBe(true);
   });
 });
 
@@ -1408,14 +1623,15 @@ describe("keybar.slot", () => {
     const memory = new CardMemory();
     const port = new FakePort();
     const t = await carded([CARD(1)], { latches, memory, port });
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
     port.reply("c1", { outcome: "uncertain", unknown: true });
     port.setCards([CARD(2)]);
+    t.ctl.pickCard("a2");
     t.ctl.continueWrites();
-    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("down", 0);
     // W2 refuses B's request: its slot still holds A's unknown command.
     port.refuse = true;
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
     expect(port.sent.map((x) => x.id)).toEqual(["c1", "c2"]);
     expect(t.ctl.getState().bar).toMatchObject({ staged: ["down"], forget: true, decide: true });
     expect(latches.state(THREAD, LAUNCH)).toEqual({ kind: "open" });
@@ -1433,8 +1649,8 @@ describe("keybar.slot", () => {
 describe("keybar.refused", () => {
   test("a second deciding tap on the in-flight card is refused through the latch: held, no second POST", async () => {
     const t = await carded();
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
-    t.ctl.barKey({ char: "1" }, 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
+    t.ctl.barKey({ char: "1" }, 0);
     expect(t.port.sent).toHaveLength(1);
     expect(t.latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", why: "refused", req: { cause: "card", id: "c1" } });
     // Its `written` reply makes Continue available; it never reopens the latch by itself.
@@ -1443,7 +1659,7 @@ describe("keybar.refused", () => {
     expect(t.ctl.getState().canContinue).toBe(true);
     // After the reply, a deciding tap on the attempted card changes nothing.
     t.ctl.continueWrites();
-    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0);
     expect([t.port.sent.length, t.latches.state(THREAD, LAUNCH).kind]).toEqual([1, "open"]);
   });
 });
@@ -1451,13 +1667,13 @@ describe("keybar.refused", () => {
 describe("keybar.staged", () => {
   test("a failed resize or a disconnect that turns Operate off drops the staged arrows", async () => {
     const t = await carded();
-    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("down", 0);
     t.ws.msg({ type: "size", cols: 80, rows: 24, ok: false });
     // Dropped by the failed resize itself, before Operate is turned on again.
     expect(t.ctl.getState().bar.staged).toEqual([]);
     t.ctl.setOperate(true);
     expect(t.ctl.getState().bar.staged).toEqual([]);
-    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("down", 0);
     t.ws.end(1006);
     expect(t.ctl.getState().bar.staged).toEqual([]);
     t.ctl.redraw();

@@ -3,13 +3,14 @@
 // beside the terminal inside the lazy chunk. Its buttons keep the terminal's focus
 // (`preventDefault` on `pointerdown`) and are disabled through `aria-disabled`, so they stay
 // reachable by the arrow keys. Every tap goes to the controller, which writes only through the
-// one write latch.
+// one write latch, and only after the activation guard (§2.5) lets the click through: a press
+// begun under one generation never acts under another.
 
 import type { KeyToken } from "@chaldea/contracts/generated/KeyToken";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { AttachController, BarView } from "./attach";
-import { BAR, isNav, tokenLabel } from "./keys";
+import { ActivationGuard, BAR, isNav, tokenLabel } from "./keys";
 
 const GROUPS = ["Control keys", "Arrow keys", "Choices", "Enter"];
 
@@ -45,52 +46,90 @@ function useRovingFallback(bar: React.RefObject<HTMLDivElement | null>): void {
   }, [bar]);
 }
 
+/** The guard's window listeners: a release, cancel, or blur ends the presses it observed. */
+function useGuard(): ActivationGuard {
+  const [guard] = useState(() => new ActivationGuard());
+  useEffect(() => {
+    const up = (e: PointerEvent) => guard.release(`p${e.pointerId}`, e.timeStamp);
+    const cancel = (e: PointerEvent) => guard.cancel(`p${e.pointerId}`);
+    const keyup = (e: KeyboardEvent) => guard.release("kbd", e.timeStamp);
+    // The window's own blur (the capture listener also sees every element's).
+    const blur = (e: FocusEvent) => {
+      if (e.target === e.currentTarget) guard.cancel();
+    };
+    const opts = { capture: true };
+    window.addEventListener("pointerup", up, opts);
+    window.addEventListener("pointercancel", cancel, opts);
+    window.addEventListener("keyup", keyup, opts);
+    window.addEventListener("blur", blur, opts);
+    return () => {
+      window.removeEventListener("pointerup", up, opts);
+      window.removeEventListener("pointercancel", cancel, opts);
+      window.removeEventListener("keyup", keyup, opts);
+      window.removeEventListener("blur", blur, opts);
+    };
+  }, [guard]);
+  return guard;
+}
+
 function barLabel(bar: BarView): string {
-  switch (bar.mode) {
-    case "plain":
-      return "Terminal keys";
-    case "unbound":
-      return "Unbound terminal keys";
-    case "card":
-      return `Card keys: ${bar.bound?.toolName ?? ""}`;
-    case "stale":
-      return `Card keys: ${bar.bound?.toolName ?? ""} (waiting for the thread to catch up)`;
-  }
+  const label = (() => {
+    switch (bar.mode) {
+      case "plain":
+        return "Terminal keys";
+      case "choose":
+        return "Choose a card";
+      case "unbound":
+        return "Unbound terminal keys";
+      case "card":
+        return `Card keys: ${bar.bound?.toolName ?? ""}`;
+    }
+  })();
+  return bar.current ? label : `${label} (waiting for the thread to catch up)`;
 }
 
 export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: string }) {
   const { bar, ctl, id } = props;
   const ref = useRef<HTMLDivElement>(null);
   useRovingFallback(ref);
-  const usable = (t: KeyToken) => bar.enabled && bar.mode !== "stale" && (bar.mode !== "card" || isNav(t) || bar.decide);
+  const guard = useGuard();
+  const generation = () => ctl?.getState().bar.generation ?? -1;
+  /**
+   * The guard's handlers for control `key`: its press starts (`keys` limits the keyboard ones,
+   * whose repeats never activate), and its activation, which runs `act` only if the guard lets
+   * it through.
+   */
+  const guarded = (key: string, keys: (e: React.KeyboardEvent) => boolean = (e) => e.key === "Enter" || e.key === " ") => ({
+    onPointerDown: (e: React.PointerEvent) => guard.start(`p${e.pointerId}`, key, generation()),
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (!keys(e)) return;
+      if (e.repeat) {
+        // A held key's repeats are not fresh presses (as the terminal drops a refused key's
+        // repeats, §6.0 "Keyboard").
+        e.preventDefault();
+        return;
+      }
+      guard.start("kbd", key, generation());
+    },
+    act: (e: React.SyntheticEvent, act: () => void) => {
+      if (guard.click(key, generation(), e.timeStamp)) act();
+    },
+  });
+  const usable = (t: KeyToken) =>
+    bar.enabled && bar.current && bar.mode !== "choose" && (bar.mode !== "card" || isNav(t) || bar.decide);
   const labelId = `${id}-label`;
+  const picker = guarded("picker", () => true);
+  const raw = guarded("raw");
+  const clear = guarded("clear");
+  const retry = guarded("retry");
+  const forget = guarded("forget");
   return (
     <div className="keybar flex flex-col gap-1" data-bar-mode={bar.mode}>
-      <p id={labelId} className="text-sm font-semibold" data-bar-label="">
+      {/* The label is one line and the key row comes next: what changes with the mode is
+          below the keys, so they never move under a press. */}
+      <p id={labelId} className="truncate text-sm font-semibold" data-bar-label="">
         {barLabel(bar)}
       </p>
-      {bar.bound !== null && (
-        <p className="text-sm break-words" data-bound-card={bar.bound.approvalId} dir="auto">
-          {bar.bound.toolName}: {bar.bound.preview.slice(0, 200)}
-        </p>
-      )}
-      {bar.cards.length > 1 && bar.bound !== null && (
-        <label className="flex items-center gap-2 text-sm">
-          Card
-          <select
-            className="field"
-            value={bar.bound.approvalId}
-            disabled={!bar.enabled}
-            onChange={(e) => ctl?.bindCard(e.currentTarget.value)}
-          >
-            {bar.cards.map((c) => (
-              <option key={c.approvalId} value={c.approvalId}>
-                {c.toolName}: {c.preview.slice(0, 60)}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
       <div
         ref={ref}
         role="toolbar"
@@ -103,30 +142,30 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
             {g > 0 && <span role="separator" aria-orientation="vertical" className="keybar-sep" />}
             <span role="group" aria-label={GROUPS[g]} className="flex gap-1">
               {group.map((k) => {
-                const off = !usable(k.token);
+                const key = guarded(k.label);
                 return (
-                  // Keyed by the binding: a change of mode, card, launch, or attempt remounts
-                  // the keys, so a press begun before it never clicks after it.
+                  // Mounted across every mode and binding (focus and the one Tab stop stay);
+                  // the guard keeps a press from acting under another.
                   <button
-                    key={`${k.label} ${bar.binding}`}
+                    key={k.label}
                     type="button"
                     className="control keybar-key"
                     aria-label={k.name}
-                    aria-disabled={off}
+                    aria-disabled={!usable(k.token)}
                     data-key={k.label}
-                    // The terminal keeps focus (§6.0 "Focus").
-                    onPointerDown={(e) => e.preventDefault()}
-                    onKeyDown={(e) => {
-                      if (e.key !== "Enter" && e.key !== " ") return;
-                      // A held key's repeats are not fresh presses: no repeated activation
-                      // (as the terminal drops a refused key's repeats, §6.0 "Keyboard").
-                      if (e.repeat) e.preventDefault();
+                    onPointerDown={(e) => {
+                      // The terminal keeps focus (§6.0 "Focus").
+                      e.preventDefault();
+                      key.onPointerDown(e);
                     }}
-                    onClick={(e) => {
-                      // A disabled deciding key still reaches the controller, so the latch can
-                      // refuse it while a request is in flight.
-                      if (bar.enabled) ctl?.barKey(k.token, e.timeStamp, bar.binding);
-                    }}
+                    onKeyDown={key.onKeyDown}
+                    onClick={(e) =>
+                      key.act(e, () => {
+                        // A disabled deciding key still reaches the controller, so the latch
+                        // can refuse it while a request is in flight.
+                        if (ctl?.getState().bar.enabled) ctl.barKey(k.token, e.timeStamp);
+                      })
+                    }
                   >
                     {k.label}
                   </button>
@@ -136,16 +175,69 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
           </span>
         ))}
       </div>
+      <p role="status" className="text-sm" data-bar-cause="">
+        {bar.cause ?? ""}
+      </p>
+      {bar.bound !== null && (
+        <p className="text-sm break-words" data-bound-card={bar.bound.approvalId} dir="auto">
+          {bar.bound.toolName}: {bar.bound.preview.slice(0, 200)}
+        </p>
+      )}
+      {(bar.cards.length > 0 || bar.mode === "choose") && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          {bar.cards.length > 0 && (
+            <label className="flex items-center gap-2">
+              Card
+              <select
+                className="field"
+                value={bar.bound?.approvalId ?? ""}
+                disabled={!bar.enabled}
+                onPointerDown={picker.onPointerDown}
+                onKeyDown={picker.onKeyDown}
+                onChange={(e) => {
+                  const card = e.currentTarget.value;
+                  picker.act(e, () => ctl?.pickCard(card));
+                }}
+              >
+                <option value="" disabled>
+                  Choose a card…
+                </option>
+                {bar.cards.map((c) => (
+                  <option key={c.approvalId} value={c.approvalId}>
+                    {c.toolName}: {c.preview.slice(0, 60)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {(bar.mode === "choose" || bar.mode === "card") && (
+            <button
+              type="button"
+              className="control"
+              disabled={!bar.enabled}
+              onPointerDown={raw.onPointerDown}
+              onKeyDown={raw.onKeyDown}
+              onClick={(e) => raw.act(e, () => ctl?.useRawKeys())}
+            >
+              Use raw terminal keys
+            </button>
+          )}
+        </div>
+      )}
       {bar.mode === "card" && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span data-staged="">
             Staged: {bar.staged.length === 0 ? "none" : bar.staged.map(tokenLabel).join(" ")}
           </span>
-          <button type="button" className="control" disabled={bar.staged.length === 0} onClick={() => ctl?.clearStaged()}>
+          <button
+            type="button"
+            className="control"
+            disabled={bar.staged.length === 0}
+            onPointerDown={clear.onPointerDown}
+            onKeyDown={clear.onKeyDown}
+            onClick={(e) => clear.act(e, () => ctl?.clearStaged())}
+          >
             Clear
-          </button>
-          <button type="button" className="control" disabled={!bar.enabled} onClick={() => ctl?.useRawKeys()}>
-            Use raw terminal keys
           </button>
         </div>
       )}
@@ -153,12 +245,24 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
         <p className="flex flex-wrap items-center gap-2 text-sm" data-card-result="">
           {bar.result !== null && <span>{bar.result}</span>}
           {bar.retry && (
-            <button type="button" className="control" onClick={() => ctl?.retryCard()}>
+            <button
+              type="button"
+              className="control"
+              onPointerDown={retry.onPointerDown}
+              onKeyDown={retry.onKeyDown}
+              onClick={(e) => retry.act(e, () => ctl?.retryCard())}
+            >
               Retry
             </button>
           )}
           {bar.forget && (
-            <button type="button" className="control" onClick={() => ctl?.forgetCard()}>
+            <button
+              type="button"
+              className="control"
+              onPointerDown={forget.onPointerDown}
+              onKeyDown={forget.onKeyDown}
+              onClick={(e) => forget.act(e, () => ctl?.forgetCard())}
+            >
               Forget
             </button>
           )}

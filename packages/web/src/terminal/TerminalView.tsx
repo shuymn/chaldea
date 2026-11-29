@@ -97,7 +97,7 @@ export default function TerminalView(props: {
   const focusOperate = useRef<AnswerRequest | null>(null);
   useEffect(() => {
     if (answer === null || ctl === null) return;
-    ctl.bindCard(answer.approvalId);
+    ctl.answerCard(answer.approvalId);
     focusOperate.current = answer;
   }, [answer, ctl]);
   useEffect(() => {

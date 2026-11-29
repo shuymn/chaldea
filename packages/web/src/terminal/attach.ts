@@ -74,15 +74,20 @@ type Phase = "loading" | "load_failed" | "connecting" | "live" | "ended";
 /**
  * The key bar (docs/design/t2-terminal.md §2.5, §6.0 "Card mode"):
  * - `plain`: no open card of the attached launch; keys are attach bytes.
+ * - `choose`: cards open, none chosen; every key is disabled and sends nothing.
  * - `card`: bound to one open card; arrows stage, any other key sends one `key` request.
- * - `unbound`: the owner left the bound card for raw terminal keys; keys are attach bytes.
- * - `stale`: bound, but the copy is not current: disabled, never unbound.
+ * - `unbound`: cards open, the owner chose raw terminal keys; keys are attach bytes.
+ * Card mode starts only from an explicit pick or "Answer in terminal".
  */
+export type BarMode = "plain" | "choose" | "card" | "unbound";
+
 export interface BarView {
-  readonly mode: "plain" | "card" | "unbound" | "stale";
+  readonly mode: BarMode;
   /** Live, attached, and operating: the bar may act. */
   readonly enabled: boolean;
-  /** The attached launch's open cards, and the bound one. */
+  /** The copy is current; while it is stale the key row is disabled. */
+  readonly current: boolean;
+  /** The attached launch's open cards, and the bound one (card mode only). */
   readonly cards: readonly Card[];
   readonly bound: Card | null;
   readonly staged: readonly KeyToken[];
@@ -94,17 +99,20 @@ export interface BarView {
   readonly forget: boolean;
   /** The last card request's result line. */
   readonly result: string | null;
+  /** Why the bar entered `choose`, announced; null otherwise. */
+  readonly cause: string | null;
   /**
-   * What a key acts on: the mode, the bound card, the launch, and the attempt, as one string.
-   * The bar keys its buttons by it, so a change remounts them (a press begun on one binding
-   * cannot click on the next), and each press carries the binding it was rendered with.
+   * The activation guard's generation: it advances on every change of mode, binding, open-card
+   * set, launch, attempt, Operate, stale/current, Continue, or `key` slot, and a press observed
+   * starting under an older one never acts (§2.5 "Activation guard").
    */
-  readonly binding: string;
+  readonly generation: number;
 }
 
 const NO_BAR: BarView = {
   mode: "plain",
   enabled: false,
+  current: true,
   cards: [],
   bound: null,
   staged: [],
@@ -112,8 +120,14 @@ const NO_BAR: BarView = {
   retry: false,
   forget: false,
   result: null,
-  binding: "",
+  cause: null,
+  generation: 0,
 };
+
+/** The causes `choose` announces. */
+export const CHOOSE_OPENED = "Approval open — choose a card";
+export const CHOOSE_ENDED = "Card ended — choose a card";
+export const CHOOSE_REATTACHED = "Terminal reattached — choose a card or raw keys";
 
 export interface ViewState {
   readonly attempt: number;
@@ -243,12 +257,24 @@ export class AttachController {
   private lastKey: string | null = null;
   private readonly refusedKeys = new Set<string>();
   /**
-   * The card the owner picked (the picker, "Answer in terminal"); the bar binds to it while it
-   * is open, else to the first open card. `boundId` is the card it was last bound to, and
-   * `staged` the arrows staged for it.
+   * The bar's mode and bound card, and what it last saw (the launch, the attempt, the open
+   * cards) to tell what changed; `staged` holds the arrows staged for the bound card.
    */
-  private wantedId: string | null = null;
+  private mode: BarMode = "plain";
   private boundId: string | null = null;
+  private cause: string | null = null;
+  private seen: { readonly launch: string | null; readonly attempt: number | null; readonly open: ReadonlySet<string> } = {
+    launch: null,
+    attempt: null,
+    open: new Set(),
+  };
+  /** "Answer in terminal"'s card, used once on its attempt (null: the next one to start). */
+  private answer: { readonly id: string; attempt: number | null } | null = null;
+  /** The guard's generation, and the state it was last advanced for. */
+  private generation = 0;
+  private signature = "";
+  /** Continue's count: a latch reopening advances the generation. */
+  private reopens = 0;
   private staged: readonly KeyToken[] = [];
   /**
    * This view's last accepted card request and the attempt it was sent in, for its Retry's
@@ -371,7 +397,9 @@ export class AttachController {
   continueWrites(): void {
     const a = this.attempt;
     if (a === null || a.ended || a.launch === null) return;
-    if (this.deps.latches.continue(this.thread, a.launch)) this.refresh();
+    if (!this.deps.latches.continue(this.thread, a.launch)) return;
+    this.reopens++;
+    this.refresh();
   }
 
   /** The view closed (thread switch, `pagehide`): ends the attempt and frees everything. */
@@ -691,17 +719,15 @@ export class AttachController {
   }
 
   /**
-   * A key bar press on a button rendered for `binding` (`BarView.binding`): dropped when the
-   * binding changed since, so it never acts on another card, nor as raw input. Plain and
-   * unbound mode write the token's bytes over attach (arrows by the emulator's DECCKM); card
-   * mode stages an arrow, and any other key sends the card request. The bar's Enter is the
-   * IME's while W2's guard says so (it sends nothing).
+   * A key bar press (the activation guard already let it through, §2.5): plain and unbound
+   * mode write the token's bytes over attach (arrows by the emulator's DECCKM); card mode
+   * stages an arrow, and any other key sends the card request; `choose` and a stale copy
+   * take nothing. The bar's Enter is the IME's while W2's guard says so (it sends nothing).
    */
-  barKey(token: KeyToken, timeStamp: number, binding: string): void {
+  barKey(token: KeyToken, timeStamp: number): void {
     if (barImeOwns(token, this.composing, timeStamp, this.lastCompositionEnd)) return;
     const bar = this.view.bar;
-    if (binding !== bar.binding) return;
-    if (!bar.enabled || bar.mode === "stale") return;
+    if (!bar.enabled || !bar.current || bar.mode === "choose") return;
     if (bar.mode === "card") {
       if (isNav(token)) {
         const next = stage(this.staged, token);
@@ -716,9 +742,24 @@ export class AttachController {
     this.dispatch({ kind: "raw" }, () => this.encoder.encode(keyBytes(token, appCursor)));
   }
 
-  /** Binds the bar to the open card `approval` (the card picker, "Answer in terminal"). */
-  bindCard(approval: string): void {
-    this.wantedId = approval;
+  /**
+   * The picker: binds the bar to the open card `approval`, writing nothing (a `held` latch
+   * stays held, and a card whose request may have written keeps its deciding keys disabled).
+   */
+  pickCard(approval: string): void {
+    if (!this.view.bar.cards.some((c) => c.approvalId === approval)) return;
+    this.setMode("card", approval, null);
+    this.refresh();
+  }
+
+  /**
+   * "Answer in terminal": `approval` is used once, on the current attempt (or the next to start),
+   * once it is live; it is dropped if that attempt ends first, and gives `choose` if the card
+   * is not open there.
+   */
+  answerCard(approval: string): void {
+    const a = this.attempt;
+    this.answer = { id: approval, attempt: a === null || a.ended ? null : a.id };
     this.refresh();
   }
 
@@ -729,16 +770,21 @@ export class AttachController {
   }
 
   /**
-   * "Use raw terminal keys": leaves card context for the bound card until it closes. It
-   * clears the staged keys, disables its Retry, and writes nothing; the next tap is a fresh
-   * plain write.
+   * "Use raw terminal keys", from `choose` or `card`: leaves card context, writing nothing. It
+   * clears the staged keys and disables card Retry; the bar is `unbound` while a card is open
+   * (until a new card opens), else `plain`.
    */
   useRawKeys(): void {
     const bar = this.view.bar;
-    if (bar.mode !== "card" || bar.bound === null) return;
-    this.deps.cards?.memory.unbind(bar.bound.approvalId);
-    this.staged = [];
+    if (bar.mode !== "choose" && bar.mode !== "card") return;
+    this.setMode(bar.cards.length > 0 ? "unbound" : "plain", null, null);
     this.refresh();
+  }
+
+  private setMode(mode: BarMode, bound: string | null, cause: string | null): void {
+    this.mode = mode;
+    this.boundId = bound;
+    this.cause = cause;
   }
 
   /**
@@ -816,48 +862,90 @@ export class AttachController {
     if (o !== null && o !== "inflight") this.deps.latches.reply(this.thread, cur.launch, cur.state.req.id, o);
   }
 
-  /** The bar as the view shows it, from the attempt, the latch, and the copy's cards. */
+  /**
+   * The bar as the view shows it, from the attempt, the latch, and the copy's cards; it also
+   * applies §2.5's transitions to `choose` and "Answer in terminal", and advances the guard's
+   * generation.
+   */
   private barView(next: Omit<ViewState, "bar" | "latch" | "canContinue">, latch: LatchState): BarView {
     const cards = this.deps.cards;
     const a = this.attempt;
     const launch = next.launch;
+    const attempt = a?.id ?? null;
     const enabled = next.phase === "live" && next.operate && a !== null && !a.ended && launch !== null;
     const copy = cards?.port.copy() ?? { current: true, cards: [] };
     const open = launch === null ? [] : copy.cards.filter((c) => c.launch === launch);
-    const bound = open.find((c) => c.approvalId === this.wantedId) ?? open[0] ?? null;
-    if ((bound?.approvalId ?? null) !== this.boundId) {
-      // A card change (it closed, or a first one opened) clears the staged keys.
-      this.boundId = bound?.approvalId ?? null;
+    const ids = new Set(open.map((c) => c.approvalId));
+    if (launch !== this.seen.launch || attempt !== this.seen.attempt) {
+      // Nothing carries over to another launch or attempt: the owner chooses again.
+      if (this.mode !== "plain" || ids.size > 0) this.setMode("choose", null, ids.size > 0 ? CHOOSE_OPENED : CHOOSE_REATTACHED);
+    } else if (this.mode === "card" && (this.boundId === null || !ids.has(this.boundId))) {
+      this.setMode("choose", null, CHOOSE_ENDED);
+    } else if (this.mode !== "card" && [...ids].some((id) => !this.seen.open.has(id))) {
+      // A new card stops a plain or unbound bar (a raw choice ends), and is announced in `choose`.
+      this.setMode("choose", null, CHOOSE_OPENED);
+    } else if (this.mode === "choose" && [...this.seen.open].some((id) => !ids.has(id))) {
+      this.cause = CHOOSE_ENDED;
+    }
+    if (this.mode === "unbound" && ids.size === 0) this.setMode("plain", null, null);
+    this.seen = { launch, attempt, open: ids };
+    const want = this.answer;
+    if (want !== null && a !== null) {
+      if (want.attempt === null) {
+        if (!a.ended) want.attempt = a.id;
+      } else if (want.attempt !== a.id || a.ended) {
+        this.answer = null;
+      }
+      if (this.answer !== null && want.attempt === a.id && next.phase === "live" && launch !== null) {
+        this.answer = null;
+        if (ids.has(want.id)) this.setMode("card", want.id, null);
+        else this.setMode("choose", null, CHOOSE_ENDED);
+      }
+    }
+    const cmd = cards?.port.slot() ?? null;
+    const signature = JSON.stringify([
+      this.mode,
+      this.boundId,
+      [...ids].sort(),
+      launch,
+      attempt,
+      enabled,
+      copy.current,
+      this.reopens,
+      cmd === null ? null : [cmd.id, cmd.text, cmd.retryable, cmd.unknown],
+    ]);
+    if (signature !== this.signature) {
+      // Staged arrows belong to one generation: any change of mode, card, launch, socket, or
+      // Operate drops them.
+      this.signature = signature;
+      this.generation++;
       this.staged = [];
     }
-    // Staged keys live only while the bar may act: Operate turning off for any reason (the
-    // switch, a failed resize, the attempt ending) drops them.
-    if (!enabled) this.staged = [];
-    const mode =
-      bound === null ? "plain" : cards?.memory.isUnbound(bound.approvalId) ? "unbound" : copy.current ? "card" : "stale";
-    const cmd = cards?.port.slot() ?? null;
+    const bound = this.mode === "card" ? (open.find((c) => c.approvalId === this.boundId) ?? null) : null;
     const retry =
       enabled &&
-      mode === "card" &&
+      copy.current &&
+      bound !== null &&
       latch.kind === "open" &&
       cmd !== null &&
-      bound !== null &&
       cmd.approval === bound.approvalId &&
       cmd.launch === launch &&
       a !== null &&
       this.sentHere(cmd.id, a.id) &&
       cmd.retryable;
     return {
-      mode,
+      mode: this.mode,
       enabled,
+      current: copy.current,
       cards: open,
       bound,
-      staged: mode === "card" ? this.staged : [],
-      decide: enabled && mode === "card" && bound !== null && !cards?.memory.wasAttempted(bound.approvalId),
+      staged: bound !== null ? this.staged : [],
+      decide: enabled && bound !== null && !cards?.memory.wasAttempted(bound.approvalId),
       retry,
       forget: cmd?.unknown === true,
       result: cmd?.text ?? null,
-      binding: JSON.stringify([mode, bound?.approvalId ?? null, launch, a?.id ?? null]),
+      cause: this.mode === "choose" ? this.cause : null,
+      generation: this.generation,
     };
   }
 

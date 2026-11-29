@@ -588,6 +588,9 @@ test("request_policy_open", async ({ daemon, reports, page }) => {
   await expect(view(page)).toHaveAttribute("data-phase", "live");
   // A card key from the bar: the only `key` POST, and only from the bar.
   await operating(page);
+  // The new attempt asks for a choice: the card is picked (the first after the placeholder).
+  await expect(view(page).locator("[data-bar-mode]")).toHaveAttribute("data-bar-mode", "choose");
+  await view(page).getByRole("combobox", { name: "Card" }).selectOption({ index: 1 });
   await expect(view(page).locator("[data-bar-mode]")).toHaveAttribute("data-bar-mode", "card");
   await view(page).getByRole("toolbar").getByRole("button", { name: "Enter", exact: true }).click();
   await expect(view(page).locator("[data-card-result]")).toContainText("Card key:");
