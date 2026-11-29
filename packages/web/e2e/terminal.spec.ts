@@ -11,7 +11,7 @@
 import type { Browser, Page, Request, Route } from "@playwright/test";
 
 import { COMPOSITION_WINDOW_MS } from "../src/ui/keys";
-import { clickRow, composer, Daemon, echoOf, expect, openGate, openLink, openThread, SILENCE_MS, selectThread, test } from "./harness";
+import { clickRow, composer, Daemon, deadline, echoOf, expect, openGate, openLink, openThread, SILENCE_MS, selectThread, test } from "./harness";
 import {
   attachTap,
   continueButton,
@@ -38,17 +38,14 @@ const PASTE_OFF = "\x1b[201~";
 /** The `paste_id` of a client `paste` frame. */
 const pasteIdOf = (f: Frame | undefined) => (f?.kind === "text" ? String(f.msg.paste_id) : "");
 
-/**
- * Holds the attach-ticket POSTs (other tickets pass) in `held`; `asked` resolves at the first,
- * with the monotonic time (`performance.now()`) it was held.
- */
+/** Holds the attach-ticket POSTs (other tickets pass) in `held`; `asked` resolves at the first. */
 async function holdAttachTickets(page: Page) {
   const held: Route[] = [];
-  const asked = Promise.withResolvers<number>();
+  const asked = Promise.withResolvers<void>();
   await page.route("**/api/ws-ticket", async (route) => {
     if (!String(route.request().postData()).includes("attach:")) return route.continue();
     held.push(route);
-    asked.resolve(performance.now());
+    asked.resolve();
   });
   return { held, asked: asked.promise };
 }
@@ -343,10 +340,11 @@ test("late_ticket", async ({ daemon, page }) => {
   const { held, asked } = await holdAttachTickets(page);
   const tap = await attachTap(page);
   await openThread(page, daemon, a);
+  // Taken before the click, so before the ticket fetch and its own 10 s timeout (src/http.ts)
+  // start: the switch and its abort come within 8 s of it, so the abort is the switch's.
+  const by = deadline(8_000);
   await terminalButton(page).click();
-  // The ticket fetch's own 10 s timeout (src/http.ts) started just before the route saw it:
-  // the switch and its abort come within 8 s of that, so the abort is the switch's.
-  const by = (await asked) + 8_000;
+  await asked;
   await expect(view(page)).toHaveAttribute("data-phase", "connecting");
   // The thread switch ends the attempt while its ticket is out: the ticket request, still
   // pending, is aborted, and the late reply opens nothing.
