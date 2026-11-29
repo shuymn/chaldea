@@ -38,14 +38,17 @@ const PASTE_OFF = "\x1b[201~";
 /** The `paste_id` of a client `paste` frame. */
 const pasteIdOf = (f: Frame | undefined) => (f?.kind === "text" ? String(f.msg.paste_id) : "");
 
-/** Holds the attach-ticket POSTs (other tickets pass) in `held`; `asked` resolves at the first. */
+/**
+ * Holds the attach-ticket POSTs (other tickets pass) in `held`; `asked` resolves at the first,
+ * with the monotonic time (`performance.now()`) it was held.
+ */
 async function holdAttachTickets(page: Page) {
   const held: Route[] = [];
-  const asked = Promise.withResolvers<void>();
+  const asked = Promise.withResolvers<number>();
   await page.route("**/api/ws-ticket", async (route) => {
     if (!String(route.request().postData()).includes("attach:")) return route.continue();
     held.push(route);
-    asked.resolve();
+    asked.resolve(performance.now());
   });
   return { held, asked: asked.promise };
 }
@@ -341,19 +344,25 @@ test("late_ticket", async ({ daemon, page }) => {
   const tap = await attachTap(page);
   await openThread(page, daemon, a);
   await terminalButton(page).click();
-  await asked;
+  // The ticket fetch's own 10 s timeout (src/http.ts) started just before the route saw it:
+  // the switch and its abort come within 8 s of that, so the abort is the switch's.
+  const by = (await asked) + 8_000;
   await expect(view(page)).toHaveAttribute("data-phase", "connecting");
   // The thread switch ends the attempt while its ticket is out: the ticket request, still
   // pending, is aborted, and the late reply opens nothing.
   const ticket = held[0]!.request();
   const failed: string[] = [];
+  let failedAt = Infinity;
   page.on("requestfailed", (r) => {
-    if (r === ticket) failed.push(r.failure()?.errorText ?? "");
+    if (r !== ticket) return;
+    failed.push(r.failure()?.errorText ?? "");
+    failedAt = performance.now();
   });
   expect(ticket.existingResponse() === null && ticket.failure() === null, "the ticket request ended before the switch").toBe(true);
-  await clickRow(page, b);
+  await clickRow(page, b, by);
   // Chromium reports `net::ERR_ABORTED`, WebKit `cancelled`.
   await expect.poll(() => failed, { message: "the switch never aborted the ticket request" }).toEqual([expect.stringMatching(/abort|cancel/i)]);
+  expect(failedAt < by, "the ticket request failed after the switch's deadline").toBe(true);
   for (const r of held) await r.continue().catch(() => {});
   await page.waitForTimeout(SILENCE_MS);
   expect(tap.opened()).toBe(0);
