@@ -717,6 +717,57 @@ module thread_input_traces {
       .then(prompt(Set(1)))
       .expect(stateOf(st, 1) == Acked)
 
+  /// docs/design/esc-orphan-card.md E1, E2, E3: a card left open by an Esc the CLI sent no
+  /// hook for. A plain `ready` and a dismissal naming another set are refused with nothing
+  /// done; the dismissal naming the open card closes it and asserts readiness in one step
+  /// (one reducer call, turn `idle`), and the next send opens.
+  run trace_dismiss_orphan_card =
+    readyLaunch
+      .then(prompt(Set()))
+      .then(cardOpen(1))
+      .then(humanWrite(cardKey(st, 1)))
+      .then(ownerReady)
+      .expect(last.calls == [] and st.thread.turn == AwaitingApproval and openCards(st) == Set(1))
+      .then(ownerDismiss(Set(1, 2)))
+      .expect(last.calls == [] and openCards(st) == Set(1))
+      .then(ownerDismiss(Set(1)))
+      .expect(last.calls == [{ kind: Reduce(OwnerDismissedReady), ok: true, changes: [
+        TurnChanged({ from: AwaitingApproval, to: Idle, cause: "readiness_observed" }),
+      ] }])
+      .expect(st.cards.get(1).state == CardSuperseded and st.gp.evidence == OwnerAsserted)
+      .expect(last.gate == Open)
+      .then(send(1))
+      .then(open(1))
+      .expect(not(st.inputs.get(1).competing))
+      .then(dispatch(1))
+      .then(writerDone(1, true))
+      .then(outcome(1))
+      .then(prompt(Set(1)))
+      .expect(stateOf(st, 1) == Acked)
+
+  /// docs/design/esc-orphan-card.md B2: after a raw Esc the dismissal opens the gate, but the
+  /// released send competes with the Esc and its hook leaves it `unconfirmed`; a dismissed
+  /// card refuses its key, and its late resolution changes nothing.
+  run trace_dismiss_after_raw_esc =
+    readyLaunch
+      .then(prompt(Set()))
+      .then(cardOpen(1))
+      .then(humanWrite(Key))
+      .then(ownerDismiss(Set(1)))
+      .expect(last.gate == Open)
+      .then(humanWrite(cardKey(st, 1)))
+      .expect(st.cardKeys == [])
+      .then(lateResolve(1))
+      .expect(st.thread == last.prevThread and st.cards.get(1).state == CardSuperseded)
+      .then(send(1))
+      .then(open(1))
+      .expect(st.inputs.get(1).competing)
+      .then(dispatch(1))
+      .then(writerDone(1, true))
+      .then(outcome(1))
+      .then(prompt(Set(1)))
+      .expect(stateOf(st, 1) == Unconfirmed)
+
   /// SB5: an attach write after `launch_started` makes the positional prompt's hook not
   /// attributable.
   run trace_positional_attach_not_attributable =

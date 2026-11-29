@@ -60,6 +60,7 @@ module thread_input {
     | ExitedBy(ExitReason)
     | DeathConfirmed
     | ReadinessObserved
+    | OwnerDismissedReady
     | PromptSubmitted
     | Interrupted
     | TurnStopped
@@ -88,6 +89,8 @@ module thread_input {
     | ExitedBy(_) => "exited"
     | DeathConfirmed => "death_confirmed"
     | ReadinessObserved => "readiness_observed"
+    // The owner's readiness with the cards it closed: the same wire cause.
+    | OwnerDismissedReady => "readiness_observed"
     | PromptSubmitted => "prompt_submitted"
     | Interrupted => "interrupted"
     | TurnStopped => "turn_stopped"
@@ -144,6 +147,9 @@ module thread_input {
       | ReadinessObserved =>
         if (not(alive)) { ok: false, next: s }
         else { ok: true, next: if (s.turn != AwaitingApproval) { ...s, turn: Idle } else s }
+      | OwnerDismissedReady =>
+        if (not(alive)) { ok: false, next: s }
+        else { ok: true, next: { ...s, turn: Idle } }
       | PromptSubmitted =>
         if (not(alive)) { ok: false, next: s }
         else { ok: true, next: { ...s, turn: TurnRunning } }
@@ -470,6 +476,7 @@ module thread_input {
     | Bind
     | Ready({ kind: Evidence, stop: int })
     | OwnerReady
+    | OwnerDismiss(Set[int])
     | Prompt(Set[int])
     | BufferPrompt(Set[int])
     | BufferStop
@@ -1013,12 +1020,35 @@ module thread_input {
   /// launch may still write (docs/design/supervisor-send.md SB15).
   pure def ownerReadyAllowed(s: State): bool = s.launch > 0 and not(unitRunningIn(s))
 
-  /// `chaldea ready`: accepted only for the current bound launch; otherwise refused,
-  /// writing nothing (mvp §2.3 "Gate").
+  /// `chaldea ready`: accepted only for the current bound launch with no open card;
+  /// otherwise refused (`card_open` for an open card), writing nothing (mvp §2.3 "Gate";
+  /// docs/design/esc-orphan-card.md E1).
   action ownerReady: bool = all {
     ownerReadyAllowed(st),
     commit(OwnerReady,
-      if (alive(st) and st.gp.bound) applyReady(start(st), OwnerAsserted, countedLen(st), st.turnNo)
+      if (alive(st) and st.gp.bound and openCards(st).size() == 0)
+        applyReady(start(st), OwnerAsserted, countedLen(st), st.turnNo)
+      else start(st)),
+  }
+
+  /// A dismissal's card closure and owner readiness, in one job: the cards are superseded
+  /// and `OwnerDismissedReady` sets the turn `idle`.
+  pure def applyDismiss(o: Out, basis: int, turn: int): Out =
+    val o1 = red(bump(closeCards(o, CardSuperseded)), OwnerDismissedReady)
+    withState(o1, s => {
+      ...s,
+      evidenceCandidate: NoEvidenceCandidate,
+      gp: { ...s.gp, readinessSeq: s.seq, evidence: OwnerAsserted, basis: basis, evidenceLaunch: s.launch, evidenceTurn: turn },
+    })
+
+  /// `chaldea ready` naming cards `dismiss` (docs/design/esc-orphan-card.md E2): the same
+  /// guards as `ownerReady`, and taken only when `dismiss` is non-empty and exactly the
+  /// current launch's open cards; otherwise refused (`card_open`), writing nothing.
+  action ownerDismiss(dismiss: Set[int]): bool = all {
+    ownerReadyAllowed(st),
+    commit(OwnerDismiss(dismiss),
+      if (alive(st) and st.gp.bound and dismiss.size() > 0 and dismiss == openCards(st))
+        applyDismiss(start(st), countedLen(st), st.turnNo)
       else start(st)),
   }
 
@@ -1459,6 +1489,8 @@ module thread_input {
     nondet sid = 0.to(st.stopCount).oneOf()
     ready(ev, sid),
     ownerReady,
+    nondet d = 1.to(MAX_CARDS).powerset().oneOf()
+    ownerDismiss(d),
     turnStop,
   }
 
