@@ -102,8 +102,22 @@ export async function openThread(page: Page, daemon: Daemon, thread: string): Pr
 
 /** Selects `thread` in the list and waits until its composer is mounted and caught up. */
 export async function selectThread(page: Page, thread: string): Promise<void> {
-  await page.locator(`li[data-thread="${thread}"] button`).first().click();
+  await clickRow(page, thread);
   await caughtUp(page, thread);
+}
+
+/**
+ * Clicks `thread`'s row until it is the selected one. A banner that mounts above the list
+ * between the click's mousedown and mouseup moves the row from under the pointer: the click
+ * reaches no row, yet Playwright's click resolves (its hit-target check covers the first
+ * event only). Clicking the selected row again changes nothing, so a retry is safe.
+ */
+export async function clickRow(page: Page, thread: string): Promise<void> {
+  const row = page.locator(`li[data-thread="${thread}"] button`).first();
+  await expect(async () => {
+    await row.click();
+    await expect(row).toHaveAttribute("aria-current", "true", { timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
 }
 
 /** The composer's hint when sending is not locked (Composer.tsx). */

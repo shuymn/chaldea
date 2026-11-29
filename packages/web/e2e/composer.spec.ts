@@ -8,6 +8,7 @@ import { devices, type Page, type Route } from "@playwright/test";
 import { COMPOSITION_WINDOW_MS } from "../src/ui/keys";
 import {
   caughtUp,
+  clickRow,
   commandLine,
   commandPosts,
   composer,
@@ -116,7 +117,7 @@ test("draft_edit_during_send", async ({ daemon, page }) => {
   await composer(page).press("Backspace");
   await composer(page).pressSequentially(draft);
   await expect(composer(page)).toHaveValue(draft);
-  await page.locator(`li[data-thread="${other}"] button`).first().click();
+  await clickRow(page, other);
   await expect(composer(page)).toHaveValue("");
   await selectThread(page, thread);
   await expect(composer(page)).toHaveValue(draft);
