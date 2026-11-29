@@ -251,10 +251,11 @@ export class AttachController {
   private boundId: string | null = null;
   private staged: readonly KeyToken[] = [];
   /**
-   * The attempt each card request was sent in, for its Retry's pin; everything else about it
-   * (its result, Retry, Forget) is read from W2's slot.
+   * This view's last accepted card request and the attempt it was sent in, for its Retry's
+   * pin (W2 holds one key slot per thread); everything else about it (its result, Retry,
+   * Forget) is read from W2's slot.
    */
-  private readonly sentIn = new Map<string, number>();
+  private sent: { readonly id: string; readonly attempt: number } | null = null;
 
   constructor(
     private readonly thread: string,
@@ -768,10 +769,15 @@ export class AttachController {
     } else {
       this.staged = [];
       cards.memory.sent(id, bound.approvalId);
-      this.sentIn.set(id, d.attempt.id);
+      this.sent = { id, attempt: d.attempt.id };
     }
     this.settleCards();
     this.refresh();
+  }
+
+  /** This view sent request `id` in attempt `attempt`. */
+  private sentHere(id: string, attempt: number): boolean {
+    return this.sent?.id === id && this.sent.attempt === attempt;
   }
 
   /** Retry of the slot's card request, not done: the same command, from `open` only. */
@@ -780,7 +786,7 @@ export class AttachController {
     const last = cards?.port.slot() ?? null;
     if (cards === undefined || last === null || !this.view.bar.retry) return;
     const d = this.dispatchable();
-    if (d === null || this.sentIn.get(last.id) !== d.attempt.id || d.launch !== last.launch) return;
+    if (d === null || !this.sentHere(last.id, d.attempt.id) || d.launch !== last.launch) return;
     if (this.deps.latches.state(this.thread, d.launch).kind !== "open") return;
     this.deps.latches.admit(this.thread, d.launch, { kind: "request", req: { cause: "card", id: last.id } });
     cards.memory.sent(last.id, last.approval);
@@ -838,7 +844,8 @@ export class AttachController {
       bound !== null &&
       cmd.approval === bound.approvalId &&
       cmd.launch === launch &&
-      this.sentIn.get(cmd.id) === a?.id &&
+      a !== null &&
+      this.sentHere(cmd.id, a.id) &&
       cmd.retryable;
     return {
       mode,
