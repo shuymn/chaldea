@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Mark ready with open permission cards (docs/design/esc-orphan-card.md §2 "PWA, Mark
 // ready", EC-19): the dialog lists the pinned launch's open cards and sends them; a change of
-// that set or of the launch closes it, says so in the status bar, and sends nothing, and a
+// that set or of the launch closes it, as the dialog says, and sends nothing, and a
 // Retry needs the same set. `card_open` tells the owner what to do and offers no Retry, and
 // the gate-timeout entry hints at one more Mark ready when the turn is `unknown`.
 
@@ -18,7 +18,7 @@ import { seeded } from "../sync/ops";
 import type { Sim } from "../sync/sim";
 import { AttentionBanner } from "./AttentionBanner";
 import { bindOps } from "./ops";
-import { cardPreview, PREVIEW_CHARS } from "./preview";
+import { cardPreview, PREVIEW_CHARS, visible } from "./preview";
 import { ThreadActions } from "./ThreadActions";
 
 afterEach(cleanup);
@@ -136,7 +136,8 @@ describe("ready cards (controls)", () => {
 describe("the Mark ready dialog", () => {
   test("it lists the launch's open cards, says confirming closes them, and sends them", () => {
     const sim = running();
-    sim.server.approvalRequested(T, A, "Bash");
+    // A tool name with a bidi override is shown escaped.
+    sim.server.approvalRequested(T, A, "Bash\u202E");
     sim.quiesce();
     const h = harness(sim);
     render(<ThreadActions state={sim.state} cmds={h.state()} thread={T} ops={h.ops} />);
@@ -148,9 +149,10 @@ describe("the Mark ready dialog", () => {
     expect(d.textContent).toContain("Queued prompts may then be written to it at once.");
     expect(d.textContent).toContain("Confirming closes these permission cards in Chaldea only.");
     expect(d.textContent).toContain("a queued prompt and its Enter can answer it");
+    expect(d.textContent).toContain("If the open cards or the launch change, this closes and nothing is sent.");
     const listed = within(d).getByRole("list", { name: "Open cards", hidden: true });
     expect([...listed.querySelectorAll("[data-card]")].map((e) => e.getAttribute("data-card"))).toEqual([A]);
-    expect(listed.textContent).toContain("Bash");
+    expect(listed.querySelector("li > span")?.textContent).toBe("Bash\\u202E");
     fireEvent.click(within(d).getByRole("button", { name: "Mark ready", hidden: true }));
     expect(h.posts).toHaveLength(1);
     expect(h.args(0)).toEqual({ thread_id: T, expected_launch_id: L1, dismiss_approval_ids: [A] });
@@ -162,16 +164,15 @@ describe("the Mark ready dialog", () => {
     render(<ThreadActions state={sim.state} cmds={h.state()} thread={T} ops={h.ops} />);
     fireEvent.click(screen.getByRole("button", { name: "Mark ready" }));
     expect(within(dialog()).queryByRole("list", { name: "Open cards", hidden: true })).toBeNull();
+    // The terminal may show a dialog with no card here too: the warning stays.
+    expect(dialog().textContent).toContain("a queued prompt and its Enter can answer it");
+    expect(dialog().textContent).toContain("this closes and nothing is sent");
+    expect(dialog().textContent).not.toContain("Chaldea only");
     fireEvent.click(within(dialog()).getByRole("button", { name: "Mark ready", hidden: true }));
     expect(h.args(0)).toEqual({ thread_id: T, expected_launch_id: L1 });
   });
 
-  test("a card opened or closed, or a launch change, closes the dialog, says why, and sends nothing", () => {
-    const why = {
-      opened: "the launch's open permission cards changed",
-      closed: "the launch's open permission cards changed",
-      launch: "the launch changed or is not available now",
-    };
+  test("a card opened or closed, or a launch change, closes the dialog and sends nothing", () => {
     for (const change of ["opened", "closed", "launch"] as const) {
       const sim = running();
       sim.server.approvalRequested(T, A, "Bash");
@@ -191,9 +192,6 @@ describe("the Mark ready dialog", () => {
       act(() => rerender(<ThreadActions state={sim.state} cmds={h.state()} thread={T} ops={h.ops} />));
       expect(dialog().open, change).toBe(false);
       expect(h.posts, change).toHaveLength(0);
-      expect(h.state().notice?.text, change).toBe(
-        `${threadLabel(sim.state, T)}: Mark ready: not sent — the confirmation closed because ${why[change]}. Open Mark ready again to review.`,
-      );
       cleanup();
     }
   });
@@ -235,13 +233,14 @@ describe("the Mark ready dialog", () => {
   test("the banner's Mark ready pins the cards too, and hints when the turn is unknown", () => {
     const sim = running();
     sim.server.inputCreated(T, I1, "x");
-    sim.server.approvalRequested(T, A, "Bash");
+    sim.server.approvalRequested(T, A, "Bash\u202E");
     sim.server.status(T, "attention", [{ kind: "input_gate_timeout", input_id: I1 }]);
     sim.quiesce();
     const h = harness(sim);
     const { rerender } = render(<AttentionBanner state={sim.state} cmds={h.state()} ops={h.ops} />);
     const entry = () => screen.getByRole("region", { name: "Attention" }).querySelector('[data-cause="input_gate_timeout"]')!;
     expect(entry().querySelector("[data-ready-hint]")).toBeNull();
+    expect(screen.getByRole("region", { name: "Attention" }).querySelector(`[data-card="${A}"] [data-tool]`)?.textContent).toBe("Bash\\u202E");
     fireEvent.click(within(entry() as HTMLElement).getByRole("button", { name: "Mark ready" }));
     fireEvent.click(within(dialog()).getByRole("button", { name: "Mark ready", hidden: true }));
     expect(h.args(0)).toEqual({ thread_id: T, expected_launch_id: L1, dismiss_approval_ids: [A] });
@@ -267,7 +266,6 @@ describe("the Mark ready dialog", () => {
     act(() => rerender(<AttentionBanner state={sim.state} cmds={h.state()} ops={h.ops} />));
     expect(dialog().open).toBe(false);
     expect(h.posts).toHaveLength(0);
-    expect(h.state().notice?.text).toContain("the launch's open permission cards changed");
   });
 });
 
@@ -310,7 +308,8 @@ describe("ready Retry and card_open", () => {
 });
 
 describe("card preview", () => {
-  test("bidi controls are shown as escapes, and the cut never splits a surrogate pair", () => {
+  test("control and bidi characters are shown as escapes, and the cut never splits a surrogate pair", () => {
+    expect(visible("a\u0007b\u009Bc\u061C")).toBe("a\\u0007b\\u009Bc\\u061C");
     expect(cardPreview("rm \u202Etxt.exe\u2066")).toBe("rm \\u202Etxt.exe\\u2066");
     const long = "😀".repeat(PREVIEW_CHARS + 1);
     expect(cardPreview(long)).toBe(`${"😀".repeat(PREVIEW_CHARS)}…`);

@@ -153,8 +153,6 @@ export type CmdAction = At &
         readonly why?: string;
       }
     | { readonly type: "forget"; readonly slot: string }
-    /** A line for the status bar from the page itself (a confirmation it closed). */
-    | { readonly type: "notice"; readonly text: string }
     | { readonly type: "reply"; readonly attempt: number; readonly reply: Reply }
     | { readonly type: "tick" }
   );
@@ -199,9 +197,6 @@ export function reduceCommands(prev: CmdState, a: CmdAction): [CmdState, CmdEffe
   };
   switch (a.type) {
     case "tick":
-      break;
-    case "notice":
-      notify(a.text);
       break;
     case "context": {
       s = { ...s, ctx: a.ctx };

@@ -12,7 +12,7 @@ import { attentionEntries, type Entry } from "./attention";
 import { CommandLine } from "./CommandLine";
 import { InputActions } from "./Inputs";
 import type { Ops } from "./ops";
-import { cardPreview } from "./preview";
+import { cardPreview, visible } from "./preview";
 import { useLaunchConfirm } from "./ThreadActions";
 
 const TITLE: Record<Entry["kind"], string> = {
@@ -64,7 +64,7 @@ function ThreadEntries(props: {
             {e.kind === "card" && (
               <>
                 <span className="font-semibold" data-tool="">
-                  {e.card.toolName}
+                  {visible(e.card.toolName)}
                 </span>
                 <code className="break-all text-sm" dir="auto" data-tool-input="">
                   {cardPreview(e.card.preview)}

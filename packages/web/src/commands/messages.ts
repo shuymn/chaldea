@@ -98,11 +98,6 @@ export function refusedText(name: Command["name"], why: string): string {
   return `${VERB[name]}: not sent — ${why}.`;
 }
 
-/** A confirmation the page closed because what it pinned changed: nothing was sent. */
-export function closedText(name: Command["name"], why: string): string {
-  return `${VERB[name]}: not sent — the confirmation closed because ${why}. Open ${VERB[name]} again to review.`;
-}
-
 /** A Retry that sent nothing, named by the action it retried. */
 export function retryRefusedText(name: Command["name"], why: string): string {
   return `Retry ${VERB[name]}: not sent — ${why}.`;
