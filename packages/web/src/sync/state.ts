@@ -133,6 +133,20 @@ export interface ThreadCopy {
 
 export type Copy = HostCopy | ThreadCopy;
 
+/**
+ * A thread's card arrival marks (docs/design/t2-terminal.md §2.5): `requested` counts the
+ * applied `approval_requested` events, whatever later events of their page do; `replaced`
+ * counts the replacements of an existing copy (a snapshot, an epoch switch, an unfollow), whose
+ * gap may hide one. Kept outside the copy and its stream, and never reset, so the key bar can
+ * tell an arrival it never saw as an open card.
+ */
+export interface ArrivalMarks {
+  readonly requested: number;
+  readonly replaced: number;
+}
+
+export const NO_ARRIVALS: ArrivalMarks = { requested: 0, replaced: 0 };
+
 export interface StreamError {
   readonly kind: "status" | "schema" | "oversize" | "missing_host";
   readonly message: string;
@@ -248,6 +262,8 @@ export interface State {
   readonly wakeAt: number | null;
   /** Events appended to the displayed timeline, for the status announcement. */
   readonly appended: number;
+  /** Card arrival marks per thread stream key; entries are never removed. */
+  readonly arrivals: Readonly<Record<string, ArrivalMarks>>;
 }
 
 export function initialState(cfg: Config = DEFAULT_CONFIG, now = 0): State {
@@ -274,6 +290,7 @@ export function initialState(cfg: Config = DEFAULT_CONFIG, now = 0): State {
     lastSyncedAt: null,
     wakeAt: null,
     appended: 0,
+    arrivals: {},
   };
 }
 

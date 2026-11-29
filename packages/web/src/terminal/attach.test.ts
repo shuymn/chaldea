@@ -1,13 +1,15 @@
 // The attach client over a fake socket and emulator (docs/design/t2-terminal.md §2.2–§2.4,
 // §6.0): `latch.gate` (T2-6), `attach.paste` (T2-8), `attach.replies` (T2-9),
 // `attempt.lifecycle` (T2-12), the first resize per socket (T2-7), the IME guard, and the key
-// bar (T2-11): `keybar.encode`, `keybar.card`.
+// bar (T2-11): `keybar.encode`, `keybar.card`, `keybar.arrival`.
 
 // @vitest-environment jsdom
 
 import type { AttachServerMessage } from "@chaldea/contracts/generated/AttachServerMessage";
 import type { KeyToken } from "@chaldea/contracts/generated/KeyToken";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { Ghostty } from "ghostty-web";
+import { createElement } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import {
@@ -16,6 +18,7 @@ import {
   CHOOSE_ENDED,
   CHOOSE_OPENED,
   CHOOSE_REATTACHED,
+  CHOOSE_RESYNCED,
   closeReason,
   type CredentialView,
   RESIZE_DEBOUNCE_MS,
@@ -31,6 +34,7 @@ import {
   keyBytes,
   MAX_STAGED,
 } from "./keys";
+import { KeyBar } from "./KeyBar";
 import { Latches } from "./latch";
 
 const THREAD = "00000000-0000-4000-8000-000000000001";
@@ -143,7 +147,7 @@ interface Ticket {
 
 /** The page's side of card mode, by hand: W2's slot per command id and the copy's cards. */
 class FakePort implements CardPort {
-  state: CardCopy = { current: true, cards: [] };
+  state: CardCopy = { current: true, cards: [], requested: 0, replaced: 0 };
   readonly cmds = new Map<string, CardCommand>();
   readonly sent: { id: string; launch: string; keys: readonly KeyToken[]; approval: string }[] = [];
   readonly retried: string[] = [];
@@ -193,7 +197,12 @@ class FakePort implements CardPort {
     this.emit();
   }
   setCards(cards: Card[], current = true): void {
-    this.state = { current, cards };
+    this.state = { ...this.state, current, cards };
+    this.emit();
+  }
+  /** Advances the thread's arrival marks (§2.5), as the sync copy does. */
+  mark(field: "requested" | "replaced"): void {
+    this.state = { ...this.state, [field]: this.state[field] + 1 };
     this.emit();
   }
   private emit(): void {
@@ -285,6 +294,7 @@ function setup(opts: { load?: () => Promise<Ghostty>; port?: FakePort; memory?: 
 }
 
 afterEach(() => {
+  cleanup();
   vi.useRealTimers();
   document.body.replaceChildren();
 });
@@ -1722,5 +1732,132 @@ describe("keybar.staged", () => {
     t.sockets[1]!.msg(ATTACHED());
     t.ctl.setOperate(true);
     expect(t.ctl.getState().bar.staged).toEqual([]);
+  });
+});
+
+// `keybar.arrival` (docs/design/t2-terminal.md §2.5): the copy's arrival marks stop a raw bar even when the open set
+// never shows the card; the baseline is the records at the controller's construction.
+describe("keybar.arrival", () => {
+  test("history before construction leaves a fresh bar plain, also across a Redraw with the marks unchanged", async () => {
+    const port = new FakePort();
+    port.mark("requested");
+    port.mark("replaced");
+    const t = setup({ port });
+    await t.live();
+    t.ctl.setOperate(true);
+    expect(t.ctl.getState().bar.mode).toBe("plain");
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets[1]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar.mode).toBe("plain");
+  });
+
+  test("an arrival before attached stops the bar, and its cause survives the attach", async () => {
+    const t = setup();
+    t.start();
+    await t.flush();
+    // The ticket is out: no launch yet.
+    t.port.mark("requested");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
+    await t.grant();
+    t.sockets[0]!.msg(ATTACHED());
+    t.ctl.setOperate(true);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
+    t.ctl.barKey("enter", 0);
+    expect(t.sockets[0]!.inputs()).toEqual([]);
+  });
+
+  test("a replacement gives the resync cause; raw keys chosen once, a fresh press writes and later sync keeps plain", async () => {
+    const t = setup();
+    const ws = await t.live();
+    t.ctl.setOperate(true);
+    t.port.mark("replaced");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_RESYNCED, cards: [] });
+    t.ctl.barKey("enter", 0);
+    expect(ws.inputs()).toEqual([]);
+    t.ctl.useRawKeys();
+    expect(ws.inputs()).toEqual([]);
+    expect(t.ctl.getState().bar.mode).toBe("plain");
+    t.ctl.barKey("enter", 0);
+    expect(ws.inputs()).toEqual([{ binary: "\r" }]);
+    t.port.setCards([], false);
+    t.port.setCards([]);
+    expect(t.ctl.getState().bar.mode).toBe("plain");
+  });
+
+  test("a card open at construction that closes before attached, with none shown instead, enters choose", async () => {
+    const port = new FakePort();
+    port.setCards([CARD(1)]);
+    const t = setup({ port });
+    t.start();
+    await t.flush();
+    t.port.setCards([]);
+    await t.grant();
+    t.sockets[0]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
+  });
+
+  test("raw to choose on a marks-only notification advances the generation, freshness and open set fixed", async () => {
+    const t = await carded([CARD(1)]);
+    t.ctl.useRawKeys();
+    const g = t.ctl.getState().bar.generation;
+    t.port.mark("requested");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", current: true, cards: [CARD(1)], cause: CHOOSE_OPENED });
+    expect(t.ctl.getState().bar.generation).toBeGreaterThan(g);
+  });
+
+  test("choose with no card open: a hidden arrival advances the generation", async () => {
+    const t = await carded([CARD(1)]);
+    t.port.setCards([]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cards: [] });
+    const g = t.ctl.getState().bar.generation;
+    t.port.mark("requested");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", current: true, cards: [] });
+    expect(t.ctl.getState().bar.generation).toBeGreaterThan(g);
+  });
+
+  test("card mode: the marks alone keep the binding, staged arrows, and generation; raw keys later stay raw", async () => {
+    const t = await carded([CARD(1)]);
+    t.ctl.barKey("down", 0);
+    const g = t.ctl.getState().bar.generation;
+    t.port.mark("requested");
+    t.port.mark("replaced");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "card", bound: CARD(1), staged: ["down"], generation: g });
+    // The bar observed the marks in card mode: they do not stop the raw choice made after.
+    t.ctl.useRawKeys();
+    t.port.setCards([CARD(1)]);
+    expect(t.ctl.getState().bar.mode).toBe("unbound");
+  });
+
+  test("card mode: a replacement that drops the bound card enters choose and clears the staged arrows", async () => {
+    const t = await carded([CARD(1)]);
+    t.ctl.barKey("down", 0);
+    t.port.state = { ...t.port.state, cards: [], replaced: t.port.state.replaced + 1 };
+    t.port.setCards([]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", bound: null, staged: [] });
+  });
+
+  test("through the key bar: Use raw terminal keys held across a marks-only change does nothing; a fresh click acts", async () => {
+    const t = await carded([CARD(1)]);
+    t.port.setCards([]);
+    t.port.setCards([CARD(2)]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cards: [CARD(2)] });
+    const bar = () => createElement(KeyBar, { bar: t.ctl.getState().bar, ctl: t.ctl, id: "k" });
+    const view = render(bar());
+    const rerender = () => view.rerender(bar());
+    const raw = screen.getByRole("button", { name: "Use raw terminal keys" });
+    fireEvent.pointerDown(raw, { pointerId: 1 });
+    t.port.mark("requested");
+    rerender();
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", current: true, cards: [CARD(2)] });
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    fireEvent.click(raw);
+    rerender();
+    expect(t.ctl.getState().bar.mode).toBe("choose");
+    fireEvent.pointerDown(raw, { pointerId: 2 });
+    fireEvent.pointerUp(window, { pointerId: 2 });
+    fireEvent.click(raw);
+    expect(t.ctl.getState().bar.mode).toBe("unbound");
+    view.unmount();
   });
 });
