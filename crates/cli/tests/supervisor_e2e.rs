@@ -1209,18 +1209,25 @@ fn second_crash_before_probe() {
             if of_kind(&envelopes(port, &token, &t), "launch_evidence").is_empty() {
                 return false;
             }
-            leader_at_probe = Some(chaldea_pty_runtime::process::lookup(leader));
+            leader_at_probe = Some(leader_lookup(leader));
             true
         }),
         "the probe's evidence"
     );
     let after = envelopes(port, &token, &t);
-    // The recorded leader, by pid and start: a later process may hold its freed pid.
+    #[cfg(not(windows))]
+    assert_eq!(
+        leader_at_probe,
+        Some(chaldea_pty_runtime::process::Lookup::Gone)
+    );
+    // Windows reuses freed pids: the leader is gone, or a later process holds its pid.
+    #[cfg(windows)]
     assert!(
-        !matches!(
-            &leader_at_probe,
-            Some(chaldea_pty_runtime::process::Lookup::Live(e)) if e.identity.start_time == start
-        ),
+        match &leader_at_probe {
+            Some(chaldea_pty_runtime::process::Lookup::Gone) => true,
+            Some(chaldea_pty_runtime::process::Lookup::Live(e)) => e.identity.start_time != start,
+            _ => false,
+        },
         "the leader after the probe: {leader_at_probe:?}"
     );
     assert_eq!(after[..before.len()], before[..], "an unchanged prefix");
@@ -1262,10 +1269,22 @@ fn second_crash_before_probe() {
     assert_eq!(summary["launch"]["exit_reason"], "daemon_restart");
     assert_eq!(summary["launch"]["death_confirmed"], false);
     assert_eq!(d3.stop_and_wait(&d.path), 0, "{}", d3.stderr());
-    #[cfg(unix)]
-    if !gone(leader) {
-        support::term(leader, rustix::process::Signal::KILL);
+}
+
+/// `process::lookup` of `pid`; on Windows read again, at most 20 times 50 ms apart, while it
+/// is `Unreadable` (a process created around the table's snapshot).
+fn leader_lookup(pid: u32) -> chaldea_pty_runtime::process::Lookup {
+    let mut l = chaldea_pty_runtime::process::lookup(pid);
+    if cfg!(windows) {
+        for _ in 0..20 {
+            if !matches!(l, chaldea_pty_runtime::process::Lookup::Unreadable) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            l = chaldea_pty_runtime::process::lookup(pid);
+        }
     }
+    l
 }
 
 /// The documentation test of RD9's exception (`docs/design/supervisor-recovery.md` §6): a
