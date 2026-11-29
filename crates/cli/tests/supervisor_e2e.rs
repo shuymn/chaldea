@@ -1109,8 +1109,11 @@ fn held_at_probe(labels: &Labels, dir: &Path, args: &[&str], gate: &Gate) -> (Pr
 
 /// PR10a2-CL-4 `second_crash_before_probe`: daemon 1 is killed with a live leader and a
 /// positional input `sent`; daemon 2 is killed at `prober_start` after its reconcilers
-/// committed; daemon 3's probe, once released, records the leader `gone` with the host's
-/// unchecked scope. No command is sent, death stays unconfirmed, daemon 1's events stay a
+/// committed; daemon 3's probe, once released, records the leader with the host's unchecked
+/// scope. On macOS the leader outlives the crashes and the probe ends it (`gone`); on Windows
+/// daemon 1's kill already ended it (its kill-on-close job), so the probe finds it `gone`, or
+/// `replaced` once another process holds its freed pid. Either way the recorded leader is not
+/// live after the probe. No command is sent, death stays unconfirmed, daemon 1's events stay a
 /// prefix of the stream, and the one input change is the restart's `sent -> unconfirmed`.
 fn second_crash_before_probe() {
     let labels = Labels::new();
@@ -1206,15 +1209,26 @@ fn second_crash_before_probe() {
             if of_kind(&envelopes(port, &token, &t), "launch_evidence").is_empty() {
                 return false;
             }
-            leader_at_probe = Some(chaldea_pty_runtime::process::lookup(leader));
+            leader_at_probe = Some(leader_lookup(leader));
             true
         }),
         "the probe's evidence"
     );
     let after = envelopes(port, &token, &t);
+    #[cfg(not(windows))]
     assert_eq!(
         leader_at_probe,
         Some(chaldea_pty_runtime::process::Lookup::Gone)
+    );
+    // Windows reuses freed pids: the leader is gone, or a later process holds its pid.
+    #[cfg(windows)]
+    assert!(
+        match &leader_at_probe {
+            Some(chaldea_pty_runtime::process::Lookup::Gone) => true,
+            Some(chaldea_pty_runtime::process::Lookup::Live(e)) => e.identity.start_time != start,
+            _ => false,
+        },
+        "the leader after the probe: {leader_at_probe:?}"
     );
     assert_eq!(after[..before.len()], before[..], "an unchanged prefix");
     let evidence = of_kind(&after, "launch_evidence");
@@ -1224,12 +1238,20 @@ fn second_crash_before_probe() {
     } else {
         "unrecorded_session_members"
     };
+    // Windows: the kill-on-close job ended the leader at daemon 1's kill, and Windows reuses
+    // freed pids, so the probe may find another process holding the leader's pid
+    // (`replaced`). macOS: the leader lives until the probe ends it.
+    let observed = evidence[0]["payload"]["identities"][0]["observed"].clone();
+    #[cfg(windows)]
+    assert!(observed == "gone" || observed == "replaced", "{observed}");
+    #[cfg(not(windows))]
+    assert_eq!(observed, "gone");
     assert_eq!(
         evidence[0]["payload"],
         serde_json::json!({
             "launch_id": started["launch_id"],
             "source": "probe",
-            "identities": [{ "pid": leader, "start_time": start, "observed": "gone" }],
+            "identities": [{ "pid": leader, "start_time": start, "observed": observed }],
             "unchecked": [scope],
             "probe_run": instance,
         })
@@ -1247,10 +1269,22 @@ fn second_crash_before_probe() {
     assert_eq!(summary["launch"]["exit_reason"], "daemon_restart");
     assert_eq!(summary["launch"]["death_confirmed"], false);
     assert_eq!(d3.stop_and_wait(&d.path), 0, "{}", d3.stderr());
-    #[cfg(unix)]
-    if !gone(leader) {
-        support::term(leader, rustix::process::Signal::KILL);
+}
+
+/// `process::lookup` of `pid`; on Windows read again, at most 20 times 50 ms apart, while it
+/// is `Unreadable` (a process created around the table's snapshot).
+fn leader_lookup(pid: u32) -> chaldea_pty_runtime::process::Lookup {
+    let mut l = chaldea_pty_runtime::process::lookup(pid);
+    if cfg!(windows) {
+        for _ in 0..20 {
+            if !matches!(l, chaldea_pty_runtime::process::Lookup::Unreadable) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            l = chaldea_pty_runtime::process::lookup(pid);
+        }
     }
+    l
 }
 
 /// The documentation test of RD9's exception (`docs/design/supervisor-recovery.md` §6): a
