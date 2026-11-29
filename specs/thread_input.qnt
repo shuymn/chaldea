@@ -475,8 +475,8 @@ module thread_input {
     | ManualFirstTurn
     | Bind
     | Ready({ kind: Evidence, stop: int })
-    | OwnerReady
-    | OwnerDismiss(Set[int])
+    | OwnerReady(int)
+    | OwnerDismiss({ pin: int, cards: Set[int] })
     | Prompt(Set[int])
     | BufferPrompt(Set[int])
     | BufferStop
@@ -1016,17 +1016,39 @@ module thread_input {
     commit(Ready({ kind: ev, stop: stop }), applyReady(start(st), ev, basis, evidenceTurnOf(st, ev))),
   }
 
-  /// Whether `chaldea ready` is taken: refused with `unit_running` while a unit of the
-  /// launch may still write (docs/design/supervisor-send.md SB15).
-  pure def ownerReadyAllowed(s: State): bool = s.launch > 0 and not(unitRunningIn(s))
+  /// A unit of the current launch may still write, or the writer's result for it is not
+  /// yet recorded: `unit_running` holds until the completion job (docs/design/supervisor-send.md
+  /// SB15).
+  pure def unitUnrecordedIn(s: State): bool =
+    s.inputs.keys().exists(id => and {
+      s.inputs.get(id).launch == s.launch,
+      or {
+        s.inputs.get(id).unitRunning,
+        s.inputs.get(id).writeDone != WriterPending and not(s.inputs.get(id).recorded),
+      },
+    })
 
-  /// `chaldea ready`: accepted only for the current bound launch with no open card;
+  /// Whether `chaldea ready` can pass its unit check (`unit_running` otherwise).
+  pure def ownerReadyAllowed(s: State): bool = s.launch > 0 and not(unitUnrecordedIn(s))
+
+  /// The checks of `chaldea ready` pinned to launch `pin` (0: unpinned), in the job's order:
+  /// the pin is the current launch (`launch_changed`), which runs (`no_live_launch`) and is
+  /// bound (`not_bound`), then no unit may still write or is unrecorded (`unit_running`).
+  pure def ownerChecks(s: State, pin: int): bool = and {
+    s.launch > 0,
+    pin == 0 or pin == s.launch,
+    s.thread.process == Running,
+    s.gp.bound,
+    ownerReadyAllowed(s),
+  }
+
+  /// `chaldea ready`: taken only when its checks pass and the launch has no open card;
   /// otherwise refused (`card_open` for an open card), writing nothing (mvp §2.3 "Gate";
   /// docs/design/esc-orphan-card.md E1).
-  action ownerReady: bool = all {
-    ownerReadyAllowed(st),
-    commit(OwnerReady,
-      if (alive(st) and st.gp.bound and openCards(st).size() == 0)
+  action ownerReady(pin: int): bool = all {
+    st.launch > 0,
+    commit(OwnerReady(pin),
+      if (ownerChecks(st, pin) and openCards(st).size() == 0)
         applyReady(start(st), OwnerAsserted, countedLen(st), st.turnNo)
       else start(st)),
   }
@@ -1041,13 +1063,14 @@ module thread_input {
       gp: { ...s.gp, readinessSeq: s.seq, evidence: OwnerAsserted, basis: basis, evidenceLaunch: s.launch, evidenceTurn: turn },
     })
 
-  /// `chaldea ready` naming cards `dismiss` (docs/design/esc-orphan-card.md E2): the same
-  /// guards as `ownerReady`, and taken only when `dismiss` is non-empty and exactly the
-  /// current launch's open cards; otherwise refused (`card_open`), writing nothing.
-  action ownerDismiss(dismiss: Set[int]): bool = all {
-    ownerReadyAllowed(st),
-    commit(OwnerDismiss(dismiss),
-      if (alive(st) and st.gp.bound and dismiss.size() > 0 and dismiss == openCards(st))
+  /// `chaldea ready` pinned to launch `pin` naming cards `dismiss`
+  /// (docs/design/esc-orphan-card.md E2): it needs a pin, the checks of `ownerReady`, and
+  /// `dismiss` non-empty and exactly the current launch's open cards; otherwise refused
+  /// (`card_open` for another set), writing nothing.
+  action ownerDismiss(pin: int, dismiss: Set[int]): bool = all {
+    st.launch > 0,
+    commit(OwnerDismiss({ pin: pin, cards: dismiss }),
+      if (pin > 0 and ownerChecks(st, pin) and dismiss.size() > 0 and dismiss == openCards(st))
         applyDismiss(start(st), countedLen(st), st.turnNo)
       else start(st)),
   }
@@ -1488,9 +1511,11 @@ module thread_input {
     nondet ev = Set(SessionStart, StopSettled, PostDecision).oneOf()
     nondet sid = 0.to(st.stopCount).oneOf()
     ready(ev, sid),
-    ownerReady,
+    nondet pin = Set(0, st.launch, st.launch + 1).oneOf()
+    ownerReady(pin),
+    nondet dpin = Set(0, st.launch, st.launch + 1).oneOf()
     nondet d = 1.to(MAX_CARDS).powerset().oneOf()
-    ownerDismiss(d),
+    ownerDismiss(dpin, d),
     turnStop,
   }
 
