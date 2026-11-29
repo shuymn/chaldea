@@ -203,7 +203,7 @@ let cardN = 1;
 function cardWrite(sim: Sim, id: string, v: number): void {
   const t = sim.server.thread(id);
   if (!t) return;
-  const open = t.approvals[v % Math.max(1, t.approvals.length)];
+  const open = at(t.approvals, v);
   if (open === undefined || v % 3 === 0) {
     sim.server.approvalRequested(id, `0193dddd-0000-7000-8000-${(cardN++).toString(16).padStart(12, "0")}`, v % 2 === 0 ? "Bash" : "Edit");
     return;

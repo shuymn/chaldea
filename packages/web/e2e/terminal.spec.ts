@@ -12,17 +12,19 @@ import type { Browser, Page, Request, Route } from "@playwright/test";
 
 import { COMPOSITION_WINDOW_MS } from "../src/ui/keys";
 import { composer, Daemon, echoOf, expect, openGate, openLink, openThread, SILENCE_MS, selectThread, test } from "./harness";
-import type { Stream } from "./reports";
 import {
   attachTap,
   continueButton,
   drawn,
   type Frame,
+  holdRequests,
   latchOf,
   openTerminal,
-  pointAtTerminal,
   operate,
+  operating,
   pasteInto,
+  pointAtTerminal,
+  received,
   redrawButton,
   tapTerminal,
   terminalButton,
@@ -35,21 +37,6 @@ const PASTE_OFF = "\x1b[201~";
 
 /** The `paste_id` of a client `paste` frame. */
 const pasteIdOf = (f: Frame | undefined) => (f?.kind === "text" ? String(f.msg.paste_id) : "");
-
-/** What the CLI read, as text. */
-const received = (echo: Stream) => echo.input().toString("utf8");
-
-/** Holds every request `pattern` matches until `release()`; `requested` resolves at the first. */
-async function holdRequests(page: Page, pattern: RegExp) {
-  const requested = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  await page.route(pattern, async (route) => {
-    requested.resolve();
-    await release.promise;
-    await route.continue();
-  });
-  return { requested: requested.promise, release: () => release.resolve() };
-}
 
 /** Holds the attach-ticket POSTs (other tickets pass) in `held`; `asked` resolves at the first. */
 async function holdAttachTickets(page: Page) {
@@ -69,13 +56,6 @@ async function attached(daemon: Daemon, page: Page) {
   await openThread(page, daemon, thread);
   await openTerminal(page);
   return thread;
-}
-
-/** Turns Operate on and focuses the terminal. */
-async function operating(page: Page) {
-  await operate(page).check();
-  await expect(operate(page)).toBeChecked();
-  await tapTerminal(page);
 }
 
 test("lazy_load", async ({ daemon, page }) => {

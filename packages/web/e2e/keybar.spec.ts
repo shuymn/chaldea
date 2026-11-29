@@ -22,10 +22,13 @@ import {
   attachTap,
   continueButton,
   drawn,
+  holdRequests,
   latchOf,
   openTerminal,
   operate,
+  operating,
   pasteInto,
+  received,
   redrawButton,
   tapTerminal,
   terminalButton,
@@ -43,18 +46,9 @@ const rawKeys = (page: Page) => view(page).getByRole("button", { name: "Use raw 
 const cause = (page: Page) => view(page).locator("[data-bar-cause]");
 const banner = (page: Page) => page.getByRole("region", { name: "Attention" });
 
-/** What the CLI read, as text. */
-const received = (echo: Stream) => echo.input().toString("utf8");
 /** The chunks that answered FakeCli's dialogs, as text. */
 const answers = (echo: Stream) =>
   echo.events.filter((e) => e.event === "dialog_answered").map((e) => Buffer.from(String(e.hex), "hex").toString("utf8"));
-
-/** Turns Operate on and focuses the terminal. */
-async function operating(page: Page) {
-  await operate(page).check();
-  await expect(operate(page)).toBeChecked();
-  await tapTerminal(page);
-}
 
 /** The open card ids of `thread`, from the daemon's events. */
 async function openCards(daemon: Daemon, thread: string): Promise<string[]> {
@@ -391,13 +385,7 @@ for (const activation of ["pointer", "script"] as const) {
     // The terminal chunk held after "Answer in terminal"; meanwhile the owner composes in the
     // composer. When the view goes live, focus stays there. `script` activates Answer without
     // moving focus from the composer, mid-composition (an assistive tool, another device).
-    const requested = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    await page.route(/\/assets\/TerminalView-.*\.js$/, async (route) => {
-      requested.resolve();
-      await release.promise;
-      await route.continue();
-    });
+    const hold = await holdRequests(page, /\/assets\/TerminalView-.*\.js$/);
     const { thread, card } = await carded(daemon, reports, "permission-hold");
     await openThread(page, daemon, thread);
     const answer = banner(page).locator(`[data-card="${card}"]`).getByRole("button", { name: "Answer in terminal" });
@@ -412,14 +400,14 @@ for (const activation of ["pointer", "script"] as const) {
     const cdp = browserName === "chromium" ? await page.context().newCDPSession(page) : null;
     if (activation === "pointer") {
       await answer.click();
-      await requested.promise;
+      await hold.requested;
       await compose();
     } else {
       await compose();
       await answer.evaluate((b: HTMLButtonElement) => b.click());
-      await requested.promise;
+      await hold.requested;
     }
-    release.resolve();
+    hold.release();
     await expect(view(page)).toHaveAttribute("data-phase", "live", { timeout: 20_000 });
     await expect(boundCard(page)).toHaveAttribute("data-bound-card", card);
     await page.waitForTimeout(SILENCE_MS);
@@ -520,7 +508,7 @@ async function overlap(page: Page, daemon: Daemon, reports: Reports) {
       await expect(view(page).locator("[data-staged]")).toHaveText("Staged: none");
     }
   };
-  return { thread, echo, card, tap, posts, supersede, answerB, raw, nothing, oneClicks };
+  return { tap, posts, supersede, answerB, raw, nothing, oneClicks };
 }
 
 /** The middle of bar key `key`, scrolled into view, in viewport coordinates. */

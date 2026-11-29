@@ -8,7 +8,7 @@ import type { Page, WebSocketRoute } from "@playwright/test";
 import type { ScreenRead } from "../src/terminal/ghostty";
 import type { Daemon } from "./daemon";
 import { echoOf, expect } from "./harness";
-import type { Reports } from "./reports";
+import type { Reports, Stream } from "./reports";
 
 /** A thread whose CLI ran `@fake <words>` (its first prompt), each word known and written. */
 export async function drawn(daemon: Daemon, reports: Reports, words: string) {
@@ -175,3 +175,25 @@ export const latchOf = (page: Page) => view(page).getAttribute("data-latch");
 /** The bytes sent as binary frames (typed keys, IME commits), as text. */
 export const typedText = (frames: Frame[]) =>
   frames.flatMap((f) => (f.kind === "binary" ? [f.data.toString("utf8")] : [])).join("");
+
+/** What the CLI read, as text. */
+export const received = (echo: Stream) => echo.input().toString("utf8");
+
+/** Turns Operate on and focuses the terminal. */
+export async function operating(page: Page): Promise<void> {
+  await operate(page).check();
+  await expect(operate(page)).toBeChecked();
+  await tapTerminal(page);
+}
+
+/** Holds every request `pattern` matches until `release()`; `requested` resolves at the first. */
+export async function holdRequests(page: Page, pattern: RegExp) {
+  const requested = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(pattern, async (route) => {
+    requested.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  return { requested: requested.promise, release: () => release.resolve() };
+}
