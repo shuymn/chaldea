@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { test as base, expect, type Page, type WebSocketRoute } from "@playwright/test";
 
 import { Daemon, freePort, ROOT } from "./daemon";
+import { pathShape, probe } from "./probe";
+import { redact } from "./proc";
 import { Reports, type Stream } from "./reports";
 
 export { Daemon, expect };
@@ -19,11 +21,57 @@ export { Daemon, expect };
  * call log would print the fragment: the page navigates itself from `about:blank`.
  */
 export async function openLink(page: Page, url: string): Promise<void> {
+  probe(page);
   await page.goto("about:blank");
   await page.evaluate((u) => {
     location.href = u;
   }, url);
-  await page.waitForFunction(() => location.pathname === "/" && document.getElementById("root") !== null);
+  // Polled on a timer, not on animation frames; a timeout says where the page stopped.
+  try {
+    await page.waitForFunction(() => location.pathname === "/" && document.getElementById("root") !== null, undefined, {
+      polling: 100,
+      timeout: 20_000,
+    });
+  } catch (e) {
+    if (!timedOut(e)) throw e;
+    const report = probe(page).report();
+    const where = await pageState(() =>
+      page.evaluate(() => ({
+        pathname: location.pathname,
+        readyState: document.readyState,
+        // `#root` is in the static index.html: this says the HTML shell parsed, not that the app ran.
+        htmlShell: document.getElementById("root") !== null,
+        visibility: document.visibilityState,
+      })),
+    );
+    throw new Error(redact(`the pairing link never loaded the app within 20 s: page ${where}\n${report}`));
+  }
+}
+
+/** How long a timeout report waits for the page's own state. */
+const PAGE_STATE_MS = 2_000;
+
+/** Whether `e` is a Playwright timeout (the wait's own deadline), not another failure. */
+const timedOut = (e: unknown) => e instanceof Error && /Timeout \d+ms exceeded/.test(e.message);
+
+/**
+ * The page's state for a timeout report, as JSON with its `pathname` reduced to a shape, or a
+ * fixed fallback when the page does not answer within PAGE_STATE_MS or the read fails.
+ */
+async function pageState(read: () => Promise<Record<string, unknown>>): Promise<string> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<string>((ok) => {
+    timer = setTimeout(() => ok(`unavailable (no answer within ${PAGE_STATE_MS} ms)`), PAGE_STATE_MS);
+  });
+  const answer = read().then(
+    (st) => JSON.stringify({ ...st, pathname: pathShape(String(st.pathname)) }),
+    () => "unavailable (the read failed)",
+  );
+  try {
+    return await Promise.race([answer, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Whether the page's URL still holds a pairing fragment (only the boolean leaves the page). */
@@ -69,7 +117,44 @@ const READY_HINT = "Enter sends on a desktop pointer";
  * can be lost to WebKit's fill.
  */
 export async function caughtUp(page: Page, thread: string, seq = 0): Promise<void> {
-  await expect
+  try {
+    await caughtUpPoll(page, thread, seq);
+  } catch (e) {
+    if (!timedOut(e)) throw e;
+    const report = probe(page).report();
+    const state = await pageState(() => readyState(page, thread));
+    throw new Error(redact(`the thread's composer never became ready through #${seq} within 20 s: page ${state}\n${report}`));
+  }
+}
+
+/**
+ * Each part of `caughtUp`'s check, read in one evaluate, plus what the page shows about its
+ * sync state: the status, the composer's hint (it names the lock: live or caught up), and the
+ * row's read failure or retry text.
+ */
+function readyState(page: Page, thread: string) {
+  return page.evaluate((thread) => {
+    const li = document.querySelector(`li[data-thread="${thread}"]`);
+    const box = document.querySelector('form[aria-label="Composer"] textarea');
+    const hintId = box?.getAttribute("aria-describedby")?.split(" ")[0] ?? "";
+    const seqs = document.querySelectorAll("main ol > li p:first-child > span:first-child");
+    return {
+      rows: document.querySelectorAll("li[data-thread]").length,
+      row: li !== null,
+      rowCurrent: li?.querySelector("button")?.getAttribute("aria-current") ?? null,
+      rowNotes: [...(li?.querySelectorAll("button > span.italic, p > span") ?? [])].map((n) => n.textContent ?? ""),
+      composer: box !== null,
+      hint: hintId === "" ? null : (document.getElementById(hintId)?.textContent ?? null),
+      status: document.querySelector("[data-status]")?.textContent ?? null,
+      lastShown: seqs[seqs.length - 1]?.textContent ?? null,
+      pathname: location.pathname,
+      visibility: document.visibilityState,
+    };
+  }, thread);
+}
+
+function caughtUpPoll(page: Page, thread: string, seq: number): Promise<void> {
+  return expect
     .poll(
       () =>
         page.evaluate(
@@ -315,6 +400,8 @@ export const test = base.extend<{ daemon: Daemon; claude: "echo" | "missing"; re
   // other row runs the release artifact the daemon embeds.
   testBuild: [false, { option: true }],
   page: async ({ page, testBuild, daemon }, use) => {
+    // Before any load, so the probe sees the page's first reads and sockets.
+    probe(page);
     if (testBuild) await serveTestBuild(page, daemon.origin);
     await use(page);
   },
