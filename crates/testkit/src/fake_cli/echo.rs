@@ -32,17 +32,18 @@
 //! `known` is false for an unknown word, and its `ok` is whether the word's output was
 //! written and flushed (always true for `ticker`, whose output comes later).
 //!
-//! Two directives open a permission dialog, as Claude's does (`docs/design/t2-terminal.md`
-//! §6.1, the cards of §2.6): `permission` and `permission-hold` emit a `PermissionRequest` for
-//! [`DIALOG_TOOL`] with [`DIALOG_INPUT`] (ok is false without `--emitter`, and no dialog opens),
-//! print `PERMISSION-DIALOG`, and open the dialog at the end of their line. Input is routed byte
+//! Three directives open a permission dialog, as Claude's does (`docs/design/t2-terminal.md`
+//! §6.1, the cards of §2.6): `permission`, `permission-hold`, and `permission-wide` emit a
+//! `PermissionRequest` for [`DIALOG_TOOL`] with [`DIALOG_INPUT`] (`permission-wide` with
+//! [`DIALOG_WIDE_INPUT`], one long word; ok is false without `--emitter`, and no dialog
+//! opens), print `PERMISSION-DIALOG`, and open the dialog at the end of their line. Input is routed byte
 //! by byte, whatever the read boundaries and the gaps between reads: the dialog reads keys (an
 //! escape sequence split across reads waits for its rest and stays one key; an Escape answers
 //! nothing) until a CR, an ASCII digit, or Ctrl-C answers it, reported as `dialog_answered`
 //! (`hex`: every byte it read, the answer last); none of them reaches the prompts or the
 //! directives. Answering `permission` emits the tool's `PostToolUse`, so the card closes as
-//! `ran`; answering `permission-hold` emits nothing, so its card stays open until a turn
-//! boundary (the next prompt line) supersedes it.
+//! `ran`; answering `permission-hold` or `permission-wide` emits nothing, so its card stays
+//! open until a turn boundary (the next prompt line) supersedes it.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
@@ -72,6 +73,8 @@ const PASTE_END: &[u8] = b"\x1b[201~";
 /// The tool the permission dialogs ask about, and its input.
 pub(crate) const DIALOG_TOOL: &str = "Bash";
 pub(crate) const DIALOG_INPUT: &str = "echo card";
+/// `permission-wide`'s input: one word wider than a 390 px screen.
+pub(crate) const DIALOG_WIDE_INPUT: &str = "echo wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww";
 
 pub(crate) fn run(o: &Opts) -> i32 {
     if o.nested_child {
@@ -150,9 +153,14 @@ fn act(step: Step, prompts: Option<&Prompts<'_>>, rep: &Reporter) -> bool {
         }
         Step::Directive(word) => {
             let (known, ok, dialog) = match word.as_str() {
-                "permission" | "permission-hold" => {
+                "permission" | "permission-hold" | "permission-wide" => {
+                    let input = if word == "permission-wide" {
+                        DIALOG_WIDE_INPUT
+                    } else {
+                        DIALOG_INPUT
+                    };
                     let ok = prompts.is_some_and(|p| {
-                        p.emit(&tool_hook(&p.session, "PermissionRequest"), rep)
+                        p.emit(&tool_hook(&p.session, "PermissionRequest", input), rep)
                             && write_out("PERMISSION-DIALOG\r\n")
                     });
                     (true, ok, ok)
@@ -168,7 +176,7 @@ fn act(step: Step, prompts: Option<&Prompts<'_>>, rep: &Reporter) -> bool {
         Step::Answered { ran, read } => {
             rep.send(&json!({"event": "dialog_answered", "hex": hex(&read)}));
             if let (true, Some(p)) = (ran, prompts) {
-                p.emit(&tool_hook(&p.session, "PostToolUse"), rep);
+                p.emit(&tool_hook(&p.session, "PostToolUse", DIALOG_INPUT), rep);
             }
             false
         }
@@ -176,12 +184,12 @@ fn act(step: Step, prompts: Option<&Prompts<'_>>, rep: &Reporter) -> bool {
 }
 
 /// A Claude tool hook of the dialogs' tool (`PermissionRequest`, `PostToolUse`).
-fn tool_hook(session: &str, name: &str) -> Value {
+fn tool_hook(session: &str, name: &str, input: &str) -> Value {
     json!({
         "hook_event_name": name,
         "session_id": session,
         "tool_name": DIALOG_TOOL,
-        "tool_input": {"command": DIALOG_INPUT},
+        "tool_input": {"command": input},
     })
 }
 

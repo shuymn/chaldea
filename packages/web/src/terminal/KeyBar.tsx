@@ -180,10 +180,11 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
       {(bar.cards.length > 0 || bar.mode === "choose") && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {bar.cards.length > 0 && (
-            <label className="flex items-center gap-2">
+            // `min-w-0` on both flex items: a long preview shrinks the picker, never the page.
+            <label className="flex min-w-0 items-center gap-2">
               Card
               <select
-                className="field"
+                className="field min-w-0"
                 value={bar.bound?.approvalId ?? ""}
                 disabled={!bar.enabled}
                 onPointerDown={picker.onPointerDown}

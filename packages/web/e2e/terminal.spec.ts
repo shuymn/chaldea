@@ -450,18 +450,28 @@ test("two_tabs_take_over", async ({ daemon, page, browser }) => {
   }
 });
 
-test("layout_390", async ({ daemon, page }, info) => {
+test("layout_390", async ({ daemon, reports, page }, info) => {
   test.skip(!info.project.name.endsWith("-390"), "the 390 px projects");
-  await attached(daemon, page);
+  // An open card with a long one-word preview: the bar's picker shrinks to fit.
+  const { thread } = await drawn(daemon, reports, "permission-wide");
+  await daemon.waitEvents(thread, (es) => es.some((e) => e.kind === "approval_requested"));
+  await openThread(page, daemon, thread);
+  await openTerminal(page);
   await operating(page);
+  const picker = view(page).getByRole("combobox", { name: "Card" });
+  await expect(picker).toBeVisible();
   const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   expect(fits, "the page scrolls horizontally").toBe(true);
-  for (const c of [terminalButton(page), operate(page), redrawButton(page), composer(page)]) {
+  for (const c of [terminalButton(page), operate(page), redrawButton(page), composer(page), picker]) {
     await c.scrollIntoViewIfNeeded();
     const b = (await c.boundingBox())!;
     expect(b.x).toBeGreaterThanOrEqual(0);
     expect(b.x + b.width).toBeLessThanOrEqual(390);
   }
+  // Picked, the card's preview shows beside the bar too, and still nothing scrolls.
+  await picker.selectOption({ index: 1 });
+  await expect(view(page).locator("[data-bound-card]")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the page scrolls horizontally").toBe(true);
   // The view's own box fits; a wider host grid scrolls inside it.
   const wrap = (await page.locator(".terminal-wrap").boundingBox())!;
   expect(wrap.x + wrap.width).toBeLessThanOrEqual(390);
