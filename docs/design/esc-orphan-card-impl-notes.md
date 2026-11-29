@@ -29,9 +29,9 @@ Companion to `esc-orphan-card.md`: where the code goes, the ordering argument, a
     - Its `Guard.recheck` closure compares a `SeqCst` load with that word. A mismatch is `Err("card_dismissed")`, a zero-byte refusal that answers `key_not_written`.
     - Raw keys, sends, and attach never read the word.
   - **Dismissal:**
-    1. A bounded read checks the target and the set. It is advisory: it answers only what the job would answer first, so a set mismatch while `human_flag > 0` answers `unit_running`. A read that cannot complete in time decides nothing: the job decides.
-    2. Advance the word (`SeqCst`). A drop guard releases it after `record()` returns, so the advance is held through commit or rollback.
-    3. Sample the basis and submit the job. The job reads `human_flag` (`SeqCst`) after its checks.
+    1. A bounded read decides only whether to hold the word: the thread is open, the pinned launch is current, and its open cards are exactly the named set. It never answers a refusal.
+    2. When it saw the exact set, advance the word (`SeqCst`); a drop guard releases it after `record()` returns, so the advance is held through commit or rollback. On a mismatch, or a read that cannot complete in time, skip the advance.
+    3. Sample the basis and submit the job. The job answers in the published order (target codes, `unit_running`, `card_open`), reading `human_flag` (`SeqCst`) after its target checks. Without the advance it only refuses: a set that matches only at the job answers `card_open`, so every committed dismissal held the word.
   - **Why this is enough:**
     - `human_up` (`SeqCst`) precedes `submit`, which precedes the recheck load.
     - If the recheck saw the pre-advance word, it came before the advance. The job reads `human_flag` after the advance, so it sees the unit and answers `unit_running`; or the unit was already recorded, and the key is ordered first.
@@ -42,15 +42,16 @@ Companion to `esc-orphan-card.md`: where the code goes, the ordering argument, a
   - The worker never reads `card_fence`, so holding it skips no pass.
   - The commit wakes the worker through the commit driver, as a plain `ready` does.
 - **`ready_op` and the job:**
-  1. The effect keeps its fast path (`no_live_launch`, `unit_running`, `launch_busy`).
+  1. The effect keeps plain `ready`'s fast paths (`no_live_launch`, `unit_running`, `launch_busy`), where they were before the dismissal; the dismissal adds no refusal to the effect.
   2. With ids, the dismissal steps above. The job then:
      - Runs `ready_checks(Some(launch))`, then answers `unit_running` on `running_flag`, and also on `human_flag > 0` when dismissing (the published order: target codes, `unit_running`, `card_open`).
      - Takes `open = open_approvals(thread)` filtered to `launch_id == launch`.
-     - Refuses with `card_open` when `open` ≠ `ids.unwrap_or_default()`, compared as sets.
+     - Refuses with `card_open` when `open` ≠ `ids.unwrap_or_default()`, compared as sets, or when dismissing without the held word.
   3. With ids: append `approval_resolved { superseded }` per id in sorted order with keys `command_key(cid, 1 + i)`. Then append readiness through `readiness_in` with `OwnerDismissedReady`: add a reducer-input parameter, or a sibling `dismissal_in`.
-  4. The card cache keeps the dismissed ids: whether a card is open is the store's, and a key whose store read finds a card closed drops its entry. So a `PermissionRequest` observer that runs after the dismissal and reinserts an entry changes nothing.
+  4. The card cache keeps the dismissed ids: whether a card is open is the store's. A dismissed card's entry lives until an admitted key's store read finds the card closed (it drops the entry) or the launch's send state is dropped at teardown; a fresh key is refused `card_closed` at intent and never reaches it. So an entry left, or reinserted by a `PermissionRequest` observer that runs after the dismissal, changes no reply and permits no write.
 - **Test points:**
-  - `SendHooks.ready_before_job`, in the effect after the advance and before the job is submitted, for EC-4 and `card_key_during_dismissal`. A parked write job would hold the single writer, so the pause is not inside the job.
+  - `SendHooks.ready_before_read`, in a dismissal's effect before its fresh read, for the precedence tests.
+  - `SendHooks.ready_before_job`, in the effect after the advance decision and before the job is submitted, for EC-4 and `card_key_during_dismissal`. A parked write job would hold the single writer, so the pause is not inside the job.
   - `SendHooks.key_after_reads`, after `key_op`'s step 2 and before `human_up`, for EC-7's parked order.
   - `SendHooks.key_before_card_fence`, before a card key loads the word, for `card_key_while_dismissal_commits`.
 
@@ -70,10 +71,13 @@ Companion to `esc-orphan-card.md`: where the code goes, the ordering argument, a
 | `card_key_during_dismissal` | The dismissal parked at `ready_before_job`. A card key admitted then answers `key_not_written`, zero bytes. Release; the dismissal commits. |
 | `dismiss_vs_card_key_in_write` | A key unit held in the OS write or before its record. The dismissal answers `unit_running`. Do not park at the writer's dispatch probe: it holds the queue lock the basis sample needs. |
 | `dismiss_unit_running_before_card_open` | The same held key unit and a set with a stale id: `unit_running`, not `card_open`; after the record, `card_open` (the control). |
+| `dismiss_stopping_before_card_open` | A stale set; at `ready_before_read`, a stop commits `StopRequested` and is held at `Pause::StopWritten`. The fresh read runs while it is held and answers nothing (the effect reaches `ready_before_job`); the reply is `no_live_launch`. |
+| `dismiss_unit_started_before_card_open` | A stale set; at `ready_before_read`, an input unit starts and is held at `hooks.completion` (`running_flag` set after the effect's first check): `unit_running`. |
+| `dismiss_set_exact_after_read_refused` | Cards A and B named while only A is open: no advance; B opens at `ready_before_job`, so the set matches at the job, which still answers `card_open` and appends nothing. |
 | `card_key_while_dismissal_commits` | The dismissal at `ready_before_job`; a card key admitted and parked at `key_before_card_fence`; the dismissal resumes and its job (past the human check) waits at the store's `before_commit`; the key is released and ends (its receipt's completion attempt) or its writer reaches a parked `Dispatching`; the commit, then dispatch, is released. Zero bytes and `key_not_written`; also with that `COMMIT` refused once (`BusyBeforeCommit`) and retried. Moving the hold's drop to right after `ready_before_job` makes the key write. |
 | `plain_ready_leaves_card_fence` | The word is unchanged at `ready_before_job` and after a plain `ready`. |
 | `dismiss_keeps_open_send` | On an idle launch, a send parked at `before_submit`. A dismissal with stale ids is refused; the send is still written. |
-| `dismiss_wakes_worker` | Stopped clock. The test waits for the worker's `slept` count to rise after the send, asks for no pass, and after the commit the queued input is dispatched with no tick. |
+| `dismiss_wakes_worker` | Stopped clock. The pass that sees the queued input is held in its open job (`hooks.open_job`, refused by the gate); `slept` is sampled there, the pass released, and the test waits for the increment. It asks for no pass, so the dismissal's commit is the only wake, and the queued input is dispatched with no tick. |
 | `card_key_after_dismiss` | A fresh `command_id` after the commit gets `card_closed`, zero bytes. |
 | `post_tool_use_after_dismiss` | A matching completion. Positive control: the same completion without a dismissal resolves `ran`. Here the card stays `superseded` and the turn is unchanged. FakeDecoder emits no `tool_activity`; `claude::post_tool_use_after_dismiss_keeps_activity` (ClaudeDecoder, the captured `permission-approved` hooks) checks it is kept. |
 | `late_completion_vs_new_card` | Two orders. Taken in before the newer card and committed after it: the ordinal guard ignores it. Taken in after the newer card: it marks the newer card `ran` (E8's pinned limit). |
@@ -93,7 +97,7 @@ Companion to `esc-orphan-card.md`: where the code goes, the ordering argument, a
 - `ownerDismiss(pin, dismiss)` is a separate action:
   - It needs a pin, `ownerChecks`, and a non-empty set equal to the current launch's open cards.
   - In one `commit` it runs `closeCards(…, CardSuperseded)`, then the dismissal input and readiness.
-- Traces: `trace_dismiss_orphan_card` (plain refusal, stale set, dismissal, dispatch, `acked`), `trace_dismiss_after_raw_esc` (`unconfirmed`, a card key after the dismissal, a late resolution), and `trace_dismiss_refusals` (an unrecorded unit, a stale pin for both forms, a stopping launch). `trace_stall_keeps_gate_blocked` records the stalled unit's completion before its `ready`. Regenerate `specs/traces/*.itf.json` and replay them in `crates/core/tests/quint_traces.rs`. Rust replay checks only reducer calls, states, and the gate, so a refusal's check there is that nothing changed; card checks need the Quint-side expectations.
+- Traces: `trace_dismiss_orphan_card` (plain refusal, stale set, dismissal, dispatch, `acked`), `trace_dismiss_after_raw_esc` (`unconfirmed`, a card key after the dismissal, a late resolution), `trace_dismiss_refusals` (an unrecorded unit, a stale pin for both forms, a stopping launch), and its card-free plain controls `trace_owner_ready_refusals` (a stale pin refused, the current pin taken, a stopping launch refused). `trace_stall_keeps_gate_blocked` records the stalled unit's completion before its `ready`. Regenerate `specs/traces/*.itf.json` and replay them in `crates/core/tests/quint_traces.rs`. Rust replay checks only reducer calls, states, and the gate, so a refusal's check there is that nothing changed; card checks need the Quint-side expectations.
 - The pending-key race stays in daemon tests: Quint makes a card key atomic.
 
 ## CLI (`crates/cli`)
