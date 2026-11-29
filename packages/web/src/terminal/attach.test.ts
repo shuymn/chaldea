@@ -1212,6 +1212,17 @@ describe("keybar.card", () => {
     expect(t.port.sent).toHaveLength(1);
   });
 
+  test("staged arrows survive routine sync (a stale/current round trip, another card arriving) on the same card", async () => {
+    const t = await carded([CARD(1)]);
+    t.ctl.barKey("down", 0);
+    t.port.setCards([CARD(1)], false);
+    t.port.setCards([CARD(1)], true);
+    t.port.setCards([CARD(1), CARD(2)]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "card", staged: ["down"] });
+    t.ctl.barKey("enter", 0);
+    expect(t.port.sent.map((x) => x.keys)).toEqual([["down", "enter"]]);
+  });
+
   test("at most 31 arrows stage; Clear drops them", async () => {
     const t = await carded();
     for (let i = 0; i < MAX_STAGED + 3; i++) t.ctl.barKey("up", 0);

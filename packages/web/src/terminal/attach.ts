@@ -273,6 +273,8 @@ export class AttachController {
   /** The guard's generation, and the state it was last advanced for. */
   private generation = 0;
   private signature = "";
+  /** What the staged arrows were staged for (mode, card, launch, attempt, Operate). */
+  private stagedFor = "";
   /** Continue's count: a latch reopening advances the generation. */
   private reopens = 0;
   private staged: readonly KeyToken[] = [];
@@ -916,10 +918,14 @@ export class AttachController {
       cmd === null ? null : [cmd.id, cmd.text, cmd.retryable, cmd.unknown],
     ]);
     if (signature !== this.signature) {
-      // Staged arrows belong to one generation: any change of mode, card, launch, socket, or
-      // Operate drops them.
       this.signature = signature;
       this.generation++;
+    }
+    // Staged arrows belong to one mode, card, launch, attempt (its socket), and Operate; routine
+    // sync (a stale/current round trip, another card) keeps them.
+    const stagedFor = JSON.stringify([this.mode, this.boundId, launch, attempt, enabled]);
+    if (stagedFor !== this.stagedFor) {
+      this.stagedFor = stagedFor;
       this.staged = [];
     }
     const bound = this.mode === "card" ? (open.find((c) => c.approvalId === this.boundId) ?? null) : null;
