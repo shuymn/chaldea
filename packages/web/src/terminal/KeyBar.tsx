@@ -105,8 +105,12 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
       }
       guard.start(key, generation());
     },
-    act: (act: () => void) => {
-      if (guard.click(key, generation())) act();
+    act: (e: React.SyntheticEvent, act: () => void) => {
+      // The pointer a click came from, as Chromium and WebKit report it (none from the keyboard
+      // or a script: -1, or no type).
+      const n = e.nativeEvent as Partial<PointerEvent>;
+      const pointer = typeof n.pointerId === "number" && n.pointerId >= 0 && n.pointerType ? `p${n.pointerId}` : undefined;
+      if (guard.click(key, generation(), pointer)) act();
     },
   });
   const usable = (t: KeyToken) =>
@@ -154,7 +158,7 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
                     }}
                     onKeyDown={key.onKeyDown}
                     onClick={(e) =>
-                      key.act(() => {
+                      key.act(e, () => {
                         // A disabled deciding key still reaches the controller, so the latch
                         // can refuse it while a request is in flight.
                         if (ctl?.getState().bar.enabled) ctl.barKey(k.token, e.timeStamp);
@@ -191,7 +195,7 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
                 onKeyDown={picker.onKeyDown}
                 onChange={(e) => {
                   const card = e.currentTarget.value;
-                  picker.act(() => ctl?.pickCard(card));
+                  picker.act(e, () => ctl?.pickCard(card));
                 }}
               >
                 <option value="" disabled>
@@ -212,7 +216,7 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
               disabled={!bar.enabled}
               onPointerDown={raw.onPointerDown}
               onKeyDown={raw.onKeyDown}
-              onClick={() => raw.act(() => ctl?.useRawKeys())}
+              onClick={(e) => raw.act(e, () => ctl?.useRawKeys())}
             >
               Use raw terminal keys
             </button>
@@ -230,7 +234,7 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
             disabled={bar.staged.length === 0}
             onPointerDown={clear.onPointerDown}
             onKeyDown={clear.onKeyDown}
-            onClick={() => clear.act(() => ctl?.clearStaged())}
+            onClick={(e) => clear.act(e, () => ctl?.clearStaged())}
           >
             Clear
           </button>
@@ -245,7 +249,7 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
               className="control"
               onPointerDown={retry.onPointerDown}
               onKeyDown={retry.onKeyDown}
-              onClick={() => retry.act(() => ctl?.retryCard())}
+              onClick={(e) => retry.act(e, () => ctl?.retryCard())}
             >
               Retry
             </button>
@@ -256,7 +260,7 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
               className="control"
               onPointerDown={forget.onPointerDown}
               onKeyDown={forget.onKeyDown}
-              onClick={() => forget.act(() => ctl?.forgetCard())}
+              onClick={(e) => forget.act(e, () => ctl?.forgetCard())}
             >
               Forget
             </button>

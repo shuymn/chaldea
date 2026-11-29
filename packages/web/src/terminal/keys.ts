@@ -207,12 +207,15 @@ export class CardMemory {
  * advance leaves the start in place (it just becomes older). A cancelled start (`pointercancel`,
  * the window's blur) still drops its control's next click, so only a control with no press
  * ever observed takes a click as click-only activation (assistive), under the current
- * generation. A press dragged off its control costs at most one dropped click there later.
+ * generation. A press dragged off its control costs at most one dropped click there later. A
+ * click a pointer delivers (its `pointerId`) is also checked against where that pointer
+ * started: a pointer that pressed one control never clicks another (a tap whose hit-test lands
+ * elsewhere after the layout moved).
  */
 export class ActivationGuard {
   /** Per control: the generation its press began under, or null once that press was cancelled. */
   private readonly starts = new Map<string, number | null>();
-  /** The control each pointer pressed, for its `pointercancel`. */
+  /** The control each pointer pressed. */
   private readonly pointers = new Map<string, string>();
 
   /** `pointer` is the pointer's id (`p<pointerId>`); a keyboard press has none. */
@@ -229,8 +232,13 @@ export class ActivationGuard {
     else this.pointers.delete(pointer);
   }
 
-  /** A click on `key` under `generation`: whether it may act. */
-  click(key: string, generation: number): boolean {
+  /** A click on `key` under `generation`, delivered by `pointer` if any: whether it may act. */
+  click(key: string, generation: number, pointer?: string): boolean {
+    if (pointer !== undefined && this.pointers.has(pointer)) {
+      const pressed = this.pointers.get(pointer);
+      this.pointers.delete(pointer);
+      if (pressed !== key) return false;
+    }
     if (!this.starts.has(key)) return true;
     const began = this.starts.get(key);
     this.starts.delete(key);

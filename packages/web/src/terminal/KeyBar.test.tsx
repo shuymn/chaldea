@@ -63,6 +63,14 @@ function at(el: Element | Window, e: Event, ms: number) {
   fireEvent(el, e);
 }
 
+/** A click as Chromium and WebKit deliver it after a touch: with the pointer's id and type. */
+function tapClick(el: Element, id: number) {
+  const e = createEvent.click(el);
+  Object.defineProperty(e, "pointerId", { value: id });
+  Object.defineProperty(e, "pointerType", { value: "touch" });
+  fireEvent(el, e);
+}
+
 describe("keybar.guard_wiring", () => {
   test("Space held on 1 across a re-arm, Shift tapped and released meanwhile, more than a second: nothing", () => {
     const { ctl, move } = mount({ ...BAR, mode: "choose", bound: null, retry: false });
@@ -74,6 +82,22 @@ describe("keybar.guard_wiring", () => {
     at(window, createEvent.keyUp(window, { key: " " }), 2000);
     at(one, createEvent.click(one), 2000);
     expect(ctl.barKey).not.toHaveBeenCalled();
+  });
+
+  test("a pointer that started on 1 never clicks 2: nothing, under a newer generation or the same one", () => {
+    const { ctl, move } = mount();
+    const one = screen.getByRole("button", { name: "1" });
+    const two = screen.getByRole("button", { name: "2" });
+    fireEvent.pointerDown(one, { pointerId: 7 });
+    move({ mode: "plain", bound: null, cards: [], generation: 2 });
+    tapClick(two, 7);
+    fireEvent.pointerDown(one, { pointerId: 8 });
+    tapClick(two, 8);
+    expect(ctl.barKey).not.toHaveBeenCalled();
+    // A fresh tap on 2 acts.
+    fireEvent.pointerDown(two, { pointerId: 9 });
+    tapClick(two, 9);
+    expect(ctl.barKey).toHaveBeenCalledTimes(1);
   });
 
   test("a click on 2 does not clear 1's older press: 1's stale click sends nothing", () => {
