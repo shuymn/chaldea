@@ -291,43 +291,33 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
     let Some(entry) = sup.live(req.thread, req.launch) else {
         return done(ErrorCode::NoLiveLaunch);
     };
-    // A dismissal: the target and the set on a fresh read, then the card fence, held until
-    // the job's outcome so that no card key admitted meanwhile writes. A read that cannot
-    // complete leaves the decision to the job.
-    let _held = match &req.dismiss {
+    // A dismissal holds the card fence from here to the job's outcome, so that no card key
+    // admitted meanwhile writes; it advances it only when a fresh read saw the named set
+    // exactly on the pinned launch. The read answers nothing: on a mismatch, or a read that
+    // cannot complete, the job decides and, holding no fence, can only refuse.
+    let hold = match &req.dismiss {
         None => None,
         Some(ids) => {
+            #[cfg(test)]
+            super::run_hook(&sl.hooks.ready_before_read);
             let (thread, launch, want) = (req.thread, req.launch, ids.clone());
-            let pre = crate::supervisor::read_bounded(&sup, move |r| {
+            let exact = crate::supervisor::read_bounded(&sup, move |r| {
                 let Some(t) = r.thread(thread)? else {
-                    return Ok(Err(ErrorCode::NoLiveLaunch));
+                    return Ok(false);
                 };
-                if t.closed {
-                    return Ok(Err(ErrorCode::ThreadClosed));
-                }
-                if t.current_launch_id != Some(launch) {
-                    return Ok(Err(ErrorCode::LaunchChanged));
-                }
-                Ok(if open_cards(r, thread, launch)? == want {
-                    Ok(())
-                } else {
-                    Err(ErrorCode::CardOpen)
-                })
+                Ok(!t.closed
+                    && t.current_launch_id == Some(launch)
+                    && open_cards(r, thread, launch)? == want)
             })
-            .await;
-            // Advisory: it answers only what the job would answer first, so a set mismatch
-            // while a card key's unit is unrecorded is `unit_running`.
-            match pre {
-                Some(Err(ErrorCode::CardOpen)) if sl.human_flag.load(Ordering::SeqCst) > 0 => {
-                    return done(ErrorCode::UnitRunning);
-                }
-                Some(Err(c)) => return done(c),
-                _ => {}
-            }
-            super::fence_advance(&sl.card_fence);
-            Some(CardHold(sl.clone()))
+            .await
+                == Some(true);
+            exact.then(|| {
+                super::fence_advance(&sl.card_fence);
+                CardHold(sl.clone())
+            })
         }
     };
+    let held = hold.is_some();
     #[cfg(test)]
     super::run_hook(&sl.hooks.ready_before_job);
     let mask = counted(sl.caps);
@@ -359,7 +349,9 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
             return Ok(Err(ErrorCode::UnitRunning));
         }
         let open = open_cards(&tx.read(), thread, launch)?;
-        if open != dismiss.clone().unwrap_or_default() {
+        // A dismissal commits only under the card fence: a set that became exact after the
+        // fresh read is refused too.
+        if open != dismiss.clone().unwrap_or_default() || (dismiss.is_some() && !held) {
             return Ok(Err(ErrorCode::CardOpen));
         }
         let basis = WriteBasis {

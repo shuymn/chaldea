@@ -287,8 +287,10 @@ pub(crate) struct SendHooks {
     pub after_human_record: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs inside the settle job (on the store writer).
     pub settle_job: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    /// Runs in a `ready` effect before it submits its job, after a dismissal advanced the
-    /// card fence.
+    /// Runs in a dismissal's effect before its fresh read of the target and the set.
+    pub ready_before_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs in a `ready` effect before it submits its job, after a dismissal decided whether
+    /// to advance the card fence.
     pub ready_before_job: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs in a card key's effect before it loads the card fence.
     pub key_before_card_fence: Mutex<Option<Box<dyn FnOnce() + Send>>>,
@@ -357,7 +359,7 @@ pub(crate) struct SendLaunch {
     pub entry: Arc<LiveLaunch>,
     pub fence: Arc<AtomicU64>,
     /// The card fence (`docs/design/esc-orphan-card.md` E5): advanced by a `ready` that
-    /// dismisses cards from its set check until its job's outcome; a card key needs it quiet
+    /// dismisses cards, from a fresh read that saw its set exactly to its job's outcome; a card key needs it quiet
     /// before its reads and the same word at its writer recheck. Nothing else reads it.
     pub card_fence: Arc<AtomicU64>,
     pub latest_intake: AtomicU64,

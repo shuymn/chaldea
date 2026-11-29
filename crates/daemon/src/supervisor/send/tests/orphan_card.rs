@@ -636,6 +636,107 @@ async fn dismiss_unit_running_before_card_open() {
     rig.stop().await;
 }
 
+/// The target codes come before the set: a dismissal naming a stale set, its fresh read
+/// taken after `StopRequested` committed (the stop held before its exit job), answers
+/// nothing there and ends `no_live_launch`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dismiss_stopping_before_card_open() {
+    let rig = SRig::new().await;
+    let live = rig.claude().await;
+    let sl = rig.sl(&live);
+    let (entered, go, p) = point();
+    set(&sl.hooks.ready_before_read, p);
+    let stale = ApprovalId(uuid::Uuid::new_v4());
+    let reply = ready_in_background(&rig, cid(), &dismiss_args(&live, &[stale]));
+    entered.await.unwrap();
+    let written = rig.pauses.arm(Pause::StopWritten);
+    let stop = spawn_send(
+        &rig.srv,
+        &rig.srv.command(
+            "stop",
+            &rig.owner,
+            cid(),
+            &json!({ "thread_id": live.t }).to_string(),
+        ),
+    );
+    let reached = written.reached;
+    tokio::task::spawn_blocking(move || reached.recv_timeout(Duration::from_secs(10)))
+        .await
+        .unwrap()
+        .expect("the stop held after StopRequested");
+    // The fresh read runs while the stop is held; the effect then reaches its job's point.
+    let (job_in, job_go, p) = point();
+    set(&sl.hooks.ready_before_job, p);
+    go.send(()).unwrap();
+    let mut reply = reply;
+    let early = tokio::select! {
+        r = &mut reply => Some(refusal(&r.unwrap())),
+        _ = job_in => None,
+    };
+    assert_eq!(early, None, "answered by the fresh read");
+    job_go.send(()).unwrap();
+    written.release.send(()).unwrap();
+    let r = reply.await.unwrap();
+    assert_eq!(refusal(&r), (409, json!("no_live_launch")));
+    assert_eq!(stop.await.unwrap().status, 200);
+    rig.stop().await;
+}
+
+/// The unit comes before the set: an input unit that starts after the effect's first unit
+/// check, while a dismissal naming a stale set waits before its fresh read, makes it answer
+/// `unit_running`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dismiss_unit_started_before_card_open() {
+    let rig = SRig::new().await;
+    let live = rig.claude().await;
+    let sl = rig.sl(&live);
+    let (entered, go, p) = point();
+    set(&sl.hooks.ready_before_read, p);
+    let stale = ApprovalId(uuid::Uuid::new_v4());
+    let reply = ready_in_background(&rig, cid(), &dismiss_args(&live, &[stale]));
+    entered.await.unwrap();
+    let (held, release, q) = point();
+    set(&sl.hooks.completion, q);
+    let id = rig.send(&live, "OKAY-4").await;
+    held.await.unwrap();
+    assert!(sl.running_flag.load(Ordering::SeqCst));
+    go.send(()).unwrap();
+    let r = reply.await.unwrap();
+    assert_eq!(refusal(&r), (409, json!("unit_running")));
+    release.send(()).unwrap();
+    rig.until_input(id, InputState::Sent).await;
+    rig.stop().await;
+}
+
+/// E5: a set that became exact only after the fresh read (the card opened meanwhile) is
+/// refused: holding no card fence, the job never commits.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dismiss_set_exact_after_read_refused() {
+    let rig = SRig::new().await;
+    let live = rig.claude().await;
+    let a = turn_to_card(&rig, &live, "m2").await;
+    let hb = rig.hook_of(
+        &live,
+        "PermissionRequest",
+        &json!({ "tool_name": "Bash", "tool_input": { "command": "echo b" } }),
+    );
+    let b = ApprovalId(hb.emit);
+    let sl = rig.sl(&live);
+    let word = sl.card_fence.load(Ordering::SeqCst);
+    let (entered, go, p) = point();
+    set(&sl.hooks.ready_before_job, p);
+    let reply = ready_in_background(&rig, cid(), &dismiss_args(&live, &[a, b]));
+    entered.await.unwrap();
+    assert_eq!(sl.card_fence.load(Ordering::SeqCst), word, "no advance");
+    assert_eq!(rig.post_for(&live, &hb).await.status, 200);
+    let events = rig.events(live.t).len();
+    go.send(()).unwrap();
+    assert_eq!(refusal(&reply.await.unwrap()), (409, json!("card_open")));
+    assert_eq!(rig.events(live.t).len(), events);
+    assert_eq!((outcome(&rig, a), outcome(&rig, b)), (None, None));
+    rig.stop().await;
+}
+
 /// EC-7: the card fence stays held from the advance to the job's outcome. A card key admitted
 /// while the dismissal waits before its job, and released while the job (past its human
 /// check) waits at its `COMMIT`, writes zero bytes, whether that `COMMIT` goes through or
@@ -731,8 +832,9 @@ async fn dismiss_keeps_open_send() {
     rig.stop().await;
 }
 
-/// EC-9: the dismissal's commit wakes the worker: with the clock stopped (no tick) and the
-/// worker asleep, with no pass asked for, the queued input is written.
+/// EC-9: the dismissal's commit wakes the worker: with the clock stopped (no tick), after
+/// the pass that saw the queued input (held in its open job) ended and the worker slept, with
+/// no pass asked for, the queued input is written.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dismiss_wakes_worker() {
     let rig = SRig::new().await;
@@ -741,12 +843,28 @@ async fn dismiss_wakes_worker() {
     card_esc(&rig, &live, c).await;
     rig.clock.stop();
     let sl = rig.sl(&live);
-    let id = rig.send(&live, "OK").await;
+    let (entered, go, p) = point();
+    set(&sl.hooks.open_job, p);
+    let send = spawn_send(
+        &rig.srv,
+        &rig.srv.command(
+            "send",
+            &rig.owner,
+            cid(),
+            &json!({ "thread_id": live.t, "text": "OK" }).to_string(),
+        ),
+    );
+    entered.await.unwrap();
     let slept = sl.slept.load(Ordering::SeqCst);
+    go.send(()).unwrap();
     rig.until("the worker sleeps", || {
         sl.slept.load(Ordering::SeqCst) > slept
     })
     .await;
+    let r = send.await.unwrap();
+    assert_eq!(r.status, 200);
+    let id: chaldea_core::ids::InputId =
+        serde_json::from_value(body(&r)["input_id"].clone()).unwrap();
     assert_eq!(rig.input(id).state, InputState::Queued);
     assert_eq!(dismiss(&rig, &live, &[c]).await.status, 200);
     rig.until_input(id, InputState::Sent).await;
