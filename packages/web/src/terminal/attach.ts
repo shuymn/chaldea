@@ -94,17 +94,12 @@ export interface BarView {
   readonly forget: boolean;
   /** The last card request's result line. */
   readonly result: string | null;
-}
-
-/**
- * What a bar press acts on, taken when the press starts: the mode, the bound card, the
- * launch, and the attempt. A press is dropped when any of them changed before it dispatches.
- */
-export interface BarPin {
-  readonly mode: BarView["mode"];
-  readonly approval: string | null;
-  readonly launch: string | null;
-  readonly attempt: number | null;
+  /**
+   * What a key acts on: the mode, the bound card, the launch, and the attempt, as one string.
+   * The bar keys its buttons by it, so a change remounts them (a press begun on one binding
+   * cannot click on the next), and each press carries the binding it was rendered with.
+   */
+  readonly binding: string;
 }
 
 const NO_BAR: BarView = {
@@ -117,6 +112,7 @@ const NO_BAR: BarView = {
   retry: false,
   forget: false,
   result: null,
+  binding: "",
 };
 
 export interface ViewState {
@@ -694,18 +690,16 @@ export class AttachController {
   }
 
   /**
-   * A key bar press, pinned (`BarPin`) when it started. Plain and unbound mode write the token's bytes over attach (arrows by the
-   * emulator's DECCKM); card mode stages an arrow, and any other key sends the card request.
-   * The bar's Enter is the IME's while W2's guard says so (it sends nothing).
+   * A key bar press on a button rendered for `binding` (`BarView.binding`): dropped when the
+   * binding changed since, so it never acts on another card, nor as raw input. Plain and
+   * unbound mode write the token's bytes over attach (arrows by the emulator's DECCKM); card
+   * mode stages an arrow, and any other key sends the card request. The bar's Enter is the
+   * IME's while W2's guard says so (it sends nothing).
    */
-  barKey(token: KeyToken, timeStamp: number, pin: BarPin = this.pin()): void {
+  barKey(token: KeyToken, timeStamp: number, binding: string): void {
     if (barImeOwns(token, this.composing, timeStamp, this.lastCompositionEnd)) return;
-    // The press acts only on what it started on: never another card, nor raw input.
-    const now = this.pin();
-    if (now.mode !== pin.mode || now.approval !== pin.approval || now.launch !== pin.launch || now.attempt !== pin.attempt) {
-      return;
-    }
     const bar = this.view.bar;
+    if (binding !== bar.binding) return;
     if (!bar.enabled || bar.mode === "stale") return;
     if (bar.mode === "card") {
       if (isNav(token)) {
@@ -719,13 +713,6 @@ export class AttachController {
     }
     const appCursor = this.emulator?.appCursor() ?? false;
     this.dispatch({ kind: "raw" }, () => this.encoder.encode(keyBytes(token, appCursor)));
-  }
-
-  /** What a press starting now acts on (`BarPin`). */
-  pin(): BarPin {
-    const bar = this.view.bar;
-    const a = this.attempt;
-    return { mode: bar.mode, approval: bar.bound?.approvalId ?? null, launch: this.view.launch, attempt: a?.id ?? null };
   }
 
   /** Binds the bar to the open card `approval` (the card picker, "Answer in terminal"). */
@@ -863,6 +850,7 @@ export class AttachController {
       retry,
       forget: cmd?.unknown === true,
       result: cmd?.text ?? null,
+      binding: JSON.stringify([mode, bound?.approvalId ?? null, launch, a?.id ?? null]),
     };
   }
 

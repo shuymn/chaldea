@@ -2,6 +2,7 @@
 // §6.3): T2-11 `card_key_answer`, `card_attempted_disabled`, `raw_keys_escape`, and the plain
 // bar's bytes (`keybar_plain`, arrows by DECCKM: the trust prompt's Down then Enter); T2-13
 // `card_banner` and `answer_delayed_load` (a delayed view never takes focus from the composer);
+// T2-11 `press_retarget` (a press begun on one card never lands on the next, nor as raw input);
 // T2-10 `notdone_retry`, `lost_card_reply_redraw` (a card request's reply lost across a Redraw),
 // and `refused_key_repeat_toolbar` (a refused bar key's repeats write nothing). FakeCli's `permission` and `permission-hold` directives open a real
 // card through Claude's `PermissionRequest` hook and a dialog that reads keys until a CR, a
@@ -408,3 +409,34 @@ for (const activation of ["pointer", "script"] as const) {
     }
   });
 }
+
+test("press_retarget", async ({ daemon, reports, page }) => {
+  const { thread, echo, card } = await carded(daemon, reports, "permission-hold");
+  const tap = await attachTap(page);
+  const posts = commandPosts(page, "key");
+  await bound(page, daemon, thread, card);
+  // Answer A's dialog raw (its card stays open), so a later line is a prompt again.
+  await page.keyboard.press("Enter");
+  await expect.poll(() => answers(echo)).toEqual(["\r"]);
+  // Hold the pointer on `1` for A, with Down focused.
+  await barKey(page, "Down").focus();
+  const one = (await barKey(page, "1").boundingBox())!;
+  await page.mouse.move(one.x + one.width / 2, one.y + one.height / 2);
+  await page.mouse.down();
+  // The stream replaces A with B (a prompt line typed into the CLI supersedes A, opens B).
+  tap.type(0, "@fake permission-hold\r");
+  const b = await nextCard(daemon, thread, card);
+  await expect(boundCard(page)).toHaveAttribute("data-bound-card", b);
+  // Enter on the key that was focused, then the pointer released on `1`: neither lands on B,
+  // and nothing goes out as raw input.
+  await page.keyboard.press("Enter");
+  await page.mouse.up();
+  await page.waitForTimeout(SILENCE_MS);
+  expect(posts).toEqual([]);
+  expect(typedText(tap.inputs())).toBe("\r");
+  await expect(view(page).locator("[data-staged]")).toHaveText("Staged: none");
+  // A fresh press on B goes to B.
+  await barKey(page, "1").click();
+  await expect.poll(() => posts.length).toBe(1);
+  expect(keyArgs(posts[0])).toMatchObject({ approval_id: b, keys: [{ char: "1" }] });
+});

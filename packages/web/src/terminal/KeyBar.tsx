@@ -8,7 +8,7 @@
 import type { KeyToken } from "@chaldea/contracts/generated/KeyToken";
 import { useEffect, useRef } from "react";
 
-import type { AttachController, BarPin, BarView } from "./attach";
+import type { AttachController, BarView } from "./attach";
 import { BAR, isNav, tokenLabel } from "./keys";
 
 const GROUPS = ["Control keys", "Arrow keys", "Choices", "Enter"];
@@ -62,12 +62,6 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
   const { bar, ctl, id } = props;
   const ref = useRef<HTMLDivElement>(null);
   useRovingFallback(ref);
-  // The pin of the press in progress, taken at its start (pointerdown or the activating
-  // keydown): the click acts only on that mode, card, launch, and attempt.
-  const pressed = useRef<{ readonly label: string; readonly pin: BarPin } | null>(null);
-  const press = (label: string) => {
-    if (ctl !== null) pressed.current = { label, pin: ctl.pin() };
-  };
   const usable = (t: KeyToken) => bar.enabled && bar.mode !== "stale" && (bar.mode !== "card" || isNav(t) || bar.decide);
   const labelId = `${id}-label`;
   return (
@@ -111,34 +105,27 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
               {group.map((k) => {
                 const off = !usable(k.token);
                 return (
+                  // Keyed by the binding: a change of mode, card, launch, or attempt remounts
+                  // the keys, so a press begun before it never clicks after it.
                   <button
-                    key={k.label}
+                    key={`${k.label} ${bar.binding}`}
                     type="button"
                     className="control keybar-key"
                     aria-label={k.name}
                     aria-disabled={off}
                     data-key={k.label}
                     // The terminal keeps focus (§6.0 "Focus").
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      press(k.label);
-                    }}
+                    onPointerDown={(e) => e.preventDefault()}
                     onKeyDown={(e) => {
                       if (e.key !== "Enter" && e.key !== " ") return;
                       // A held key's repeats are not fresh presses: no repeated activation
                       // (as the terminal drops a refused key's repeats, §6.0 "Keyboard").
-                      if (e.repeat) {
-                        e.preventDefault();
-                        return;
-                      }
-                      press(k.label);
+                      if (e.repeat) e.preventDefault();
                     }}
                     onClick={(e) => {
-                      const p = pressed.current;
-                      pressed.current = null;
                       // A disabled deciding key still reaches the controller, so the latch can
                       // refuse it while a request is in flight.
-                      if (bar.enabled && ctl !== null) ctl.barKey(k.token, e.timeStamp, p?.label === k.label ? p.pin : ctl.pin());
+                      if (bar.enabled) ctl?.barKey(k.token, e.timeStamp, bar.binding);
                     }}
                   >
                     {k.label}

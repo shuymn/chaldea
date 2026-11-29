@@ -39,12 +39,15 @@ export interface AttachTap {
   rewrite: Rewrite | null;
   /** Sends `msg` to the page on socket `socket` as if the daemon had. */
   inject(socket: number, msg: Record<string, unknown>): void;
+  /** Sends binary input to the daemon on socket `socket` as if the page had typed it. */
+  type(socket: number, text: string): void;
   /** The page's non-resize frames (typed bytes, pastes) on `socket`, or on every socket. */
   inputs(socket?: number): Frame[];
 }
 
 export async function attachTap(page: Page): Promise<AttachTap> {
   const routes: WebSocketRoute[] = [];
+  const servers: WebSocketRoute[] = [];
   const tap: AttachTap = {
     client: [],
     server: [],
@@ -55,6 +58,7 @@ export async function attachTap(page: Page): Promise<AttachTap> {
       tap.server.push({ socket, kind: "text", msg });
       routes[socket]?.send(JSON.stringify(msg));
     },
+    type: (socket, text) => servers[socket]?.send(Buffer.from(text, "utf8")),
     inputs: (socket) =>
       tap.client.filter(
         (f) => (socket === undefined || f.socket === socket) && !(f.kind === "text" && f.msg.type === "resize"),
@@ -64,6 +68,7 @@ export async function attachTap(page: Page): Promise<AttachTap> {
     const socket = routes.length;
     routes.push(ws);
     const server = ws.connectToServer();
+    servers.push(server);
     // Setting the handler stops the default forwarding: close the daemon's side too.
     ws.onClose((code, reason) => {
       tap.closedByPage.push(socket);

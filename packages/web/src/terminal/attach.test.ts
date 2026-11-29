@@ -1126,7 +1126,7 @@ describe("keybar.encode", () => {
     const em = t.emulators[0]!;
     for (const decckm of [false, true]) {
       em.decckm = decckm;
-      for (const [tok] of TOKENS) t.ctl.barKey(tok, 0);
+      for (const [tok] of TOKENS) t.ctl.barKey(tok, 0, t.ctl.getState().bar.binding);
     }
     expect(ws.inputs()).toEqual(
       [...TOKENS.map(([, n]) => n), ...TOKENS.map(([, , a]) => a)].map((b) => ({ binary: b })),
@@ -1138,11 +1138,11 @@ describe("keybar.encode", () => {
   test("while Operate is off, or the attempt ended, the bar writes nothing", async () => {
     const t = setup();
     const ws = await t.live();
-    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0);
+    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0, t.ctl.getState().bar.binding);
     expect(t.ctl.getState().bar.enabled).toBe(false);
     t.ctl.setOperate(true);
     t.ctl.hide();
-    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0);
+    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0, t.ctl.getState().bar.binding);
     expect(ws.inputs()).toEqual([]);
   });
 
@@ -1151,14 +1151,14 @@ describe("keybar.encode", () => {
     const ws = await t.live();
     t.ctl.setOperate(true);
     t.wrapper.dispatchEvent(new CompositionEvent("compositionstart"));
-    t.ctl.barKey("enter", 10);
-    t.ctl.barKey("tab", 10);
+    t.ctl.barKey("enter", 10, t.ctl.getState().bar.binding);
+    t.ctl.barKey("tab", 10, t.ctl.getState().bar.binding);
     const ce = new CompositionEvent("compositionend", { data: "" });
     t.wrapper.dispatchEvent(ce);
     const end = ce.timeStamp;
-    t.ctl.barKey("enter", end + 10);
+    t.ctl.barKey("enter", end + 10, t.ctl.getState().bar.binding);
     expect(ws.inputs()).toEqual([{ binary: "\t" }]);
-    t.ctl.barKey("enter", end + 100);
+    t.ctl.barKey("enter", end + 100, t.ctl.getState().bar.binding);
     expect(ws.inputs()).toEqual([{ binary: "\t" }, { binary: "\r" }]);
   });
 
@@ -1167,7 +1167,7 @@ describe("keybar.encode", () => {
     const ws = await t.live();
     t.ctl.setOperate(true);
     t.paste("p");
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     expect(ws.inputs()).toEqual([{ type: "paste", paste_id: "p1", text: "p" }]);
     expect(t.latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", why: "refused" });
   });
@@ -1177,24 +1177,24 @@ describe("keybar.card", () => {
   test("arrows stage; one deciding key sends one key request with the staged arrows, no attach byte", async () => {
     const t = await carded();
     expect(t.ctl.getState().bar).toMatchObject({ mode: "card", bound: CARD(), decide: true });
-    t.ctl.barKey("down", 0);
-    t.ctl.barKey("down", 0);
+    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
     expect(t.ctl.getState().bar.staged).toEqual(["down", "down"]);
     expect(t.port.sent).toEqual([]);
-    t.ctl.barKey({ char: "1" }, 0);
+    t.ctl.barKey({ char: "1" }, 0, t.ctl.getState().bar.binding);
     expect(t.port.sent).toEqual([{ id: "c1", launch: LAUNCH, keys: ["down", "down", { char: "1" }], approval: "a1" }]);
     expect(t.ws.inputs()).toEqual([]);
     expect(t.latches.state(THREAD, LAUNCH)).toEqual({ kind: "busy", req: { cause: "card", id: "c1" } });
     expect(t.ctl.getState().bar.staged).toEqual([]);
     // In flight: deciding keys are disabled, and a tap sends nothing more.
     expect(t.ctl.getState().bar.decide).toBe(false);
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     expect(t.port.sent).toHaveLength(1);
   });
 
   test("at most 31 arrows stage; Clear drops them", async () => {
     const t = await carded();
-    for (let i = 0; i < MAX_STAGED + 3; i++) t.ctl.barKey("up", 0);
+    for (let i = 0; i < MAX_STAGED + 3; i++) t.ctl.barKey("up", 0, t.ctl.getState().bar.binding);
     expect(t.ctl.getState().bar.staged).toHaveLength(31);
     t.ctl.clearStaged();
     expect(t.ctl.getState().bar.staged).toEqual([]);
@@ -1202,18 +1202,18 @@ describe("keybar.card", () => {
 
   test("staged arrows clear on a card, Operate, or socket change", async () => {
     const t = await carded([CARD(1), CARD(2)]);
-    t.ctl.barKey("down", 0);
+    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
     t.ctl.bindCard("a2");
     expect(t.ctl.getState().bar).toMatchObject({ bound: CARD(2), staged: [] });
-    t.ctl.barKey("down", 0);
+    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
     t.ctl.setOperate(false);
     t.ctl.setOperate(true);
     expect(t.ctl.getState().bar.staged).toEqual([]);
-    t.ctl.barKey("down", 0);
+    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
     // The bound card closes: the bar binds the next one, nothing staged.
     t.port.setCards([CARD(1)]);
     expect(t.ctl.getState().bar).toMatchObject({ bound: CARD(1), staged: [] });
-    t.ctl.barKey("down", 0);
+    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
     t.ctl.redraw();
     await t.grant();
     t.sockets[1]!.msg(ATTACHED());
@@ -1223,11 +1223,11 @@ describe("keybar.card", () => {
 
   test("written: the latch opens, and deciding keys stay disabled until the stream closes the card", async () => {
     const t = await carded();
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     t.port.reply("c1", { outcome: "written" });
     expect(t.latches.state(THREAD, LAUNCH)).toEqual({ kind: "open" });
     expect(t.ctl.getState().bar).toMatchObject({ mode: "card", decide: false });
-    t.ctl.barKey({ char: "2" }, 0);
+    t.ctl.barKey({ char: "2" }, 0, t.ctl.getState().bar.binding);
     expect(t.port.sent).toHaveLength(1);
     // No automatic raw fallback either.
     expect(t.ws.inputs()).toEqual([]);
@@ -1240,7 +1240,7 @@ describe("keybar.card", () => {
 
   test("an uncertain reply holds the latch and keeps deciding keys disabled", async () => {
     const t = await carded();
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     t.port.reply("c1", { outcome: "uncertain", unknown: true });
     expect(t.latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", why: "uncertain", req: { cause: "card", id: "c1" } });
     expect(t.ctl.getState().bar).toMatchObject({ decide: false, forget: true });
@@ -1254,7 +1254,7 @@ describe("keybar.card", () => {
 
   test("a zero-byte reply (key_not_written) opens the latch and the deciding keys again", async () => {
     const t = await carded();
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     t.port.reply("c1", { outcome: "zero" });
     expect(t.latches.state(THREAD, LAUNCH)).toEqual({ kind: "open" });
     expect(t.ctl.getState().bar.decide).toBe(true);
@@ -1263,7 +1263,7 @@ describe("keybar.card", () => {
   test("W2 refusing the gesture sends nothing and leaves the latch open", async () => {
     const t = await carded();
     t.port.refuse = true;
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     expect(t.latches.state(THREAD, LAUNCH)).toEqual({ kind: "open" });
     expect(t.ctl.getState().bar.decide).toBe(true);
   });
@@ -1271,26 +1271,26 @@ describe("keybar.card", () => {
   test("a card tap while a paste is in flight is refused and holds the latch; no request", async () => {
     const t = await carded();
     t.paste("p");
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     expect(t.port.sent).toEqual([]);
     expect(t.latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", why: "refused", req: { cause: "paste" } });
   });
 
   test("while Operate is off, no card key or Retry sends", async () => {
     const t = await carded();
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     t.port.reply("c1", { outcome: "zero", retryable: true });
     expect(t.ctl.getState().bar.retry).toBe(true);
     t.ctl.setOperate(false);
     expect(t.ctl.getState().bar.retry).toBe(false);
     t.ctl.retryCard();
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     expect([t.port.sent.length, t.port.retried]).toEqual([1, []]);
   });
 
   test("Retry of a not-done request: from open, the same command; a changed card, launch, or attempt disables it", async () => {
     const t = await carded([CARD(1), CARD(2)]);
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     t.port.reply("c1", { outcome: "zero", retryable: true });
     expect(t.ctl.getState().bar.retry).toBe(true);
     t.ctl.retryCard();
@@ -1306,7 +1306,7 @@ describe("keybar.card", () => {
     expect(t.ctl.getState().bar.retry).toBe(true);
     // Not from held.
     t.paste("p");
-    t.ctl.barKey("tab", 0);
+    t.ctl.barKey("tab", 0, t.ctl.getState().bar.binding);
     expect(t.ctl.getState().bar.retry).toBe(false);
     t.ws.msg({ type: "paste_result", paste_id: "p1", outcome: "written", bytes_written: 1, reason: null });
     t.ctl.continueWrites();
@@ -1324,7 +1324,7 @@ describe("keybar.card", () => {
   test("a card of another launch, or none: plain mode", async () => {
     const t = await carded([CARD(1, "other-launch")]);
     expect(t.ctl.getState().bar).toMatchObject({ mode: "plain", bound: null });
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     expect(t.ws.inputs()).toEqual([{ binary: "\r" }]);
     expect(t.port.sent).toEqual([]);
   });
@@ -1333,7 +1333,7 @@ describe("keybar.card", () => {
     const t = await carded();
     t.port.setCards([CARD()], false);
     expect(t.ctl.getState().bar).toMatchObject({ mode: "stale", bound: CARD() });
-    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0);
+    for (const [tok] of TOKENS) t.ctl.barKey(tok, 0, t.ctl.getState().bar.binding);
     t.ctl.useRawKeys();
     expect([t.port.sent, t.ws.inputs(), t.ctl.getState().bar.mode]).toEqual([[], [], "stale"]);
     t.port.setCards([CARD()], true);
@@ -1342,14 +1342,14 @@ describe("keybar.card", () => {
 
   test("Use raw terminal keys writes nothing, clears staged keys and Retry; the next tap is plain bytes", async () => {
     const t = await carded();
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     t.port.reply("c1", { outcome: "zero", retryable: true });
-    t.ctl.barKey("down", 0);
+    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
     t.ctl.useRawKeys();
     expect(t.ctl.getState().bar).toMatchObject({ mode: "unbound", staged: [], retry: false });
     expect(t.ws.inputs()).toEqual([]);
-    t.ctl.barKey("down", 0);
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     expect(t.ws.inputs()).toEqual([{ binary: "\x1b[B" }, { binary: "\r" }]);
     expect(t.port.sent).toHaveLength(1);
   });
@@ -1359,7 +1359,7 @@ describe("keybar.card", () => {
     const memory = new CardMemory();
     const port = new FakePort();
     const t = await carded([CARD()], { latches, memory, port });
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     t.ctl.redraw();
     expect(latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", why: "interrupted", replied: false });
     t.ctl.dispose();
@@ -1374,22 +1374,22 @@ describe("keybar.card", () => {
   });
 });
 
-describe("keybar.pin", () => {
-  test("a press pinned at its start to card A is dropped once the stream has moved to B, or to no card", async () => {
+describe("keybar.binding", () => {
+  test("a press rendered for card A is dropped once the stream has moved to B, or to no card", async () => {
     const t = await carded([CARD(1)]);
-    const onA = t.ctl.pin();
+    const onA = t.ctl.getState().bar.binding;
     t.port.setCards([CARD(2)]);
     t.ctl.barKey({ char: "1" }, 0, onA);
     expect(t.port.sent).toEqual([]);
     t.port.setCards([]);
     t.ctl.barKey({ char: "1" }, 0, onA);
     expect(t.ws.inputs()).toEqual([]);
-    // A plain press is dropped once a card opened, and one pinned to another attempt too.
-    const plain = t.ctl.pin();
+    // A plain press is dropped once a card opened, and one rendered for another attempt too.
+    const plain = t.ctl.getState().bar.binding;
     t.port.setCards([CARD(3)]);
     t.ctl.barKey({ char: "1" }, 0, plain);
     expect(t.port.sent).toEqual([]);
-    const before = t.ctl.pin();
+    const before = t.ctl.getState().bar.binding;
     t.ctl.redraw();
     await t.grant();
     t.sockets[1]!.msg(ATTACHED());
@@ -1397,7 +1397,7 @@ describe("keybar.pin", () => {
     t.ctl.barKey({ char: "1" }, 0, before);
     expect(t.port.sent).toEqual([]);
     // Unchanged, it goes.
-    t.ctl.barKey({ char: "1" }, 0, t.ctl.pin());
+    t.ctl.barKey({ char: "1" }, 0, t.ctl.getState().bar.binding);
     expect(t.port.sent.map((x) => x.approval)).toEqual(["a3"]);
   });
 });
@@ -1408,14 +1408,14 @@ describe("keybar.slot", () => {
     const memory = new CardMemory();
     const port = new FakePort();
     const t = await carded([CARD(1)], { latches, memory, port });
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     port.reply("c1", { outcome: "uncertain", unknown: true });
     port.setCards([CARD(2)]);
     t.ctl.continueWrites();
-    t.ctl.barKey("down", 0);
+    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
     // W2 refuses B's request: its slot still holds A's unknown command.
     port.refuse = true;
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     expect(port.sent.map((x) => x.id)).toEqual(["c1", "c2"]);
     expect(t.ctl.getState().bar).toMatchObject({ staged: ["down"], forget: true, decide: true });
     expect(latches.state(THREAD, LAUNCH)).toEqual({ kind: "open" });
@@ -1433,8 +1433,8 @@ describe("keybar.slot", () => {
 describe("keybar.refused", () => {
   test("a second deciding tap on the in-flight card is refused through the latch: held, no second POST", async () => {
     const t = await carded();
-    t.ctl.barKey("enter", 0);
-    t.ctl.barKey({ char: "1" }, 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
+    t.ctl.barKey({ char: "1" }, 0, t.ctl.getState().bar.binding);
     expect(t.port.sent).toHaveLength(1);
     expect(t.latches.state(THREAD, LAUNCH)).toMatchObject({ kind: "held", why: "refused", req: { cause: "card", id: "c1" } });
     // Its `written` reply makes Continue available; it never reopens the latch by itself.
@@ -1443,7 +1443,7 @@ describe("keybar.refused", () => {
     expect(t.ctl.getState().canContinue).toBe(true);
     // After the reply, a deciding tap on the attempted card changes nothing.
     t.ctl.continueWrites();
-    t.ctl.barKey("enter", 0);
+    t.ctl.barKey("enter", 0, t.ctl.getState().bar.binding);
     expect([t.port.sent.length, t.latches.state(THREAD, LAUNCH).kind]).toEqual([1, "open"]);
   });
 });
@@ -1451,11 +1451,11 @@ describe("keybar.refused", () => {
 describe("keybar.staged", () => {
   test("a failed resize or a disconnect that turns Operate off drops the staged arrows", async () => {
     const t = await carded();
-    t.ctl.barKey("down", 0);
+    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
     t.ws.msg({ type: "size", cols: 80, rows: 24, ok: false });
     t.ctl.setOperate(true);
     expect(t.ctl.getState().bar.staged).toEqual([]);
-    t.ctl.barKey("down", 0);
+    t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
     t.ws.end(1006);
     expect(t.ctl.getState().bar.staged).toEqual([]);
     t.ctl.redraw();
