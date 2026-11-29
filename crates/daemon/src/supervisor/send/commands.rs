@@ -206,7 +206,8 @@ impl CommandHandler for ReadyHandler {
     }
 
     fn prepare(&self, args: &RawValue) -> Result<Prepared, ApiError> {
-        let (mut a, _) = parse::<ReadyArgs>(args)?;
+        let mut a: ReadyArgs =
+            serde_json::from_str(args.get()).map_err(|_| ApiError::bad_args())?;
         // A dismissal names its launch and a non-empty set of distinct cards; the set's order
         // has no meaning, so the canonical form holds it sorted.
         if let Some(ids) = a.dismiss_approval_ids.as_mut() {
@@ -227,7 +228,7 @@ impl CommandHandler for ReadyHandler {
                     thread: a.thread_id,
                     launch,
                     command_id: ctx.command_id(),
-                    dismiss: a.dismiss_approval_ids.clone(),
+                    dismiss: a.dismiss_approval_ids,
                 })))
             }),
         })
@@ -332,7 +333,7 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
         Err(super::super::live::SessionError::Gone) => return done(ErrorCode::NoLiveLaunch),
     };
     let (thread, launch, cid) = (req.thread, req.launch, req.command_id);
-    let dismiss = req.dismiss.clone();
+    let dismiss = req.dismiss;
     let me = sl.clone();
     let job: JobOf<Result<(), ErrorCode>> = Arc::new(move |tx| {
         let Some(t) = tx.read().thread(thread)? else {
@@ -351,7 +352,8 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
         let open = open_cards(&tx.read(), thread, launch)?;
         // A dismissal commits only under the card fence: a set that became exact after the
         // fresh read is refused too.
-        if open != dismiss.clone().unwrap_or_default() || (dismiss.is_some() && !held) {
+        if open.as_slice() != dismiss.as_deref().unwrap_or_default() || (dismiss.is_some() && !held)
+        {
             return Ok(Err(ErrorCode::CardOpen));
         }
         let basis = WriteBasis {
