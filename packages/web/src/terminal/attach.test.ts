@@ -28,7 +28,6 @@ import {
   type CardCopy,
   CardMemory,
   type CardPort,
-  CLICK_WINDOW_MS,
   keyBytes,
   MAX_STAGED,
 } from "./keys";
@@ -1567,53 +1566,43 @@ describe("keybar.generation", () => {
 });
 
 describe("keybar.guard", () => {
-  test("a click with no observed start acts", () => {
+  test("a click on a control never pressed acts", () => {
     const g = new ActivationGuard();
-    expect(g.click("1", 5, 0)).toBe(true);
+    expect(g.click("1", 5)).toBe(true);
   });
 
-  test("a press acts only if its click completes on the same key under the same generation", () => {
+  test("a press acts only under the generation it began under, and its click consumes it", () => {
     const g = new ActivationGuard();
-    g.start("p1", "1", 5);
-    g.release("p1", 10);
-    expect(g.click("1", 5, 12)).toBe(true);
+    g.start("1", 5, "p1");
+    expect(g.click("1", 5)).toBe(true);
     // Consumed: the next click has no start.
-    expect(g.click("1", 6, 13)).toBe(true);
-    g.start("p1", "1", 5);
-    g.release("p1", 20);
-    expect(g.click("1", 6, 22)).toBe(false);
-    g.start("p1", "1", 7);
-    g.release("p1", 30);
-    expect(g.click("2", 7, 31)).toBe(false);
+    expect(g.click("1", 6)).toBe(true);
+    g.start("1", 5);
+    expect(g.click("1", 6)).toBe(false);
   });
 
-  test("a keyboard press: Enter clicks before keyup, Space after it; held across a change it is dropped", () => {
+  test("a click consumes only its own control's press", () => {
     const g = new ActivationGuard();
-    g.start("kbd", "Enter", 1);
-    expect(g.click("Enter", 1, 0)).toBe(true);
-    g.release("kbd", 1);
-    g.start("kbd", "1", 1);
-    g.release("kbd", 100);
-    expect(g.click("1", 2, 100)).toBe(false);
+    g.start("1", 1, "p1");
+    expect(g.click("2", 2)).toBe(true);
+    expect(g.click("1", 2)).toBe(false);
   });
 
-  test("any other click while a press is held is dropped; a cancel or blur clears the starts", () => {
+  test("a cancelled press drops its control's next click; a fresh press replaces it", () => {
     const g = new ActivationGuard();
-    g.start("p1", "1", 1);
-    expect(g.click("2", 1, 0)).toBe(false);
+    g.start("1", 1, "p1");
+    g.start("2", 1, "p2");
     g.cancel("p1");
-    expect(g.click("2", 1, 0)).toBe(true);
-    g.start("p1", "1", 1);
-    g.start("kbd", "2", 1);
+    expect(g.click("1", 1)).toBe(false);
+    expect(g.click("2", 1)).toBe(true);
+    g.start("1", 1);
+    g.start("2", 1);
     g.cancel();
-    expect(g.click("3", 1, 0)).toBe(true);
-  });
-
-  test("a released start waits for its click only within the window", () => {
-    const g = new ActivationGuard();
-    g.start("p1", "1", 1);
-    g.release("p1", 0);
-    expect(g.click("2", 1, CLICK_WINDOW_MS + 1)).toBe(true);
+    expect([g.click("1", 1), g.click("2", 1), g.click("3", 1)]).toEqual([false, false, true]);
+    g.start("1", 2);
+    g.cancel();
+    g.start("1", 3);
+    expect(g.click("1", 3)).toBe(true);
   });
 });
 

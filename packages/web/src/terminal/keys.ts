@@ -198,46 +198,40 @@ export class CardMemory {
   }
 }
 
-/** How long a released press waits for its click (it follows `pointerup` or `keyup`). */
-export const CLICK_WINDOW_MS = 1000;
-
 /**
  * The key bar's activation guard (docs/design/t2-terminal.md §2.5): a press observed starting
- * (`pointerdown` per pointer, or `keydown`) records its control and the generation it began
- * under, and its click acts only if it completes on that control under that generation; any
- * other click after an observed start is dropped. A click with no observed start (click-only
- * assistive activation) acts. A release keeps the start only until its click (or
- * `CLICK_WINDOW_MS`); a cancel or blur drops it.
+ * (`pointerdown`, or `keydown`) records its control and the generation it began under, and a
+ * click on that control consumes it: it acts only under that same generation. A generation
+ * advance leaves the start in place (it just becomes older). A cancelled start (`pointercancel`,
+ * the window's blur) still drops its control's next click, so only a control with no press
+ * ever observed takes a click as click-only activation (assistive), under the current
+ * generation. A press dragged off its control costs at most one dropped click there later.
  */
 export class ActivationGuard {
-  private readonly starts = new Map<string, { key: string; generation: number; released: number | null }>();
+  /** Per control: the generation its press began under, or null once that press was cancelled. */
+  private readonly starts = new Map<string, number | null>();
+  /** The control each pointer pressed, for its `pointercancel`. */
+  private readonly pointers = new Map<string, string>();
 
-  /** `source` is the pointer (`p<pointerId>`) or the keyboard (`kbd`). */
-  start(source: string, key: string, generation: number): void {
-    this.starts.set(source, { key, generation, released: null });
+  /** `pointer` is the pointer's id (`p<pointerId>`); a keyboard press has none. */
+  start(key: string, generation: number, pointer?: string): void {
+    this.starts.set(key, generation);
+    if (pointer !== undefined) this.pointers.set(pointer, key);
   }
 
-  release(source: string, at: number): void {
-    const s = this.starts.get(source);
-    if (s !== undefined && s.released === null) s.released = at;
+  /** `pointercancel` of `pointer`, or every press (the window's blur). */
+  cancel(pointer?: string): void {
+    const keys = pointer === undefined ? [...this.starts.keys()] : [this.pointers.get(pointer)];
+    for (const k of keys) if (k !== undefined && this.starts.has(k)) this.starts.set(k, null);
+    if (pointer === undefined) this.pointers.clear();
+    else this.pointers.delete(pointer);
   }
 
-  /** `pointercancel` of `source`, or every start (`blur`). */
-  cancel(source?: string): void {
-    if (source === undefined) this.starts.clear();
-    else this.starts.delete(source);
-  }
-
-  /** A click on `key` at `at` under `generation`: whether it may act. */
-  click(key: string, generation: number, at: number): boolean {
-    for (const [src, s] of this.starts) if (s.released !== null && at - s.released > CLICK_WINDOW_MS) this.starts.delete(src);
-    if (this.starts.size === 0) return true;
-    let acts = false;
-    for (const [src, s] of this.starts) {
-      if (s.key === key && s.generation === generation) acts = true;
-      // A click ends its own press and every released one: they had their click.
-      if (s.key === key || s.released !== null) this.starts.delete(src);
-    }
-    return acts;
+  /** A click on `key` under `generation`: whether it may act. */
+  click(key: string, generation: number): boolean {
+    if (!this.starts.has(key)) return true;
+    const began = this.starts.get(key);
+    this.starts.delete(key);
+    return began === generation;
   }
 }

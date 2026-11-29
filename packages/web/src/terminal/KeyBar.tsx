@@ -46,26 +46,20 @@ function useRovingFallback(bar: React.RefObject<HTMLDivElement | null>): void {
   }, [bar]);
 }
 
-/** The guard's window listeners: a release, cancel, or blur ends the presses it observed. */
+/** The guard's window listeners: a pointer's cancel, or the window's blur, cancels its presses. */
 function useGuard(): ActivationGuard {
   const [guard] = useState(() => new ActivationGuard());
   useEffect(() => {
-    const up = (e: PointerEvent) => guard.release(`p${e.pointerId}`, e.timeStamp);
     const cancel = (e: PointerEvent) => guard.cancel(`p${e.pointerId}`);
-    const keyup = (e: KeyboardEvent) => guard.release("kbd", e.timeStamp);
     // The window's own blur (the capture listener also sees every element's).
     const blur = (e: FocusEvent) => {
       if (e.target === e.currentTarget) guard.cancel();
     };
     const opts = { capture: true };
-    window.addEventListener("pointerup", up, opts);
     window.addEventListener("pointercancel", cancel, opts);
-    window.addEventListener("keyup", keyup, opts);
     window.addEventListener("blur", blur, opts);
     return () => {
-      window.removeEventListener("pointerup", up, opts);
       window.removeEventListener("pointercancel", cancel, opts);
-      window.removeEventListener("keyup", keyup, opts);
       window.removeEventListener("blur", blur, opts);
     };
   }, [guard]);
@@ -100,7 +94,7 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
    * it through.
    */
   const guarded = (key: string, keys: (e: React.KeyboardEvent) => boolean = (e) => e.key === "Enter" || e.key === " ") => ({
-    onPointerDown: (e: React.PointerEvent) => guard.start(`p${e.pointerId}`, key, generation()),
+    onPointerDown: (e: React.PointerEvent) => guard.start(key, generation(), `p${e.pointerId}`),
     onKeyDown: (e: React.KeyboardEvent) => {
       if (!keys(e)) return;
       if (e.repeat) {
@@ -109,10 +103,10 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
         e.preventDefault();
         return;
       }
-      guard.start("kbd", key, generation());
+      guard.start(key, generation());
     },
-    act: (e: React.SyntheticEvent, act: () => void) => {
-      if (guard.click(key, generation(), e.timeStamp)) act();
+    act: (act: () => void) => {
+      if (guard.click(key, generation())) act();
     },
   });
   const usable = (t: KeyToken) =>
@@ -160,7 +154,7 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
                     }}
                     onKeyDown={key.onKeyDown}
                     onClick={(e) =>
-                      key.act(e, () => {
+                      key.act(() => {
                         // A disabled deciding key still reaches the controller, so the latch
                         // can refuse it while a request is in flight.
                         if (ctl?.getState().bar.enabled) ctl.barKey(k.token, e.timeStamp);
@@ -196,7 +190,7 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
                 onKeyDown={picker.onKeyDown}
                 onChange={(e) => {
                   const card = e.currentTarget.value;
-                  picker.act(e, () => ctl?.pickCard(card));
+                  picker.act(() => ctl?.pickCard(card));
                 }}
               >
                 <option value="" disabled>
@@ -217,7 +211,7 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
               disabled={!bar.enabled}
               onPointerDown={raw.onPointerDown}
               onKeyDown={raw.onKeyDown}
-              onClick={(e) => raw.act(e, () => ctl?.useRawKeys())}
+              onClick={() => raw.act(() => ctl?.useRawKeys())}
             >
               Use raw terminal keys
             </button>
@@ -235,7 +229,7 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
             disabled={bar.staged.length === 0}
             onPointerDown={clear.onPointerDown}
             onKeyDown={clear.onKeyDown}
-            onClick={(e) => clear.act(e, () => ctl?.clearStaged())}
+            onClick={() => clear.act(() => ctl?.clearStaged())}
           >
             Clear
           </button>
@@ -250,7 +244,7 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
               className="control"
               onPointerDown={retry.onPointerDown}
               onKeyDown={retry.onKeyDown}
-              onClick={(e) => retry.act(e, () => ctl?.retryCard())}
+              onClick={() => retry.act(() => ctl?.retryCard())}
             >
               Retry
             </button>
@@ -261,7 +255,7 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
               className="control"
               onPointerDown={forget.onPointerDown}
               onKeyDown={forget.onKeyDown}
-              onClick={(e) => forget.act(e, () => ctl?.forgetCard())}
+              onClick={() => forget.act(() => ctl?.forgetCard())}
             >
               Forget
             </button>
