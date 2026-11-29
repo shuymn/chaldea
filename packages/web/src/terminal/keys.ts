@@ -125,6 +125,8 @@ export interface SlotCommand extends CardCommand {
   readonly id: string;
   readonly approval: string;
   readonly launch: string;
+  /** W2's phase of it: a change that keeps the outcome and the text still advances the guard. */
+  readonly phase: string;
 }
 
 /**

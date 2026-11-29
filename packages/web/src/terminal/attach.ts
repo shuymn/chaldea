@@ -915,7 +915,7 @@ export class AttachController {
       enabled,
       copy.current,
       this.reopens,
-      cmd === null ? null : [cmd.id, cmd.text, cmd.retryable, cmd.unknown],
+      cmd === null ? null : [cmd.id, cmd.phase, cmd.text, cmd.retryable, cmd.unknown],
     ]);
     if (signature !== this.signature) {
       this.signature = signature;

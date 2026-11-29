@@ -59,6 +59,7 @@ export function cardPort(sync: Runner, commands: CommandRunner, thread: string, 
         retryable: canRetry(commands.getState(), sync.getState(), slot),
         unknown: c.phase === "check_thread",
         text: commandText(c),
+        phase: c.phase,
       };
     },
     command: (id) => {

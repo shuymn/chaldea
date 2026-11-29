@@ -164,8 +164,14 @@ class FakePort implements CardPort {
   slot = () => {
     const s = this.slotted;
     const c = s === null ? undefined : this.cmds.get(s.id);
-    return s === null || c === undefined ? null : { ...c, ...s };
+    return s === null || c === undefined ? null : { ...c, ...s, phase: this.phases.get(s.id) ?? "sent" };
   };
+  /** W2's phase of each command (`sent` unless set). */
+  private readonly phases = new Map<string, string>();
+  setPhase(id: string, phase: string): void {
+    this.phases.set(id, phase);
+    this.emit();
+  }
   send = (id: string, launch: string, keys: readonly KeyToken[], approval: string) => {
     this.sent.push({ id, launch, keys, approval });
     if (this.refuse) return;
@@ -1577,6 +1583,12 @@ describe("keybar.generation", () => {
       step();
       expect(gen(), what).toBeGreaterThan(before);
     }
+    // A W2 phase change alone (not_done → released keeps the outcome, the text, and Retry).
+    t.port.reply("c1", { outcome: "zero", retryable: true });
+    t.port.setPhase("c1", "not_done");
+    const phased = gen();
+    t.port.setPhase("c1", "released");
+    expect(gen(), "slot phase").toBeGreaterThan(phased);
     // The same set in another order, staging, and Clear are not changes.
     const before = gen();
     t.port.setCards([CARD(3), CARD(2), CARD(1)]);
