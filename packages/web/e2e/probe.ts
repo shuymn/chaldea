@@ -151,12 +151,13 @@ export class Probe {
 
   /**
    * The reads, sockets, and main-frame document request events, one item per line; never
-   * throws. WebKit emits two request events for one navigation, which still loads one document.
+   * throws. These are requests, not committed navigations: WebKit can emit duplicate request
+   * events for one navigation, which still loads one document.
    */
   report(): string {
     try {
       const lines = [`probe (${this.at()} since the probe started):`];
-      lines.push(`  document request events (WebKit emits two per navigation): ${this.documents.join(", ") || "none"}`);
+      lines.push(`  document request events (WebKit can emit duplicates per navigation): ${this.documents.join(", ") || "none"}`);
       for (const [kind, s] of Object.entries(this.sockets)) {
         const responses = [...s.responses].map(([k, v]) => `${k}×${v}`).join(" ") || "none";
         const used = s.tickets.filter((t) => t.socket).length;
