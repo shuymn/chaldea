@@ -104,6 +104,12 @@ export interface CardCopy {
   readonly current: boolean;
   /** The copy's open cards. */
   readonly cards: readonly Card[];
+  /**
+   * The thread's arrival marks (§2.5), which never decrease: applied `approval_requested`
+   * events, and replacements of the copy whose gap may hide one.
+   */
+  readonly requested: number;
+  readonly replaced: number;
 }
 
 /** How a card request ended, as the write latch reads it (`inflight` until its reply). */

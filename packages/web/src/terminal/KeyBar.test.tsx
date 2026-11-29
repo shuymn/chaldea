@@ -6,7 +6,7 @@
 import { cleanup, createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import type { AttachController, BarView, ViewState } from "./attach";
+import { type AttachController, type BarView, CHOOSE_ENDED, CHOOSE_RESYNCED, type ViewState } from "./attach";
 import { KeyBar } from "./KeyBar";
 import type { Card } from "./keys";
 
@@ -184,5 +184,20 @@ describe("keybar.guard_wiring", () => {
     move({ mode: "choose", bound: null, generation: 2, cause: "Card ended — choose a card" });
     expect(document.activeElement).toBe(down);
     expect(screen.getByRole("status").textContent).toBe("Card ended — choose a card");
+  });
+});
+
+// §2.5 "Arrivals": a resync with no card to choose pauses the keys and says why.
+describe("keybar.pause", () => {
+  test("a resync with no card open is labelled a pause and says why; with a card, or another cause, it is a choice", () => {
+    const { move } = mount({ ...BAR, mode: "choose", bound: null, cards: [], retry: false, cause: CHOOSE_RESYNCED });
+    const label = () => document.querySelector("[data-bar-label]")?.textContent;
+    expect(label()).toBe("Terminal keys paused");
+    expect(screen.getByRole("status").textContent).toBe(CHOOSE_RESYNCED);
+    expect(CHOOSE_RESYNCED).toContain("may have hidden an approval");
+    move({ cards: [CARD(1)], cause: "Approval open — choose a card", generation: 2 });
+    expect(label()).toBe("Choose a card");
+    move({ cards: [], cause: CHOOSE_ENDED, generation: 3 });
+    expect(label()).toBe("Choose a card");
   });
 });

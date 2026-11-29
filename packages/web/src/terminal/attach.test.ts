@@ -1,26 +1,27 @@
 // The attach client over a fake socket and emulator (docs/design/t2-terminal.md §2.2–§2.4,
 // §6.0): `latch.gate` (T2-6), `attach.paste` (T2-8), `attach.replies` (T2-9),
 // `attempt.lifecycle` (T2-12), the first resize per socket (T2-7), the IME guard, and the key
-// bar (T2-11): `keybar.encode`, `keybar.card`.
+// bar (T2-11): `keybar.encode`, `keybar.card`, `keybar.arrival`.
 
 // @vitest-environment jsdom
 
-import type { AttachServerMessage } from "@chaldea/contracts/generated/AttachServerMessage";
 import type { KeyToken } from "@chaldea/contracts/generated/KeyToken";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { Ghostty } from "ghostty-web";
+import { createElement } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import {
   AttachController,
-  type AttachSocket,
   CHOOSE_ENDED,
   CHOOSE_OPENED,
   CHOOSE_REATTACHED,
+  CHOOSE_RESYNCED,
   closeReason,
   type CredentialView,
   RESIZE_DEBOUNCE_MS,
 } from "./attach";
-import type { Emulator, Size } from "./ghostty";
+import { ATTACHED, FakeEmulator, FakeSocket, LAUNCH, MODES, THREAD } from "./fakes";
 import {
   ActivationGuard,
   type Card,
@@ -31,109 +32,8 @@ import {
   keyBytes,
   MAX_STAGED,
 } from "./keys";
+import { KeyBar } from "./KeyBar";
 import { Latches } from "./latch";
-
-const THREAD = "00000000-0000-4000-8000-000000000001";
-const LAUNCH = "00000000-0000-4000-8000-0000000000a1";
-
-class FakeSocket implements AttachSocket {
-  binaryType: BinaryType = "blob";
-  readyState = 1;
-  onmessage: ((event: MessageEvent) => void) | null = null;
-  onclose: ((event: CloseEvent) => void) | null = null;
-  readonly sent: (string | Uint8Array)[] = [];
-  closed = false;
-  constructor(readonly url: string) {}
-  send(data: string | Uint8Array<ArrayBuffer>): void {
-    this.sent.push(data);
-  }
-  close(): void {
-    this.closed = true;
-    this.readyState = 3;
-  }
-  msg(m: AttachServerMessage | Record<string, unknown>): void {
-    this.onmessage?.({ data: JSON.stringify(m) } as MessageEvent);
-  }
-  bin(s: string): void {
-    this.onmessage?.({ data: new TextEncoder().encode(s).buffer } as MessageEvent);
-  }
-  end(code: number): void {
-    this.readyState = 3;
-    this.onclose?.({ code } as CloseEvent);
-  }
-  /** The client frames: text frames parsed, binary frames as text. */
-  frames(): unknown[] {
-    return this.sent.map((d) => (typeof d === "string" ? JSON.parse(d) : { binary: new TextDecoder().decode(d) }));
-  }
-  inputs(): unknown[] {
-    return this.frames().filter((f) => (f as { type?: string }).type !== "resize");
-  }
-}
-
-class FakeEmulator implements Emulator {
-  readonly calls: string[] = [];
-  readonly written: string[] = [];
-  proposal: Size | undefined = { cols: 100, rows: 30 };
-  data: ((s: string) => void) | null = null;
-  resizeListener: (() => void) | null = null;
-  /** Runs inside `write`, as ghostty-web answers queries synchronously. */
-  duringWrite: ((s: string) => void) | null = null;
-  disposed = false;
-  write(d: string | Uint8Array): void {
-    const s = typeof d === "string" ? d : new TextDecoder().decode(d);
-    this.written.push(s);
-    this.duringWrite?.(s);
-  }
-  reset(): void {
-    this.calls.push("reset");
-  }
-  resize(cols: number, rows: number): void {
-    this.calls.push(`resize ${cols}x${rows}`);
-  }
-  proposeSize(): Size | undefined {
-    return this.proposal;
-  }
-  onData(l: (s: string) => void): void {
-    this.data = l;
-  }
-  onContainerResize(l: () => void): void {
-    this.resizeListener = l;
-  }
-  focus(): void {
-    this.calls.push("focus");
-  }
-  /** DECCKM as the emulator holds it. */
-  decckm = false;
-  appCursor(): boolean {
-    return this.decckm;
-  }
-  recordReplay(): void {}
-  compositionResets = 0;
-  resetComposition(): void {
-    this.compositionResets += 1;
-  }
-  dispose(): void {
-    this.disposed = true;
-  }
-  /** The human typing (or an IME commit). */
-  type(s: string): void {
-    this.data?.(s);
-  }
-}
-
-const MODES = { bracketed_paste: true, alt_screen: false, show_cursor: true, app_cursor: false, app_keypad: false, kitty_flags: 0 };
-
-const ATTACHED = (over: Partial<Extract<AttachServerMessage, { type: "attached" }>> = {}): AttachServerMessage => ({
-  type: "attached",
-  thread_id: THREAD,
-  launch_id: LAUNCH,
-  cols: 80,
-  rows: 24,
-  cursor: { row: 1, col: 2, visible: true },
-  modes: MODES,
-  grid: [["a", "b"]],
-  ...over,
-});
 
 interface Ticket {
   purpose: string;
@@ -143,7 +43,7 @@ interface Ticket {
 
 /** The page's side of card mode, by hand: W2's slot per command id and the copy's cards. */
 class FakePort implements CardPort {
-  state: CardCopy = { current: true, cards: [] };
+  state: CardCopy = { current: true, cards: [], requested: 0, replaced: 0 };
   readonly cmds = new Map<string, CardCommand>();
   readonly sent: { id: string; launch: string; keys: readonly KeyToken[]; approval: string }[] = [];
   readonly retried: string[] = [];
@@ -192,9 +92,17 @@ class FakePort implements CardPort {
     this.cmds.set(id, { retryable: false, unknown: false, text: `Card key: ${c.outcome}`, ...c });
     this.emit();
   }
-  setCards(cards: Card[], current = true): void {
-    this.state = { current, cards };
+  /** One change of the copy, published in one notification. */
+  update(next: Partial<CardCopy>): void {
+    this.state = { ...this.state, ...next };
     this.emit();
+  }
+  setCards(cards: Card[], current = true): void {
+    this.update({ current, cards });
+  }
+  /** Advances the thread's arrival marks (§2.5), as the sync copy does. */
+  mark(field: "requested" | "replaced"): void {
+    this.update({ [field]: this.state[field] + 1 });
   }
   private emit(): void {
     for (const l of this.listeners) l();
@@ -285,6 +193,7 @@ function setup(opts: { load?: () => Promise<Ghostty>; port?: FakePort; memory?: 
 }
 
 afterEach(() => {
+  cleanup();
   vi.useRealTimers();
   document.body.replaceChildren();
 });
@@ -1722,5 +1631,225 @@ describe("keybar.staged", () => {
     t.sockets[1]!.msg(ATTACHED());
     t.ctl.setOperate(true);
     expect(t.ctl.getState().bar.staged).toEqual([]);
+  });
+});
+
+// `keybar.arrival` (docs/design/t2-terminal.md §2.5): the copy's arrival marks stop a raw bar even when the open set
+// never shows the card; the baseline is the records at the controller's construction.
+describe("keybar.arrival", () => {
+  test("history before construction leaves a fresh bar plain, also across a Redraw with the marks unchanged", async () => {
+    const port = new FakePort();
+    port.mark("requested");
+    port.mark("replaced");
+    const t = setup({ port });
+    await t.live();
+    t.ctl.setOperate(true);
+    expect(t.ctl.getState().bar.mode).toBe("plain");
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets[1]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar.mode).toBe("plain");
+  });
+
+  test("an arrival before attached stops the bar, and its cause survives the attach", async () => {
+    const t = setup();
+    t.start();
+    await t.flush();
+    // The ticket is out: no launch yet.
+    t.port.mark("requested");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
+    await t.grant();
+    t.sockets[0]!.msg(ATTACHED());
+    t.ctl.setOperate(true);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
+    t.ctl.barKey("enter", 0);
+    expect(t.sockets[0]!.inputs()).toEqual([]);
+  });
+
+  test("a replacement gives the resync cause; raw keys chosen once, a fresh press writes and later sync keeps plain", async () => {
+    const t = setup();
+    const ws = await t.live();
+    t.ctl.setOperate(true);
+    t.port.mark("replaced");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_RESYNCED, cards: [] });
+    t.ctl.barKey("enter", 0);
+    expect(ws.inputs()).toEqual([]);
+    t.ctl.useRawKeys();
+    expect(ws.inputs()).toEqual([]);
+    expect(t.ctl.getState().bar.mode).toBe("plain");
+    t.ctl.barKey("enter", 0);
+    expect(ws.inputs()).toEqual([{ binary: "\r" }]);
+    t.port.setCards([], false);
+    t.port.setCards([]);
+    expect(t.ctl.getState().bar.mode).toBe("plain");
+  });
+
+  test("a card open at construction that closes before attached, with none shown instead, enters choose", async () => {
+    const port = new FakePort();
+    port.setCards([CARD(1)]);
+    const t = setup({ port });
+    t.start();
+    await t.flush();
+    t.port.setCards([]);
+    await t.grant();
+    t.sockets[0]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
+  });
+
+  test("a card open at construction for an earlier launch, gone before the attach of the next, leaves the bar plain", async () => {
+    const port = new FakePort();
+    port.setCards([CARD(1, "00000000-0000-4000-8000-0000000000a0")]);
+    const t = setup({ port });
+    t.start();
+    await t.flush();
+    // A contiguous replay: the old launch exits, its card expires, the next launch is reserved.
+    t.port.setCards([]);
+    await t.grant();
+    t.sockets[0]!.msg(ATTACHED());
+    t.ctl.setOperate(true);
+    expect(t.ctl.getState().bar.mode).toBe("plain");
+    t.ctl.barKey("enter", 0);
+    expect(t.sockets[0]!.inputs()).toEqual([{ binary: "\r" }]);
+  });
+
+  test("a card open at construction that a replacement drops before the attach keeps the resync cause through it", async () => {
+    const port = new FakePort();
+    port.setCards([CARD(1)]);
+    const t = setup({ port });
+    t.start();
+    await t.flush();
+    t.port.update({ cards: [], replaced: t.port.state.replaced + 1 });
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_RESYNCED });
+    // The attach adds no evidence of a close.
+    await t.grant();
+    t.sockets[0]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_RESYNCED });
+  });
+
+  test("a replacement before attached keeps its cause through the attach", async () => {
+    const t = setup();
+    t.start();
+    await t.flush();
+    t.port.mark("replaced");
+    await t.grant();
+    t.sockets[0]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_RESYNCED });
+  });
+
+  test("an arrival while the attempt has ended keeps its cause through the Redraw", async () => {
+    const t = setup();
+    const ws = await t.live();
+    ws.end(1006);
+    expect(t.ctl.getState().phase).toBe("ended");
+    t.port.mark("requested");
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets[1]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
+  });
+
+  test("a replacement dropping the open card in one update announces the resync, not the card's end", async () => {
+    const t = setup();
+    t.port.setCards([CARD(1)]);
+    await t.live();
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_OPENED });
+    t.port.update({ cards: [], replaced: t.port.state.replaced + 1 });
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cards: [], cause: CHOOSE_RESYNCED });
+  });
+
+  test("a replacement keeping the card, then the card's own close, then a Redraw: the card ended", async () => {
+    const t = setup();
+    t.port.setCards([CARD(1)]);
+    await t.live();
+    t.port.mark("replaced");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_OPENED });
+    t.port.setCards([]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets[1]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
+  });
+
+  test("a card the attach shows keeps the retained cause underneath: a Redraw with the copy unchanged shows it again", async () => {
+    const port = new FakePort();
+    port.setCards([CARD(1)]);
+    const t = setup({ port });
+    t.start();
+    await t.flush();
+    // A snapshot that keeps the card, before the attach.
+    t.port.mark("replaced");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_RESYNCED });
+    await t.grant();
+    t.sockets[0]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cards: [CARD(1)], cause: CHOOSE_OPENED });
+    t.ctl.redraw();
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cards: [], cause: CHOOSE_RESYNCED });
+    await t.grant();
+    t.sockets[1]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cards: [CARD(1)], cause: CHOOSE_OPENED });
+  });
+
+  test("raw to choose on a marks-only notification advances the generation, freshness and open set fixed", async () => {
+    const t = await carded([CARD(1)]);
+    t.ctl.useRawKeys();
+    const g = t.ctl.getState().bar.generation;
+    t.port.mark("requested");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", current: true, cards: [CARD(1)], cause: CHOOSE_OPENED });
+    expect(t.ctl.getState().bar.generation).toBeGreaterThan(g);
+  });
+
+  test("choose with no card open: a hidden arrival advances the generation", async () => {
+    const t = await carded([CARD(1)]);
+    t.port.setCards([]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cards: [] });
+    const g = t.ctl.getState().bar.generation;
+    t.port.mark("requested");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", current: true, cards: [] });
+    expect(t.ctl.getState().bar.generation).toBeGreaterThan(g);
+  });
+
+  test("card mode: the marks alone keep the binding, staged arrows, and generation; raw keys later stay raw", async () => {
+    const t = await carded([CARD(1)]);
+    t.ctl.barKey("down", 0);
+    const g = t.ctl.getState().bar.generation;
+    t.port.mark("requested");
+    t.port.mark("replaced");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "card", bound: CARD(1), staged: ["down"], generation: g });
+    // The bar observed the marks in card mode: they do not stop the raw choice made after.
+    t.ctl.useRawKeys();
+    t.port.setCards([CARD(1)]);
+    expect(t.ctl.getState().bar.mode).toBe("unbound");
+  });
+
+  test("card mode: a replacement that drops the bound card enters choose and clears the staged arrows", async () => {
+    const t = await carded([CARD(1)]);
+    t.ctl.barKey("down", 0);
+    t.port.update({ cards: [], replaced: t.port.state.replaced + 1 });
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", bound: null, staged: [], cause: CHOOSE_RESYNCED });
+  });
+
+  test("through the key bar: Use raw terminal keys held across a marks-only change does nothing; a fresh click acts", async () => {
+    const t = await carded([CARD(1)]);
+    t.port.setCards([]);
+    t.port.setCards([CARD(2)]);
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cards: [CARD(2)] });
+    const bar = () => createElement(KeyBar, { bar: t.ctl.getState().bar, ctl: t.ctl, id: "k" });
+    const view = render(bar());
+    const rerender = () => view.rerender(bar());
+    const raw = screen.getByRole("button", { name: "Use raw terminal keys" });
+    fireEvent.pointerDown(raw, { pointerId: 1 });
+    t.port.mark("requested");
+    rerender();
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", current: true, cards: [CARD(2)] });
+    fireEvent.pointerUp(window, { pointerId: 1 });
+    fireEvent.click(raw);
+    rerender();
+    expect(t.ctl.getState().bar.mode).toBe("choose");
+    fireEvent.pointerDown(raw, { pointerId: 2 });
+    fireEvent.pointerUp(window, { pointerId: 2 });
+    fireEvent.click(raw);
+    expect(t.ctl.getState().bar.mode).toBe("unbound");
+    view.unmount();
   });
 });
