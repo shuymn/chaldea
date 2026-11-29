@@ -12,6 +12,7 @@ import type { WsServerMessage } from "@chaldea/contracts/generated/WsServerMessa
 
 import type { Action, Effect, FetchResult, TicketResult } from "./effects";
 import {
+  type ArrivalMarks,
   type CardView,
   type Copy,
   HOST,
@@ -20,6 +21,7 @@ import {
   type InputView,
   listRows,
   newStream,
+  NO_ARRIVALS,
   type Pending,
   type Request,
   type State,
@@ -75,6 +77,13 @@ class Step {
     (this.s.streams as Record<string, Stream>)[key] = copy;
     this.touched.add(key);
     return copy;
+  }
+
+  /** Advances one of thread stream `key`'s arrival marks (the host has none). */
+  private mark(key: string, field: keyof ArrivalMarks): void {
+    if (key === HOST) return;
+    const cur = this.s.arrivals[key] ?? NO_ARRIVALS;
+    this.s.arrivals = { ...this.s.arrivals, [key]: { ...cur, [field]: cur[field] + 1 } };
   }
 
   private win(): Mutable<Window> | null {
@@ -280,6 +289,8 @@ class Step {
     const switching = this.s.epoch === null || body.epoch !== this.s.epoch;
     // A resync asked for after this request was issued stays due.
     const askedBefore = this.s.streams[key]?.asked ?? false;
+    // An epoch switch that drops this stream's copy counts its replacement already.
+    const dropped = switching && (this.s.streams[key]?.copy ?? null) !== null;
     if (switching) this.switchEpoch(body.epoch);
     const st = this.st(key);
     if (!st) return;
@@ -309,6 +320,7 @@ class Step {
           break;
         }
         copy = applyEvent(copy, e);
+        if (e.kind === "approval_requested") this.mark(key, "requested");
         if (displayed) this.liveAppend(e);
       }
       st.copy = copy;
@@ -320,6 +332,8 @@ class Step {
     }
     // A snapshot replaces the copy and makes the stream's other requests older.
     if (!switching) this.olderBackward(key);
+    // Every snapshot may hide an arrival, the first one included.
+    if (!dropped) this.mark(key, "replaced");
     st.copy = snapshotCopy(body);
     st.hasMore = false;
     st.knownHead = body.as_of_seq;
@@ -345,6 +359,7 @@ class Step {
     for (const key of Object.keys(this.s.streams)) {
       const st = this.st(key);
       if (!st) continue;
+      if (st.copy !== null) this.mark(key, "replaced");
       st.copy = null;
       st.hasMore = false;
       st.knownHead = null;
@@ -662,6 +677,7 @@ class Step {
       if (st) {
         this.age(st.fwd);
         this.age(st.bwd);
+        if (st.copy !== null) this.mark(key, "replaced");
       }
       delete (this.s.streams as Record<string, Stream>)[key];
       this.touched.delete(key);

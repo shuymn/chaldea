@@ -22,7 +22,7 @@ import type { Ghostty } from "ghostty-web";
 import { type Fetch, postTicket, READ_TIMEOUT_MS } from "../http";
 import { imeOwnsEnter } from "../ui/keys";
 import type { Emulator, Size } from "./ghostty";
-import { barImeOwns, type Card, type CardMemory, type CardPort, isNav, keyBytes, stage } from "./keys";
+import { barImeOwns, type Card, type CardCopy, type CardMemory, type CardPort, isNav, keyBytes, stage } from "./keys";
 import { type LatchState, type Latches, canContinue } from "./latch";
 import { type Attached, attachedBytes } from "./snapshot";
 
@@ -103,8 +103,9 @@ export interface BarView {
   readonly cause: string | null;
   /**
    * The activation guard's generation: it advances on every change of mode, binding, open-card
-   * set, launch, attempt, Operate, stale/current, Continue, or `key` slot, and a press observed
-   * starting under an older one never acts (§2.5 "Activation guard").
+   * set, launch, attempt, Operate, stale/current, Continue, or `key` slot, and in `choose` of
+   * the arrival marks; a press observed starting under an older one never acts (§2.5
+   * "Activation guard").
    */
   readonly generation: number;
 }
@@ -124,10 +125,14 @@ const NO_BAR: BarView = {
   generation: 0,
 };
 
+/** The copy as the bar reads it without card mode: nothing open, nothing arrived. */
+const NO_COPY: CardCopy = { current: true, cards: [], requested: 0, replaced: 0 };
+
 /** The causes `choose` announces. */
 export const CHOOSE_OPENED = "Approval open — choose a card";
 export const CHOOSE_ENDED = "Card ended — choose a card";
 export const CHOOSE_REATTACHED = "Terminal reattached — choose a card or raw keys";
+export const CHOOSE_RESYNCED = "Thread resynced: the update may have hidden an approval — choose raw keys to continue";
 
 export interface ViewState {
   readonly attempt: number;
@@ -268,6 +273,13 @@ export class AttachController {
     attempt: null,
     open: new Set(),
   };
+  /**
+   * The arrival marks the bar last observed (§2.5), from the controller's construction on and
+   * across attempts; and the cards open at construction (id to launch), until the first
+   * attached launch is known.
+   */
+  private marks: Pick<CardCopy, "requested" | "replaced">;
+  private initialOpen: ReadonlyMap<string, string> | null;
   /** "Answer in terminal"'s card, used once on its attempt (null: the first, not started yet). */
   private answer: { readonly id: string; attempt: number | null } | null = null;
   /** The guard's generation, and the state it was last advanced for. */
@@ -290,6 +302,10 @@ export class AttachController {
     private readonly deps: AttachDeps,
   ) {
     const cards = deps.cards;
+    // The bar starts from the records at construction: what came before is history.
+    const copy = cards?.port.copy() ?? NO_COPY;
+    this.marks = { requested: copy.requested, replaced: copy.replaced };
+    this.initialOpen = new Map(copy.cards.map((c) => [c.approvalId, c.launch]));
     if (cards !== undefined) {
       // Card replies come over HTTP, whatever the attempt: they settle the latch even after
       // it ended, and a later view catches up on one that arrived while none was mounted.
@@ -876,19 +892,42 @@ export class AttachController {
     const launch = next.launch;
     const attempt = a?.id ?? null;
     const enabled = next.phase === "live" && next.operate && a !== null && !a.ended && launch !== null;
-    const copy = cards?.port.copy() ?? { current: true, cards: [] };
+    const copy = cards?.port.copy() ?? NO_COPY;
     const open = launch === null ? [] : copy.cards.filter((c) => c.launch === launch);
     const ids = new Set(open.map((c) => c.approvalId));
+    // A card that arrived and may have closed unseen (its request applied, the copy replaced,
+    // or a card of the first attached launch open at construction and gone by the attach)
+    // stops a raw bar, in every phase of the attempt; `card` mode keeps its binding (its own
+    // rules below still apply).
+    const requested = copy.requested > this.marks.requested;
+    const replaced = copy.replaced > this.marks.replaced;
+    let ended = false;
+    if (this.initialOpen !== null && launch !== null) {
+      const all = new Set(copy.cards.map((c) => c.approvalId));
+      ended = [...this.initialOpen].some(([id, l]) => l === launch && !all.has(id));
+      this.initialOpen = null;
+    }
+    // A replacement takes precedence: it leaves unknown whether a card ended or why.
+    const ending = replaced ? CHOOSE_RESYNCED : CHOOSE_ENDED;
+    const marked = requested || replaced;
+    if ((marked || ended) && (this.mode === "plain" || this.mode === "unbound")) this.setMode("choose", null, ending);
+    // The attach itself is no evidence of a close: only a mark changes a stopped bar's cause.
+    else if (marked && this.mode === "choose") this.cause = ending;
+    this.marks = { requested: copy.requested, replaced: copy.replaced };
     if (launch !== this.seen.launch || attempt !== this.seen.attempt) {
-      // Nothing carries over to another launch or attempt: the owner chooses again.
-      if (this.mode !== "plain" || ids.size > 0) this.setMode("choose", null, ids.size > 0 ? CHOOSE_OPENED : CHOOSE_REATTACHED);
+      // Nothing carries over to another launch or attempt: the owner chooses again. A
+      // `choose` already announcing why a card is gone keeps it, also while the attach makes
+      // a card visible (shown as `Approval open`, a display of the open set only); every
+      // other mode holds no cause.
+      const why = this.cause === CHOOSE_ENDED || this.cause === CHOOSE_RESYNCED ? this.cause : null;
+      if (this.mode !== "plain" || ids.size > 0) this.setMode("choose", null, why ?? (ids.size > 0 ? CHOOSE_OPENED : CHOOSE_REATTACHED));
     } else if (this.mode === "card" && (this.boundId === null || !ids.has(this.boundId))) {
-      this.setMode("choose", null, CHOOSE_ENDED);
+      this.setMode("choose", null, ending);
     } else if (this.mode !== "card" && [...ids].some((id) => !this.seen.open.has(id))) {
       // A new card stops a plain or unbound bar (a raw choice ends), and is announced in `choose`.
       this.setMode("choose", null, CHOOSE_OPENED);
     } else if (this.mode === "choose" && [...this.seen.open].some((id) => !ids.has(id))) {
-      this.cause = CHOOSE_ENDED;
+      this.cause = ending;
     }
     if (this.mode === "unbound" && ids.size === 0) this.setMode("plain", null, null);
     this.seen = { launch, attempt, open: ids };
@@ -908,6 +947,8 @@ export class AttachController {
     const cmd = cards?.port.slot() ?? null;
     const signature = JSON.stringify([
       this.mode,
+      // In `choose`, an arrival the open set does not show still makes older presses stale.
+      this.mode === "choose" ? [copy.requested, copy.replaced] : null,
       this.boundId,
       [...ids].sort(),
       launch,

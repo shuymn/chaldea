@@ -175,12 +175,10 @@ async fn recorded_failed_starts() {
     rig.srv.stop().await;
 }
 
-/// A rig whose kill budget is 300 ms and whose spawns probe no git (the workspace is the
-/// cwd), so nothing the setup starts waits on the stopped clock.
+/// A rig whose kill budget is 300 ms.
 async fn closes_rig() -> Rig {
     Rig::with(chaldea_core::adapter::HostOs::Macos, |c| {
         c.kill_budget = Duration::from_millis(300);
-        c.git.clear();
     })
     .await
 }

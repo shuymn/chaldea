@@ -9,7 +9,7 @@ import { canKey, canRetry, keyOutcome, lockReason, slots, targetGate } from "../
 import { commandText } from "../commands/messages";
 import type { CommandRunner } from "../commands/runner";
 import type { Runner } from "../sync/runner";
-import { threadCopy } from "../sync/state";
+import { NO_ARRIVALS, threadCopy, threadStream } from "../sync/state";
 import type { CardPort } from "../terminal/keys";
 
 export function cardPort(sync: Runner, commands: CommandRunner, thread: string): CardPort {
@@ -21,7 +21,14 @@ export function cardPort(sync: Runner, commands: CommandRunner, thread: string):
   return {
     copy: () => {
       const s = sync.getState();
-      return { current: lockReason(s, thread) === null, cards: threadCopy(s, thread)?.cards ?? [] };
+      // The marks come from the state, not the copy, so a dropped copy does not reset them.
+      const marks = s.arrivals[threadStream(thread)] ?? NO_ARRIVALS;
+      return {
+        current: lockReason(s, thread) === null,
+        cards: threadCopy(s, thread)?.cards ?? [],
+        requested: marks.requested,
+        replaced: marks.replaced,
+      };
     },
     subscribe: (listener) => {
       const a = sync.subscribe(listener);

@@ -9,7 +9,7 @@
 import type { KeyToken } from "@chaldea/contracts/generated/KeyToken";
 import { useEffect, useRef, useState } from "react";
 
-import type { AttachController, BarView } from "./attach";
+import { type AttachController, type BarView, CHOOSE_RESYNCED } from "./attach";
 import { ActivationGuard, BAR, isNav, tokenLabel } from "./keys";
 
 const GROUPS = ["Control keys", "Arrow keys", "Choices", "Enter"];
@@ -72,7 +72,8 @@ function barLabel(bar: BarView): string {
       case "plain":
         return "Terminal keys";
       case "choose":
-        return "Choose a card";
+        // A resync with no card open pauses the keys with nothing to choose.
+        return bar.cards.length === 0 && bar.cause === CHOOSE_RESYNCED ? "Terminal keys paused" : "Choose a card";
       case "unbound":
         return "Unbound terminal keys";
       case "card":

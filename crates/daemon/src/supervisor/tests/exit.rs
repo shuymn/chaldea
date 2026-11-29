@@ -247,8 +247,7 @@ async fn unrecorded_exit_job() {
 async fn last_round_ends_at_the_total() {
     use crate::http::StoreFatal;
     use crate::supervisor::{EXIT_TOTAL, Pause};
-    // No git probe: its deadline would be the stopped clock's.
-    let rig = Rig::with(chaldea_core::adapter::HostOs::Macos, |c| c.git.clear()).await;
+    let rig = Rig::new().await;
     let (_t, l) = rig.spawn_codex(None).await;
     let held = rig.sup.entry(l).unwrap().ops.clone().lock_owned().await;
     let round = rig.pauses.arm(Pause::ExitRound);

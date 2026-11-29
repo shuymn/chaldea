@@ -11,7 +11,7 @@
 import type { Browser, Page, Request, Route } from "@playwright/test";
 
 import { COMPOSITION_WINDOW_MS } from "../src/ui/keys";
-import { composer, Daemon, echoOf, expect, openGate, openLink, openThread, SILENCE_MS, selectThread, test } from "./harness";
+import { clickRow, composer, Daemon, deadline, echoOf, expect, openGate, openLink, openThread, SILENCE_MS, selectThread, test } from "./harness";
 import {
   attachTap,
   continueButton,
@@ -340,11 +340,27 @@ test("late_ticket", async ({ daemon, page }) => {
   const { held, asked } = await holdAttachTickets(page);
   const tap = await attachTap(page);
   await openThread(page, daemon, a);
+  // Taken before the click, so before the ticket fetch and its own 10 s timeout (src/http.ts)
+  // start: the switch and its abort come within 8 s of it, so the abort is the switch's.
+  const by = deadline(8_000);
   await terminalButton(page).click();
   await asked;
   await expect(view(page)).toHaveAttribute("data-phase", "connecting");
-  // The thread switch ends the attempt while its ticket is out; the late reply opens nothing.
-  await selectThread(page, b);
+  // The thread switch ends the attempt while its ticket is out: the ticket request, still
+  // pending, is aborted, and the late reply opens nothing.
+  const ticket = held[0]!.request();
+  const failed: string[] = [];
+  let failedAt = Infinity;
+  page.on("requestfailed", (r) => {
+    if (r !== ticket) return;
+    failed.push(r.failure()?.errorText ?? "");
+    failedAt = performance.now();
+  });
+  expect(ticket.existingResponse() === null && ticket.failure() === null, "the ticket request ended before the switch").toBe(true);
+  await clickRow(page, b, by);
+  // Chromium reports `net::ERR_ABORTED`, WebKit `cancelled`.
+  await expect.poll(() => failed, { message: "the switch never aborted the ticket request" }).toEqual([expect.stringMatching(/abort|cancel/i)]);
+  expect(failedAt < by, "the ticket request failed after the switch's deadline").toBe(true);
   for (const r of held) await r.continue().catch(() => {});
   await page.waitForTimeout(SILENCE_MS);
   expect(tap.opened()).toBe(0);

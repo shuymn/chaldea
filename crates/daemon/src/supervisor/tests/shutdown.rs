@@ -483,7 +483,7 @@ async fn publish_vs_admission() {
 async fn git_spawn_stalled() {
     use crate::supervisor::Pause;
     use crate::supervisor::workspace::common_dir;
-    let rig = Rig::new().await;
+    let rig = Rig::with(chaldea_core::adapter::HostOs::Macos, super::real_git).await;
     rig.clock.resume();
     let (_t, l) = rig.spawn_codex(None).await;
     let dir = tempfile::tempdir().unwrap();
