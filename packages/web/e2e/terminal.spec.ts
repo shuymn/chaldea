@@ -12,17 +12,19 @@ import type { Browser, Page, Request, Route } from "@playwright/test";
 
 import { COMPOSITION_WINDOW_MS } from "../src/ui/keys";
 import { composer, Daemon, echoOf, expect, openGate, openLink, openThread, SILENCE_MS, selectThread, test } from "./harness";
-import type { Stream } from "./reports";
 import {
   attachTap,
   continueButton,
   drawn,
   type Frame,
+  holdRequests,
   latchOf,
   openTerminal,
-  pointAtTerminal,
   operate,
+  operating,
   pasteInto,
+  pointAtTerminal,
+  received,
   redrawButton,
   tapTerminal,
   terminalButton,
@@ -35,21 +37,6 @@ const PASTE_OFF = "\x1b[201~";
 
 /** The `paste_id` of a client `paste` frame. */
 const pasteIdOf = (f: Frame | undefined) => (f?.kind === "text" ? String(f.msg.paste_id) : "");
-
-/** What the CLI read, as text. */
-const received = (echo: Stream) => echo.input().toString("utf8");
-
-/** Holds every request `pattern` matches until `release()`; `requested` resolves at the first. */
-async function holdRequests(page: Page, pattern: RegExp) {
-  const requested = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  await page.route(pattern, async (route) => {
-    requested.resolve();
-    await release.promise;
-    await route.continue();
-  });
-  return { requested: requested.promise, release: () => release.resolve() };
-}
 
 /** Holds the attach-ticket POSTs (other tickets pass) in `held`; `asked` resolves at the first. */
 async function holdAttachTickets(page: Page) {
@@ -69,13 +56,6 @@ async function attached(daemon: Daemon, page: Page) {
   await openThread(page, daemon, thread);
   await openTerminal(page);
   return thread;
-}
-
-/** Turns Operate on and focuses the terminal. */
-async function operating(page: Page) {
-  await operate(page).check();
-  await expect(operate(page)).toBeChecked();
-  await tapTerminal(page);
 }
 
 test("lazy_load", async ({ daemon, page }) => {
@@ -450,18 +430,28 @@ test("two_tabs_take_over", async ({ daemon, page, browser }) => {
   }
 });
 
-test("layout_390", async ({ daemon, page }, info) => {
+test("layout_390", async ({ daemon, reports, page }, info) => {
   test.skip(!info.project.name.endsWith("-390"), "the 390 px projects");
-  await attached(daemon, page);
+  // An open card with a long one-word preview: the bar's picker shrinks to fit.
+  const { thread } = await drawn(daemon, reports, "permission-wide");
+  await daemon.waitEvents(thread, (es) => es.some((e) => e.kind === "approval_requested"));
+  await openThread(page, daemon, thread);
+  await openTerminal(page);
   await operating(page);
+  const picker = view(page).getByRole("combobox", { name: "Card" });
+  await expect(picker).toBeVisible();
   const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   expect(fits, "the page scrolls horizontally").toBe(true);
-  for (const c of [terminalButton(page), operate(page), redrawButton(page), composer(page)]) {
+  for (const c of [terminalButton(page), operate(page), redrawButton(page), composer(page), picker]) {
     await c.scrollIntoViewIfNeeded();
     const b = (await c.boundingBox())!;
     expect(b.x).toBeGreaterThanOrEqual(0);
     expect(b.x + b.width).toBeLessThanOrEqual(390);
   }
+  // Picked, the card's preview shows beside the bar too, and still nothing scrolls.
+  await picker.selectOption({ index: 1 });
+  await expect(view(page).locator("[data-bound-card]")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), "the page scrolls horizontally").toBe(true);
   // The view's own box fits; a wider host grid scrolls inside it.
   const wrap = (await page.locator(".terminal-wrap").boundingBox())!;
   expect(wrap.x + wrap.width).toBeLessThanOrEqual(390);
@@ -560,7 +550,7 @@ test("terminal_ime_enter_delayed_load", async ({ daemon, page, browserName }) =>
   }
 });
 
-test("request_policy_open", async ({ daemon, page }) => {
+test("request_policy_open", async ({ daemon, reports, page }) => {
   const sent: { method: string; url: string; provisional: boolean; headers: Promise<Record<string, string>> }[] = [];
   const record = (r: Request, provisional: boolean, h: Promise<Record<string, string>>) =>
     sent.push({ method: r.method(), url: r.url(), provisional, headers: h });
@@ -575,13 +565,26 @@ test("request_policy_open", async ({ daemon, page }) => {
   const sockets: string[] = [];
   page.on("websocket", (ws) => sockets.push(ws.url()));
 
-  const thread = await attached(daemon, page);
+  // A thread with an open card, so the key bar sends owner `key` POSTs.
+  const { thread } = await drawn(daemon, reports, "permission-hold");
+  await daemon.waitEvents(thread, (es) => es.some((e) => e.kind === "approval_requested"));
+  await openThread(page, daemon, thread);
+  await openTerminal(page);
   await operating(page);
   await page.keyboard.type("k");
   await pasteInto(page, "p");
   await expect(view(page).locator("[data-notice]")).toHaveText("Pasted.");
   await redrawButton(page).click();
   await expect(view(page)).toHaveAttribute("data-phase", "live");
+  // A card key from the bar: the only `key` POST, and only from the bar.
+  await operating(page);
+  // The new attempt asks for a choice: the card is picked (the first after the placeholder).
+  await expect(view(page).locator("[data-bar-mode]")).toHaveAttribute("data-bar-mode", "choose");
+  await view(page).getByRole("combobox", { name: "Card" }).selectOption({ index: 1 });
+  await expect(view(page).locator("[data-bar-mode]")).toHaveAttribute("data-bar-mode", "card");
+  await view(page).getByRole("toolbar").getByRole("button", { name: "Enter", exact: true }).click();
+  await expect(view(page).locator("[data-card-result]")).toContainText("Card key:");
+  await expect(view(page).locator("[data-card-result]")).not.toContainText("sending");
 
   // The attach tickets (one per attempt) beside the events ones; nothing else.
   expect(tickets.filter((t) => t === `attach:${thread}`)).toHaveLength(2);
@@ -597,8 +600,8 @@ test("request_policy_open", async ({ daemon, page }) => {
   for (const r of started) {
     const u = new URL(r.url);
     expect(u.origin).toBe(daemon.origin);
-    expect(u.pathname.endsWith("/screen") || u.pathname === "/api/commands/key", u.pathname).toBe(false);
-    if (r.method !== "GET") expect(["/api/pair", "/api/ws-ticket"], `${r.method} ${u.pathname}`).toContain(u.pathname);
+    expect(u.pathname.endsWith("/screen"), u.pathname).toBe(false);
+    if (r.method !== "GET") expect(["/api/pair", "/api/ws-ticket", "/api/commands/key"], `${r.method} ${u.pathname}`).toContain(u.pathname);
     if (r.method === "GET" && u.pathname.startsWith("/api/")) expect(u.pathname).toBe("/api/events");
   }
   // W1's fetch policy on every request, the attach tickets and the terminal's assets included.
@@ -618,6 +621,10 @@ test("request_policy_open", async ({ daemon, page }) => {
     }
   }
   expect(sent.some((r) => /\/assets\/ghostty-vt-.*\.wasm$/.test(r.url))).toBe(true);
+  // The bar's one card key, an owner POST under the same policy (checked above).
+  expect(started.filter((r) => new URL(r.url).pathname === "/api/commands/key")).toEqual([
+    { method: "POST", url: `${daemon.origin}/api/commands/key` },
+  ]);
   expect(tokens.size).toBe(1);
   const [token] = [...tokens];
   for (const s of sockets) expect(s.includes(token!), "the token is in a socket URL").toBe(false);

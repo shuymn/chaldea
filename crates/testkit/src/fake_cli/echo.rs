@@ -31,6 +31,19 @@
 //! [`TICKER_GATE`] without the file it prints `TICK-GATE-TIMEOUT` instead). The report's
 //! `known` is false for an unknown word, and its `ok` is whether the word's output was
 //! written and flushed (always true for `ticker`, whose output comes later).
+//!
+//! Three directives open a permission dialog, as Claude's does (`docs/design/t2-terminal.md`
+//! §6.1, the cards of §2.6): `permission`, `permission-hold`, and `permission-wide` emit a
+//! `PermissionRequest` for [`DIALOG_TOOL`] with [`DIALOG_INPUT`] (`permission-wide` with
+//! [`DIALOG_WIDE_INPUT`], one long word; ok is false without `--emitter`, and no dialog
+//! opens), print `PERMISSION-DIALOG`, and open the dialog at the end of their line. Input is routed byte
+//! by byte, whatever the read boundaries and the gaps between reads: the dialog reads keys (an
+//! escape sequence split across reads waits for its rest and stays one key; an Escape answers
+//! nothing) until a CR, an ASCII digit, or Ctrl-C answers it, reported as `dialog_answered`
+//! (`hex`: every byte it read, the answer last); none of them reaches the prompts or the
+//! directives. Answering `permission` emits the tool's `PostToolUse`, so the card closes as
+//! `ran`; answering `permission-hold` or `permission-wide` emits nothing, so its card stays
+//! open until a turn boundary (the next prompt line) supersedes it.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
@@ -57,6 +70,11 @@ const TICKER_GO: &str = "tick-go";
 const NESTED_LIFE: Duration = Duration::from_secs(60);
 const PASTE_START: &[u8] = b"\x1b[200~";
 const PASTE_END: &[u8] = b"\x1b[201~";
+/// The tool the permission dialogs ask about, and its input.
+const DIALOG_TOOL: &str = "Bash";
+const DIALOG_INPUT: &str = "echo card";
+/// `permission-wide`'s input: one word wider than a 390 px screen.
+const DIALOG_WIDE_INPUT: &str = "echo wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww";
 
 pub(crate) fn run(o: &Opts) -> i32 {
     if o.nested_child {
@@ -65,64 +83,222 @@ pub(crate) fn run(o: &Opts) -> i32 {
     let raw = super::enter_raw(o, true);
     let rep = super::hello(o, raw);
     bracketed_paste(true, &rep);
-    let mut stdin = std::io::stdin().lock();
     if let Some(n) = o.validate_input {
-        let (read, ok) = validate(&mut stdin, n);
+        let (read, ok) = validate(&mut std::io::stdin().lock(), n);
         rep.send(&json!({"event": "validated", "bytes": read, "ok": ok}));
         return 0;
     }
-    let mut prompts = match o.emitter.as_deref() {
+    let prompts = match o.emitter.as_deref() {
         Some(e) => match Prompts::start(o, e, &rep) {
             Some(p) => Some(p),
             None => return 1,
         },
         None => None,
     };
+    let mut router = Router::new(o.directives);
+    let mut handle = |step: Step| act(step, prompts.as_ref(), &rep);
+    pump(
+        &mut std::io::stdin().lock(),
+        &mut router,
+        &mut handle,
+        &mut |chunk| {
+            rep.send(&json!({"event": "input", "hex": hex(chunk)}));
+        },
+    );
+    0
+}
+
+/// Reads input until EOF, reporting each read and routing it; whatever the gaps between reads,
+/// an escape sequence split across them waits for its rest.
+fn pump(
+    r: &mut impl Read,
+    router: &mut Router,
+    act: &mut impl FnMut(Step) -> bool,
+    input: &mut impl FnMut(&[u8]),
+) {
     let mut buf = vec![0u8; 64 * 1024];
-    let mut line = Vec::new();
-    loop {
-        match stdin.read(&mut buf) {
-            Ok(0) | Err(_) => return 0,
-            Ok(n) => {
-                rep.send(&json!({"event": "input", "hex": hex(&buf[..n])}));
-                if let Some(p) = &mut prompts {
-                    p.feed(&buf[..n], &rep);
+    while let Ok(n @ 1..) = r.read(&mut buf) {
+        input(&buf[..n]);
+        router.feed(&buf[..n], act);
+    }
+}
+
+/// What the input asks of the CLI, in input order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Step {
+    /// A complete prompt line (paste markers removed), not empty.
+    Prompt(String),
+    /// One `@fake` word.
+    Directive(String),
+    /// A dialog was answered; `read` is every byte it read, the answer last.
+    Answered { ran: bool, read: Vec<u8> },
+}
+
+/// Runs one step: a `UserPromptSubmit`, a directive's output and report, or a dialog's answer.
+/// For a directive, true when it opened a dialog.
+fn act(step: Step, prompts: Option<&Prompts<'_>>, rep: &Reporter) -> bool {
+    match step {
+        Step::Prompt(prompt) => {
+            if let Some(p) = prompts {
+                p.emit(
+                    &json!({
+                        "hook_event_name": "UserPromptSubmit",
+                        "session_id": p.session,
+                        "prompt": prompt,
+                    }),
+                    rep,
+                );
+            }
+            false
+        }
+        Step::Directive(word) => {
+            let (known, ok, dialog) = match word.as_str() {
+                "permission" | "permission-hold" | "permission-wide" => {
+                    let input = if word == "permission-wide" {
+                        DIALOG_WIDE_INPUT
+                    } else {
+                        DIALOG_INPUT
+                    };
+                    let ok = prompts.is_some_and(|p| {
+                        p.emit(&tool_hook(&p.session, "PermissionRequest", input), rep)
+                            && write_out("PERMISSION-DIALOG\r\n")
+                    });
+                    (true, ok, ok)
                 }
-                if o.directives {
-                    directives(&buf[..n], &mut line, &rep);
-                }
+                _ => match screen(&word, rep) {
+                    Some(ok) => (true, ok, false),
+                    None => (false, false, false),
+                },
+            };
+            rep.send(&json!({"event": "directive", "word": word, "known": known, "ok": ok}));
+            dialog
+        }
+        Step::Answered { ran, read } => {
+            rep.send(&json!({"event": "dialog_answered", "hex": hex(&read)}));
+            if let (true, Some(p)) = (ran, prompts) {
+                p.emit(&tool_hook(&p.session, "PostToolUse", DIALOG_INPUT), rep);
+            }
+            false
+        }
+    }
+}
+
+/// A Claude tool hook of the dialogs' tool (`PermissionRequest`, `PostToolUse`).
+fn tool_hook(session: &str, name: &str, input: &str) -> Value {
+    json!({
+        "hook_event_name": name,
+        "session_id": session,
+        "tool_name": DIALOG_TOOL,
+        "tool_input": {"command": input},
+    })
+}
+
+/// An open permission dialog: `ran` emits the tool's `PostToolUse` when it is answered.
+struct Dialog {
+    ran: bool,
+    /// The bytes it has read so far.
+    read: Vec<u8>,
+}
+
+/// Where an escape sequence inside a dialog stands, across reads: its parameter bytes (digits
+/// included) answer nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Esc {
+    None,
+    /// After an Escape: `[` or `O` starts a sequence; any other byte is a key of its own.
+    Pending,
+    /// Inside `ESC [` … final byte, or after `ESC O` (one final byte).
+    Csi,
+    Ss3,
+}
+
+/// Routes input byte by byte, whatever the read boundaries: outside a dialog into lines (a
+/// prompt, then its directives, at each CR or LF); inside one, into keys, until a CR, a digit,
+/// or Ctrl-C outside an escape sequence answers it. A dialog opens at its directive's line end, so the
+/// bytes after that line are the dialog's.
+struct Router {
+    directives: bool,
+    line: Vec<u8>,
+    dialog: Option<Dialog>,
+    esc: Esc,
+}
+
+impl Router {
+    fn new(directives: bool) -> Router {
+        Router {
+            directives,
+            line: Vec::new(),
+            dialog: None,
+            esc: Esc::None,
+        }
+    }
+
+    fn feed(&mut self, bytes: &[u8], act: &mut impl FnMut(Step) -> bool) {
+        for &b in bytes {
+            if self.dialog.is_some() {
+                self.key(b, act);
+            } else if b == b'\r' || b == b'\n' {
+                self.line_end(act);
+            } else {
+                self.line.push(b);
             }
         }
     }
-}
 
-/// Runs the `@fake` lines completed in `bytes`; `line` holds an unterminated one.
-fn directives(bytes: &[u8], line: &mut Vec<u8>, rep: &Reporter) {
-    for word in directive_words(bytes, line) {
-        let (known, ok) = match screen(&word, rep) {
-            Some(ok) => (true, ok),
-            None => (false, false),
+    /// One byte inside the dialog.
+    fn key(&mut self, b: u8, act: &mut impl FnMut(Step) -> bool) {
+        if let Some(d) = &mut self.dialog {
+            d.read.push(b);
+        }
+        // After an Escape, a byte other than `[` or `O` is a key of its own.
+        self.esc = match (self.esc, b) {
+            (Esc::Pending, b'[') => Esc::Csi,
+            (Esc::Pending, b'O') => Esc::Ss3,
+            (Esc::Csi, 0x40..=0x7e) | (Esc::Ss3, _) => Esc::None,
+            (Esc::Csi, _) => Esc::Csi,
+            (Esc::None | Esc::Pending, 0x1b) => Esc::Pending,
+            (Esc::None | Esc::Pending, b'\r' | 0x03 | b'0'..=b'9') => {
+                self.answer(act);
+                Esc::None
+            }
+            (Esc::None | Esc::Pending, _) => Esc::None,
         };
-        rep.send(&json!({"event": "directive", "word": word, "known": known, "ok": ok}));
     }
-}
 
-/// The words of every `@fake` line completed in `bytes`, in order, its paste markers and
-/// leading CSI sequences removed.
-fn directive_words(bytes: &[u8], line: &mut Vec<u8>) -> Vec<String> {
-    let mut words = Vec::new();
-    for b in bytes {
-        if *b != b'\r' && *b != b'\n' {
-            line.push(*b);
-            continue;
-        }
-        let stripped = strip_paste(&std::mem::take(line));
-        let text = String::from_utf8_lossy(skip_csi(&stripped));
-        if let Some(rest) = text.strip_prefix("@fake ") {
-            words.extend(rest.split(' ').filter(|w| !w.is_empty()).map(str::to_owned));
+    fn answer(&mut self, act: &mut impl FnMut(Step) -> bool) {
+        if let Some(d) = self.dialog.take() {
+            act(Step::Answered {
+                ran: d.ran,
+                read: d.read,
+            });
         }
     }
-    words
+
+    /// A complete line: its prompt, then its directives (paste markers and leading CSI
+    /// sequences removed: a terminal's query replies may precede the typed text).
+    fn line_end(&mut self, act: &mut impl FnMut(Step) -> bool) {
+        let line = strip_paste(&std::mem::take(&mut self.line));
+        if line.is_empty() {
+            return;
+        }
+        act(Step::Prompt(String::from_utf8_lossy(&line).into_owned()));
+        if !self.directives {
+            return;
+        }
+        let text = String::from_utf8_lossy(skip_csi(&line)).into_owned();
+        let Some(rest) = text.strip_prefix("@fake ") else {
+            return;
+        };
+        for word in rest.split(' ').filter(|w| !w.is_empty()) {
+            if act(Step::Directive(word.to_owned())) {
+                // `esc` is `None` here: only an answer closes a dialog, and it leaves `None`.
+                self.dialog = Some(Dialog {
+                    ran: word == "permission",
+                    read: Vec::new(),
+                });
+            }
+        }
+    }
 }
 
 /// `s` after its leading CSI sequences (`ESC [`, parameter and intermediate bytes, one final
@@ -203,7 +379,6 @@ struct Prompts<'a> {
     emitter: &'a str,
     agent: &'a str,
     session: String,
-    line: Vec<u8>,
 }
 
 impl<'a> Prompts<'a> {
@@ -226,7 +401,6 @@ impl<'a> Prompts<'a> {
             emitter,
             agent: &o.agent,
             session,
-            line: Vec::new(),
         };
         if o.nested {
             if !p.nested(o, rep) {
@@ -289,28 +463,6 @@ impl<'a> Prompts<'a> {
         rep.send(&json!({"event": "nested", "code": code}));
         ok && code == Some(0)
     }
-
-    /// Emits a `UserPromptSubmit` for every complete line in `bytes`.
-    fn feed(&mut self, bytes: &[u8], rep: &Reporter) {
-        for b in bytes {
-            if *b == b'\r' || *b == b'\n' {
-                let line = strip_paste(&std::mem::take(&mut self.line));
-                if !line.is_empty() {
-                    let prompt = String::from_utf8_lossy(&line).into_owned();
-                    self.emit(
-                        &json!({
-                            "hook_event_name": "UserPromptSubmit",
-                            "session_id": self.session,
-                            "prompt": prompt,
-                        }),
-                        rep,
-                    );
-                }
-            } else {
-                self.line.push(*b);
-            }
-        }
-    }
 }
 
 fn session_start(session: &str) -> Value {
@@ -351,7 +503,6 @@ fn nested_child(o: &Opts) -> i32 {
         emitter,
         agent: &o.agent,
         session: hooks::random_uuid(),
-        line: Vec::new(),
     };
     if !p.emit(&session_start(&p.session), &rep) {
         return 1;
@@ -470,29 +621,174 @@ pub(crate) fn hex(b: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    /// Feeds each read to a router whose permission directives open dialogs; the steps, in order.
+    /// Records each step into `steps`; a permission directive opens its dialog.
+    fn recorder(steps: &mut Vec<Step>) -> impl FnMut(Step) -> bool + '_ {
+        |s: Step| {
+            let opens = matches!(&s, Step::Directive(w) if w.starts_with("permission"));
+            steps.push(s);
+            opens
+        }
+    }
+
+    fn route(reads: &[&[u8]]) -> Vec<Step> {
+        let mut r = Router::new(true);
+        let mut steps = Vec::new();
+        let mut act = recorder(&mut steps);
+        for read in reads {
+            r.feed(read, &mut act);
+        }
+        drop(act);
+        steps
+    }
+
+    fn words(steps: &[Step]) -> Vec<String> {
+        steps
+            .iter()
+            .filter_map(|s| match s {
+                Step::Directive(w) => Some(w.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn prompt(s: &str) -> Step {
+        Step::Prompt(s.to_owned())
+    }
+
+    fn answered(ran: bool, read: &[u8]) -> Step {
+        Step::Answered {
+            ran,
+            read: read.to_vec(),
+        }
+    }
+
     #[test]
     fn directive_lines_are_split_and_unwrapped_like_prompts() {
-        let mut line = Vec::new();
         // A pasted line split across reads, then a typed one; other lines are not directives.
-        assert!(directive_words(b"\x1b[200~@fake cjk", &mut line).is_empty());
-        assert_eq!(
-            directive_words(b" dsr\x1b[201~\rhello\n@fake alt\r", &mut line),
-            ["cjk", "dsr", "alt"]
-        );
-        assert!(directive_words(b"@fakeX\r@fake\r", &mut line).is_empty());
+        let s = route(&[b"\x1b[200~@fake cjk", b" dsr\x1b[201~\rhello\n@fake alt\r"]);
+        assert_eq!(words(&s), ["cjk", "dsr", "alt"]);
+        assert_eq!(s[0], prompt("@fake cjk dsr"));
+        assert_eq!(s[3], prompt("hello"));
+        assert!(words(&route(&[b"@fakeX\r@fake\r"])).is_empty());
         // Query replies the line holds before the marker are skipped.
-        assert_eq!(
-            directive_words(b"\x1b[1;1R\x1b[?62c@fake alt\r", &mut line),
-            ["alt"]
-        );
+        assert_eq!(words(&route(&[b"\x1b[1;1R\x1b[?62c@fake alt\r"])), ["alt"]);
         // Only a line that is the marker and its words: text before it, a tab, or an
         // unfinished sequence makes it an ordinary line.
-        assert!(directive_words(b"hello @fake paste-off\r", &mut line).is_empty());
-        assert!(directive_words(b"@fake\talt\r", &mut line).is_empty());
-        assert!(directive_words(b"\x1b[1;1\x01@fake alt\r", &mut line).is_empty());
-        assert!(directive_words(b"x\x1b[1;1R@fake alt\r", &mut line).is_empty());
-        assert!(directive_words(b" @fake alt\r", &mut line).is_empty());
-        assert!(line.is_empty());
+        for line in [
+            &b"hello @fake paste-off\r"[..],
+            b"@fake\talt\r",
+            b"\x1b[1;1\x01@fake alt\r",
+            b"x\x1b[1;1R@fake alt\r",
+            b" @fake alt\r",
+        ] {
+            assert!(words(&route(&[line])).is_empty(), "{line:?}");
+        }
+    }
+
+    #[test]
+    fn a_dialog_is_answered_by_a_deciding_key_only() {
+        for keys in [
+            &b"\r"[..],
+            b"1",
+            b"\x1b[B\x1b[B3",
+            b"\x03",
+            // A digit inside a sequence's parameters answers nothing; the CR after does.
+            b"\x1b[1;5A\x1b\r",
+        ] {
+            let s = route(&[b"@fake permission\r", keys]);
+            assert_eq!(s.last(), Some(&answered(true, keys)), "{keys:?}");
+        }
+        for keys in [
+            &b"\x1b[B"[..],
+            b"\x1bOA",
+            b"\x1b",
+            b"\x1b[1;5A",
+            b"x",
+            b"\t",
+            b"",
+        ] {
+            let s = route(&[b"@fake permission-hold\r", keys]);
+            assert!(
+                !s.iter().any(|x| matches!(x, Step::Answered { .. })),
+                "{keys:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_coalesced_read_opens_the_dialog_at_the_directive_line() {
+        // One read: the dialog opens at the first line's end, `1` answers it, and only the
+        // last line is a prompt and a directive again.
+        let s = route(&[b"@fake permission\r1\r@fake alt\r"]);
+        assert_eq!(
+            s,
+            [
+                prompt("@fake permission"),
+                Step::Directive("permission".to_owned()),
+                answered(true, b"1"),
+                prompt("@fake alt"),
+                Step::Directive("alt".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_arrow_split_after_its_escape_stays_one_key() {
+        // `ESC` then `[B` in the next read is a Down arrow, not an Escape answer; nothing is
+        // left over for the prompt line.
+        let s = route(&[
+            b"@fake permission-hold\r",
+            b"\x1b",
+            b"[B",
+            b"\r",
+            b"after\r",
+        ]);
+        assert_eq!(&s[2..], [answered(false, b"\x1b[B\r"), prompt("after")]);
+        // An Escape followed by a non-sequence byte is a key of its own; the CR answers.
+        let s = route(&[b"@fake permission-hold\r", b"\x1b", b"x\r"]);
+        assert_eq!(&s[2..], [answered(false, b"\x1bx\r")]);
+    }
+
+    /// The receive loop over reads that arrive `gap` apart; the steps, in order.
+    fn received(reads: &[&[u8]], gap: Duration) -> Vec<Step> {
+        let (tx, rx) = mpsc::channel::<Vec<u8>>();
+        let reads: Vec<Vec<u8>> = reads.iter().map(|r| r.to_vec()).collect();
+        let sender = std::thread::spawn(move || {
+            for r in reads {
+                tx.send(r).unwrap();
+                std::thread::sleep(gap);
+            }
+        });
+        let mut router = Router::new(true);
+        let mut steps = Vec::new();
+        let mut act = recorder(&mut steps);
+        /// Blocks on the next read, as stdin does.
+        struct Reads(Receiver<Vec<u8>>);
+        impl Read for Reads {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let Ok(r) = self.0.recv() else { return Ok(0) };
+                buf[..r.len()].copy_from_slice(&r);
+                Ok(r.len())
+            }
+        }
+        pump(&mut Reads(rx), &mut router, &mut act, &mut |_| {});
+        drop(act);
+        sender.join().unwrap();
+        steps
+    }
+
+    #[test]
+    fn a_split_arrow_stays_one_key_however_late_its_rest_arrives() {
+        let gap = Duration::from_millis(250);
+        let s = received(&[b"@fake permission-hold\r", b"\x1b", b"[B", b"\r"], gap);
+        assert_eq!(&s[2..], [answered(false, b"\x1b[B\r")]);
+        // An Escape alone never answers: only a CR, a digit, or Ctrl-C does.
+        let s = received(&[b"@fake permission-hold\r", b"\x1b", b"x"], gap);
+        assert!(
+            !s.iter().any(|x| matches!(x, Step::Answered { .. })),
+            "{s:?}"
+        );
     }
 
     #[test]

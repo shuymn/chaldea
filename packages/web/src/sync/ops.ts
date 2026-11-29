@@ -24,6 +24,8 @@ export type Op =
   | { t: "launch"; n: number; v: number }
   /** An input created, or the next transition of one. */
   | { t: "input"; n: number; v: number }
+  /** An approval card opened on the current launch, or an open one resolved. */
+  | { t: "card"; n: number; v: number }
   | { t: "close"; n: number }
   | { t: "serve"; i: number }
   | { t: "deliver"; i: number }
@@ -130,6 +132,17 @@ export const w2OpArb = (): fc.Arbitrary<Op> =>
     { weight: 1, arbitrary: fc.record({ t: fc.constant("input" as const), n, v: fc.nat(11) }) },
   );
 
+/**
+ * The writes T2's cards read (`approval_requested`, `approval_resolved`), with launches so a
+ * card has one to open on, mixed into `w2OpArb`'s schedules. Kept apart for the same reason.
+ */
+export const t2OpArb = (): fc.Arbitrary<Op> =>
+  fc.oneof(
+    { weight: 6, arbitrary: w2OpArb() },
+    { weight: 1, arbitrary: fc.record({ t: fc.constant("launch" as const), n, v: fc.nat(5) }) },
+    { weight: 2, arbitrary: fc.record({ t: fc.constant("card" as const), n, v: fc.nat(11) }) },
+  );
+
 const PROCESS = ["starting", "running", "stopping", "exited"] as const;
 const TURN = ["unknown", "idle", "running", "awaiting_approval"] as const;
 const TASK = ["none", "active", "blocked", "completed", "failed", "cancelled"] as const;
@@ -185,6 +198,19 @@ function inputWrite(sim: Sim, id: string, v: number): void {
   sim.server.inputState(id, open.input_id, to, reason, to === "dismissed" || to === "cancelled" ? "human" : null);
 }
 
+let cardN = 1;
+
+function cardWrite(sim: Sim, id: string, v: number): void {
+  const t = sim.server.thread(id);
+  if (!t) return;
+  const open = at(t.approvals, v);
+  if (open === undefined || v % 3 === 0) {
+    sim.server.approvalRequested(id, `0193dddd-0000-7000-8000-${(cardN++).toString(16).padStart(12, "0")}`, v % 2 === 0 ? "Bash" : "Edit");
+    return;
+  }
+  sim.server.approvalResolved(id, open.approval_id, (["ran", "expired", "superseded"] as const)[v % 3] ?? "ran");
+}
+
 const at = <T>(xs: readonly T[], i: number): T | undefined => (xs.length === 0 ? undefined : xs[i % xs.length]);
 
 export function run(sim: Sim, op: Op): void {
@@ -206,6 +232,8 @@ export function run(sim: Sim, op: Op): void {
       return launchWrite(sim, threadId(op.n), op.v);
     case "input":
       return inputWrite(sim, threadId(op.n), op.v);
+    case "card":
+      return cardWrite(sim, threadId(op.n), op.v);
     case "close":
       return sim.server.close(threadId(op.n));
     case "serve": {

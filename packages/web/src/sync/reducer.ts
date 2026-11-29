@@ -3,6 +3,7 @@
 // formal-specs §7.1 and mvp §2.4 "Replay", "Backward history", and "Live notifications".
 
 import { decode } from "@chaldea/contracts";
+import type { ApprovalRequested } from "@chaldea/contracts/generated/ApprovalRequested";
 import type { Content } from "@chaldea/contracts/generated/Content";
 import type { EventEnvelope } from "@chaldea/contracts/generated/EventEnvelope";
 import type { EventsResponse } from "@chaldea/contracts/generated/EventsResponse";
@@ -11,6 +12,7 @@ import type { WsServerMessage } from "@chaldea/contracts/generated/WsServerMessa
 
 import type { Action, Effect, FetchResult, TicketResult } from "./effects";
 import {
+  type CardView,
   type Copy,
   HOST,
   type HostCopy,
@@ -904,6 +906,7 @@ function emptyCopy(key: string): Copy {
     inputs: [],
     done: [],
     rawUnknown: 0,
+    cards: [],
   };
 }
 
@@ -1005,6 +1008,12 @@ function applyEvent(copy: Copy, e: EventEnvelope): Copy {
         done: [...next.done, moved].slice(-TERMINAL_INPUTS),
       };
     }
+    case "approval_requested": {
+      const card = cardOf(ev.payload);
+      return { ...next, cards: [...next.cards.filter((c) => c.approvalId !== card.approvalId), card] };
+    }
+    case "approval_resolved":
+      return { ...next, cards: next.cards.filter((c) => c.approvalId !== ev.payload.approval_id) };
     default:
       return next;
   }
@@ -1012,6 +1021,16 @@ function applyEvent(copy: Copy, e: EventEnvelope): Copy {
 
 function contentPreview(c: Content): string {
   return "inline" in c ? c.inline : c.preview;
+}
+
+function cardOf(a: ApprovalRequested): CardView {
+  const t = a.tool_input;
+  return {
+    approvalId: a.approval_id,
+    launch: a.launch_id,
+    toolName: a.tool_name,
+    preview: "inline" in t && t.encoding === "base64" ? "(binary input)" : contentPreview(t),
+  };
 }
 
 function snapshotCopy(body: Extract<EventsResponse, { mode: "snapshot" }>): Copy {
@@ -1045,6 +1064,7 @@ function snapshotCopy(body: Extract<EventsResponse, { mode: "snapshot" }>): Copy
     })),
     done: [],
     rawUnknown: snap.raw_unknown_count,
+    cards: snap.open_approvals.map(cardOf),
   };
 }
 

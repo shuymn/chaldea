@@ -1,6 +1,8 @@
 // The attention banner (docs/design/w2-composer.md §2.4): a `<section aria-label="Attention">`,
 // not a live region, listing attention.ts's entries with the actions that match each one's
-// current input and state. Approvals belong to T2: `awaiting_approval` has no action.
+// current input and state. `awaiting_approval` has no action; each open card (T2,
+// docs/design/t2-terminal.md §2.6) shows its tool, a `tool_input` preview, and "Answer in
+// terminal", which selects the thread, opens its view, and binds the key bar to the card.
 
 import { hintLaunch, readyLaunch, slots, stopLaunch } from "../commands/controls";
 import { hintText } from "../commands/messages";
@@ -19,10 +21,24 @@ const TITLE: Record<Entry["kind"], string> = {
   input_gate_timeout: "A queued input waited too long for readiness",
   resume_blocked: "Resume is blocked",
   awaiting_approval: "Awaiting an approval in the CLI",
+  card: "Approval",
 };
 
-function ThreadEntries(props: { state: State; cmds: CmdState; thread: string; entries: Entry[]; ops: Ops }) {
-  const { state, cmds, thread, entries, ops } = props;
+/** The banner's `tool_input` preview, in characters. */
+const PREVIEW_CHARS = 200;
+
+/** "Answer in terminal" on one card of a thread. */
+type AnswerCard = (thread: string, approvalId: string, button: HTMLButtonElement) => void;
+
+function ThreadEntries(props: {
+  state: State;
+  cmds: CmdState;
+  thread: string;
+  entries: Entry[];
+  ops: Ops;
+  onAnswer: AnswerCard | undefined;
+}) {
+  const { state, cmds, thread, entries, ops, onAnswer } = props;
   const { ask, dialogs } = useLaunchConfirm(state, thread, ops);
   const hint = hintLaunch(state, thread);
   const host = state.streams[HOST]?.copy;
@@ -37,8 +53,28 @@ function ThreadEntries(props: { state: State; cmds: CmdState; thread: string; en
       </p>
       <ul>
         {entries.map((e) => (
-          <li key={`${e.kind}:${e.input?.id ?? ""}`} data-cause={e.kind} className="flex flex-wrap items-center gap-2 py-1">
+          <li
+            key={`${e.kind}:${e.input?.id ?? ""}:${e.kind === "card" ? e.card.approvalId : ""}`}
+            data-cause={e.kind}
+            data-card={e.kind === "card" ? e.card.approvalId : undefined}
+            className="flex flex-wrap items-center gap-2 py-1"
+          >
             <span>{TITLE[e.kind]}</span>
+            {e.kind === "card" && (
+              <>
+                <span className="font-semibold" data-tool="">
+                  {e.card.toolName}
+                </span>
+                <code className="break-all text-sm" dir="auto" data-tool-input="">
+                  {e.card.preview.length > PREVIEW_CHARS ? `${e.card.preview.slice(0, PREVIEW_CHARS)}…` : e.card.preview}
+                </code>
+                {onAnswer !== undefined && (
+                  <button type="button" className="control" onClick={(ev) => onAnswer(thread, e.card.approvalId, ev.currentTarget)}>
+                    Answer in terminal
+                  </button>
+                )}
+              </>
+            )}
             {e.input !== null && (
               <>
                 <InputActions state={state} cmds={cmds} thread={thread} input={e.input} ops={ops} />
@@ -77,7 +113,7 @@ function ThreadEntries(props: { state: State; cmds: CmdState; thread: string; en
   );
 }
 
-export function AttentionBanner(props: { state: State; cmds: CmdState; ops: Ops }) {
+export function AttentionBanner(props: { state: State; cmds: CmdState; ops: Ops; onAnswer?: AnswerCard }) {
   const entries = attentionEntries(props.state);
   if (entries.length === 0) return null;
   const threads = [...new Set(entries.map((e) => e.thread))];
@@ -93,6 +129,7 @@ export function AttentionBanner(props: { state: State; cmds: CmdState; ops: Ops 
             thread={t}
             entries={entries.filter((e) => e.thread === t)}
             ops={props.ops}
+            onAnswer={props.onAnswer}
           />
         ))}
       </ul>

@@ -8,7 +8,7 @@ import type { Page, WebSocketRoute } from "@playwright/test";
 import type { ScreenRead } from "../src/terminal/ghostty";
 import type { Daemon } from "./daemon";
 import { echoOf, expect } from "./harness";
-import type { Reports } from "./reports";
+import type { Reports, Stream } from "./reports";
 
 /** A thread whose CLI ran `@fake <words>` (its first prompt), each word known and written. */
 export async function drawn(daemon: Daemon, reports: Reports, words: string) {
@@ -39,12 +39,15 @@ export interface AttachTap {
   rewrite: Rewrite | null;
   /** Sends `msg` to the page on socket `socket` as if the daemon had. */
   inject(socket: number, msg: Record<string, unknown>): void;
+  /** Sends binary input to the daemon on socket `socket` as if the page had typed it. */
+  type(socket: number, text: string): void;
   /** The page's non-resize frames (typed bytes, pastes) on `socket`, or on every socket. */
   inputs(socket?: number): Frame[];
 }
 
 export async function attachTap(page: Page): Promise<AttachTap> {
   const routes: WebSocketRoute[] = [];
+  const servers: WebSocketRoute[] = [];
   const tap: AttachTap = {
     client: [],
     server: [],
@@ -55,6 +58,7 @@ export async function attachTap(page: Page): Promise<AttachTap> {
       tap.server.push({ socket, kind: "text", msg });
       routes[socket]?.send(JSON.stringify(msg));
     },
+    type: (socket, text) => servers[socket]?.send(Buffer.from(text, "utf8")),
     inputs: (socket) =>
       tap.client.filter(
         (f) => (socket === undefined || f.socket === socket) && !(f.kind === "text" && f.msg.type === "resize"),
@@ -64,6 +68,7 @@ export async function attachTap(page: Page): Promise<AttachTap> {
     const socket = routes.length;
     routes.push(ws);
     const server = ws.connectToServer();
+    servers.push(server);
     // Setting the handler stops the default forwarding: close the daemon's side too.
     ws.onClose((code, reason) => {
       tap.closedByPage.push(socket);
@@ -170,3 +175,25 @@ export const latchOf = (page: Page) => view(page).getAttribute("data-latch");
 /** The bytes sent as binary frames (typed keys, IME commits), as text. */
 export const typedText = (frames: Frame[]) =>
   frames.flatMap((f) => (f.kind === "binary" ? [f.data.toString("utf8")] : [])).join("");
+
+/** What the CLI read, as text. */
+export const received = (echo: Stream) => echo.input().toString("utf8");
+
+/** Turns Operate on and focuses the terminal. */
+export async function operating(page: Page): Promise<void> {
+  await operate(page).check();
+  await expect(operate(page)).toBeChecked();
+  await tapTerminal(page);
+}
+
+/** Holds every request `pattern` matches until `release()`; `requested` resolves at the first. */
+export async function holdRequests(page: Page, pattern: RegExp) {
+  const requested = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  await page.route(pattern, async (route) => {
+    requested.resolve();
+    await release.promise;
+    await route.continue();
+  });
+  return { requested: requested.promise, release: () => release.resolve() };
+}

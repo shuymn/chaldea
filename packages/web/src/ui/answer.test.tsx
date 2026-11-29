@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+// The banner's cards and "Answer in terminal" (docs/design/t2-terminal.md §2.6, §6.0
+// "Loading", "Card mode"; T2-13 `card_banner`'s unit half): each open card shows its tool and
+// a `tool_input` preview from the thread's own copy; "Answer in terminal" opens the view
+// through the disclosure's own gesture, with the credential generation its click saw, and
+// hands the card to the view.
+
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, test, vi } from "vitest";
+
+import { initialCmdState } from "../commands/reducer";
+import { threadId } from "../sync/model/server";
+import { seeded } from "../sync/ops";
+import type { CredentialView, DisclosureIntent } from "../terminal/attach";
+import type { AnswerRequest, CardPort } from "../terminal/keys";
+import { attentionEntries } from "./attention";
+import { AttentionBanner } from "./AttentionBanner";
+import type { Ops } from "./ops";
+import { type AnswerTarget, TerminalDisclosure } from "./TerminalDisclosure";
+
+/** What the lazy view was given, per render. */
+const seen: { shown: boolean; generation: string | null | undefined; answer: AnswerRequest | null }[] = [];
+
+vi.mock("../terminal/TerminalView", () => ({
+  default: (p: { intent: DisclosureIntent; answer: AnswerRequest | null }) => {
+    seen.push({ shown: p.intent.shown(), generation: p.intent.generation(), answer: p.answer });
+    return <p>view</p>;
+  },
+}));
+
+afterEach(() => {
+  cleanup();
+  seen.length = 0;
+});
+
+const T2 = threadId(2);
+const L1 = "0193cccc-0000-7000-8000-000000000001";
+const A1 = "0193eeee-0000-7000-8000-000000000001";
+
+describe("card_banner (unit)", () => {
+  test("an open card is an entry with its tool, input preview, and Answer in terminal; resolving removes it", () => {
+    const sim = seeded();
+    sim.server.status(T2, "process", "running");
+    sim.server.launchReserved(T2, L1);
+    sim.dispatch({ type: "select", thread: T2 });
+    sim.server.approvalRequested(T2, A1, "Bash");
+    sim.quiesce();
+    expect(attentionEntries(sim.state).map((e) => e.kind)).toEqual(["card"]);
+    const answers: [string, string][] = [];
+    const view = render(
+      <AttentionBanner state={sim.state} cmds={initialCmdState()} ops={{} as Ops} onAnswer={(t, a) => answers.push([t, a])} />,
+    );
+    const entry = screen.getByRole("region", { name: "Attention" }).querySelector(`[data-card="${A1}"]`);
+    expect(entry?.querySelector("[data-tool]")?.textContent).toBe("Bash");
+    expect(entry?.querySelector("[data-tool-input]")?.textContent).toBe('{"command":"run Bash"}');
+    fireEvent.click(screen.getByRole("button", { name: "Answer in terminal" }));
+    expect(answers).toEqual([[T2, A1]]);
+    sim.server.approvalResolved(T2, A1, "ran");
+    sim.quiesce();
+    view.rerender(<AttentionBanner state={sim.state} cmds={initialCmdState()} ops={{} as Ops} onAnswer={() => {}} />);
+    expect(screen.queryByRole("region", { name: "Attention" })).toBeNull();
+  });
+});
+
+describe("Answer in terminal (disclosure)", () => {
+  const credential = (gen: string): CredentialView => ({
+    generation: () => gen,
+    token: () => "tok",
+    subscribe: () => () => {},
+    unauthorized: () => {},
+  });
+  const cards = {} as CardPort;
+
+  test("opens the view through the button's intent, with the generation the click saw, and hands the card over once", async () => {
+    const answered: number[] = [];
+    const props = { thread: T2, codex: false, credential: credential("g1"), cards, onAnswered: (n: number) => answered.push(n) };
+    const view = render(<TerminalDisclosure {...props} answer={null} />);
+    expect(screen.getByRole("button", { name: "Open terminal" }).getAttribute("aria-expanded")).toBe("false");
+    const answer: AnswerTarget = { thread: T2, approvalId: A1, generation: "g1", seq: 1, from: null };
+    await act(async () => {
+      view.rerender(<TerminalDisclosure {...props} answer={answer} />);
+      await Promise.resolve();
+    });
+    await screen.findByText("view");
+    expect(screen.getByRole("button", { name: "Close terminal" }).getAttribute("aria-expanded")).toBe("true");
+    expect(seen.at(-1)).toEqual({ shown: true, generation: "g1", answer: { approvalId: A1, from: null } });
+    expect(answered).toEqual([1]);
+    // Already open: a second answer binds the card without closing or reopening the view.
+    await act(async () => {
+      view.rerender(<TerminalDisclosure {...props} answer={{ ...answer, approvalId: "a2", seq: 2, from: null }} />);
+      await Promise.resolve();
+    });
+    expect(seen.at(-1)).toEqual({ shown: true, generation: "g1", answer: { approvalId: "a2", from: null } });
+  });
+
+  test("closing the disclosure drops its answer: a later ordinary open hands the view no card", async () => {
+    const props = { thread: T2, codex: false, credential: credential("g1"), cards, onAnswered: () => {} };
+    const view = render(<TerminalDisclosure {...props} answer={null} />);
+    await act(async () => {
+      view.rerender(<TerminalDisclosure {...props} answer={{ thread: T2, approvalId: A1, generation: "g1", seq: 1, from: null }} />);
+      await Promise.resolve();
+    });
+    await screen.findByText("view");
+    expect(seen.at(-1)?.answer).toMatchObject({ approvalId: A1 });
+    fireEvent.click(screen.getByRole("button", { name: "Close terminal" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open terminal" }));
+    expect(seen.at(-1)).toMatchObject({ shown: true, answer: null });
+  });
+
+  test("a click from before a re-pairing is consumed and opens nothing", async () => {
+    const answered: number[] = [];
+    const props = { thread: T2, codex: false, credential: credential("g-now"), cards, onAnswered: (n: number) => answered.push(n) };
+    const view = render(<TerminalDisclosure {...props} answer={null} />);
+    await act(async () => {
+      view.rerender(<TerminalDisclosure {...props} answer={{ thread: T2, approvalId: A1, generation: "g-click", seq: 1, from: null }} />);
+      await Promise.resolve();
+    });
+    expect(screen.getByRole("button", { name: "Open terminal" }).getAttribute("aria-expanded")).toBe("false");
+    expect(seen).toEqual([]);
+    expect(answered).toEqual([1]);
+  });
+
+  test("an answer for another thread does nothing here", () => {
+    const props = { thread: T2, codex: false, credential: credential("g"), cards, onAnswered: () => {} };
+    render(<TerminalDisclosure {...props} answer={{ thread: "other", approvalId: A1, generation: "g", seq: 1, from: null }} />);
+    expect(screen.getByRole("button", { name: "Open terminal" }).getAttribute("aria-expanded")).toBe("false");
+    expect(seen).toEqual([]);
+  });
+});

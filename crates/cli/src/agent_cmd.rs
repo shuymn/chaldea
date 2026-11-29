@@ -1061,7 +1061,8 @@ pub(crate) fn run(dir: &Path, verb: Verb) -> ExitCode {
             out,
             err,
         ),
-        // `--assume-dead` without a launch is the preview, which sends nothing.
+        // `--assume-dead` without a launch is the preview: it reads the summary and event
+        // pages and POSTs nothing.
         Verb::Stop {
             thread,
             launch: None,

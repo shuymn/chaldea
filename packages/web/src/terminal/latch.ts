@@ -57,6 +57,11 @@ export class Latches {
     return cur?.launch === launch ? cur.state : OPEN;
   }
 
+  /** The latch `thread` last used, with its launch (null before any). */
+  current(thread: string): { readonly launch: string; readonly state: LatchState } | null {
+    return this.byThread.get(thread) ?? null;
+  }
+
   private set(thread: string, launch: string, state: LatchState): void {
     this.byThread.set(thread, { launch, state });
   }
