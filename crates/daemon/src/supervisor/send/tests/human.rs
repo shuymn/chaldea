@@ -11,7 +11,7 @@ use chaldea_pty_runtime::fake::ProbePoint;
 use chaldea_pty_runtime::{Guard, WriteOrigin, WriteUnit};
 use serde_json::{Value, json};
 
-use super::gate::set;
+use super::gate::{gate_now, gate_point, set};
 use super::{Live, SRig};
 use crate::store::test_faults::CommitFault;
 use crate::supervisor::send::SETTLE;
@@ -70,20 +70,6 @@ fn human_writes(rig: &SRig, live: &Live) -> Vec<String> {
         .into_iter()
         .map(|p| p["origin"].as_str().unwrap().to_owned())
         .collect()
-}
-
-/// Blocks a test point until released; the receiver hears it entered.
-fn gate_point() -> (
-    tokio::sync::oneshot::Receiver<()>,
-    std::sync::mpsc::Sender<()>,
-    impl FnOnce() + Send + 'static,
-) {
-    let (entered_tx, entered) = tokio::sync::oneshot::channel();
-    let (go, wait) = std::sync::mpsc::channel::<()>();
-    (entered, go, move || {
-        let _ = entered_tx.send(());
-        let _ = wait.recv_timeout(Duration::from_secs(30));
-    })
 }
 
 /// Submits a human unit with `guard` through the session (PR 11's attach path).
@@ -910,24 +896,6 @@ async fn same_turn_evidence_beside_parked_writer() {
     }
     rig.until_input(id, InputState::Sent).await;
     rig.stop().await;
-}
-
-/// The gate's decision for a bracketed-paste input of `live` now, from the store's rows with
-/// DECSET 2004 on and nothing else in flight.
-fn gate_now(rig: &SRig, live: &Live) -> chaldea_core::input::GateDecision {
-    let (t, l) = (rig.thread(live.t), rig.launch(live.l));
-    chaldea_core::input::gate(&chaldea_core::input::GateView {
-        bound: l.session_id.is_some(),
-        process: t.state.process,
-        turn: t.state.turn,
-        readiness: l.readiness,
-        last_write: l.last_write_seq,
-        last_human_write: l.last_human_write_seq,
-        last_turn_start: l.last_turn_start_seq,
-        in_flight: false,
-        needs_bracketed_paste: true,
-        bracketed_paste_on: true,
-    })
 }
 
 /// CR-8 (the open job's mask): on (Claude, macOS), an attach write started after the binding

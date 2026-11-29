@@ -26,6 +26,39 @@ pub(crate) fn set(
     }));
 }
 
+/// Blocks a test point until released: `entered` hears it was reached, `go` releases it
+/// (or 30 s pass).
+pub(crate) fn gate_point() -> (
+    tokio::sync::oneshot::Receiver<()>,
+    std::sync::mpsc::Sender<()>,
+    impl FnOnce() + Send + 'static,
+) {
+    let (entered_tx, entered) = tokio::sync::oneshot::channel();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    (entered, go, move || {
+        let _ = entered_tx.send(());
+        let _ = wait.recv_timeout(Duration::from_secs(30));
+    })
+}
+
+/// The gate's decision for a bracketed-paste input of `live` now, from the store's rows with
+/// DECSET 2004 on and nothing else in flight.
+pub(crate) fn gate_now(rig: &SRig, live: &Live) -> chaldea_core::input::GateDecision {
+    let (t, l) = (rig.thread(live.t), rig.launch(live.l));
+    chaldea_core::input::gate(&chaldea_core::input::GateView {
+        bound: l.session_id.is_some(),
+        process: t.state.process,
+        turn: t.state.turn,
+        readiness: l.readiness,
+        last_write: l.last_write_seq,
+        last_human_write: l.last_human_write_seq,
+        last_turn_start: l.last_turn_start_seq,
+        in_flight: false,
+        needs_bracketed_paste: true,
+        bracketed_paste_on: true,
+    })
+}
+
 /// Two of the three rows that count VT replies against a basis, one per agent
 /// (`docs/design/claude-replies.md` §2.1).
 pub(crate) const REPLY_COUNTING_CASES: [(HostOs, Agent); 2] = [

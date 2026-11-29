@@ -7,7 +7,7 @@ use chaldea_core::input::InputState;
 use chaldea_pty_runtime::fake::ProbePoint;
 use serde_json::json;
 
-use super::gate::set;
+use super::gate::{gate_point, set};
 use super::outcomes::tick_at;
 use super::{Live, SRig};
 use crate::supervisor::send::ACK_WINDOW;
@@ -22,20 +22,6 @@ fn last_ack(rig: &SRig, live: &Live) -> Option<InputId> {
 async fn prompt(rig: &SRig, live: &Live, text: &str) {
     rig.hook(live, "UserPromptSubmit", &json!({ "prompt": text }))
         .await;
-}
-
-/// Blocks a test point until the returned sender is used; the receiver hears it entered.
-fn gate_point() -> (
-    tokio::sync::oneshot::Receiver<()>,
-    std::sync::mpsc::Sender<()>,
-    impl FnOnce() + Send + 'static,
-) {
-    let (entered_tx, entered) = tokio::sync::oneshot::channel();
-    let (go, wait) = std::sync::mpsc::channel::<()>();
-    (entered, go, move || {
-        let _ = entered_tx.send(());
-        let _ = wait.recv_timeout(Duration::from_secs(30));
-    })
 }
 
 /// PR10b-CL-8: a hook taken in after the unit completed `Written` acks the input, before or

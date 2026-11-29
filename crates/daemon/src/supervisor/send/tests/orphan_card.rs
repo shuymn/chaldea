@@ -5,7 +5,6 @@
 //! fence. SB14 still asks one more `ready` after the next turn.
 
 use std::sync::atomic::Ordering;
-use std::time::Duration;
 
 use chaldea_core::adapter::HostOs;
 use chaldea_core::ids::{Agent, ApprovalId, LaunchId, StreamId};
@@ -16,7 +15,7 @@ use chaldea_pty_runtime::fake::ProbePoint;
 use serde_json::{Value, json};
 
 use super::evidence::{advance, count};
-use super::gate::set;
+use super::gate::{gate_now, gate_point, set};
 use super::human::{key, outcome};
 use super::{Live, SRig};
 use crate::store::TokenKind;
@@ -24,23 +23,7 @@ use crate::store::test_faults::CommitFault;
 use crate::supervisor::Pause;
 use crate::supervisor::send::SETTLE;
 use crate::supervisor::tests::cid;
-use crate::supervisor::tests::support::http::{Reply, spawn_send};
-
-fn gate_now(rig: &SRig, live: &Live) -> GateDecision {
-    let (t, l) = (rig.thread(live.t), rig.launch(live.l));
-    chaldea_core::input::gate(&chaldea_core::input::GateView {
-        bound: l.session_id.is_some(),
-        process: t.state.process,
-        turn: t.state.turn,
-        readiness: l.readiness,
-        last_write: l.last_write_seq,
-        last_human_write: l.last_human_write_seq,
-        last_turn_start: l.last_turn_start_seq,
-        in_flight: false,
-        needs_bracketed_paste: true,
-        bracketed_paste_on: true,
-    })
-}
+use crate::supervisor::tests::support::http::{Reply, reached_sync, spawn_send};
 
 fn body(r: &Reply) -> Value {
     serde_json::from_slice(&r.body).unwrap_or(Value::Null)
@@ -119,20 +102,6 @@ fn dismiss_args(live: &Live, ids: &[ApprovalId]) -> Value {
 
 async fn dismiss(rig: &SRig, live: &Live, ids: &[ApprovalId]) -> Reply {
     rig.cmd("ready", &dismiss_args(live, ids)).await
-}
-
-/// A one-shot test point: `entered` hears it was reached, `go` releases it.
-fn point() -> (
-    tokio::sync::oneshot::Receiver<()>,
-    std::sync::mpsc::Sender<()>,
-    impl FnOnce() + Send + 'static,
-) {
-    let (entered_tx, entered) = tokio::sync::oneshot::channel();
-    let (go, wait) = std::sync::mpsc::channel::<()>();
-    (entered, go, move || {
-        let _ = entered_tx.send(());
-        let _ = wait.recv_timeout(Duration::from_secs(30));
-    })
 }
 
 /// `ready` with `args` and `id` sent in the background.
@@ -254,11 +223,7 @@ async fn dismiss_closes_confirmed_cards() {
         let mut commits = rig.sup.store.subscribe();
         let reply = ready_in_background(&rig, cid(), &dismiss_args(&live, &[b, a]));
         if let Some(armed) = backoff {
-            let reached = armed.reached;
-            tokio::task::spawn_blocking(move || reached.recv_timeout(Duration::from_secs(10)))
-                .await
-                .unwrap()
-                .expect("the rolled-back attempt's backoff");
+            reached_sync(armed.reached).await;
             assert!(
                 store.faults().commit.lock().unwrap().is_none(),
                 "the fault was taken"
@@ -377,7 +342,7 @@ async fn dismiss_set_mismatch_refused() {
             ids.push(card(&rig, &live, "echo b").await);
         }
         let sl = rig.sl(&live);
-        let (entered, go, p) = point();
+        let (entered, go, p) = gate_point();
         set(&sl.hooks.ready_before_job, p);
         let reply = ready_in_background(&rig, cid(), &dismiss_args(&live, &ids));
         entered.await.unwrap();
@@ -513,7 +478,7 @@ async fn dismiss_receipts() {
     assert_eq!(refusal(&r), (409, json!("conflict")));
     // Pending.
     let sl = rig.sl(&live);
-    let (entered, go, p) = point();
+    let (entered, go, p) = gate_point();
     set(&sl.hooks.ready_before_job, p);
     let pending = cid();
     let reply = ready_in_background(&rig, pending, &dismiss_args(&live, &ids));
@@ -537,7 +502,7 @@ async fn dismiss_vs_card_key_in_write() {
     let live = rig.claude().await;
     let a = turn_to_card(&rig, &live, "m2").await;
     let sl = rig.sl(&live);
-    let (entered, go, p) = point();
+    let (entered, go, p) = gate_point();
     set(&sl.hooks.completion, p);
     let k = key_in_background(&rig, &live, a);
     entered.await.unwrap();
@@ -565,7 +530,7 @@ async fn dismiss_vs_card_key_parked() {
     let a = turn_to_card(&rig, &live, "m2").await;
     let sl = rig.sl(&live);
     // The control.
-    let (entered, go, p) = point();
+    let (entered, go, p) = gate_point();
     set(&sl.hooks.key_after_reads, p);
     let k = key_in_background(&rig, &live, a);
     entered.await.unwrap();
@@ -575,7 +540,7 @@ async fn dismiss_vs_card_key_parked() {
     human_writes(&rig, &live, 1).await;
     // Parked across the dismissal.
     let b = card(&rig, &live, "echo b").await;
-    let (entered, go, p) = point();
+    let (entered, go, p) = gate_point();
     set(&sl.hooks.key_after_reads, p);
     let k = key_in_background(&rig, &live, b);
     entered.await.unwrap();
@@ -596,7 +561,7 @@ async fn card_key_during_dismissal() {
     let live = rig.claude().await;
     let a = turn_to_card(&rig, &live, "m2").await;
     let sl = rig.sl(&live);
-    let (entered, go, p) = point();
+    let (entered, go, p) = gate_point();
     set(&sl.hooks.ready_before_job, p);
     let reply = ready_in_background(&rig, cid(), &dismiss_args(&live, &[a]));
     entered.await.unwrap();
@@ -618,7 +583,7 @@ async fn dismiss_unit_running_before_card_open() {
     let a = turn_to_card(&rig, &live, "m2").await;
     let stale = ApprovalId(uuid::Uuid::new_v4());
     let sl = rig.sl(&live);
-    let (entered, go, p) = point();
+    let (entered, go, p) = gate_point();
     set(&sl.hooks.completion, p);
     let k = key_in_background(&rig, &live, a);
     entered.await.unwrap();
@@ -645,7 +610,7 @@ async fn dismiss_read_silent_while_stopping() {
     let rig = SRig::new().await;
     let live = rig.claude().await;
     let sl = rig.sl(&live);
-    let (entered, go, p) = point();
+    let (entered, go, p) = gate_point();
     set(&sl.hooks.ready_before_read, p);
     let stale = ApprovalId(uuid::Uuid::new_v4());
     let reply = ready_in_background(&rig, cid(), &dismiss_args(&live, &[stale]));
@@ -660,13 +625,9 @@ async fn dismiss_read_silent_while_stopping() {
             &json!({ "thread_id": live.t }).to_string(),
         ),
     );
-    let reached = written.reached;
-    tokio::task::spawn_blocking(move || reached.recv_timeout(Duration::from_secs(10)))
-        .await
-        .unwrap()
-        .expect("the stop held after StopRequested");
+    reached_sync(written.reached).await;
     // The fresh read runs while the stop is held; the effect then reaches its job's point.
-    let (job_in, job_go, p) = point();
+    let (job_in, job_go, p) = gate_point();
     set(&sl.hooks.ready_before_job, p);
     go.send(()).unwrap();
     let mut reply = reply;
@@ -693,7 +654,7 @@ async fn dismiss_read_timeout_refused() {
     let a = turn_to_card(&rig, &live, "m2").await;
     let sl = rig.sl(&live);
     let (events, bytes) = (rig.events(live.t).len(), live.child.input());
-    let (entered, go, p) = point();
+    let (entered, go, p) = gate_point();
     set(&sl.hooks.ready_before_read, p);
     let first = cid();
     let reply = ready_in_background(&rig, first, &dismiss_args(&live, &[a]));
@@ -725,12 +686,12 @@ async fn dismiss_unit_started_before_card_open() {
     let rig = SRig::new().await;
     let live = rig.claude().await;
     let sl = rig.sl(&live);
-    let (entered, go, p) = point();
+    let (entered, go, p) = gate_point();
     set(&sl.hooks.ready_before_read, p);
     let stale = ApprovalId(uuid::Uuid::new_v4());
     let reply = ready_in_background(&rig, cid(), &dismiss_args(&live, &[stale]));
     entered.await.unwrap();
-    let (held, release, q) = point();
+    let (held, release, q) = gate_point();
     set(&sl.hooks.completion, q);
     let id = rig.send(&live, "OKAY-4").await;
     held.await.unwrap();
@@ -758,7 +719,7 @@ async fn dismiss_set_exact_after_read_refused() {
     let b = ApprovalId(hb.emit);
     let sl = rig.sl(&live);
     let word = sl.card_fence.load(Ordering::SeqCst);
-    let (entered, go, p) = point();
+    let (entered, go, p) = gate_point();
     set(&sl.hooks.ready_before_job, p);
     let reply = ready_in_background(&rig, cid(), &dismiss_args(&live, &[a, b]));
     entered.await.unwrap();
@@ -785,16 +746,16 @@ async fn card_key_while_dismissal_commits() {
         let a = turn_to_card(&rig, &live, "m2").await;
         let sl = rig.sl(&live);
         let probe = rig.probe(&live).await;
-        let (d_in, d_go, p) = point();
+        let (d_in, d_go, p) = gate_point();
         set(&sl.hooks.ready_before_job, p);
         let reply = ready_in_background(&rig, cid(), &dismiss_args(&live, &[a]));
         d_in.await.unwrap();
-        let (k_in, k_go, p) = point();
+        let (k_in, k_go, p) = gate_point();
         set(&sl.hooks.key_before_card_fence, p);
         let k = key_in_background(&rig, &live, a);
         k_in.await.unwrap();
         let store = rig.srv.store.store().clone();
-        let (c_in, c_go, p) = point();
+        let (c_in, c_go, p) = gate_point();
         *store.faults().before_commit.lock().unwrap() = Some(Box::new(p));
         if rollback {
             *store.faults().commit.lock().unwrap() = Some(CommitFault::BusyBeforeCommit);
@@ -836,7 +797,7 @@ async fn plain_ready_leaves_card_fence() {
     let live = rig.claude().await;
     let sl = rig.sl(&live);
     let word = sl.card_fence.load(Ordering::SeqCst);
-    let (entered, go, p) = point();
+    let (entered, go, p) = gate_point();
     set(&sl.hooks.ready_before_job, p);
     let reply = ready_in_background(&rig, cid(), &json!({ "thread_id": live.t }));
     entered.await.unwrap();
@@ -854,7 +815,7 @@ async fn dismiss_keeps_open_send() {
     let rig = SRig::new().await;
     let live = rig.claude().await;
     let sl = rig.sl(&live);
-    let (entered, go, p) = point();
+    let (entered, go, p) = gate_point();
     set(&sl.hooks.before_submit, p);
     let id = rig.send(&live, "OKAY-3").await;
     entered.await.unwrap();
@@ -878,7 +839,7 @@ async fn dismiss_wakes_worker() {
     card_esc(&rig, &live, c).await;
     rig.clock.stop();
     let sl = rig.sl(&live);
-    let (entered, go, p) = point();
+    let (entered, go, p) = gate_point();
     set(&sl.hooks.open_job, p);
     let send = spawn_send(
         &rig.srv,
