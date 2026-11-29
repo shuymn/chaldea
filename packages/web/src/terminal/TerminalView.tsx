@@ -102,7 +102,11 @@ export default function TerminalView(props: {
   }, [answer, ctl]);
   useEffect(() => {
     const req = focusOperate.current;
-    if (req === null || v.phase !== "live") return;
+    if (req === null) return;
+    // An attempt that ended (a disconnected view, a close) drops the Answer, and its handoff
+    // with it: a later Redraw is not that opening.
+    if (v.phase === "ended" || v.phase === "load_failed") focusOperate.current = null;
+    if (v.phase !== "live") return;
     focusOperate.current = null;
     // Only for a click that had the focus (or found none), and only while focus is still on
     // that button or nowhere: the owner may be elsewhere, e.g. composing, while the view loaded.
