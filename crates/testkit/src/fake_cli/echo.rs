@@ -71,10 +71,10 @@ const NESTED_LIFE: Duration = Duration::from_secs(60);
 const PASTE_START: &[u8] = b"\x1b[200~";
 const PASTE_END: &[u8] = b"\x1b[201~";
 /// The tool the permission dialogs ask about, and its input.
-pub(crate) const DIALOG_TOOL: &str = "Bash";
-pub(crate) const DIALOG_INPUT: &str = "echo card";
+const DIALOG_TOOL: &str = "Bash";
+const DIALOG_INPUT: &str = "echo card";
 /// `permission-wide`'s input: one word wider than a 390 px screen.
-pub(crate) const DIALOG_WIDE_INPUT: &str = "echo wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww";
+const DIALOG_WIDE_INPUT: &str = "echo wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww";
 
 pub(crate) fn run(o: &Opts) -> i32 {
     if o.nested_child {
@@ -247,24 +247,21 @@ impl Router {
 
     /// One byte inside the dialog.
     fn key(&mut self, b: u8, act: &mut impl FnMut(Step) -> bool) {
-        if self.esc == Esc::Pending && b != b'[' && b != b'O' {
-            // The Escape was a key of its own; this byte is the next key.
-            self.esc = Esc::None;
-        }
         if let Some(d) = &mut self.dialog {
             d.read.push(b);
         }
+        // After an Escape, a byte other than `[` or `O` is a key of its own.
         self.esc = match (self.esc, b) {
             (Esc::Pending, b'[') => Esc::Csi,
-            (Esc::Pending, _) => Esc::Ss3,
+            (Esc::Pending, b'O') => Esc::Ss3,
             (Esc::Csi, 0x40..=0x7e) | (Esc::Ss3, _) => Esc::None,
             (Esc::Csi, _) => Esc::Csi,
-            (Esc::None, 0x1b) => Esc::Pending,
-            (Esc::None, b'\r' | 0x03 | b'0'..=b'9') => {
+            (Esc::None | Esc::Pending, 0x1b) => Esc::Pending,
+            (Esc::None | Esc::Pending, b'\r' | 0x03 | b'0'..=b'9') => {
                 self.answer(act);
                 Esc::None
             }
-            (Esc::None, _) => Esc::None,
+            (Esc::None | Esc::Pending, _) => Esc::None,
         };
     }
 
@@ -294,11 +291,11 @@ impl Router {
         };
         for word in rest.split(' ').filter(|w| !w.is_empty()) {
             if act(Step::Directive(word.to_owned())) {
+                // `esc` is `None` here: only an answer closes a dialog, and it leaves `None`.
                 self.dialog = Some(Dialog {
                     ran: word == "permission",
                     read: Vec::new(),
                 });
-                self.esc = Esc::None;
             }
         }
     }
@@ -625,17 +622,23 @@ mod tests {
     use super::*;
 
     /// Feeds each read to a router whose permission directives open dialogs; the steps, in order.
-    fn route(reads: &[&[u8]]) -> Vec<Step> {
-        let mut r = Router::new(true);
-        let mut steps = Vec::new();
-        let mut act = |s: Step| {
+    /// Records each step into `steps`; a permission directive opens its dialog.
+    fn recorder(steps: &mut Vec<Step>) -> impl FnMut(Step) -> bool + '_ {
+        |s: Step| {
             let opens = matches!(&s, Step::Directive(w) if w.starts_with("permission"));
             steps.push(s);
             opens
-        };
+        }
+    }
+
+    fn route(reads: &[&[u8]]) -> Vec<Step> {
+        let mut r = Router::new(true);
+        let mut steps = Vec::new();
+        let mut act = recorder(&mut steps);
         for read in reads {
             r.feed(read, &mut act);
         }
+        drop(act);
         steps
     }
 
@@ -685,15 +688,15 @@ mod tests {
 
     #[test]
     fn a_dialog_is_answered_by_a_deciding_key_only() {
-        for (keys, rest) in [
-            (&b"\r"[..], &b""[..]),
-            (b"1", b""),
-            (b"\x1b[B\x1b[B3", b""),
-            (b"\x03", b""),
+        for keys in [
+            &b"\r"[..],
+            b"1",
+            b"\x1b[B\x1b[B3",
+            b"\x03",
             // A digit inside a sequence's parameters answers nothing; the CR after does.
-            (b"\x1b[1;5A\x1b\r", b""),
+            b"\x1b[1;5A\x1b\r",
         ] {
-            let s = route(&[b"@fake permission\r", keys, rest]);
+            let s = route(&[b"@fake permission\r", keys]);
             assert_eq!(s.last(), Some(&answered(true, keys)), "{keys:?}");
         }
         for keys in [
@@ -759,11 +762,7 @@ mod tests {
         });
         let mut router = Router::new(true);
         let mut steps = Vec::new();
-        let mut act = |s: Step| {
-            let opens = matches!(&s, Step::Directive(w) if w.starts_with("permission"));
-            steps.push(s);
-            opens
-        };
+        let mut act = recorder(&mut steps);
         /// Blocks on the next read, as stdin does.
         struct Reads(Receiver<Vec<u8>>);
         impl Read for Reads {
@@ -774,6 +773,7 @@ mod tests {
             }
         }
         pump(&mut Reads(rx), &mut router, &mut act, &mut |_| {});
+        drop(act);
         sender.join().unwrap();
         steps
     }
