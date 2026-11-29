@@ -10,7 +10,6 @@
 
 import type { Browser, Page, Request, Route } from "@playwright/test";
 
-import { READ_TIMEOUT_MS } from "../src/http";
 import { COMPOSITION_WINDOW_MS } from "../src/ui/keys";
 import { clickRow, composer, Daemon, echoOf, expect, openGate, openLink, openThread, SILENCE_MS, selectThread, test } from "./harness";
 import {
@@ -343,14 +342,19 @@ test("late_ticket", async ({ daemon, page }) => {
   await openThread(page, daemon, a);
   await terminalButton(page).click();
   await asked;
-  const askedAt = Date.now();
   await expect(view(page)).toHaveAttribute("data-phase", "connecting");
-  // The thread switch ends the attempt while its ticket is out; the late reply opens nothing.
-  // The switch and the release come well inside the ticket's deadline (READ_TIMEOUT_MS),
-  // so the reply is late, not timed out.
-  await clickRow(page, b, 5_000);
+  // The thread switch ends the attempt while its ticket is out: the ticket request, still
+  // pending, is aborted, and the late reply opens nothing.
+  const ticket = held[0]!.request();
+  const failed: string[] = [];
+  page.on("requestfailed", (r) => {
+    if (r === ticket) failed.push(r.failure()?.errorText ?? "");
+  });
+  expect(ticket.existingResponse() === null && ticket.failure() === null, "the ticket request ended before the switch").toBe(true);
+  await clickRow(page, b);
+  // Chromium reports `net::ERR_ABORTED`, WebKit `cancelled`.
+  await expect.poll(() => failed, { message: "the switch never aborted the ticket request" }).toEqual([expect.stringMatching(/abort|cancel/i)]);
   for (const r of held) await r.continue().catch(() => {});
-  expect(Date.now() - askedAt, "the ticket was released after its deadline").toBeLessThan(READ_TIMEOUT_MS);
   await page.waitForTimeout(SILENCE_MS);
   expect(tap.opened()).toBe(0);
 });
