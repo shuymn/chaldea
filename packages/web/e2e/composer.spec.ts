@@ -8,10 +8,12 @@ import { devices, type Page, type Route } from "@playwright/test";
 import { COMPOSITION_WINDOW_MS } from "../src/ui/keys";
 import {
   caughtUp,
+  clickRow,
   commandLine,
   commandPosts,
   composer,
   countSubmits,
+  deadline,
   expect,
   openGate,
   openLink,
@@ -116,9 +118,11 @@ test("draft_edit_during_send", async ({ daemon, page }) => {
   await composer(page).press("Backspace");
   await composer(page).pressSequentially(draft);
   await expect(composer(page)).toHaveValue(draft);
-  await page.locator(`li[data-thread="${other}"] button`).first().click();
+  // The switches are capped to leave room inside the held send's 10 s deadline (src/http.ts
+  // READ_TIMEOUT_MS), which the typing and the other waits use too.
+  await clickRow(page, other, deadline(2_500));
   await expect(composer(page)).toHaveValue("");
-  await selectThread(page, thread);
+  await selectThread(page, thread, 4_000);
   await expect(composer(page)).toHaveValue(draft);
   const [i] = await daemon.waitInputs(thread, (is) => is[0]?.state === "acked");
   await expect(page.locator(`[data-input="${i!.input_id}"]`).first()).toHaveAttribute("data-state", "acked");

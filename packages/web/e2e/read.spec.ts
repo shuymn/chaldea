@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import type { Page } from "@playwright/test";
 
-import { caughtUpWith, exitUnconfirmed, expect, linesHooked, openLink, selectThread, shownSeqs, statusOf, test, untilShown } from "./harness";
+import { caughtUpWith, clickRow, exitUnconfirmed, expect, linesHooked, openLink, selectThread, shownSeqs, statusOf, test, untilShown } from "./harness";
 
 test("generic_rows", async ({ daemon, page }) => {
   const { thread } = await daemon.spawnThread({ prompt: "typed neighbour" });
@@ -36,7 +36,7 @@ test("generic_rows", async ({ daemon, page }) => {
     },
   );
   await openLink(page, await daemon.pairUrl());
-  await page.locator(`li[data-thread="${thread}"] button`).first().click();
+  await clickRow(page, thread);
   await untilShown(page, events.at(-1)!.seq);
   const row = (seq: number) => page.locator("main ol > li").filter({ has: page.getByText(`#${seq}`, { exact: true }) });
   for (const [seq, kind] of [
@@ -94,7 +94,7 @@ test("offline_then_catch_up", async ({ daemon, page }) => {
   });
 
   await openLink(page, await daemon.pairUrl());
-  await page.locator(`li[data-thread="${thread}"] button`).first().click();
+  await clickRow(page, thread);
   await untilShown(page, head);
   await expect(statusOf(page)).toHaveText("live");
   const shown = await shownSeqs(page);
@@ -172,7 +172,7 @@ test("layout_390", async ({ daemon, page }) => {
   await daemon.chaldea(["close", closed]);
   await openLink(page, await daemon.pairUrl());
   await expect(page.locator(`li[data-thread="${closed}"]`).getByText("closed", { exact: true })).toBeVisible();
-  await page.locator(`li[data-thread="${thread}"] button`).first().click();
+  await clickRow(page, thread);
   await expect(page.locator("main ol").getByText(/^unbroken-/).first()).toBeVisible();
   await expect(statusOf(page)).toHaveText("live");
 
