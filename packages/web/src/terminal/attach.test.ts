@@ -1453,6 +1453,8 @@ describe("keybar.staged", () => {
     const t = await carded();
     t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
     t.ws.msg({ type: "size", cols: 80, rows: 24, ok: false });
+    // Dropped by the failed resize itself, before Operate is turned on again.
+    expect(t.ctl.getState().bar.staged).toEqual([]);
     t.ctl.setOperate(true);
     expect(t.ctl.getState().bar.staged).toEqual([]);
     t.ctl.barKey("down", 0, t.ctl.getState().bar.binding);
