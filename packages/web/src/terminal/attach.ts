@@ -132,7 +132,7 @@ const NO_COPY: CardCopy = { current: true, cards: [], requested: 0, replaced: 0 
 export const CHOOSE_OPENED = "Approval open — choose a card";
 export const CHOOSE_ENDED = "Card ended — choose a card";
 export const CHOOSE_REATTACHED = "Terminal reattached — choose a card or raw keys";
-export const CHOOSE_RESYNCED = "Thread resynced — choose a card or raw keys";
+export const CHOOSE_RESYNCED = "Thread resynced: the update may have hidden an approval — choose raw keys to continue";
 
 export interface ViewState {
   readonly attempt: number;
