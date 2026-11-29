@@ -1813,7 +1813,7 @@ describe("keybar.arrival", () => {
     expect(t.sockets[0]!.inputs()).toEqual([{ binary: "\r" }]);
   });
 
-  test("a card open at construction that a replacement drops before the attach: the attach finds it ended", async () => {
+  test("a card open at construction that a replacement drops before the attach keeps the resync cause through it", async () => {
     const port = new FakePort();
     port.setCards([CARD(1)]);
     const t = setup({ port });
@@ -1822,10 +1822,10 @@ describe("keybar.arrival", () => {
     t.port.state = { ...t.port.state, replaced: t.port.state.replaced + 1 };
     t.port.setCards([]);
     expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_RESYNCED });
-    // The check of the cards open at construction runs at the attach, the latest fact.
+    // The attach adds no evidence of a close.
     await t.grant();
     t.sockets[0]!.msg(ATTACHED());
-    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_RESYNCED });
   });
 
   test("a replacement before attached keeps its cause through the attach", async () => {
@@ -1874,6 +1874,25 @@ describe("keybar.arrival", () => {
     expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
   });
 
+  test("a card the attach shows keeps the retained cause underneath: a Redraw with the copy unchanged shows it again", async () => {
+    const port = new FakePort();
+    port.setCards([CARD(1)]);
+    const t = setup({ port });
+    t.start();
+    await t.flush();
+    // A snapshot that keeps the card, before the attach.
+    t.port.mark("replaced");
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_RESYNCED });
+    await t.grant();
+    t.sockets[0]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cards: [CARD(1)], cause: CHOOSE_OPENED });
+    t.ctl.redraw();
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cards: [], cause: CHOOSE_RESYNCED });
+    await t.grant();
+    t.sockets[1]!.msg(ATTACHED());
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cards: [CARD(1)], cause: CHOOSE_OPENED });
+  });
+
   test("raw to choose on a marks-only notification advances the generation, freshness and open set fixed", async () => {
     const t = await carded([CARD(1)]);
     t.ctl.useRawKeys();
@@ -1911,7 +1930,7 @@ describe("keybar.arrival", () => {
     t.ctl.barKey("down", 0);
     t.port.state = { ...t.port.state, cards: [], replaced: t.port.state.replaced + 1 };
     t.port.setCards([]);
-    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", bound: null, staged: [] });
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", bound: null, staged: [], cause: CHOOSE_RESYNCED });
   });
 
   test("through the key bar: Use raw terminal keys held across a marks-only change does nothing; a fresh click acts", async () => {
