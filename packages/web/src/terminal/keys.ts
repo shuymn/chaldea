@@ -30,7 +30,7 @@ export const BAR: readonly (readonly { readonly token: KeyToken; readonly label:
 ];
 
 /** `MAX_KEYS` (supervisor-send §2.6): a card request is at most 31 staged arrows and its deciding key. */
-export const MAX_KEYS = 32;
+const MAX_KEYS = 32;
 export const MAX_STAGED = MAX_KEYS - 1;
 
 const ARROW: Readonly<Record<string, string>> = { up: "A", down: "B", right: "C", left: "D" };
@@ -107,7 +107,7 @@ export interface CardCopy {
 }
 
 /** How a card request ended, as the write latch reads it (`inflight` until its reply). */
-export type CardOutcome = "inflight" | "written" | "zero" | "uncertain";
+type CardOutcome = "inflight" | "written" | "zero" | "uncertain";
 
 /** One card key command, as the page's W2 command state has it. */
 export interface CardCommand {
@@ -121,7 +121,7 @@ export interface CardCommand {
 }
 
 /** The command in W2's `key` slot, with its id and the card and launch it named. */
-export interface SlotCommand extends CardCommand {
+interface SlotCommand extends CardCommand {
   readonly id: string;
   readonly approval: string;
   readonly launch: string;
@@ -142,8 +142,8 @@ export interface CardPort {
   newId(): string;
   /** W2's gesture for `key { thread_id, launch_id, keys, approval_id }` under `commandId`. */
   send(commandId: string, launch: string, keys: readonly KeyToken[], approval: string): void;
-  /** The command `commandId`, while the page still holds it. */
-  command(commandId: string): CardCommand | null;
+  /** The outcome of command `commandId`, while the page still holds it. */
+  outcome(commandId: string): CardOutcome | null;
   /** The command W2's per-thread `key` slot holds now, whichever view sent it. */
   slot(): SlotCommand | null;
   /** W2's Retry of `commandId`: the same id and body bytes. */
@@ -155,8 +155,6 @@ export interface CardPort {
 /** An "Answer in terminal" request: bind the bar to the card and focus the Operate switch. */
 export interface AnswerRequest {
   readonly approvalId: string;
-  /** Distinguishes repeated requests for the same card. */
-  readonly seq: number;
   /**
    * The Answer button, when at the click focus was on it or on nothing; null when focus was
    * anywhere else (the click came without moving it, e.g. from a script while composing).
@@ -234,13 +232,14 @@ export class ActivationGuard {
 
   /** A click on `key` under `generation`, delivered by `pointer` if any: whether it may act. */
   click(key: string, generation: number, pointer?: string): boolean {
-    if (pointer !== undefined && this.pointers.has(pointer)) {
-      const pressed = this.pointers.get(pointer);
+    // `undefined`: no record; `null`: cancelled, or its click already came.
+    const pressed = pointer === undefined ? undefined : this.pointers.get(pointer);
+    if (pointer !== undefined && pressed !== undefined) {
       this.pointers.set(pointer, null);
       if (pressed !== key) return false;
     }
-    if (!this.starts.has(key)) return true;
     const began = this.starts.get(key);
+    if (began === undefined) return true;
     this.starts.delete(key);
     return began === generation;
   }

@@ -103,15 +103,9 @@ export const canSpawn = live;
  * open there.
  */
 export function canKey(s: State, thread: string, launch: string, approval: string): boolean {
-  const c = threadCopy(s, thread);
   return (
-    lockReason(s, thread) === null &&
-    open(s, thread) &&
-    c !== null &&
-    c.process === "running" &&
-    c.launch?.id === launch &&
-    !c.launch.exited &&
-    c.cards.some((k) => k.approvalId === approval && k.launch === launch)
+    readyLaunch(s, thread) === launch &&
+    (threadCopy(s, thread)?.cards.some((k) => k.approvalId === approval && k.launch === launch) ?? false)
   );
 }
 

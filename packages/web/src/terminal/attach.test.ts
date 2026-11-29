@@ -179,7 +179,7 @@ class FakePort implements CardPort {
     this.cmds.set(id, { outcome: "inflight", retryable: false, unknown: false, text: "Card key: sending…" });
     this.emit();
   };
-  command = (id: string) => this.cmds.get(id) ?? null;
+  outcome = (id: string) => this.cmds.get(id)?.outcome ?? null;
   retry = (id: string) => {
     this.retried.push(id);
     this.cmds.set(id, { outcome: "inflight", retryable: false, unknown: false, text: "Card key: sending…" });

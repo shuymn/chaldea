@@ -79,7 +79,7 @@ type Phase = "loading" | "load_failed" | "connecting" | "live" | "ended";
  * - `unbound`: cards open, the owner chose raw terminal keys; keys are attach bytes.
  * Card mode starts only from an explicit pick or "Answer in terminal".
  */
-export type BarMode = "plain" | "choose" | "card" | "unbound";
+type BarMode = "plain" | "choose" | "card" | "unbound";
 
 export interface BarView {
   readonly mode: BarMode;
@@ -811,7 +811,7 @@ export class AttachController {
       return;
     }
     cards.port.send(id, d.launch, [...this.staged, token], bound.approvalId);
-    if (cards.port.command(id) === null) {
+    if (cards.port.outcome(id) === null) {
       // W2 refused the gesture (a busy slot, a gate): nothing was sent, and nothing here
       // changes but the latch, back to open.
       this.deps.latches.reply(this.thread, d.launch, id, "zero");
@@ -857,7 +857,7 @@ export class AttachController {
   private settleCards(): void {
     const cards = this.deps.cards;
     if (cards === undefined) return;
-    const outcome = (id: string) => cards.port.command(id)?.outcome ?? null;
+    const outcome = (id: string) => cards.port.outcome(id);
     cards.memory.settle(outcome);
     const cur = this.deps.latches.current(this.thread);
     if (cur === null || cur.state.kind === "open" || cur.state.req.cause !== "card") return;

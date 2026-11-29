@@ -28,7 +28,7 @@ const TITLE: Record<Entry["kind"], string> = {
 const PREVIEW_CHARS = 200;
 
 /** "Answer in terminal" on one card of a thread. */
-export type AnswerCard = (thread: string, approvalId: string, button: HTMLButtonElement) => void;
+type AnswerCard = (thread: string, approvalId: string, button: HTMLButtonElement) => void;
 
 function ThreadEntries(props: {
   state: State;

@@ -83,14 +83,14 @@ describe("Answer in terminal (disclosure)", () => {
     });
     await screen.findByText("view");
     expect(screen.getByRole("button", { name: "Close terminal" }).getAttribute("aria-expanded")).toBe("true");
-    expect(seen.at(-1)).toEqual({ shown: true, generation: "g1", answer: { approvalId: A1, seq: 1, from: null } });
+    expect(seen.at(-1)).toEqual({ shown: true, generation: "g1", answer: { approvalId: A1, from: null } });
     expect(answered).toEqual([1]);
     // Already open: a second answer binds the card without closing or reopening the view.
     await act(async () => {
       view.rerender(<TerminalDisclosure {...props} answer={{ ...answer, approvalId: "a2", seq: 2, from: null }} />);
       await Promise.resolve();
     });
-    expect(seen.at(-1)).toEqual({ shown: true, generation: "g1", answer: { approvalId: "a2", seq: 2, from: null } });
+    expect(seen.at(-1)).toEqual({ shown: true, generation: "g1", answer: { approvalId: "a2", from: null } });
   });
 
   test("closing the disclosure drops its answer: a later ordinary open hands the view no card", async () => {

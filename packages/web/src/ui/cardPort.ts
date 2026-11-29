@@ -12,13 +12,13 @@ import type { Runner } from "../sync/runner";
 import { threadCopy } from "../sync/state";
 import type { CardPort } from "../terminal/keys";
 
-export function cardPort(sync: Runner, commands: CommandRunner, thread: string, newId = () => crypto.randomUUID()): CardPort {
+export function cardPort(sync: Runner, commands: CommandRunner, thread: string): CardPort {
   const slot = slots.key(thread);
   const find = (id: string) => {
     const c = commands.getState().slots[slot];
     return c?.commandId === id ? c : null;
   };
-  const port: CardPort = {
+  return {
     copy: () => {
       const s = sync.getState();
       return { current: lockReason(s, thread) === null, cards: threadCopy(s, thread)?.cards ?? [] };
@@ -31,7 +31,7 @@ export function cardPort(sync: Runner, commands: CommandRunner, thread: string, 
         b();
       };
     },
-    newId,
+    newId: () => crypto.randomUUID(),
     send: (commandId, launch, keys: readonly KeyToken[], approval) =>
       commands.gesture({
         slot,
@@ -62,9 +62,9 @@ export function cardPort(sync: Runner, commands: CommandRunner, thread: string, 
         phase: c.phase,
       };
     },
-    command: (id) => {
-      const c = port.slot();
-      return c?.id === id ? c : null;
+    outcome: (id) => {
+      const c = find(id);
+      return c === null ? null : keyOutcome(c);
     },
     retry: (id) => {
       const c = find(id);
@@ -74,5 +74,4 @@ export function cardPort(sync: Runner, commands: CommandRunner, thread: string, 
       if (find(id) !== null) commands.dispatch({ type: "forget", slot });
     },
   };
-  return port;
 }

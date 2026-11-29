@@ -105,7 +105,7 @@ export function TerminalDisclosure(props: {
     if (answer.generation !== props.credential.generation()) return;
     // An open view stays as it is (only Redraw reattaches, D5); a closed one opens.
     if (!intent.shown()) show(true, answer.generation);
-    setBind({ approvalId: answer.approvalId, seq: answer.seq, from: answer.from });
+    setBind({ approvalId: answer.approvalId, from: answer.from });
   });
   return (
     <div className="px-3 pb-3">
