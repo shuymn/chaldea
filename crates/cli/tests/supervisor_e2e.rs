@@ -1109,8 +1109,11 @@ fn held_at_probe(labels: &Labels, dir: &Path, args: &[&str], gate: &Gate) -> (Pr
 
 /// PR10a2-CL-4 `second_crash_before_probe`: daemon 1 is killed with a live leader and a
 /// positional input `sent`; daemon 2 is killed at `prober_start` after its reconcilers
-/// committed; daemon 3's probe, once released, records the leader `gone` with the host's
-/// unchecked scope. No command is sent, death stays unconfirmed, daemon 1's events stay a
+/// committed; daemon 3's probe, once released, records the leader with the host's unchecked
+/// scope. On macOS the leader outlives the crashes and the probe ends it (`gone`); on Windows
+/// daemon 1's kill already ended it (its kill-on-close job), so the probe finds it `gone`, or
+/// `replaced` once another process holds its freed pid. Either way the recorded leader is not
+/// live after the probe. No command is sent, death stays unconfirmed, daemon 1's events stay a
 /// prefix of the stream, and the one input change is the restart's `sent -> unconfirmed`.
 fn second_crash_before_probe() {
     let labels = Labels::new();
@@ -1212,9 +1215,13 @@ fn second_crash_before_probe() {
         "the probe's evidence"
     );
     let after = envelopes(port, &token, &t);
-    assert_eq!(
-        leader_at_probe,
-        Some(chaldea_pty_runtime::process::Lookup::Gone)
+    // The recorded leader, by pid and start: a later process may hold its freed pid.
+    assert!(
+        !matches!(
+            &leader_at_probe,
+            Some(chaldea_pty_runtime::process::Lookup::Live(e)) if e.identity.start_time == start
+        ),
+        "the leader after the probe: {leader_at_probe:?}"
     );
     assert_eq!(after[..before.len()], before[..], "an unchanged prefix");
     let evidence = of_kind(&after, "launch_evidence");
@@ -1224,12 +1231,20 @@ fn second_crash_before_probe() {
     } else {
         "unrecorded_session_members"
     };
+    // Windows: the kill-on-close job ended the leader at daemon 1's kill, and Windows reuses
+    // freed pids, so the probe may find another process holding the leader's pid
+    // (`replaced`). macOS: the leader lives until the probe ends it.
+    let observed = evidence[0]["payload"]["identities"][0]["observed"].clone();
+    #[cfg(windows)]
+    assert!(observed == "gone" || observed == "replaced", "{observed}");
+    #[cfg(not(windows))]
+    assert_eq!(observed, "gone");
     assert_eq!(
         evidence[0]["payload"],
         serde_json::json!({
             "launch_id": started["launch_id"],
             "source": "probe",
-            "identities": [{ "pid": leader, "start_time": start, "observed": "gone" }],
+            "identities": [{ "pid": leader, "start_time": start, "observed": observed }],
             "unchecked": [scope],
             "probe_run": instance,
         })
