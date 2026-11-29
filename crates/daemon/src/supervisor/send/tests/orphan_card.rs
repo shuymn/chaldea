@@ -327,10 +327,11 @@ async fn dismiss_paste_off_then_on() {
     rig.stop().await;
 }
 
-/// EC-4: a set that is not the launch's open cards at the job (while the effect waits
-/// before its job: a card opened, the last card resolved, or one of two named cards resolved
-/// so the set became a superset; at the effect: a superset, a disjoint set, none open)
-/// answers `card_open` and appends nothing of the dismissal.
+/// EC-4: a set that is not the launch's open cards at the job answers `card_open` from the
+/// job and appends nothing of the dismissal: changed while the effect waits before its job
+/// (a card opened, the last card resolved, or one of two named cards resolved so the set
+/// became a superset), or already wrong at the fresh read (a superset, a disjoint set, none
+/// open), which then only skips the fence.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dismiss_set_mismatch_refused() {
     for change in ["opened", "resolved", "superset"] {

@@ -23,9 +23,9 @@ Claude sends no hook for Esc on its permission dialog (`fixtures/claude/2.1.331/
   - The result stays `ReadyResult { launch_id }`.
 - **Precedence:**
   - Intent: `bad_args`, then the target codes.
-  - The effect may answer `no_live_launch`, `unit_running`, or 504 `launch_busy` first. A dismissal's fresh read answers nothing; without the exact set it skips the fence and the job only refuses.
+  - The effect may answer `no_live_launch`, `unit_running`, or 504 `launch_busy` first. A dismissal's fresh read answers nothing: without the exact set, or failing or timing out, it skips the fence and the job only refuses.
   - The job: the target codes again, `unit_running`, then `card_open` when the launch's open cards differ from the given set (plain: empty).
-- **New code:** 409 `card_open`. A refusal appends no event and writes no byte. A fresh read that fails or times out also ends `card_open`; retry with a new command id once reads recover (the same id replays the 409).
+- **New code:** 409 `card_open`. A refusal appends no event and writes no byte. After a failed read, retry with a new command id once reads recover (the same id replays the 409).
 - **Receipts:** the runner's rules; one transaction.
 - **CLI:** `chaldea ready <thread> [--launch <id>] [--dismiss-card <approval_id>]...`.
   - `--dismiss-card` requires `--launch`; a plain `ready` keeps auto-pinning.
@@ -58,7 +58,7 @@ Claude sends no hook for Esc on its permission dialog (`fixtures/claude/2.1.331/
 | EC-2 | A matching dismissal shall append, in one commit, one `superseded` per card, one `owner_asserted`, one `status_changed` to `idle`; a refused `COMMIT` changes nothing. | `dismiss_closes_confirmed_cards` |
 | EC-3 | When EC-2 commits with the gate otherwise open, a queued input shall be written once, as in EC-P2; `queued` while a pre-open guard fails. | `dismiss_after_card_esc_acked`, `dismiss_after_raw_esc_unconfirmed`, `dismiss_paste_off_then_on` |
 | EC-4 | If the set differs from the open cards in the job (subset, superset, disjoint, none), or matched only after the fresh read, or that read timed out, then it shall answer `card_open`, appending nothing. | `dismiss_set_mismatch_refused`, `dismiss_set_exact_after_read_refused`, `dismiss_read_timeout_refused` |
-| EC-5 | If the ids are invalid, then the answer shall be `bad_args`; a stale pin, a stopping launch, or a started unit answers before any set check. | `dismiss_args_refused`, `dismiss_stale_pin_at_intent`, `dismiss_read_silent_while_stopping`, `dismiss_unit_started_before_card_open` |
+| EC-5 | If the ids are invalid, then the answer shall be `bad_args`; a stale pin, a stopping launch, or a started unit answers before the job's set check. | `dismiss_args_refused`, `dismiss_stale_pin_at_intent`, `dismiss_read_silent_while_stopping`, `dismiss_unit_started_before_card_open` |
 | EC-6 | A replayed request shall follow the receipt rules. | `dismiss_receipts` |
 | EC-7 | If a card key is unrecorded, then `unit_running` shall answer before `card_open`; a key whose writer recheck follows the advance, or arriving while held, shall write zero bytes; one past its recheck may still write after the advance, the dismissal answering `unit_running` until it is recorded. | `dismiss_vs_card_key_in_write`, `dismiss_unit_running_before_card_open`, `dismiss_vs_card_key_parked`, `card_key_during_dismissal`, `card_key_while_dismissal_commits` |
 | EC-8 | A send open and unsubmitted during a dismissal shall still be written; a plain `ready` shall not move the card fence. | `dismiss_keeps_open_send`, `plain_ready_leaves_card_fence` |
