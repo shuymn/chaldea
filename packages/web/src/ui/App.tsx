@@ -46,11 +46,13 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
   const [answer, setAnswer] = useState<AnswerTarget | null>(null);
   const answerSeq = useRef(0);
   const answerCard = useCallback(
-    (thread: string, approvalId: string) => {
+    (thread: string, approvalId: string, button: HTMLButtonElement) => {
       const s = runner.getState();
       if (s.selected !== thread) runner.dispatch({ type: "select", thread });
       answerSeq.current += 1;
-      setAnswer({ thread, approvalId, generation: s.generation, seq: answerSeq.current, from: document.activeElement });
+      const at = document.activeElement;
+      const from = at === button || at === null || at === document.body ? button : null;
+      setAnswer({ thread, approvalId, generation: s.generation, seq: answerSeq.current, from });
     },
     [runner],
   );

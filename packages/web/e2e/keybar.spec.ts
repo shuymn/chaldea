@@ -363,35 +363,48 @@ test("refused_key_repeat_toolbar", async ({ daemon, reports, page }) => {
   await expect.poll(() => typedText(tap.inputs())).toBe("\r");
 });
 
-test("answer_delayed_load", async ({ daemon, reports, page, browserName }) => {
-  // The terminal chunk held after "Answer in terminal"; meanwhile the owner composes in the
-  // composer. When the view goes live, focus stays there.
-  const requested = Promise.withResolvers<void>();
-  const release = Promise.withResolvers<void>();
-  await page.route(/\/assets\/TerminalView-.*\.js$/, async (route) => {
-    requested.resolve();
-    await release.promise;
-    await route.continue();
+for (const activation of ["pointer", "script"] as const) {
+  test(`answer_delayed_load (${activation})`, async ({ daemon, reports, page, browserName }) => {
+    // The terminal chunk held after "Answer in terminal"; meanwhile the owner composes in the
+    // composer. When the view goes live, focus stays there. `script` activates Answer without
+    // moving focus from the composer, mid-composition (an assistive tool, another device).
+    const requested = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    await page.route(/\/assets\/TerminalView-.*\.js$/, async (route) => {
+      requested.resolve();
+      await release.promise;
+      await route.continue();
+    });
+    const { thread, card } = await carded(daemon, reports, "permission-hold");
+    await openThread(page, daemon, thread);
+    const answer = banner(page).locator(`[data-card="${card}"]`).getByRole("button", { name: "Answer in terminal" });
+    const compose = async () => {
+      await composer(page).focus();
+      if (cdp) {
+        await cdp.send("Input.imeSetComposition", { text: "にほんご", selectionStart: 4, selectionEnd: 4 });
+      } else {
+        await composer(page).evaluate((ta) => ta.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })));
+      }
+    };
+    const cdp = browserName === "chromium" ? await page.context().newCDPSession(page) : null;
+    if (activation === "pointer") {
+      await answer.click();
+      await requested.promise;
+      await compose();
+    } else {
+      await compose();
+      await answer.evaluate((b: HTMLButtonElement) => b.click());
+      await requested.promise;
+    }
+    release.resolve();
+    await expect(view(page)).toHaveAttribute("data-phase", "live", { timeout: 20_000 });
+    await expect(boundCard(page)).toHaveAttribute("data-bound-card", card);
+    await page.waitForTimeout(SILENCE_MS);
+    const focused = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.id ?? "");
+    expect(await composer(page).evaluate((ta) => document.activeElement === ta), `focus moved to ${focused}`).toBe(true);
+    if (cdp) {
+      await cdp.send("Input.insertText", { text: "日本語" });
+      await expect(composer(page)).toHaveValue("日本語");
+    }
   });
-  const { thread, card } = await carded(daemon, reports, "permission-hold");
-  await openThread(page, daemon, thread);
-  await banner(page).locator(`[data-card="${card}"]`).getByRole("button", { name: "Answer in terminal" }).click();
-  await requested.promise;
-  await composer(page).focus();
-  const cdp = browserName === "chromium" ? await page.context().newCDPSession(page) : null;
-  if (cdp) {
-    await cdp.send("Input.imeSetComposition", { text: "にほんご", selectionStart: 4, selectionEnd: 4 });
-  } else {
-    await composer(page).evaluate((ta) => ta.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" })));
-  }
-  release.resolve();
-  await expect(view(page)).toHaveAttribute("data-phase", "live", { timeout: 20_000 });
-  await expect(boundCard(page)).toHaveAttribute("data-bound-card", card);
-  await page.waitForTimeout(SILENCE_MS);
-  const focused = await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.id ?? "");
-  expect(await composer(page).evaluate((ta) => document.activeElement === ta), `focus moved to ${focused}`).toBe(true);
-  if (cdp) {
-    await cdp.send("Input.insertText", { text: "日本語" });
-    await expect(composer(page)).toHaveValue("日本語");
-  }
-});
+}

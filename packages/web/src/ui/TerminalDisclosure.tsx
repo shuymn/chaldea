@@ -67,7 +67,7 @@ export interface AnswerTarget {
   readonly approvalId: string;
   readonly generation: string | null | undefined;
   readonly seq: number;
-  /** What had focus at the click. */
+  /** The Answer button, when focus was on it or on nothing at the click (`AnswerRequest.from`). */
   readonly from: Element | null;
 }
 

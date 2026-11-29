@@ -156,8 +156,10 @@ export interface AnswerRequest {
   /** Distinguishes repeated requests for the same card. */
   readonly seq: number;
   /**
-   * What had focus at the click: Operate takes focus only while it still does (or nothing
-   * does), so a delayed view never pulls focus from where the owner moved it.
+   * The Answer button, when at the click focus was on it or on nothing; null when focus was
+   * anywhere else (the click came without moving it, e.g. from a script while composing).
+   * Operate takes focus only for a button, and only while focus is still on it or on nothing,
+   * so a delayed view never pulls focus from where the owner is.
    */
   readonly from: Element | null;
 }

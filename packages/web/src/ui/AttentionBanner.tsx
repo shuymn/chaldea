@@ -28,7 +28,7 @@ const TITLE: Record<Entry["kind"], string> = {
 const PREVIEW_CHARS = 200;
 
 /** "Answer in terminal" on one card of a thread. */
-export type AnswerCard = (thread: string, approvalId: string) => void;
+export type AnswerCard = (thread: string, approvalId: string, button: HTMLButtonElement) => void;
 
 function ThreadEntries(props: {
   state: State;
@@ -69,7 +69,7 @@ function ThreadEntries(props: {
                   {e.card.preview.length > PREVIEW_CHARS ? `${e.card.preview.slice(0, PREVIEW_CHARS)}…` : e.card.preview}
                 </code>
                 {onAnswer !== undefined && (
-                  <button type="button" className="control" onClick={() => onAnswer(thread, e.card.approvalId)}>
+                  <button type="button" className="control" onClick={(ev) => onAnswer(thread, e.card.approvalId, ev.currentTarget)}>
                     Answer in terminal
                   </button>
                 )}

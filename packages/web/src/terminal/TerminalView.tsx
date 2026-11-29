@@ -104,10 +104,10 @@ export default function TerminalView(props: {
     const req = focusOperate.current;
     if (req === null || v.phase !== "live") return;
     focusOperate.current = null;
-    // Only while focus is still where the click left it (or nowhere): the owner may have moved
-    // on, e.g. into the composer, while the view loaded.
+    // Only for a click that had the focus (or found none), and only while focus is still on
+    // that button or nowhere: the owner may be elsewhere, e.g. composing, while the view loaded.
     const at = document.activeElement;
-    if (at === req.from || at === null || at === document.body) operateRef.current?.focus();
+    if (req.from !== null && (at === req.from || at === null || at === document.body)) operateRef.current?.focus();
   }, [v.phase, answer, ctl]);
   const held = heldText(v.latch);
   return (
