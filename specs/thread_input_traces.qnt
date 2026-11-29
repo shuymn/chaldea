@@ -771,6 +771,18 @@ module thread_input_traces {
       .then(prompt(Set(1)))
       .expect(stateOf(st, 1) == Unconfirmed)
 
+  /// The card-free controls of `trace_dismiss_refusals` for a plain `ready`: a stale pin is
+  /// refused and the current pin taken; after a stop, the current pin is refused.
+  run trace_owner_ready_refusals =
+    readyLaunch
+      .then(ownerReady(st.launch + 1))
+      .expect(last.calls == [] and openCards(st) == Set())
+      .then(ownerReady(st.launch))
+      .expect(last.calls.length() == 1)
+      .then(stop)
+      .then(ownerReady(st.launch))
+      .expect(last.calls == [] and openCards(st) == Set())
+
   /// docs/design/esc-orphan-card.md §2: refusals write nothing. With a unit whose record is
   /// pending (`unit_running` until the completion job) neither form is taken; after the
   /// record, a stale pin is `launch_changed`; a stopping launch is `no_live_launch`.
