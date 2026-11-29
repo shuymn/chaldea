@@ -252,7 +252,7 @@ describe("slots and Retry", () => {
     for (const kind of ["ready", "stop"] as const) {
       const sim = running();
       const h = harness(sim);
-      if (kind === "ready") h.ops.ready(T, L1);
+      if (kind === "ready") h.ops.ready(T, L1, []);
       else h.ops.stop(T, L1);
       h.busy();
       const slot = kind === "ready" ? slots.ready(T) : slots.launch(T);

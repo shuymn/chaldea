@@ -7,10 +7,10 @@ import type { SpawnArgs } from "@chaldea/contracts/generated/SpawnArgs";
 import type { CommandName } from "../commands/client";
 import {
   canCancel,
+  canReady,
   canResolve,
   canSend,
   canSpawn,
-  readyLaunch,
   resumeLaunch,
   slots,
   stopLaunch,
@@ -22,7 +22,8 @@ import type { State } from "../sync/state";
 export interface Ops {
   edit(thread: string, text: string): void;
   send(thread: string): void;
-  ready(thread: string, launch: string): void;
+  /** `cards`: the launch's open cards the owner confirmed, sorted; empty for a plain ready. */
+  ready(thread: string, launch: string, cards: readonly string[]): void;
   stop(thread: string, launch: string): void;
   resume(thread: string, launch: string): void;
   resolve(thread: string, input: string, delivered: boolean): void;
@@ -46,13 +47,17 @@ export function bindOps(commands: CommandRunner): Ops {
   return {
     edit: (thread, text) => commands.dispatch({ type: "edit", thread, text }),
     send: (thread) => gesture(slots.send(thread), "send", thread, {}, (s) => canSend(s, thread)),
-    ready: (thread, launch) =>
+    ready: (thread, launch, cards) =>
       gesture(
         slots.ready(thread),
         "ready",
         thread,
-        { thread_id: thread, expected_launch_id: launch },
-        (s) => readyLaunch(s, thread) === launch,
+        {
+          thread_id: thread,
+          expected_launch_id: launch,
+          ...(cards.length > 0 ? { dismiss_approval_ids: [...cards] } : {}),
+        },
+        (s) => canReady(s, thread, launch, cards),
       ),
     stop: (thread, launch) =>
       gesture(
