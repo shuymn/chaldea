@@ -336,22 +336,15 @@ pub fn reduce(
             }
             n.attention.remove(&AttentionCause::ResumeBlocked);
         }
-        StateInput::ReadinessObserved => {
+        StateInput::ReadinessObserved | StateInput::OwnerDismissedReady => {
             if !alive {
                 return Err(invalid("readiness needs a live launch"));
             }
-            // While a card is open the turn stays `awaiting_approval`, which keeps the
-            // gate closed.
-            if s.turn != T::AwaitingApproval {
+            // While a card is open the turn stays `awaiting_approval`, which keeps the gate
+            // closed; a dismissal's job closed the cards that kept it there.
+            if s.turn != T::AwaitingApproval || matches!(input, StateInput::OwnerDismissedReady) {
                 n.turn = T::Idle;
             }
-        }
-        StateInput::OwnerDismissedReady => {
-            if !alive {
-                return Err(invalid("readiness needs a live launch"));
-            }
-            // The same job closed the cards that kept the turn `awaiting_approval`.
-            n.turn = T::Idle;
         }
         StateInput::PromptSubmitted => {
             if !alive {
