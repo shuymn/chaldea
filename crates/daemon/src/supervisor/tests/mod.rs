@@ -190,7 +190,11 @@ pub(crate) struct Rig {
 
 /// The test configuration: `FakePty`, the given clock and pauses, no tick task, and no send
 /// worker or driver: a worker's pass takes the live map, which an intake or `observe` meeting
-/// it answers with no observation. The send tests' rig turns them on.
+/// it answers with no observation. The send tests' rig turns them on. No git either: the
+/// stopped clock gives the workspace probe a day-long deadline, so a slow git would hold a
+/// spawn's reply past the client's wait; the workspace id is derived from the canonical cwd.
+/// Tests that need the real git opt in with [`real_git`]; the other probe tests supply
+/// scripted commands.
 pub(crate) fn config(
     pty: &Arc<FakePty>,
     clock: &Arc<SkewClock>,
@@ -201,7 +205,7 @@ pub(crate) fn config(
         clock: clock.clone(),
         program: Some(Arc::new(|_| Some(vec![OsString::from(PROGRAM)]))),
         env: Some(vec![(OsString::from("HOME_LIKE"), OsString::from("/work"))]),
-        git: vec![OsString::from("git")],
+        git: Vec::new(),
         git_env: None,
         kill_budget: Duration::from_secs(5),
         close_bounds: CloseBounds::default(),
@@ -228,6 +232,11 @@ pub(crate) fn config(
         attach: crate::attach::AttachConfig::default(),
         pwa: &[],
     }
+}
+
+/// The workspace probe running the real `git` (the test configuration runs none).
+pub(crate) fn real_git(c: &mut SupervisorConfig) {
+    c.git = vec![OsString::from("git")];
 }
 
 impl Rig {

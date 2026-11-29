@@ -3,7 +3,9 @@
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use super::Rig;
+use chaldea_core::adapter::HostOs;
+
+use super::{Rig, real_git};
 use crate::supervisor::workspace::workspace_of;
 
 /// Runs git on a fixture repository. Every inherited `GIT_*` variable is removed: a
@@ -33,7 +35,7 @@ fn git(dir: &Path, args: &[&str]) {
 /// through a symlink; a plain directory gets its own, from its canonical path.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ids() {
-    let rig = Rig::new().await;
+    let rig = Rig::with(HostOs::Macos, real_git).await;
     let root = tempfile::tempdir().unwrap();
     let repo = root.path().join("repo");
     std::fs::create_dir(&repo).unwrap();
@@ -94,11 +96,12 @@ async fn git_env_ignored() {
     git(&repo, &["init", "-q"]);
     let plain = root.path().join("plain");
     std::fs::create_dir(&plain).unwrap();
-    let rig = Rig::new().await;
+    let rig = Rig::with(HostOs::Macos, real_git).await;
     let id_repo = workspace_of(&rig.sup, &repo).await;
     rig.srv.stop().await;
     let git_dir = std::fs::canonicalize(repo.join(".git")).unwrap();
-    let rig = Rig::with(chaldea_core::adapter::HostOs::Macos, move |c| {
+    let rig = Rig::with(HostOs::Macos, move |c| {
+        real_git(c);
         let mut env: Vec<_> = std::env::vars_os().collect();
         env.push(("GIT_DIR".into(), git_dir.into_os_string()));
         c.git_env = Some(env);
@@ -293,7 +296,7 @@ async fn admission_at_spawn() {
     const NOT_CREATED: &str = "git was not created (spawn lock, admission, or deadline)";
     let dir = tempfile::tempdir().unwrap();
     // Admission closed before the admit.
-    let rig = Rig::new().await;
+    let rig = Rig::with(HostOs::Macos, real_git).await;
     rig.clock.resume();
     let held = rig.pauses.arm(Pause::GitBeforeAdmit);
     let (sup, cwd) = (rig.sup.clone(), dir.path().to_path_buf());
@@ -306,7 +309,7 @@ async fn admission_at_spawn() {
     assert_eq!(rig.sup.tracker.count(), 0);
     rig.srv.stop().await;
     // Held after the admit until past the deadline.
-    let rig = Rig::new().await;
+    let rig = Rig::with(HostOs::Macos, real_git).await;
     rig.clock.resume();
     let held = rig.pauses.arm(Pause::GitAfterAdmit);
     // The probe takes the shared spawn lock within this budget, and only real time passes
