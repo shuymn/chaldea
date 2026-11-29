@@ -149,7 +149,7 @@ describe("the Mark ready dialog", () => {
     expect(d.textContent).toContain("Queued prompts may then be written to it at once.");
     expect(d.textContent).toContain("Confirming closes these permission cards in Chaldea only.");
     expect(d.textContent).toContain("a queued prompt and its Enter can answer it");
-    expect(d.textContent).toContain("If the open cards or the launch change, this closes and nothing is sent.");
+    expect(d.textContent).toContain("If this page sees the open cards or the launch change before you confirm, this closes and nothing is sent.");
     const listed = within(d).getByRole("list", { name: "Open cards", hidden: true });
     expect([...listed.querySelectorAll("[data-card]")].map((e) => e.getAttribute("data-card"))).toEqual([A]);
     expect(listed.querySelector("li > span")?.textContent).toBe("Bash\\u202E");

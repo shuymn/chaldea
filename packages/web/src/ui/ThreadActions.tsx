@@ -75,7 +75,9 @@ export function useLaunchConfirm(state: State, thread: string, ops: Ops) {
             </ul>
           </>
         )}
-        <p className="mt-1">If the open cards or the launch change, this closes and nothing is sent.</p>
+        <p className="mt-1">
+          If this page sees the open cards or the launch change before you confirm, this closes and nothing is sent.
+        </p>
         <p className="mt-1 break-all">Launch {pin?.launch}</p>
       </ConfirmDialog>
       <ConfirmDialog
