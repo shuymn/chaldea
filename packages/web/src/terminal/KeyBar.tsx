@@ -124,7 +124,7 @@ export function KeyBar(props: { bar: BarView; ctl: AttachController | null; id: 
   return (
     <div className="keybar flex flex-col gap-1" data-bar-mode={bar.mode}>
       {/* The label is one line and the key row comes next: what changes with the mode is
-          below the keys, so they never move under a press. */}
+          below the keys, so a mode change never moves them. */}
       <p id={labelId} className="truncate text-sm font-semibold" data-bar-label="">
         {barLabel(bar)}
       </p>
