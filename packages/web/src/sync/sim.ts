@@ -297,6 +297,17 @@ export class Sim {
     return this.responses.length - 1;
   }
 
+  /** Brings the socket back and waits out its backoff until a forward read of `stream` is in flight. */
+  readOf(stream: string): number {
+    for (let i = 0; i < 50; i++) {
+      this.connect();
+      const id = this.flight(stream, "forward");
+      if (id !== undefined) return id;
+      this.advance(1000);
+    }
+    throw new Error(`no forward read of ${stream}`);
+  }
+
   /** Delivers the answer to request `id`. */
   deliverId(id: number): void {
     const i = this.responses.findIndex((d) => d.id === id);

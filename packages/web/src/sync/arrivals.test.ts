@@ -1,6 +1,7 @@
 // `cards.arrivals` (docs/design/t2-terminal.md §2.5): a thread's arrival marks. `requested`
 // counts every applied `approval_requested`, also one its own page resolves; `replaced` counts
-// every replacement of an existing copy (a snapshot, an epoch switch, an unfollow). Both live
+// every thread snapshot, the first one included, and every epoch switch or unfollow that drops
+// an existing copy (an epoch drop and its snapshot in one response count once). Both live
 // outside the copy and its stream and never decrease; a contiguous replay advances only
 // `requested`.
 
@@ -36,17 +37,6 @@ function watching(): Sim {
   sim.quiesce();
   expect(threadCopy(sim.state, T)).not.toBeNull();
   return sim;
-}
-
-/** Brings the socket back and waits out its backoff until a forward read of `stream` is in flight. */
-function readOf(sim: Sim, stream: string): number {
-  for (let i = 0; i < 50; i++) {
-    sim.connect();
-    const id = sim.flight(stream, "forward");
-    if (id !== undefined) return id;
-    sim.advance(1000);
-  }
-  throw new Error(`no forward read of ${stream}`);
 }
 
 /** Forces the next forward read of the thread past the replay bound: a snapshot. */
@@ -114,7 +104,7 @@ describe("cards.arrivals", () => {
     sim.server.launchReserved(T, L1);
     sim.server.approvalRequested(T, A(1), "Bash");
     sim.server.approvalResolved(T, A(1), "superseded");
-    const host = readOf(sim, HOST);
+    const host = sim.readOf(HOST);
     sim.serve(host);
     sim.deliverId(host);
     expect(sim.state.epoch).toBe("epoch-2");
@@ -132,7 +122,7 @@ describe("cards.arrivals", () => {
     const before = marks(sim);
     sim.restart();
     sim.server.swap([2]);
-    const fwd = readOf(sim, S);
+    const fwd = sim.readOf(S);
     sim.serve(fwd);
     const d = sim.responses.find((r) => r.id === fwd);
     expect(d?.result.kind === "ok" && d.result.body.mode === "snapshot" && d.result.body.reason).toBe("epoch_changed");
@@ -174,7 +164,7 @@ describe("cards.arrivals", () => {
     const sim = seeded();
     for (let k = 0; k < 9; k++) sim.server.message(T, 3);
     sim.dispatch({ type: "select", thread: T });
-    const fwd = readOf(sim, S);
+    const fwd = sim.readOf(S);
     sim.serve(fwd);
     const d = sim.responses.find((r) => r.id === fwd);
     expect(d?.result.kind === "ok" && d.result.body.mode === "snapshot" && d.result.body.reason).toBe("too_many_events");
@@ -187,7 +177,7 @@ describe("cards.arrivals", () => {
   test("an unfollow of a thread with no copy (its read answered 404) advances nothing", () => {
     const sim = seeded();
     sim.dispatch({ type: "select", thread: T });
-    const fwd = readOf(sim, S);
+    const fwd = sim.readOf(S);
     sim.fail(fwd, { kind: "status", status: 404, retryAfter: null });
     sim.deliverId(fwd);
     expect(sim.state.streams[S]).toBeUndefined();

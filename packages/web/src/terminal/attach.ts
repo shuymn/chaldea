@@ -909,17 +909,17 @@ export class AttachController {
     }
     // A replacement takes precedence: it leaves unknown whether a card ended or why.
     const ending = replaced ? CHOOSE_RESYNCED : CHOOSE_ENDED;
-    if (requested || replaced || ended) {
-      if (this.mode === "plain" || this.mode === "unbound") this.setMode("choose", null, ending);
-      // The attach itself is no evidence of a close: only a mark changes a stopped bar's cause.
-      else if (this.mode === "choose" && (requested || replaced)) this.cause = ending;
-    }
+    const marked = requested || replaced;
+    if ((marked || ended) && (this.mode === "plain" || this.mode === "unbound")) this.setMode("choose", null, ending);
+    // The attach itself is no evidence of a close: only a mark changes a stopped bar's cause.
+    else if (marked && this.mode === "choose") this.cause = ending;
     this.marks = { requested: copy.requested, replaced: copy.replaced };
     if (launch !== this.seen.launch || attempt !== this.seen.attempt) {
       // Nothing carries over to another launch or attempt: the owner chooses again. A
       // `choose` already announcing why a card is gone keeps it, also while the attach makes
-      // a card visible (shown as `Approval open`, a display of the open set only).
-      const why = this.mode === "choose" && (this.cause === CHOOSE_ENDED || this.cause === CHOOSE_RESYNCED) ? this.cause : null;
+      // a card visible (shown as `Approval open`, a display of the open set only); every
+      // other mode holds no cause.
+      const why = this.cause === CHOOSE_ENDED || this.cause === CHOOSE_RESYNCED ? this.cause : null;
       if (this.mode !== "plain" || ids.size > 0) this.setMode("choose", null, why ?? (ids.size > 0 ? CHOOSE_OPENED : CHOOSE_REATTACHED));
     } else if (this.mode === "card" && (this.boundId === null || !ids.has(this.boundId))) {
       this.setMode("choose", null, ending);

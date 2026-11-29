@@ -5,7 +5,6 @@
 
 // @vitest-environment jsdom
 
-import type { AttachServerMessage } from "@chaldea/contracts/generated/AttachServerMessage";
 import type { KeyToken } from "@chaldea/contracts/generated/KeyToken";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { Ghostty } from "ghostty-web";
@@ -14,7 +13,6 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import {
   AttachController,
-  type AttachSocket,
   CHOOSE_ENDED,
   CHOOSE_OPENED,
   CHOOSE_REATTACHED,
@@ -23,7 +21,7 @@ import {
   type CredentialView,
   RESIZE_DEBOUNCE_MS,
 } from "./attach";
-import type { Emulator, Size } from "./ghostty";
+import { ATTACHED, FakeEmulator, FakeSocket, LAUNCH, MODES, THREAD } from "./fakes";
 import {
   ActivationGuard,
   type Card,
@@ -36,108 +34,6 @@ import {
 } from "./keys";
 import { KeyBar } from "./KeyBar";
 import { Latches } from "./latch";
-
-const THREAD = "00000000-0000-4000-8000-000000000001";
-const LAUNCH = "00000000-0000-4000-8000-0000000000a1";
-
-class FakeSocket implements AttachSocket {
-  binaryType: BinaryType = "blob";
-  readyState = 1;
-  onmessage: ((event: MessageEvent) => void) | null = null;
-  onclose: ((event: CloseEvent) => void) | null = null;
-  readonly sent: (string | Uint8Array)[] = [];
-  closed = false;
-  constructor(readonly url: string) {}
-  send(data: string | Uint8Array<ArrayBuffer>): void {
-    this.sent.push(data);
-  }
-  close(): void {
-    this.closed = true;
-    this.readyState = 3;
-  }
-  msg(m: AttachServerMessage | Record<string, unknown>): void {
-    this.onmessage?.({ data: JSON.stringify(m) } as MessageEvent);
-  }
-  bin(s: string): void {
-    this.onmessage?.({ data: new TextEncoder().encode(s).buffer } as MessageEvent);
-  }
-  end(code: number): void {
-    this.readyState = 3;
-    this.onclose?.({ code } as CloseEvent);
-  }
-  /** The client frames: text frames parsed, binary frames as text. */
-  frames(): unknown[] {
-    return this.sent.map((d) => (typeof d === "string" ? JSON.parse(d) : { binary: new TextDecoder().decode(d) }));
-  }
-  inputs(): unknown[] {
-    return this.frames().filter((f) => (f as { type?: string }).type !== "resize");
-  }
-}
-
-class FakeEmulator implements Emulator {
-  readonly calls: string[] = [];
-  readonly written: string[] = [];
-  proposal: Size | undefined = { cols: 100, rows: 30 };
-  data: ((s: string) => void) | null = null;
-  resizeListener: (() => void) | null = null;
-  /** Runs inside `write`, as ghostty-web answers queries synchronously. */
-  duringWrite: ((s: string) => void) | null = null;
-  disposed = false;
-  write(d: string | Uint8Array): void {
-    const s = typeof d === "string" ? d : new TextDecoder().decode(d);
-    this.written.push(s);
-    this.duringWrite?.(s);
-  }
-  reset(): void {
-    this.calls.push("reset");
-  }
-  resize(cols: number, rows: number): void {
-    this.calls.push(`resize ${cols}x${rows}`);
-  }
-  proposeSize(): Size | undefined {
-    return this.proposal;
-  }
-  onData(l: (s: string) => void): void {
-    this.data = l;
-  }
-  onContainerResize(l: () => void): void {
-    this.resizeListener = l;
-  }
-  focus(): void {
-    this.calls.push("focus");
-  }
-  /** DECCKM as the emulator holds it. */
-  decckm = false;
-  appCursor(): boolean {
-    return this.decckm;
-  }
-  recordReplay(): void {}
-  compositionResets = 0;
-  resetComposition(): void {
-    this.compositionResets += 1;
-  }
-  dispose(): void {
-    this.disposed = true;
-  }
-  /** The human typing (or an IME commit). */
-  type(s: string): void {
-    this.data?.(s);
-  }
-}
-
-const MODES = { bracketed_paste: true, alt_screen: false, show_cursor: true, app_cursor: false, app_keypad: false, kitty_flags: 0 };
-
-const ATTACHED = (over: Partial<Extract<AttachServerMessage, { type: "attached" }>> = {}): AttachServerMessage => ({
-  type: "attached",
-  thread_id: THREAD,
-  launch_id: LAUNCH,
-  cols: 80,
-  rows: 24,
-  cursor: { row: 1, col: 2, visible: true },
-  modes: MODES,
-  grid: [["a", "b"]],
-  ...over,
-});
 
 interface Ticket {
   purpose: string;
@@ -196,14 +92,17 @@ class FakePort implements CardPort {
     this.cmds.set(id, { retryable: false, unknown: false, text: `Card key: ${c.outcome}`, ...c });
     this.emit();
   }
-  setCards(cards: Card[], current = true): void {
-    this.state = { ...this.state, current, cards };
+  /** One change of the copy, published in one notification. */
+  update(next: Partial<CardCopy>): void {
+    this.state = { ...this.state, ...next };
     this.emit();
+  }
+  setCards(cards: Card[], current = true): void {
+    this.update({ current, cards });
   }
   /** Advances the thread's arrival marks (§2.5), as the sync copy does. */
   mark(field: "requested" | "replaced"): void {
-    this.state = { ...this.state, [field]: this.state[field] + 1 };
-    this.emit();
+    this.update({ [field]: this.state[field] + 1 });
   }
   private emit(): void {
     for (const l of this.listeners) l();
@@ -1819,8 +1718,7 @@ describe("keybar.arrival", () => {
     const t = setup({ port });
     t.start();
     await t.flush();
-    t.port.state = { ...t.port.state, replaced: t.port.state.replaced + 1 };
-    t.port.setCards([]);
+    t.port.update({ cards: [], replaced: t.port.state.replaced + 1 });
     expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_RESYNCED });
     // The attach adds no evidence of a close.
     await t.grant();
@@ -1855,8 +1753,7 @@ describe("keybar.arrival", () => {
     t.port.setCards([CARD(1)]);
     await t.live();
     expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_OPENED });
-    t.port.state = { ...t.port.state, replaced: t.port.state.replaced + 1 };
-    t.port.setCards([]);
+    t.port.update({ cards: [], replaced: t.port.state.replaced + 1 });
     expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cards: [], cause: CHOOSE_RESYNCED });
   });
 
@@ -1928,8 +1825,7 @@ describe("keybar.arrival", () => {
   test("card mode: a replacement that drops the bound card enters choose and clears the staged arrows", async () => {
     const t = await carded([CARD(1)]);
     t.ctl.barKey("down", 0);
-    t.port.state = { ...t.port.state, cards: [], replaced: t.port.state.replaced + 1 };
-    t.port.setCards([]);
+    t.port.update({ cards: [], replaced: t.port.state.replaced + 1 });
     expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", bound: null, staged: [], cause: CHOOSE_RESYNCED });
   });
 

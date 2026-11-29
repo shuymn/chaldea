@@ -6,19 +6,17 @@
 // attach controller are the real ones; only the socket, the emulator, and W2's command
 // runner are fakes. Listeners run after every reducer step, as the page's `Runner` runs them.
 
-import type { AttachServerMessage } from "@chaldea/contracts/generated/AttachServerMessage";
 import type { Ghostty } from "ghostty-web";
 import { afterEach, describe, expect, test } from "vitest";
 
 import type { CommandRunner } from "../commands/runner";
-import type { Action } from "../sync/effects";
 import { threadId } from "../sync/model/server";
 import { seeded } from "../sync/ops";
 import type { Runner } from "../sync/runner";
-import type { Sim } from "../sync/sim";
+import type { Delivery, Sim } from "../sync/sim";
 import { HOST, threadCopy, threadStream } from "../sync/state";
-import { AttachController, type AttachSocket, CHOOSE_OPENED, CHOOSE_RESYNCED } from "../terminal/attach";
-import type { Emulator } from "../terminal/ghostty";
+import { AttachController, CHOOSE_OPENED, CHOOSE_RESYNCED } from "../terminal/attach";
+import { ATTACHED, FakeEmulator, FakeSocket } from "../terminal/fakes";
 import { CardMemory } from "../terminal/keys";
 import { Latches } from "../terminal/latch";
 import { cardPort } from "./cardPort";
@@ -27,43 +25,6 @@ const T = threadId(2);
 const L1 = "0193cccc-0000-7000-8000-000000000001";
 const A1 = "0193eeee-0000-7000-8000-000000000001";
 const A2 = "0193eeee-0000-7000-8000-000000000002";
-
-class FakeSocket implements AttachSocket {
-  binaryType: BinaryType = "blob";
-  readyState = 1;
-  onmessage: ((event: MessageEvent) => void) | null = null;
-  onclose: ((event: CloseEvent) => void) | null = null;
-  readonly sent: (string | Uint8Array)[] = [];
-  send(data: string | Uint8Array<ArrayBuffer>): void {
-    this.sent.push(data);
-  }
-  close(): void {
-    this.readyState = 3;
-  }
-  msg(m: AttachServerMessage): void {
-    this.onmessage?.({ data: JSON.stringify(m) } as MessageEvent);
-  }
-  /** The client frames other than resize. */
-  inputs(): unknown[] {
-    return this.sent
-      .map((d) => (typeof d === "string" ? JSON.parse(d) : { binary: new TextDecoder().decode(d) }))
-      .filter((f) => (f as { type?: string }).type !== "resize");
-  }
-}
-
-const emulator = (): Emulator => ({
-  write: () => {},
-  reset: () => {},
-  resize: () => {},
-  proposeSize: () => ({ cols: 100, rows: 30 }),
-  onData: () => {},
-  onContainerResize: () => {},
-  focus: () => {},
-  appCursor: () => false,
-  recordReplay: () => {},
-  resetComposition: () => {},
-  dispose: () => {},
-});
 
 afterEach(() => {
   document.body.replaceChildren();
@@ -76,11 +37,11 @@ afterEach(() => {
 function notifying() {
   const sim = seeded();
   const listeners = new Set<() => void>();
-  const responses: Extract<Action, { type: "response" }>[] = [];
+  const responses: Delivery[] = [];
   const step = sim.dispatch.bind(sim);
   sim.dispatch = (a) => {
     const effects = step(a);
-    if (a.type === "response") responses.push(a as Extract<Action, { type: "response" }>);
+    if (a.type === "response") responses.push({ id: a.id, result: a.result });
     for (const l of listeners) l();
     return effects;
   };
@@ -104,8 +65,8 @@ async function attachedView(sim: Sim, listeners: Set<() => void>) {
   const sockets: FakeSocket[] = [];
   const ctl = new AttachController(T, {
     fetch: () => Promise.resolve(new Response(JSON.stringify({ ticket: "tk", expires_in: 30 }), { status: 200 })),
-    openSocket: () => {
-      const s = new FakeSocket();
+    openSocket: (url) => {
+      const s = new FakeSocket(url);
       sockets.push(s);
       return s;
     },
@@ -113,7 +74,7 @@ async function attachedView(sim: Sim, listeners: Set<() => void>) {
     credential: { generation: () => "g1", token: () => "tok", subscribe: () => () => {}, unauthorized: () => {} },
     latches: new Latches(),
     loadGhostty: () => Promise.resolve({} as Ghostty),
-    createEmulator: emulator,
+    createEmulator: () => new FakeEmulator(),
     pasteId: () => "p1",
     cards: { port, memory: new CardMemory() },
   });
@@ -122,16 +83,7 @@ async function attachedView(sim: Sim, listeners: Set<() => void>) {
   ctl.start(wrapper, { generation: "g1", exit: () => {}, hint: "hint" });
   await new Promise((ok) => setTimeout(ok, 0));
   const ws = sockets.at(-1)!;
-  ws.msg({
-    type: "attached",
-    thread_id: T,
-    launch_id: L1,
-    cols: 80,
-    rows: 24,
-    cursor: { row: 1, col: 1, visible: true },
-    modes: { bracketed_paste: true, alt_screen: false, show_cursor: true, app_cursor: false, app_keypad: false, kitty_flags: 0 },
-    grid: [],
-  });
+  ws.msg(ATTACHED({ thread_id: T, launch_id: L1 }));
   ctl.setOperate(true);
   return { port, ctl, ws };
 }
@@ -170,18 +122,15 @@ async function viewing(open: boolean) {
     expect(ctl.getState()).toMatchObject({ attempt, phase: "live", launch: L1, operate: true });
   };
 
-  /**
-   * B is requested and superseded in one commit, and one forward replay response of the
-   * thread carries the pair, in order.
-   */
+  /** B is requested and superseded: one forward replay response of the thread carries both events, in order. */
   const closedAtOpen = () => {
     const before = threadCopy(sim.state, T)!.cursor;
     const body = synced(() => {
       sim.server.approvalRequested(T, A2, "Edit");
       sim.server.approvalResolved(T, A2, "superseded");
     });
-    expect(body.mode).toBe("replay");
-    const events = body.mode === "replay" ? body.events : [];
+    if (body.mode !== "replay") throw new Error(`expected a replay, got ${body.mode}`);
+    const { events } = body;
     expect(events.map((e) => [e.seq, e.kind])).toEqual([
       [before + 1, "approval_requested"],
       [before + 2, "approval_resolved"],
@@ -322,12 +271,7 @@ describe("keybar.raw_arrival", () => {
     sim.server.status(T, "process", "running");
     sim.server.launchReserved(T, L1);
     // The host reports the new epoch first: the thread's copy is dropped.
-    for (let i = 0; i < 50 && sim.flight(HOST, "forward") === undefined; i++) {
-      sim.connect();
-      if (sim.flight(HOST, "forward") === undefined) sim.advance(1000);
-    }
-    const host = sim.flight(HOST, "forward");
-    if (host === undefined) throw new Error("no host read");
+    const host = sim.readOf(HOST);
     sim.serve(host);
     sim.deliverId(host);
     expect(sim.state.streams[threadStream(T)]?.copy).toBeNull();
