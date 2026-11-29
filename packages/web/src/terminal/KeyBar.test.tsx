@@ -100,6 +100,15 @@ describe("keybar.guard_wiring", () => {
     expect(ctl.barKey).toHaveBeenCalledTimes(1);
   });
 
+  test("a pointer's click consumes it: a late second click from that pointer, with no new press, does nothing", () => {
+    const { ctl } = mount();
+    const two = screen.getByRole("button", { name: "2" });
+    fireEvent.pointerDown(two, { pointerId: 9 });
+    tapClick(two, 9);
+    tapClick(two, 9);
+    expect(ctl.barKey).toHaveBeenCalledTimes(1);
+  });
+
   test("a click on 2 does not clear 1's older press: 1's stale click sends nothing", () => {
     const { ctl, move } = mount();
     const one = screen.getByRole("button", { name: "1" });

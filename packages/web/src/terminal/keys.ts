@@ -215,8 +215,8 @@ export class CardMemory {
 export class ActivationGuard {
   /** Per control: the generation its press began under, or null once that press was cancelled. */
   private readonly starts = new Map<string, number | null>();
-  /** The control each pointer pressed. */
-  private readonly pointers = new Map<string, string>();
+  /** The control each pointer pressed, or null once its click came (a late one is refused). */
+  private readonly pointers = new Map<string, string | null>();
 
   /** `pointer` is the pointer's id (`p<pointerId>`); a keyboard press has none. */
   start(key: string, generation: number, pointer?: string): void {
@@ -227,7 +227,7 @@ export class ActivationGuard {
   /** `pointercancel` of `pointer`, or every press (the window's blur). */
   cancel(pointer?: string): void {
     const keys = pointer === undefined ? [...this.starts.keys()] : [this.pointers.get(pointer)];
-    for (const k of keys) if (k !== undefined && this.starts.has(k)) this.starts.set(k, null);
+    for (const k of keys) if (typeof k === "string" && this.starts.has(k)) this.starts.set(k, null);
     if (pointer === undefined) this.pointers.clear();
     else this.pointers.delete(pointer);
   }
@@ -236,7 +236,7 @@ export class ActivationGuard {
   click(key: string, generation: number, pointer?: string): boolean {
     if (pointer !== undefined && this.pointers.has(pointer)) {
       const pressed = this.pointers.get(pointer);
-      this.pointers.delete(pointer);
+      this.pointers.set(pointer, null);
       if (pressed !== key) return false;
     }
     if (!this.starts.has(key)) return true;
