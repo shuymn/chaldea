@@ -1,14 +1,17 @@
 // The key bar and the cards on the release artifact (docs/design/t2-terminal.md §2.5, §2.6,
-// §6.3): T2-11 `card_key_answer`, `card_attempted_disabled`, `raw_keys_escape`, and the plain
-// bar's bytes (`keybar_plain`, arrows by DECCKM: the trust prompt's Down then Enter); T2-13
-// `card_banner` and `answer_delayed_load` (a delayed view never takes focus from the composer);
-// T2-11 `press_retarget` (a press begun on one card never lands on the next, nor as raw input);
-// T2-10 `notdone_retry`, `lost_card_reply_redraw` (a card request's reply lost across a Redraw),
-// and `refused_key_repeat_toolbar` (a refused bar key's repeats write nothing). FakeCli's `permission` and `permission-hold` directives open a real
-// card through Claude's `PermissionRequest` hook and a dialog that reads keys until a CR, a
-// digit, Ctrl-C, or a lone Escape answers it; `permission` then emits the tool's
-// `PostToolUse`, so its card closes as `ran`. Any later prompt line is a turn boundary that
-// supersedes an open card.
+// §6.3): T2-11 `card_key_answer`, `card_attempted_disabled`, `raw_keys_escape`, the plain
+// bar's bytes (`keybar_plain`, arrows by DECCKM: the trust prompt's Down then Enter),
+// `card_arrival_choose` (a card arriving stops the bar; focus and the one Tab stop stay), and
+// the activation guard: `press_retarget` and `press_overlap` (a press begun under one binding
+// never acts under the next: pointer, touch, Space, Enter repeat, and click-only activation);
+// T2-13 `card_banner` and `answer_delayed_load` (a delayed view never takes focus from the
+// composer); T2-10 `notdone_retry`, `lost_card_reply_redraw` (a card request's reply lost
+// across a Redraw), and `refused_key_repeat_toolbar` (a refused bar key's repeats write
+// nothing). The bar binds to a card only by a pick or "Answer in terminal". FakeCli's
+// `permission` and `permission-hold` directives open a real card through Claude's
+// `PermissionRequest` hook and a dialog that reads keys until a CR, a digit, or Ctrl-C answers
+// it; `permission` then emits the tool's `PostToolUse`, so its card closes as `ran`. Any later
+// prompt line is a turn boundary that supersedes an open card.
 
 import type { Page, Route } from "@playwright/test";
 
@@ -462,3 +465,185 @@ test("press_retarget", async ({ daemon, reports, page }) => {
   expect(keyArgs(posts[0])).toMatchObject({ approval_id: b, keys: [{ char: "1" }] });
 });
 
+/**
+ * T2-11's overlap cases: card A bound and its dialog answered raw (A stays open, so a later
+ * line is a prompt), with the tap, the `key` POSTs, and `supersede`, which types a prompt line
+ * into the CLI: A closes, B opens, and the bar asks for a choice.
+ */
+async function overlap(page: Page, daemon: Daemon, reports: Reports) {
+  const { thread, echo, card } = await carded(daemon, reports, "permission-hold");
+  const tap = await attachTap(page);
+  const posts = commandPosts(page, "key");
+  await bound(page, daemon, thread, card);
+  await page.keyboard.press("Enter");
+  await expect.poll(() => answers(echo)).toEqual(["\r"]);
+  // Counts the clicks that reach the key `1`, so each case shows its old gesture did click it.
+  await page.evaluate(() => {
+    const w = window as unknown as { oneClicks: number };
+    w.oneClicks = 0;
+    window.addEventListener("click", (e) => (w.oneClicks += (e.target as Element).closest?.('[data-key="1"]') ? 1 : 0), true);
+  });
+  const oneClicks = () => page.evaluate(() => (window as unknown as { oneClicks: number }).oneClicks);
+  const supersede = async () => {
+    tap.type(0, "@fake permission-hold\r");
+    const b = await nextCard(daemon, thread, card);
+    await expect(barMode(page)).toHaveAttribute("data-bar-mode", "choose");
+    await expect(cause(page)).toHaveText("Approval open — choose a card");
+    return b;
+  };
+  /** "Answer in terminal" for `b`, activated without moving focus (another device, an assistive tool). */
+  const answerB = async (b: string) => {
+    await banner(page).locator(`[data-card="${b}"]`).getByRole("button", { name: "Answer in terminal" }).evaluate((x: HTMLButtonElement) => x.click());
+    await expect(boundCard(page)).toHaveAttribute("data-bound-card", b);
+  };
+  /** "Use raw terminal keys" from the keyboard. */
+  const raw = async () => {
+    await rawKeys(page).focus();
+    await page.keyboard.press("Enter");
+    await expect(barMode(page)).toHaveAttribute("data-bar-mode", "unbound");
+  };
+  /** Nothing from the old gesture: no POST, no attach byte past the raw answer, nothing staged. */
+  const nothing = async () => {
+    await page.waitForTimeout(SILENCE_MS);
+    expect(posts).toEqual([]);
+    expect(typedText(tap.inputs())).toBe("\r");
+    if ((await barMode(page).getAttribute("data-bar-mode")) === "card") {
+      await expect(view(page).locator("[data-staged]")).toHaveText("Staged: none");
+    }
+  };
+  return { thread, echo, card, tap, posts, supersede, answerB, raw, nothing, oneClicks };
+}
+
+/** The middle of bar key `key`, scrolled into view, in viewport coordinates. */
+const center = async (page: Page, key: string) => {
+  await barKey(page, key).scrollIntoViewIfNeeded();
+  const box = (await barKey(page, key).boundingBox())!;
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+};
+
+for (const rearm of ["card", "raw"] as const) {
+  test(`press_overlap (pointer, ${rearm})`, async ({ daemon, reports, page }) => {
+    const o = await overlap(page, daemon, reports);
+    // A press on `1` held through A's closure, the bar re-armed, then released on `1`.
+    const one = await center(page, "1");
+    await page.mouse.move(one.x, one.y);
+    await page.mouse.down();
+    const b = await o.supersede();
+    if (rearm === "card") await o.answerB(b);
+    else await o.raw();
+    await page.mouse.up();
+    expect(await o.oneClicks()).toBe(1);
+    await o.nothing();
+    // A fresh activation acts under the new binding.
+    await barKey(page, "1").click();
+    if (rearm === "card") {
+      await expect.poll(() => o.posts.length).toBe(1);
+      expect(keyArgs(o.posts[0])).toMatchObject({ approval_id: b, keys: [{ char: "1" }] });
+    } else {
+      await expect.poll(() => typedText(o.tap.inputs())).toBe("\r1");
+      expect(o.posts).toEqual([]);
+    }
+  });
+}
+
+test.describe("touch", () => {
+  test.use({ hasTouch: true });
+
+  test("press_overlap (touch)", async ({ daemon, reports, page, browserName }) => {
+    test.skip(browserName !== "chromium", "CDP touch input");
+    const o = await overlap(page, daemon, reports);
+    const b = await o.supersede();
+    await o.answerB(b);
+    // A real touch on `1` for B; the bar re-armed to raw keys inside the tap (a hold past
+    // Chromium's long-press delay never clicks), then the finger lifted on `1`.
+    const cdp = await page.context().newCDPSession(page);
+    const one = await center(page, "1");
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [one] });
+    await o.raw();
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(() => o.oneClicks()).toBe(1);
+    await o.nothing();
+    // A fresh tap writes once, raw.
+    await page.touchscreen.tap(one.x, one.y);
+    await expect.poll(() => typedText(o.tap.inputs())).toBe("\r1");
+    expect(o.posts).toEqual([]);
+  });
+});
+
+test("press_overlap (Space)", async ({ daemon, reports, page }) => {
+  const o = await overlap(page, daemon, reports);
+  const b = await o.supersede();
+  // Space down on `1` while choosing (it activates on keyup), held across a re-arm to B. (Held
+  // through the CLI's output, focus leaves the key and back in Chromium, which drops the press.)
+  await barKey(page, "1").focus();
+  await page.keyboard.down(" ");
+  await o.answerB(b);
+  await expect(barKey(page, "1")).toBeFocused();
+  await page.keyboard.up(" ");
+  expect(await o.oneClicks()).toBe(1);
+  await o.nothing();
+  await page.keyboard.press(" ");
+  await expect.poll(() => o.posts.length).toBe(1);
+  expect(keyArgs(o.posts[0])).toMatchObject({ approval_id: b, keys: [{ char: "1" }] });
+});
+
+test("press_overlap (Enter repeat)", async ({ daemon, reports, page }) => {
+  const o = await overlap(page, daemon, reports);
+  const b = await o.supersede();
+  // Enter down on `1` while choosing (it acts at once, on nothing), re-armed to B while held:
+  // its repeats activate nothing.
+  await barKey(page, "1").focus();
+  await page.keyboard.down("Enter");
+  await o.answerB(b);
+  await page.keyboard.down("Enter");
+  await page.keyboard.down("Enter");
+  // Only the first keydown clicked.
+  expect(await o.oneClicks()).toBe(1);
+  await o.nothing();
+  await page.keyboard.up("Enter");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => o.posts.length).toBe(1);
+  expect(keyArgs(o.posts[0])).toMatchObject({ approval_id: b, keys: [{ char: "1" }] });
+});
+
+test("press_overlap (click only)", async ({ daemon, reports, page }) => {
+  const o = await overlap(page, daemon, reports);
+  const b = await o.supersede();
+  // A click with no observed press (assistive activation) acts under the current mode: nothing
+  // while choosing, the card once re-armed.
+  const click = () => barKey(page, "1").evaluate((x: HTMLButtonElement) => x.click());
+  await click();
+  await o.nothing();
+  await picker(page).selectOption(b);
+  await expect(boundCard(page)).toHaveAttribute("data-bound-card", b);
+  await click();
+  await expect.poll(() => o.posts.length).toBe(1);
+  expect(keyArgs(o.posts[0])).toMatchObject({ approval_id: b, keys: [{ char: "1" }] });
+});
+
+test("card_arrival_choose", async ({ daemon, reports, page }) => {
+  const { thread } = await drawn(daemon, reports, "cjk");
+  const tap = await attachTap(page);
+  const posts = commandPosts(page, "key");
+  await openThread(page, daemon, thread);
+  await openTerminal(page);
+  await operating(page);
+  await expect(barMode(page)).toHaveAttribute("data-bar-mode", "plain");
+  // A key focused in plain mode; a card arrives: the bar stops, focus and the Tab stop stay.
+  await barKey(page, "Down").focus();
+  tap.type(0, "@fake permission-hold\r");
+  await nextCard(daemon, thread);
+  await expect(barMode(page)).toHaveAttribute("data-bar-mode", "choose");
+  await expect(cause(page)).toHaveText("Approval open — choose a card");
+  await expect(barKey(page, "Down")).toBeFocused();
+  for (const k of ["Down", "Enter", "1"]) await expect(barKey(page, k)).toHaveAttribute("aria-disabled", "true");
+  await page.keyboard.press("Enter");
+  await barKey(page, "1").click({ force: true });
+  await page.waitForTimeout(SILENCE_MS);
+  expect([posts, tap.inputs()]).toEqual([[], []]);
+  // One Tab stop: Tab leaves the toolbar, Shift+Tab comes back to the same key.
+  await page.keyboard.press("Tab");
+  expect(await bar(page).evaluate((t) => t.contains(document.activeElement))).toBe(false);
+  await page.keyboard.press("Shift+Tab");
+  await expect(barKey(page, "Down")).toBeFocused();
+});
