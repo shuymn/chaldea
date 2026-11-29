@@ -110,4 +110,17 @@ describe("probe", () => {
     expect(lines[0]).toMatch(/^probe: events ticket #1 \(200 at [0-9.]+s\) saw no native socket attempt/);
     expect(lines[0]).toContain("possible explanations include");
   });
+
+  test("a ticket whose value is unavailable is reported as unmatched, not as unused", async () => {
+    vi.useFakeTimers();
+    const { page, lines } = probed();
+    page.emit("requestfinished", request(page, "/api/ws-ticket", { body: '{"purpose":"events"}', json: () => Promise.reject(new Error("closed")) }));
+    page.emit("websocket", socket("/api/ws?ticket=t"));
+    await vi.advanceTimersByTimeAsync(SOCKET_GRACE_MS + 1);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("events ticket #1");
+    expect(lines[0]).toContain("could not be matched to a native socket attempt (its value is unavailable)");
+    expect(lines[0]).toContain("native attempts 1");
+    expect(lines[0]).not.toContain("saw no native socket attempt");
+  });
 });

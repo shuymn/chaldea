@@ -265,15 +265,14 @@ export class Probe {
     );
     setTimeout(() => {
       if (this.closed || t.socket) return;
-      quietly(() =>
-        this.log(
-          redact(
-            `probe: ${kind} ticket #${t.n} (200 at ${t.at}) saw no native socket attempt within ${SOCKET_GRACE_MS} ms; ` +
-              `possible explanations include the page dropping the ticket and a lost WebSocket passthrough ` +
-              `(${kind} so far: native attempts ${s.attempts}, socket errors ${s.errors}, frames received ${s.frames})`,
-          ),
-        ),
-      );
+      const counts = `${kind} so far: native attempts ${s.attempts}, socket errors ${s.errors}, frames received ${s.frames}`;
+      // Without the ticket's value (its body unread), no attempt can be ruled in or out.
+      const line =
+        t.value === null
+          ? `probe: ${kind} ticket #${t.n} (200 at ${t.at}) could not be matched to a native socket attempt (its value is unavailable) (${counts})`
+          : `probe: ${kind} ticket #${t.n} (200 at ${t.at}) saw no native socket attempt within ${SOCKET_GRACE_MS} ms; ` +
+            `possible explanations include the page dropping the ticket and a lost WebSocket passthrough (${counts})`;
+      quietly(() => this.log(redact(line)));
     }, SOCKET_GRACE_MS).unref();
   }
 
