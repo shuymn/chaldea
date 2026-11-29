@@ -93,6 +93,20 @@ describe("Answer in terminal (disclosure)", () => {
     expect(seen.at(-1)).toEqual({ shown: true, generation: "g1", answer: { approvalId: "a2", seq: 2, from: null } });
   });
 
+  test("closing the disclosure drops its answer: a later ordinary open hands the view no card", async () => {
+    const props = { thread: T2, codex: false, credential: credential("g1"), cards, onAnswered: () => {} };
+    const view = render(<TerminalDisclosure {...props} answer={null} />);
+    await act(async () => {
+      view.rerender(<TerminalDisclosure {...props} answer={{ thread: T2, approvalId: A1, generation: "g1", seq: 1, from: null }} />);
+      await Promise.resolve();
+    });
+    await screen.findByText("view");
+    expect(seen.at(-1)?.answer).toMatchObject({ approvalId: A1 });
+    fireEvent.click(screen.getByRole("button", { name: "Close terminal" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open terminal" }));
+    expect(seen.at(-1)).toMatchObject({ shown: true, answer: null });
+  });
+
   test("a click from before a re-pairing is consumed and opens nothing", async () => {
     const answered: number[] = [];
     const props = { thread: T2, codex: false, credential: credential("g-now"), cards, onAnswered: (n: number) => answered.push(n) };

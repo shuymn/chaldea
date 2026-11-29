@@ -268,7 +268,7 @@ export class AttachController {
     attempt: null,
     open: new Set(),
   };
-  /** "Answer in terminal"'s card, used once on its attempt (null: the next one to start). */
+  /** "Answer in terminal"'s card, used once on its attempt (null: the first, not started yet). */
   private answer: { readonly id: string; attempt: number | null } | null = null;
   /** The guard's generation, and the state it was last advanced for. */
   private generation = 0;
@@ -753,13 +753,14 @@ export class AttachController {
   }
 
   /**
-   * "Answer in terminal": `approval` is used once, on the current attempt (or the next to start),
-   * once it is live; it is dropped if that attempt ends first, and gives `choose` if the card
-   * is not open there.
+   * "Answer in terminal": `approval` is used once, on the attempt that opens the view (the
+   * first, before it started) or the current one, once it is live; it is dropped if that
+   * attempt ends first, and gives `choose` if the card is not open there. A disconnected view
+   * takes none (a later Redraw is not that opening).
    */
   answerCard(approval: string): void {
     const a = this.attempt;
-    this.answer = { id: approval, attempt: a === null || a.ended ? null : a.id };
+    this.answer = a === null ? { id: approval, attempt: null } : a.ended ? null : { id: approval, attempt: a.id };
     this.refresh();
   }
 

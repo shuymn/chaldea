@@ -1518,6 +1518,18 @@ describe("keybar.answer", () => {
     expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", cause: CHOOSE_ENDED });
   });
 
+  test("on a disconnected view it is dropped, not kept for the next Redraw", async () => {
+    const t = setup();
+    t.port.setCards([CARD(1)]);
+    const ws = await t.live();
+    ws.end(1006);
+    t.ctl.answerCard("a1");
+    t.ctl.redraw();
+    await t.grant();
+    t.sockets.at(-1)!.msg(ATTACHED());
+    expect(t.ctl.getState().bar).toMatchObject({ mode: "choose", bound: null });
+  });
+
   test("dropped when its attempt ends before it is live", async () => {
     const t = setup();
     t.port.setCards([CARD(1)]);

@@ -91,6 +91,9 @@ export function TerminalDisclosure(props: {
     intent.set(next, generation);
     setOpen(next);
     if (next) setOpened(true);
+    // An answer belongs to the opening it came with: closing drops it, also before the view
+    // loaded, so a later ordinary open binds nothing.
+    else setBind(null);
   };
   const { answer, thread, onAnswered } = props;
   useEffect(() => {
