@@ -636,11 +636,12 @@ async fn dismiss_unit_running_before_card_open() {
     rig.stop().await;
 }
 
-/// The target codes come before the set: a dismissal naming a stale set, its fresh read
-/// taken after `StopRequested` committed (the stop held before its exit job), answers
-/// nothing there and ends `no_live_launch`.
+/// The fresh read answers nothing: a dismissal naming a stale set, its read taken after
+/// `StopRequested` committed (the stop held before its exit job), reaches the point before
+/// its job, and ends `no_live_launch`. That code may come from the effect's basis sample
+/// after the stop goes on (the session gone), so this does not show the job's own order.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn dismiss_stopping_before_card_open() {
+async fn dismiss_read_silent_while_stopping() {
     let rig = SRig::new().await;
     let live = rig.claude().await;
     let sl = rig.sl(&live);
@@ -679,6 +680,40 @@ async fn dismiss_stopping_before_card_open() {
     let r = reply.await.unwrap();
     assert_eq!(refusal(&r), (409, json!("no_live_launch")));
     assert_eq!(stop.await.unwrap().status, 200);
+    rig.stop().await;
+}
+
+/// A fresh read that cannot complete in time (every reader held past `READ_WAIT`) with the
+/// exact set skips the card fence, so the job answers `card_open`: no event, no byte. Its
+/// replay answers the stored 409; a fresh command once reads recover dismisses the card.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dismiss_read_timeout_refused() {
+    let rig = SRig::new().await;
+    let live = rig.claude().await;
+    let a = turn_to_card(&rig, &live, "m2").await;
+    let sl = rig.sl(&live);
+    let (events, bytes) = (rig.events(live.t).len(), live.child.input());
+    let (entered, go, p) = point();
+    set(&sl.hooks.ready_before_read, p);
+    let first = cid();
+    let reply = ready_in_background(&rig, first, &dismiss_args(&live, &[a]));
+    entered.await.unwrap();
+    let readers = rig.srv.hold_readers(4);
+    rig.clock.resume();
+    go.send(()).unwrap();
+    let r = reply.await.unwrap();
+    drop(readers);
+    assert_eq!(refusal(&r), (409, json!("card_open")));
+    assert_eq!(rig.events(live.t).len(), events, "no event");
+    assert_eq!(live.child.input(), bytes, "no byte");
+    assert_eq!(outcome(&rig, a), None);
+    let again = rig
+        .cmd_as(&rig.owner, "ready", first, &dismiss_args(&live, &[a]))
+        .await;
+    assert_eq!(refusal(&again), (409, json!("card_open")), "replayed");
+    assert_eq!(outcome(&rig, a), None);
+    assert_eq!(dismiss(&rig, &live, &[a]).await.status, 200);
+    assert_eq!(outcome(&rig, a), Some(ApprovalOutcome::Superseded));
     rig.stop().await;
 }
 
