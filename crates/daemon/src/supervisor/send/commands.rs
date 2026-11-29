@@ -315,8 +315,14 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
                 })
             })
             .await;
-            if let Some(Err(c)) = pre {
-                return done(c);
+            // Advisory: it answers only what the job would answer first, so a set mismatch
+            // while a card key's unit is unrecorded is `unit_running`.
+            match pre {
+                Some(Err(ErrorCode::CardOpen)) if sl.human_flag.load(Ordering::SeqCst) > 0 => {
+                    return done(ErrorCode::UnitRunning);
+                }
+                Some(Err(c)) => return done(c),
+                _ => {}
             }
             super::fence_advance(&sl.card_fence);
             Some(CardHold(sl.clone()))
@@ -339,9 +345,6 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
     let dismiss = req.dismiss.clone();
     let me = sl.clone();
     let job: JobOf<Result<(), ErrorCode>> = Arc::new(move |tx| {
-        if me.running_flag.load(Ordering::SeqCst) {
-            return Ok(Err(ErrorCode::UnitRunning));
-        }
         let Some(t) = tx.read().thread(thread)? else {
             return Ok(Err(ErrorCode::NoLiveLaunch));
         };
@@ -350,7 +353,9 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
         }
         // After the card fence's advance: a card key whose recheck saw the word before it
         // is a human unit not yet recorded.
-        if dismiss.is_some() && me.human_flag.load(Ordering::SeqCst) > 0 {
+        if me.running_flag.load(Ordering::SeqCst)
+            || (dismiss.is_some() && me.human_flag.load(Ordering::SeqCst) > 0)
+        {
             return Ok(Err(ErrorCode::UnitRunning));
         }
         let open = open_cards(&tx.read(), thread, launch)?;
@@ -377,15 +382,9 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
         Ok(Ok(()))
     });
     match record(&sup, job, false).await {
-        Recorded::Done(Ok(())) => {
-            if let Some(ids) = &req.dismiss {
-                let mut st = sl.state();
-                for id in ids {
-                    st.cards.remove(id);
-                }
-            }
-            EffectOutcome::Done(ok(&ReadyResult { launch_id: launch }))
-        }
+        // The dismissed cards' cache entries stay: a key whose store read finds a card
+        // closed drops its entry.
+        Recorded::Done(Ok(())) => EffectOutcome::Done(ok(&ReadyResult { launch_id: launch })),
         Recorded::Done(Err(c)) => done(c),
         Recorded::Refused(e) => {
             tracing::error!(error = ?e, "the ready job refused");
@@ -523,10 +522,18 @@ async fn key_op(sup: Arc<Supervisor>, req: KeyReq) -> EffectOutcome {
         return done(ErrorCode::KeyNotWritten);
     }
     // A card key also needs the card fence quiet: no dismissal is deciding its cards.
-    let card_word = sl.card_fence.load(Ordering::Acquire);
-    if req.card.is_some() && !fence_quiet(card_word) {
-        return done(ErrorCode::KeyNotWritten);
-    }
+    let card_word = match req.card {
+        None => None,
+        Some(_) => {
+            #[cfg(test)]
+            super::run_hook(&sl.hooks.key_before_card_fence);
+            let w = sl.card_fence.load(Ordering::Acquire);
+            if !fence_quiet(w) {
+                return done(ErrorCode::KeyNotWritten);
+            }
+            Some(w)
+        }
+    };
     // 2. The launch and the card, read afresh.
     let (thread, launch, card) = (req.thread, req.launch, req.card);
     let Some((t, l, c)) = crate::supervisor::read_bounded(&sup, move |r| {
@@ -591,7 +598,7 @@ async fn key_op(sup: Arc<Supervisor>, req: KeyReq) -> EffectOutcome {
                     }
                     // `SeqCst`: either this load sees a dismissal's advance, or that
                     // dismissal's job sees this unit unrecorded (`human_flag`).
-                    if card.is_some() && card_fence.load(Ordering::SeqCst) != card_word {
+                    if card_word.is_some_and(|w| card_fence.load(Ordering::SeqCst) != w) {
                         return Err("card_dismissed".into());
                     }
                     Ok(())

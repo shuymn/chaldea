@@ -8,10 +8,11 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use chaldea_core::adapter::HostOs;
-use chaldea_core::ids::{Agent, ApprovalId, LaunchId};
+use chaldea_core::ids::{Agent, ApprovalId, LaunchId, StreamId};
 use chaldea_core::input::{GateDecision, InputState};
 use chaldea_core::payload::ApprovalOutcome;
 use chaldea_core::state::TurnState;
+use chaldea_pty_runtime::fake::ProbePoint;
 use serde_json::{Value, json};
 
 use super::evidence::{advance, count};
@@ -20,6 +21,7 @@ use super::human::{key, outcome};
 use super::{Live, SRig};
 use crate::store::TokenKind;
 use crate::store::test_faults::CommitFault;
+use crate::supervisor::Pause;
 use crate::supervisor::send::SETTLE;
 use crate::supervisor::tests::cid;
 use crate::supervisor::tests::support::http::{Reply, spawn_send};
@@ -205,9 +207,32 @@ fn assert_dismissal_tail(rig: &SRig, live: &Live, cards: &[ApprovalId]) {
     );
 }
 
+/// The commits naming `live`'s thread received on `commits`, the last at its head now.
+/// Called after a command's reply: the store writer published those commits before it ran
+/// the reply's receipt completion.
+fn thread_commits(
+    rig: &SRig,
+    live: &Live,
+    commits: &mut tokio::sync::broadcast::Receiver<crate::store::Committed>,
+) -> usize {
+    let head = u64::try_from(rig.events(live.t).len()).unwrap();
+    let mut seen = Vec::new();
+    while let Ok(c) = commits.try_recv() {
+        seen.extend(
+            c.heads
+                .iter()
+                .filter(|h| h.stream_id == StreamId::Thread(live.t))
+                .map(|h| h.head_seq),
+        );
+    }
+    assert_eq!(seen.last(), Some(&head), "{seen:?}");
+    seen.len()
+}
+
 /// EC-2: a dismissal naming both open cards closes them `superseded` and asserts readiness
-/// in one transaction (a refused `COMMIT` leaves none of its events; the retry appends each
-/// once).
+/// in one transaction: a `COMMIT` refused after the job ran leaves the thread's head, both
+/// cards, the turn, and the readiness as they were until the retry, which appends each
+/// event once in one commit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dismiss_closes_confirmed_cards() {
     for fault in [false, true] {
@@ -215,29 +240,40 @@ async fn dismiss_closes_confirmed_cards() {
         let live = rig.claude().await;
         let a = turn_to_card(&rig, &live, "m2").await;
         let b = card(&rig, &live, "echo two").await;
-        let faults = rig.srv.store.store().faults();
+        let sl = rig.sl(&live);
+        let events = rig.events(live.t).len();
+        let readiness = rig.launch(live.l).readiness;
+        let store = rig.srv.store.store().clone();
+        let backoff = fault.then(|| rig.pauses.arm(Pause::RecordBackoff));
         if fault {
-            *faults.commit.lock().unwrap() = Some(CommitFault::BusyBeforeCommit);
+            let s = store.clone();
+            set(&sl.hooks.ready_before_job, move || {
+                *s.faults().commit.lock().unwrap() = Some(CommitFault::BusyBeforeCommit);
+            });
         }
-        let id = cid();
-        let mut r = rig
-            .cmd_as(&rig.owner, "ready", id, &dismiss_args(&live, &[b, a]))
-            .await;
-        if fault {
-            // The refused `COMMIT` rolled the whole job back; the retry records it once.
-            assert_eq!(refusal(&r), (503, json!("busy")));
-            assert!(rig.of_kind(live.t, "approval_resolved").is_empty());
-            assert_eq!(count(&rig, &live, "owner_asserted"), 0);
-            r = rig
-                .cmd_as(&rig.owner, "ready", id, &dismiss_args(&live, &[b, a]))
-                .await;
+        let mut commits = rig.sup.store.subscribe();
+        let reply = ready_in_background(&rig, cid(), &dismiss_args(&live, &[b, a]));
+        if let Some(armed) = backoff {
+            let reached = armed.reached;
+            tokio::task::spawn_blocking(move || reached.recv_timeout(Duration::from_secs(10)))
+                .await
+                .unwrap()
+                .expect("the rolled-back attempt's backoff");
+            assert!(
+                store.faults().commit.lock().unwrap().is_none(),
+                "the fault was taken"
+            );
+            assert_eq!(rig.events(live.t).len(), events, "the thread's head");
+            assert_eq!((outcome(&rig, a), outcome(&rig, b)), (None, None));
+            assert_eq!(rig.thread(live.t).state.turn, TurnState::AwaitingApproval);
+            assert_eq!(rig.launch(live.l).readiness, readiness);
+            rig.clock.resume();
+            armed.release.send(()).unwrap();
         }
+        let r = reply.await.unwrap();
         assert_eq!(r.status, 200, "{:?}", body(&r));
         assert_eq!(body(&r), json!({ "launch_id": live.l }));
-        assert!(
-            faults.commit.lock().unwrap().is_none(),
-            "the fault was taken"
-        );
+        assert_eq!(thread_commits(&rig, &live, &mut commits), 1, "one commit");
         let mut cards = [a, b];
         cards.sort_unstable();
         assert_dismissal_tail(&rig, &live, &cards);
@@ -260,11 +296,18 @@ async fn dismiss_after_card_esc_acked() {
     let id = rig.send(&live, "OK").await;
     rig.pass(&live).await;
     assert_eq!(rig.input(id).state, InputState::Queued);
+    let before = live.child.input().len();
     assert_eq!(dismiss(&rig, &live, &[c]).await.status, 200);
     rig.until_input(id, InputState::Sent).await;
     rig.hook(&live, "UserPromptSubmit", &json!({ "prompt": "OK" }))
         .await;
     assert_eq!(rig.input(id).state, InputState::Acked);
+    rig.pass(&live).await;
+    assert_eq!(
+        live.child.input()[before..],
+        *b"\x1b[200~OK\x1b[201~\r",
+        "the one paste and its Enter"
+    );
     rig.stop().await;
 }
 
@@ -319,27 +362,36 @@ async fn dismiss_paste_off_then_on() {
     rig.stop().await;
 }
 
-/// EC-4: a set that is not the launch's open cards at the job (a card opened, or the last
-/// card resolved, while the effect waits before its job; a superset; a disjoint set; none
-/// open) answers `card_open` and appends nothing of the dismissal.
+/// EC-4: a set that is not the launch's open cards at the job (while the effect waits
+/// before its job: a card opened, the last card resolved, or one of two named cards resolved
+/// so the set became a superset; at the effect: a superset, a disjoint set, none open)
+/// answers `card_open` and appends nothing of the dismissal.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dismiss_set_mismatch_refused() {
-    for change in ["opened", "resolved"] {
+    for change in ["opened", "resolved", "superset"] {
         let rig = SRig::new().await;
         let live = rig.claude().await;
         let a = turn_to_card(&rig, &live, "m2").await;
+        let mut ids = vec![a];
+        if change == "superset" {
+            ids.push(card(&rig, &live, "echo b").await);
+        }
         let sl = rig.sl(&live);
         let (entered, go, p) = point();
         set(&sl.hooks.ready_before_job, p);
-        let reply = ready_in_background(&rig, cid(), &dismiss_args(&live, &[a]));
+        let reply = ready_in_background(&rig, cid(), &dismiss_args(&live, &ids));
         entered.await.unwrap();
         match change {
             "opened" => {
                 card(&rig, &live, "echo late").await;
             }
-            _ => {
+            "resolved" => {
                 completion(&rig, &live, "echo m2").await;
                 assert_eq!(outcome(&rig, a), Some(ApprovalOutcome::Ran));
+            }
+            _ => {
+                completion(&rig, &live, "echo b").await;
+                assert_eq!(outcome(&rig, ids[1]), Some(ApprovalOutcome::Ran));
             }
         }
         let events = rig.events(live.t).len();
@@ -423,8 +475,13 @@ async fn dismiss_receipts() {
         .await;
     assert_eq!((again.status, body(&again)), (200, body(&done)), "replayed");
     assert_eq!(outcome(&rig, b), None, "the replay closed nothing");
-    // A recorded refusal, replayed after its set became the open one.
-    let c = ApprovalId(uuid::Uuid::new_v4());
+    // A recorded refusal, replayed after its set became the open one: `c` opens after it.
+    let hc = rig.hook_of(
+        &live,
+        "PermissionRequest",
+        &json!({ "tool_name": "Bash", "tool_input": { "command": "echo c" } }),
+    );
+    let c = ApprovalId(hc.emit);
     let refused = cid();
     let mut ids = vec![b, c];
     ids.sort_unstable();
@@ -432,10 +489,13 @@ async fn dismiss_receipts() {
         .cmd_as(&rig.owner, "ready", refused, &dismiss_args(&live, &ids))
         .await;
     assert_eq!(refusal(&r), (409, json!("card_open")));
+    assert_eq!(rig.post_for(&live, &hc).await.status, 200);
+    assert_eq!(outcome(&rig, c), None, "the named set is now the open one");
     let r = rig
         .cmd_as(&rig.owner, "ready", refused, &dismiss_args(&live, &ids))
         .await;
     assert_eq!(refusal(&r), (409, json!("card_open")), "replayed refusal");
+    assert_eq!((outcome(&rig, b), outcome(&rig, c)), (None, None));
     // The set's order has no meaning: the same set in another order is the same request.
     let reversed: Vec<ApprovalId> = ids.iter().rev().copied().collect();
     let r = rig
@@ -456,15 +516,16 @@ async fn dismiss_receipts() {
     let (entered, go, p) = point();
     set(&sl.hooks.ready_before_job, p);
     let pending = cid();
-    let reply = ready_in_background(&rig, pending, &dismiss_args(&live, &[b]));
+    let reply = ready_in_background(&rig, pending, &dismiss_args(&live, &ids));
     entered.await.unwrap();
     let r = rig
-        .cmd_as(&rig.owner, "ready", pending, &dismiss_args(&live, &[b]))
+        .cmd_as(&rig.owner, "ready", pending, &dismiss_args(&live, &ids))
         .await;
     assert_eq!(refusal(&r), (409, json!("in_progress")));
     go.send(()).unwrap();
     assert_eq!(reply.await.unwrap().status, 200);
     assert_eq!(outcome(&rig, b), Some(ApprovalOutcome::Superseded));
+    assert_eq!(outcome(&rig, c), Some(ApprovalOutcome::Superseded));
     rig.stop().await;
 }
 
@@ -548,6 +609,108 @@ async fn card_key_during_dismissal() {
     rig.stop().await;
 }
 
+/// EC-7, competing refusals: a set mismatch while a card key's unit is unrecorded answers
+/// `unit_running` (the job's order), and `card_open` once the unit is recorded.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dismiss_unit_running_before_card_open() {
+    let rig = SRig::new().await;
+    let live = rig.claude().await;
+    let a = turn_to_card(&rig, &live, "m2").await;
+    let stale = ApprovalId(uuid::Uuid::new_v4());
+    let sl = rig.sl(&live);
+    let (entered, go, p) = point();
+    set(&sl.hooks.completion, p);
+    let k = key_in_background(&rig, &live, a);
+    entered.await.unwrap();
+    let r = dismiss(&rig, &live, &[a, stale]).await;
+    assert_eq!(refusal(&r), (409, json!("unit_running")));
+    go.send(()).unwrap();
+    assert_eq!(body(&k.await.unwrap())["outcome"], json!("written"));
+    rig.until("the key recorded", || {
+        sl.human_flag.load(Ordering::SeqCst) == 0
+    })
+    .await;
+    let r = dismiss(&rig, &live, &[a, stale]).await;
+    assert_eq!(refusal(&r), (409, json!("card_open")), "the control");
+    assert_eq!(outcome(&rig, a), None);
+    rig.stop().await;
+}
+
+/// EC-7: the card fence stays held from the advance to the job's outcome. A card key admitted
+/// while the dismissal waits before its job, and released while the job (past its human
+/// check) waits at its `COMMIT`, writes zero bytes, whether that `COMMIT` goes through or
+/// is refused and retried. Were the fence released early, the key would read the card still
+/// open and its writer, held at dispatch, would write after the commit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn card_key_while_dismissal_commits() {
+    for rollback in [false, true] {
+        let rig = SRig::new().await;
+        let live = rig.claude().await;
+        let a = turn_to_card(&rig, &live, "m2").await;
+        let sl = rig.sl(&live);
+        let probe = rig.probe(&live).await;
+        let (d_in, d_go, p) = point();
+        set(&sl.hooks.ready_before_job, p);
+        let reply = ready_in_background(&rig, cid(), &dismiss_args(&live, &[a]));
+        d_in.await.unwrap();
+        let (k_in, k_go, p) = point();
+        set(&sl.hooks.key_before_card_fence, p);
+        let k = key_in_background(&rig, &live, a);
+        k_in.await.unwrap();
+        let store = rig.srv.store.store().clone();
+        let (c_in, c_go, p) = point();
+        *store.faults().before_commit.lock().unwrap() = Some(Box::new(p));
+        if rollback {
+            *store.faults().commit.lock().unwrap() = Some(CommitFault::BusyBeforeCommit);
+        }
+        d_go.send(()).unwrap();
+        c_in.await.unwrap();
+        // The key's effect ends with its receipt's completion attempt (queued behind the
+        // held `COMMIT`), or its writer waits at dispatch.
+        let shared = crate::http::tests::shared(&rig.srv);
+        let ended = shared.faults.completion_attempts().len();
+        let n = probe.count(ProbePoint::Dispatching);
+        let park = probe.park(ProbePoint::Dispatching);
+        let bytes = live.child.input();
+        k_go.send(()).unwrap();
+        rig.until("the key ended or reached its dispatch", || {
+            shared.faults.completion_attempts().len() > ended
+                || probe.count(ProbePoint::Dispatching) > n
+        })
+        .await;
+        if rollback {
+            rig.clock.resume();
+        }
+        c_go.send(()).unwrap();
+        let r = reply.await.unwrap();
+        assert_eq!(r.status, 200, "{rollback}: {:?}", body(&r));
+        drop(park);
+        let k = k.await.unwrap();
+        assert_eq!(refusal(&k), (409, json!("key_not_written")), "{rollback}");
+        assert_eq!(live.child.input(), bytes, "{rollback}: zero bytes");
+        assert_eq!(outcome(&rig, a), Some(ApprovalOutcome::Superseded));
+        rig.stop().await;
+    }
+}
+
+/// F5: a plain `ready` never moves the card fence.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn plain_ready_leaves_card_fence() {
+    let rig = SRig::new().await;
+    let live = rig.claude().await;
+    let sl = rig.sl(&live);
+    let word = sl.card_fence.load(Ordering::SeqCst);
+    let (entered, go, p) = point();
+    set(&sl.hooks.ready_before_job, p);
+    let reply = ready_in_background(&rig, cid(), &json!({ "thread_id": live.t }));
+    entered.await.unwrap();
+    assert_eq!(sl.card_fence.load(Ordering::SeqCst), word, "before its job");
+    go.send(()).unwrap();
+    assert_eq!(reply.await.unwrap().status, 200);
+    assert_eq!(sl.card_fence.load(Ordering::SeqCst), word, "after it");
+    rig.stop().await;
+}
+
 /// EC-8: a send opened and not yet submitted is still written across a refused dismissal
 /// (the dismissal never touches the launch fence).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -568,17 +731,23 @@ async fn dismiss_keeps_open_send() {
     rig.stop().await;
 }
 
-/// EC-9: the dismissal's commit wakes the worker: with the clock stopped (no tick), the
-/// queued input is written.
+/// EC-9: the dismissal's commit wakes the worker: with the clock stopped (no tick) and the
+/// worker asleep, with no pass asked for, the queued input is written.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn dismiss_wakes_worker() {
     let rig = SRig::new().await;
     let live = rig.claude().await;
     let c = turn_to_card(&rig, &live, "m2").await;
     card_esc(&rig, &live, c).await;
-    let id = rig.send(&live, "OK").await;
-    rig.pass(&live).await;
     rig.clock.stop();
+    let sl = rig.sl(&live);
+    let id = rig.send(&live, "OK").await;
+    let slept = sl.slept.load(Ordering::SeqCst);
+    rig.until("the worker sleeps", || {
+        sl.slept.load(Ordering::SeqCst) > slept
+    })
+    .await;
+    assert_eq!(rig.input(id).state, InputState::Queued);
     assert_eq!(dismiss(&rig, &live, &[c]).await.status, 200);
     rig.until_input(id, InputState::Sent).await;
     rig.stop().await;
@@ -733,6 +902,47 @@ async fn dismiss_then_sb14_ready() {
     rig.cmd_ok("ready", &json!({ "thread_id": live.t }), 200)
         .await;
     rig.until_input(next, InputState::Sent).await;
+    rig.stop().await;
+}
+
+/// EC-13, the raw leg: after a raw Esc the released send ends `unconfirmed`; the owner
+/// resolves it delivered, its turn's `Stop` does not settle, and one more pinned `ready`
+/// releases the next send.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn dismiss_after_raw_esc_resolved_then_ready() {
+    let rig = SRig::new().await;
+    let live = rig.claude().await;
+    rig.clock.stop();
+    let c = turn_to_card(&rig, &live, "m2").await;
+    raw_esc(&rig, &live).await;
+    let id = rig.send(&live, "OKAY-1").await;
+    assert_eq!(dismiss(&rig, &live, &[c]).await.status, 200);
+    rig.until_input(id, InputState::Sent).await;
+    rig.hook(&live, "UserPromptSubmit", &json!({ "prompt": "OKAY-1" }))
+        .await;
+    assert_eq!(rig.input(id).state, InputState::Unconfirmed);
+    rig.cmd_ok(
+        "input_resolve",
+        &json!({ "input_id": id, "delivered": true }),
+        200,
+    )
+    .await;
+    assert_eq!(rig.input(id).state, InputState::Acked);
+    rig.hook(&live, "Stop", &json!({})).await;
+    advance(&rig, &live, SETTLE).await;
+    advance(&rig, &live, SETTLE).await;
+    assert_eq!(count(&rig, &live, "stop_settled"), 0, "no settle");
+    let next = rig.send(&live, "next").await;
+    rig.pass(&live).await;
+    assert_eq!(rig.input(next).state, InputState::Queued);
+    rig.cmd_ok(
+        "ready",
+        &json!({ "thread_id": live.t, "expected_launch_id": live.l }),
+        200,
+    )
+    .await;
+    rig.until_input(next, InputState::Sent).await;
+    assert_eq!(occurrences(&live, b"OKAY-1"), 1, "never resent");
     rig.stop().await;
 }
 

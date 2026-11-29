@@ -290,6 +290,8 @@ pub(crate) struct SendHooks {
     /// Runs in a `ready` effect before it submits its job, after a dismissal advanced the
     /// card fence.
     pub ready_before_job: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs in a card key's effect before it loads the card fence.
+    pub key_before_card_fence: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs in a card key's effect after its fresh reads, before its unit is submitted.
     pub key_after_reads: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs inside the open job (on the store writer).
