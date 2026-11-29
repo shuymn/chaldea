@@ -169,4 +169,28 @@ describe("cards.arrivals", () => {
     // The new copy's replay from zero applies the request again: the marks only grow.
     expect(marks(sim)).toEqual({ requested: before.requested + 1, replaced: before.replaced + 1 });
   });
+
+  test("a thread's first snapshot, with no copy before it, advances replaced", () => {
+    const sim = seeded();
+    for (let k = 0; k < 9; k++) sim.server.message(T, 3);
+    sim.dispatch({ type: "select", thread: T });
+    const fwd = readOf(sim, S);
+    sim.serve(fwd);
+    const d = sim.responses.find((r) => r.id === fwd);
+    expect(d?.result.kind === "ok" && d.result.body.mode === "snapshot" && d.result.body.reason).toBe("too_many_events");
+    expect(sim.state.streams[S]?.copy ?? null).toBeNull();
+    sim.deliverId(fwd);
+    expect(threadCopy(sim.state, T)).not.toBeNull();
+    expect(marks(sim)).toEqual({ requested: 0, replaced: 1 });
+  });
+
+  test("an unfollow of a thread with no copy (its read answered 404) advances nothing", () => {
+    const sim = seeded();
+    sim.dispatch({ type: "select", thread: T });
+    const fwd = readOf(sim, S);
+    sim.fail(fwd, { kind: "status", status: 404, retryAfter: null });
+    sim.deliverId(fwd);
+    expect(sim.state.streams[S]).toBeUndefined();
+    expect(marks(sim)).toEqual(NO_ARRIVALS);
+  });
 });

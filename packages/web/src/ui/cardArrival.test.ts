@@ -15,7 +15,8 @@ import type { Action } from "../sync/effects";
 import { threadId } from "../sync/model/server";
 import { seeded } from "../sync/ops";
 import type { Runner } from "../sync/runner";
-import { threadCopy, threadStream } from "../sync/state";
+import type { Sim } from "../sync/sim";
+import { HOST, threadCopy, threadStream } from "../sync/state";
 import { AttachController, type AttachSocket, CHOOSE_OPENED, CHOOSE_RESYNCED } from "../terminal/attach";
 import type { Emulator } from "../terminal/ghostty";
 import { CardMemory } from "../terminal/keys";
@@ -68,10 +69,12 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-/** A live, operating view of `T` on `L1`, over the real sync copy, with `A1` open if `open`. */
-async function viewing(open: boolean) {
+/**
+ * The seeded sim with `T` running on `L1`, its dispatch wrapped so listeners run after every
+ * reducer step as the page's `Runner` runs them, and the responses it took recorded.
+ */
+function notifying() {
   const sim = seeded();
-  // The sync runner as `cardPort` reads it: listeners run after every reducer step.
   const listeners = new Set<() => void>();
   const responses: Extract<Action, { type: "response" }>[] = [];
   const step = sim.dispatch.bind(sim);
@@ -83,10 +86,11 @@ async function viewing(open: boolean) {
   };
   sim.server.status(T, "process", "running");
   sim.server.launchReserved(T, L1);
-  sim.dispatch({ type: "select", thread: T });
-  if (open) sim.server.approvalRequested(T, A1, "Bash");
-  sim.quiesce();
+  return { sim, listeners, responses };
+}
 
+/** A controller over the page's `cardPort` for `sim`, live and operating on `L1`. */
+async function attachedView(sim: Sim, listeners: Set<() => void>) {
   const sync = {
     getState: () => sim.state,
     subscribe: (l: () => void) => {
@@ -96,7 +100,6 @@ async function viewing(open: boolean) {
   } as unknown as Runner;
   const commands = { getState: () => ({ slots: {} }), subscribe: () => () => {} } as unknown as CommandRunner;
   const port = cardPort(sync, commands, T);
-  expect(port.copy()).toMatchObject({ current: true, cards: open ? [{ approvalId: A1, launch: L1 }] : [] });
 
   const sockets: FakeSocket[] = [];
   const ctl = new AttachController(T, {
@@ -130,6 +133,17 @@ async function viewing(open: boolean) {
     grid: [],
   });
   ctl.setOperate(true);
+  return { port, ctl, ws };
+}
+
+/** A live, operating view of `T` on `L1`, over the real sync copy, with `A1` open if `open`. */
+async function viewing(open: boolean) {
+  const { sim, listeners, responses } = notifying();
+  sim.dispatch({ type: "select", thread: T });
+  if (open) sim.server.approvalRequested(T, A1, "Bash");
+  sim.quiesce();
+  const { port, ctl, ws } = await attachedView(sim, listeners);
+  expect(port.copy()).toMatchObject({ current: true, cards: open ? [{ approvalId: A1, launch: L1 }] : [] });
   const attempt = ctl.getState().attempt;
 
   /** Runs `write` on the server, then syncs: the one forward response of the thread it caused. */
@@ -213,7 +227,7 @@ describe("keybar.raw_arrival", () => {
     ctl.dispose();
   });
 
-  test("a snapshot replacing the copy stops a raw bar with the resync cause; raw keys once, then a fresh press writes", async () => {
+  test("a snapshot replacing the copy stops a raw bar (an open card shows its own cause); raw keys once, then a fresh press writes", async () => {
     const { sim, ctl, ws, synced, unchanged } = await viewing(true);
     ctl.useRawKeys();
     expect(ctl.getState().bar.mode).toBe("unbound");
@@ -267,6 +281,64 @@ describe("keybar.raw_arrival", () => {
     expect(ctl.getState().bar).toMatchObject({ mode: "plain", cards: [] });
     ctl.barKey("enter", 0);
     expect(ws.inputs()).toEqual([{ binary: "\r" }]);
+    ctl.dispose();
+  });
+
+  /** B requested and superseded, then enough output that the next read is a snapshot. */
+  const hidden = (sim: Sim) => {
+    sim.server.approvalRequested(T, A2, "Edit");
+    sim.server.approvalResolved(T, A2, "superseded");
+    for (let k = 0; k < 7; k++) sim.server.message(T, 3);
+  };
+
+  test("the view opened before the thread has a copy: a first snapshot hiding a card stops the bar", async () => {
+    const { sim, listeners, responses } = notifying();
+    sim.dispatch({ type: "select", thread: T });
+    expect(threadCopy(sim.state, T)).toBeNull();
+    const { ctl, ws } = await attachedView(sim, listeners);
+    expect(ctl.getState().bar.mode).toBe("plain");
+    hidden(sim);
+    sim.quiesce();
+    const forward = responses.filter((r) => r.result.kind === "ok" && r.result.body.stream_id === threadStream(T));
+    // The thread's first answer is a snapshot past the hidden card.
+    const first = forward[0]?.result;
+    expect(first?.kind === "ok" && first.body.mode === "snapshot" && first.body.reason).toBe("too_many_events");
+    expect(threadCopy(sim.state, T)?.cards).toEqual([]);
+    expect(ctl.getState().bar).toMatchObject({ mode: "choose", current: true, cause: CHOOSE_RESYNCED });
+    ctl.barKey("enter", 0);
+    expect(ws.inputs()).toEqual([]);
+    ctl.useRawKeys();
+    ctl.barKey("enter", 0);
+    expect(ws.inputs()).toEqual([{ binary: "\r" }]);
+    ctl.dispose();
+  });
+
+  test("the view opened after an epoch switch dropped the copy: the new epoch's first snapshot hiding a card stops the bar", async () => {
+    const { sim, listeners } = notifying();
+    sim.dispatch({ type: "select", thread: T });
+    sim.quiesce();
+    sim.restart();
+    sim.server.swap([2]);
+    sim.server.status(T, "process", "running");
+    sim.server.launchReserved(T, L1);
+    // The host reports the new epoch first: the thread's copy is dropped.
+    for (let i = 0; i < 50 && sim.flight(HOST, "forward") === undefined; i++) {
+      sim.connect();
+      if (sim.flight(HOST, "forward") === undefined) sim.advance(1000);
+    }
+    const host = sim.flight(HOST, "forward");
+    if (host === undefined) throw new Error("no host read");
+    sim.serve(host);
+    sim.deliverId(host);
+    expect(sim.state.streams[threadStream(T)]?.copy).toBeNull();
+    const { ctl, ws } = await attachedView(sim, listeners);
+    expect(ctl.getState().bar.mode).toBe("plain");
+    hidden(sim);
+    sim.quiesce();
+    expect(threadCopy(sim.state, T)?.cards).toEqual([]);
+    expect(ctl.getState().bar).toMatchObject({ mode: "choose", current: true, cause: CHOOSE_RESYNCED });
+    ctl.barKey("enter", 0);
+    expect(ws.inputs()).toEqual([]);
     ctl.dispose();
   });
 });

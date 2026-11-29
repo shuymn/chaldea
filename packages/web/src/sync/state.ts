@@ -136,8 +136,8 @@ export type Copy = HostCopy | ThreadCopy;
 /**
  * A thread's card arrival marks (docs/design/t2-terminal.md §2.5): `requested` counts the
  * applied `approval_requested` events, whatever later events of their page do; `replaced`
- * counts the replacements of an existing copy (a snapshot, an epoch switch, an unfollow), whose
- * gap may hide one. Kept outside the copy and its stream, and never reset, so the key bar can
+ * counts every snapshot, and every epoch switch or unfollow that drops an existing copy (once
+ * per response), whose gap may hide one. Kept outside the copy and its stream, and never reset, so the key bar can
  * tell an arrival it never saw as an open card.
  */
 export interface ArrivalMarks {

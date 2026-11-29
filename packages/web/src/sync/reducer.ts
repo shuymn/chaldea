@@ -289,6 +289,8 @@ class Step {
     const switching = this.s.epoch === null || body.epoch !== this.s.epoch;
     // A resync asked for after this request was issued stays due.
     const askedBefore = this.s.streams[key]?.asked ?? false;
+    // An epoch switch that drops this stream's copy counts its replacement already.
+    const dropped = switching && (this.s.streams[key]?.copy ?? null) !== null;
     if (switching) this.switchEpoch(body.epoch);
     const st = this.st(key);
     if (!st) return;
@@ -330,7 +332,8 @@ class Step {
     }
     // A snapshot replaces the copy and makes the stream's other requests older.
     if (!switching) this.olderBackward(key);
-    if (st.copy !== null) this.mark(key, "replaced");
+    // Every snapshot may hide an arrival, the first one included.
+    if (!dropped) this.mark(key, "replaced");
     st.copy = snapshotCopy(body);
     st.hasMore = false;
     st.knownHead = body.as_of_seq;
