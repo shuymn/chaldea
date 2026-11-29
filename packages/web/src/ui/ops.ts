@@ -32,6 +32,8 @@ export interface Ops {
   /** Retry of the attempt the control was shown for. */
   retry(slot: string, attempt: number, name: CommandName): void;
   forget(slot: string): void;
+  /** Shows `text` in the status bar. */
+  notice(text: string): void;
 }
 
 export function bindOps(commands: CommandRunner): Ops {
@@ -89,5 +91,6 @@ export function bindOps(commands: CommandRunner): Ops {
       if (c) commands.retry(slot, attempt, name, targetGate(c));
     },
     forget: (slot) => commands.dispatch({ type: "forget", slot }),
+    notice: (text) => commands.dispatch({ type: "notice", text }),
   };
 }

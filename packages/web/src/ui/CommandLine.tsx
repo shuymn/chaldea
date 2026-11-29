@@ -42,7 +42,8 @@ export function CommandLine(props: { state: State; cmds: CmdState; slot: string;
 
 /**
  * A modal confirmation. `open` drives `showModal()` / `close()`; Escape and Cancel call
- * `onClose`. The parent closes it when the launch it pinned is no longer current.
+ * `onClose`. The parent closes it when the launch it pinned is no longer current. It opens
+ * with focus on its title, so a long body is read from the top, not from the actions below.
  */
 export function ConfirmDialog(props: {
   open: boolean;
@@ -53,12 +54,16 @@ export function ConfirmDialog(props: {
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   const { open } = props;
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
-    if (open && !d.open) d.showModal?.();
+    if (open && !d.open) {
+      d.showModal?.();
+      heading.current?.focus();
+    }
     if (!open && d.open) d.close();
   }, [open]);
   return (
@@ -68,7 +73,7 @@ export function ConfirmDialog(props: {
       className="confirm m-auto max-w-[min(32rem,calc(100vw-2rem))] rounded border border-current bg-[Canvas] p-4 text-[CanvasText]"
       onClose={props.onClose}
     >
-      <h2 id={titleId} className="mb-2 text-lg font-semibold">
+      <h2 ref={heading} id={titleId} tabIndex={-1} className="mb-2 text-lg font-semibold">
         {props.title}
       </h2>
       <div className="mb-3 text-sm">{props.children}</div>

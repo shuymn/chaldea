@@ -1,18 +1,28 @@
 // The selected thread's launch controls (docs/design/w2-composer.md §2.2): Mark ready and
 // Stop confirm in a dialog that pins the launch (a launch change closes it); Mark ready also
 // pins the launch's open cards, which it closes (docs/design/esc-orphan-card.md §2), and a
-// change of that set closes it too. Resume, the
+// change of that set closes it too, saying so in the status bar. Resume, the
 // hint for an exited launch whose death is not confirmed, the thread's `raw_unknown` count,
 // and the results of its ready and stop/resume slots.
 
 import { useEffect, useState } from "react";
 
-import { canReady, hintLaunch, readyCards, readyLaunch, resumeLaunch, slots, stopLaunch } from "../commands/controls";
-import { hintText } from "../commands/messages";
+import {
+  canReady,
+  hintLaunch,
+  readyCards,
+  readyLaunch,
+  resumeLaunch,
+  slots,
+  stopLaunch,
+  threadLabel,
+} from "../commands/controls";
+import { closedText, hintText } from "../commands/messages";
 import { busy, type CmdState } from "../commands/reducer";
 import { type State, threadCopy } from "../sync/state";
 import { CommandLine, ConfirmDialog } from "./CommandLine";
 import type { Ops } from "./ops";
+import { cardPreview } from "./preview";
 
 /** `cards`: for Mark ready, the launch's open cards when the dialog opened, sorted. */
 type Pin = { readonly kind: "ready" | "stop"; readonly launch: string; readonly cards: readonly string[] };
@@ -20,7 +30,7 @@ type Pin = { readonly kind: "ready" | "stop"; readonly launch: string; readonly 
 /**
  * The Ready and Stop confirmations for one thread: `ask` opens one pinned to the launch
  * available now (and, for Ready, its open cards); the dialog closes when that launch stops
- * being the one available, or Ready's cards change.
+ * being the one available, or Ready's cards change, and says why in the status bar.
  */
 export function useLaunchConfirm(state: State, thread: string, ops: Ops) {
   const [pin, setPin] = useState<Pin | null>(null);
@@ -28,7 +38,13 @@ export function useLaunchConfirm(state: State, thread: string, ops: Ops) {
     pin !== null &&
     (pin.kind === "ready" ? !canReady(state, thread, pin.launch, pin.cards) : stopLaunch(state, thread) !== pin.launch);
   useEffect(() => {
-    if (stale) setPin(null);
+    if (!stale || pin === null) return;
+    const why =
+      pin.kind === "stop" || readyLaunch(state, thread) !== pin.launch
+        ? "the launch changed or is not available now"
+        : "the launch's open permission cards changed";
+    ops.notice(`${threadLabel(state, thread)}: ${closedText(pin.kind, why)}`);
+    setPin(null);
   }, [stale]);
   const ask = (kind: Pin["kind"]) => {
     const launch = kind === "ready" ? readyLaunch(state, thread) : stopLaunch(state, thread);
@@ -55,14 +71,20 @@ export function useLaunchConfirm(state: State, thread: string, ops: Ops) {
         {cards.length > 0 && (
           <>
             <p className="mt-1">
-              The CLI shows no hook for these open permission cards. Confirming closes them; do it only once the terminal
-              shows no permission dialog.
+              Confirming closes these permission cards in Chaldea only. If the terminal still shows a permission dialog,
+              a queued prompt and its Enter can answer it: Cancel, dismiss the dialog in the terminal, check the composer
+              is empty, then Mark ready again.
             </p>
-            <ul className="mt-1" aria-label="Open cards">
+            {/* Scrolls by itself so the actions stay reachable; focusable so keys can scroll it. */}
+            <ul
+              className="mt-1 max-h-48 list-disc space-y-1 overflow-y-auto pl-5"
+              role="list"
+              tabIndex={0}
+              aria-label="Open cards"
+            >
               {cards.map((k) => (
                 <li key={k.approvalId} data-card={k.approvalId} className="break-all">
-                  <span className="font-semibold">{k.toolName}</span>{" "}
-                  <code dir="auto">{k.preview.length > 200 ? `${k.preview.slice(0, 200)}…` : k.preview}</code>
+                  <span className="font-semibold">{k.toolName}</span> <code dir="auto">{cardPreview(k.preview)}</code>
                 </li>
               ))}
             </ul>

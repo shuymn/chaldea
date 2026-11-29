@@ -42,6 +42,7 @@ export function refusal(s: State, name: Command["name"], thread: string | null, 
   // for a Retry (their first dispatch uses the latest valid copy).
   const needsCurrent = name !== "spawn" && (retry || (name !== "stop" && name !== "resume"));
   if (needsCurrent && thread !== null && !current(s, threadStream(thread))) return "waiting for the thread to catch up";
+  if (name === "ready") return "the launch is not available or its open permission cards changed";
   return "it is not available now";
 }
 

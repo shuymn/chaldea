@@ -12,6 +12,7 @@ import { attentionEntries, type Entry } from "./attention";
 import { CommandLine } from "./CommandLine";
 import { InputActions } from "./Inputs";
 import type { Ops } from "./ops";
+import { cardPreview } from "./preview";
 import { useLaunchConfirm } from "./ThreadActions";
 
 const TITLE: Record<Entry["kind"], string> = {
@@ -23,9 +24,6 @@ const TITLE: Record<Entry["kind"], string> = {
   awaiting_approval: "Awaiting an approval in the CLI",
   card: "Approval",
 };
-
-/** The banner's `tool_input` preview, in characters. */
-const PREVIEW_CHARS = 200;
 
 /** "Answer in terminal" on one card of a thread. */
 type AnswerCard = (thread: string, approvalId: string, button: HTMLButtonElement) => void;
@@ -69,7 +67,7 @@ function ThreadEntries(props: {
                   {e.card.toolName}
                 </span>
                 <code className="break-all text-sm" dir="auto" data-tool-input="">
-                  {e.card.preview.length > PREVIEW_CHARS ? `${e.card.preview.slice(0, PREVIEW_CHARS)}…` : e.card.preview}
+                  {cardPreview(e.card.preview)}
                 </code>
                 {onAnswer !== undefined && (
                   <button type="button" className="control" onClick={(ev) => onAnswer(thread, e.card.approvalId, ev.currentTarget)}>

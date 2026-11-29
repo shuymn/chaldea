@@ -1,14 +1,15 @@
 // @vitest-environment jsdom
 // Mark ready with open permission cards (docs/design/esc-orphan-card.md §2 "PWA, Mark
 // ready", EC-19): the dialog lists the pinned launch's open cards and sends them; a change of
-// that set or of the launch closes it, and a Retry needs the same set. `card_open` tells the
-// owner what to do, and the gate-timeout entry hints at one more Mark ready when the turn is
-// `unknown`.
+// that set or of the launch closes it, says so in the status bar, and sends nothing, and a
+// Retry needs the same set. `card_open` tells the owner what to do and offers no Retry, and
+// the gate-timeout entry hints at one more Mark ready when the turn is `unknown`.
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { canReady, canRetry, context, readyCards, refusal, slots, targetGate, threadLabel } from "../commands/controls";
+import { classify, type Reply } from "../commands/client";
 import { replyText } from "../commands/messages";
 import { type CmdAction, type CmdEffect, type CmdState, initialCmdState, reduceCommands } from "../commands/reducer";
 import type { CmdInput, CommandRunner } from "../commands/runner";
@@ -17,6 +18,7 @@ import { seeded } from "../sync/ops";
 import type { Sim } from "../sync/sim";
 import { AttentionBanner } from "./AttentionBanner";
 import { bindOps } from "./ops";
+import { cardPreview, PREVIEW_CHARS } from "./preview";
 import { ThreadActions } from "./ThreadActions";
 
 afterEach(cleanup);
@@ -61,18 +63,19 @@ function harness(sim: Sim) {
         ...g,
         label: g.thread === null ? null : threadLabel(sim.state, g.thread),
         allowed: g.allowed(sim.state),
+        why: refusal(sim.state, g.name, g.thread),
         commandId: `c${posts.length}`,
         generation: "gen-1",
       }),
     retry: (slot: string, attempt: number, name: never, allowed: (x: typeof sim.state) => boolean) =>
       run({ type: "retry", slot, attempt, name, allowed: allowed(sim.state), why: refusal(sim.state, name, s.slots[slot]?.thread ?? null, true) }),
   } as unknown as CommandRunner;
-  const busy = () => {
+  const reply = (r: Reply = BUSY) => {
     const last = posts.at(-1);
-    if (last) run({ type: "reply", attempt: last.attempt, reply: BUSY });
+    if (last) run({ type: "reply", attempt: last.attempt, reply: r });
   };
   const args = (k: number) => (JSON.parse(posts[k]!.body) as { args: Record<string, unknown> }).args;
-  return { ops: bindOps(runner), posts, busy, args, state: () => s, sync: () => run({ type: "context", ctx: context(sim.state) }) };
+  return { ops: bindOps(runner), posts, reply, args, state: () => s, sync: () => run({ type: "context", ctx: context(sim.state) }) };
 }
 
 function running(): Sim {
@@ -84,10 +87,10 @@ function running(): Sim {
   return sim;
 }
 
-/** The Mark ready dialog, open or not. */
-const dialog = (): HTMLElement => {
-  const d = [...document.querySelectorAll("dialog")].find((x) => x.querySelector("h2")?.textContent === "Mark the CLI ready?");
-  if (!d) throw new Error("no Mark ready dialog");
+/** The dialog titled `title` (by default Mark ready's), open or not. */
+const dialog = (title = "Mark the CLI ready?"): HTMLDialogElement => {
+  const d = [...document.querySelectorAll("dialog")].find((x) => x.querySelector("h2")?.textContent === title);
+  if (!d) throw new Error(`no dialog "${title}"`);
   return d;
 };
 
@@ -139,9 +142,12 @@ describe("the Mark ready dialog", () => {
     render(<ThreadActions state={sim.state} cmds={h.state()} thread={T} ops={h.ops} />);
     fireEvent.click(screen.getByRole("button", { name: "Mark ready" }));
     const d = dialog();
+    // Focus starts at the title, above the warning and the list, not at the actions below.
+    expect(document.activeElement?.textContent).toBe("Mark the CLI ready?");
     expect(d.textContent).toContain("open and empty");
     expect(d.textContent).toContain("Queued prompts may then be written to it at once.");
-    expect(d.textContent).toContain("Confirming closes them");
+    expect(d.textContent).toContain("Confirming closes these permission cards in Chaldea only.");
+    expect(d.textContent).toContain("a queued prompt and its Enter can answer it");
     const listed = within(d).getByRole("list", { name: "Open cards", hidden: true });
     expect([...listed.querySelectorAll("[data-card]")].map((e) => e.getAttribute("data-card"))).toEqual([A]);
     expect(listed.textContent).toContain("Bash");
@@ -160,7 +166,12 @@ describe("the Mark ready dialog", () => {
     expect(h.args(0)).toEqual({ thread_id: T, expected_launch_id: L1 });
   });
 
-  test("a card opened or closed, or a launch change, closes the dialog and sends nothing", () => {
+  test("a card opened or closed, or a launch change, closes the dialog, says why, and sends nothing", () => {
+    const why = {
+      opened: "the launch's open permission cards changed",
+      closed: "the launch's open permission cards changed",
+      launch: "the launch changed or is not available now",
+    };
     for (const change of ["opened", "closed", "launch"] as const) {
       const sim = running();
       sim.server.approvalRequested(T, A, "Bash");
@@ -168,7 +179,7 @@ describe("the Mark ready dialog", () => {
       const h = harness(sim);
       const { rerender } = render(<ThreadActions state={sim.state} cmds={h.state()} thread={T} ops={h.ops} />);
       fireEvent.click(screen.getByRole("button", { name: "Mark ready" }));
-      expect((dialog() as HTMLDialogElement).open, change).toBe(true);
+      expect(dialog().open, change).toBe(true);
       if (change === "opened") sim.server.approvalRequested(T, B, "Bash");
       else if (change === "closed") sim.server.approvalResolved(T, A, "ran");
       else {
@@ -178,10 +189,47 @@ describe("the Mark ready dialog", () => {
       }
       sim.quiesce();
       act(() => rerender(<ThreadActions state={sim.state} cmds={h.state()} thread={T} ops={h.ops} />));
-      expect((dialog() as HTMLDialogElement).open, change).toBe(false);
+      expect(dialog().open, change).toBe(false);
       expect(h.posts, change).toHaveLength(0);
+      expect(h.state().notice?.text, change).toBe(
+        `${threadLabel(sim.state, T)}: Mark ready: not sent — the confirmation closed because ${why[change]}. Open Mark ready again to review.`,
+      );
       cleanup();
     }
+  });
+
+  test("a card arriving closes a plain ready's dialog, but not Stop's", () => {
+    for (const kind of ["Mark ready", "Stop"] as const) {
+      const sim = running();
+      const h = harness(sim);
+      const { rerender } = render(<ThreadActions state={sim.state} cmds={h.state()} thread={T} ops={h.ops} />);
+      fireEvent.click(screen.getByRole("button", { name: kind }));
+      const d = () => dialog(kind === "Stop" ? "Stop this launch?" : undefined);
+      expect(d().open, kind).toBe(true);
+      sim.server.approvalRequested(T, A, "Bash");
+      sim.quiesce();
+      act(() => rerender(<ThreadActions state={sim.state} cmds={h.state()} thread={T} ops={h.ops} />));
+      expect(d().open, kind).toBe(kind === "Stop");
+      expect(h.posts, kind).toHaveLength(0);
+      cleanup();
+    }
+  });
+
+  test("ready itself refuses a set that is no longer the open one", () => {
+    const sim = running();
+    sim.server.approvalRequested(T, A, "Bash");
+    sim.server.approvalRequested(T, B, "Bash");
+    sim.quiesce();
+    const h = harness(sim);
+    // As when a card arrives after the dialog rendered but before the click.
+    h.ops.ready(T, L1, [A]);
+    h.ops.ready(T, L1, []);
+    expect(h.posts).toHaveLength(0);
+    expect(h.state().notice?.text).toBe(
+      `${threadLabel(sim.state, T)}: Mark ready: not sent — the launch is not available or its open permission cards changed.`,
+    );
+    h.ops.ready(T, L1, [A, B]);
+    expect(h.args(0)).toEqual({ thread_id: T, expected_launch_id: L1, dismiss_approval_ids: [A, B] });
   });
 
   test("the banner's Mark ready pins the cards too, and hints when the turn is unknown", () => {
@@ -202,6 +250,25 @@ describe("the Mark ready dialog", () => {
     act(() => rerender(<AttentionBanner state={sim.state} cmds={h.state()} ops={h.ops} />));
     expect(entry().querySelector("[data-ready-hint]")?.textContent).toContain("one more Mark ready may be needed");
   });
+
+  test("a set change closes the banner's dialog too, and sends nothing", () => {
+    const sim = running();
+    sim.server.inputCreated(T, I1, "x");
+    sim.server.approvalRequested(T, A, "Bash");
+    sim.server.status(T, "attention", [{ kind: "input_gate_timeout", input_id: I1 }]);
+    sim.quiesce();
+    const h = harness(sim);
+    const { rerender } = render(<AttentionBanner state={sim.state} cmds={h.state()} ops={h.ops} />);
+    const entry = screen.getByRole("region", { name: "Attention" }).querySelector('[data-cause="input_gate_timeout"]')!;
+    fireEvent.click(within(entry as HTMLElement).getByRole("button", { name: "Mark ready" }));
+    expect(dialog().open).toBe(true);
+    sim.server.approvalRequested(T, B, "Bash");
+    sim.quiesce();
+    act(() => rerender(<AttentionBanner state={sim.state} cmds={h.state()} ops={h.ops} />));
+    expect(dialog().open).toBe(false);
+    expect(h.posts).toHaveLength(0);
+    expect(h.state().notice?.text).toContain("the launch's open permission cards changed");
+  });
 });
 
 describe("ready Retry and card_open", () => {
@@ -211,7 +278,7 @@ describe("ready Retry and card_open", () => {
     sim.quiesce();
     const h = harness(sim);
     h.ops.ready(T, L1, [A]);
-    h.busy();
+    h.reply();
     const slot = slots.ready(T);
     expect(canRetry(h.state(), sim.state, slot)).toBe(true);
     sim.server.approvalRequested(T, B, "Bash");
@@ -222,9 +289,31 @@ describe("ready Retry and card_open", () => {
     expect(h.posts).toHaveLength(1);
   });
 
+  test("card_open settles the command: it offers no Retry", () => {
+    const sim = running();
+    sim.server.approvalRequested(T, A, "Bash");
+    sim.quiesce();
+    const h = harness(sim);
+    h.ops.ready(T, L1, [A]);
+    const r = classify("ready", 409, '{"code":"card_open"}');
+    expect(r).toEqual({ kind: "settled", status: 409, code: "card_open" });
+    h.reply(r);
+    expect(h.state().slots[slots.ready(T)]?.phase).toBe("settled");
+    expect(canRetry(h.state(), sim.state, slots.ready(T))).toBe(false);
+  });
+
   test("card_open says what changed and what to do, for a set change or a read that timed out", () => {
     expect(replyText({ kind: "settled", status: 409, code: "card_open" })).toBe(
       "Refused: the open permission cards changed, or could not be read in time; nothing was closed. Check the terminal and the listed cards, then Mark ready again.",
     );
+  });
+});
+
+describe("card preview", () => {
+  test("bidi controls are shown as escapes, and the cut never splits a surrogate pair", () => {
+    expect(cardPreview("rm \u202Etxt.exe\u2066")).toBe("rm \\u202Etxt.exe\\u2066");
+    const long = "😀".repeat(PREVIEW_CHARS + 1);
+    expect(cardPreview(long)).toBe(`${"😀".repeat(PREVIEW_CHARS)}…`);
+    expect(cardPreview("x".repeat(PREVIEW_CHARS))).toBe("x".repeat(PREVIEW_CHARS));
   });
 });
