@@ -532,8 +532,6 @@ async fn wait_failed() {
     ] {
         let rig = Rig::with(chaldea_core::adapter::HostOs::Macos, |c| {
             c.kill_budget = std::time::Duration::from_millis(300);
-            // No git probe: its deadline would be the stopped clock's.
-            c.git.clear();
         })
         .await;
         // `Ignore` uses its whole real kill deadline, which a stopped clock never gives; the
@@ -637,8 +635,7 @@ async fn early_session_start(
     use crate::supervisor::Pause;
     use chaldea_core::ids::Agent;
     use chaldea_pty_runtime::process::AncestryEnd;
-    // No git: the stopped clock would give its probe a day-long deadline.
-    let (rig, chains, ingest) = Rig::with_chains(|c| c.git.clear()).await;
+    let (rig, chains, ingest) = Rig::with_chains(|_| {}).await;
     let job = run_out.then(|| ingest.points.arm_job(1));
     let subscribe = run_out.then(|| ingest.points.arm_subscribe());
     let held = rig.pauses.arm(Pause::BeforeStartJob);
