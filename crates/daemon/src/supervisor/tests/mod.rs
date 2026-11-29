@@ -192,8 +192,9 @@ pub(crate) struct Rig {
 /// worker or driver: a worker's pass takes the live map, which an intake or `observe` meeting
 /// it answers with no observation. The send tests' rig turns them on. No git either: the
 /// stopped clock gives the workspace probe a day-long deadline, so a slow git would hold a
-/// spawn's reply past the client's wait; the workspace is the cwd. The probe's own tests
-/// opt in with [`real_git`].
+/// spawn's reply past the client's wait; the workspace id is derived from the canonical cwd.
+/// Tests that need the real git opt in with [`real_git`]; the other probe tests supply
+/// scripted commands.
 pub(crate) fn config(
     pty: &Arc<FakePty>,
     clock: &Arc<SkewClock>,
