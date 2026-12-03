@@ -232,6 +232,12 @@ pub(crate) struct Faults {
     pub(crate) record_retry: Mutex<Option<Duration>>,
     /// The record removal's budget instead of 500 ms.
     pub(crate) record_removal: Mutex<Option<Duration>>,
+    /// The budget the record removal ran with.
+    pub(crate) record_budget: OnceLock<Duration>,
+    /// Each budget check before a removal attempt: `true` when it admitted the attempt.
+    pub(crate) record_checks: Mutex<Vec<bool>>,
+    /// The wait the coordinator's final log flush was given.
+    pub(crate) final_flush: OnceLock<Duration>,
     /// The `stopping` rewrite's budget instead of 500 ms (still within HTTP's).
     pub(crate) stopping_rewrite: Mutex<Option<Duration>>,
     /// The wait between removal attempts was first polled.
@@ -274,6 +280,11 @@ impl Faults {
 
     pub(crate) fn marks(&self) -> Vec<(String, Option<Instant>)> {
         lock(&self.marks).clone()
+    }
+
+    /// Records one budget check before a removal attempt.
+    pub(crate) fn record_check(&self, admitted: bool) {
+        lock(&self.record_checks).push(admitted);
     }
 
     /// Counts a removal of the record and fails it while injected failures remain.

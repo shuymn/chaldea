@@ -431,7 +431,41 @@ async function serveTestBuild(page: Page, origin: string): Promise<void> {
   );
 }
 
-export const test = base.extend<{ daemon: Daemon; claude: "echo" | "missing"; reports: Reports; testBuild: boolean }>({
+/** The test this worker runs now, for `browserWatch`'s line. */
+let running: { readonly title: string; readonly started: number } | null = null;
+
+export const test = base.extend<
+  { daemon: Daemon; claude: "echo" | "missing"; reports: Reports; testBuild: boolean; testWatch: void },
+  { browserWatch: void }
+>({
+  // A browser process that ends while the worker still uses it (a crash, or a kill from
+  // outside) fails the running test only with "Target page, context or browser has been
+  // closed"; this prints one fixed line saying so. Playwright gives a test no exit code or
+  // signal: the CI failure step's crash report summary has those.
+  browserWatch: [
+    async ({ browser }, use) => {
+      let done = false;
+      browser.on("disconnected", () => {
+        if (done) return;
+        const at = running === null ? "between tests" : `during "${running.title}", ${((performance.now() - running.started) / 1000).toFixed(1)} s into it`;
+        console.log(`browser: the ${browser.browserType().name()} browser process disconnected ${at}`);
+      });
+      await use();
+      done = true;
+    },
+    { scope: "worker", auto: true },
+  ],
+  testWatch: [
+    async ({}, use, info) => {
+      running = { title: info.titlePath.join(" › "), started: performance.now() };
+      try {
+        await use();
+      } finally {
+        running = null;
+      }
+    },
+    { auto: true },
+  ],
   // What runs as `claude` (e2e/daemon.ts): FakeCli `echo`, or nothing (`test.use({ claude: "missing" })`).
   claude: ["echo", { option: true }],
   // The emulator-reading rows run the test build (`test.use({ testBuild: true })`); every

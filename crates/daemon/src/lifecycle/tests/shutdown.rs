@@ -82,7 +82,8 @@ fn order_and_ends() {
             "http",
             "participant:first",
             "participant:second",
-            "store"
+            "store",
+            "store_report"
         ]
     );
     assert!(marks[0].1.is_some_and(|e| e <= c - Duration::from_secs(5)));
@@ -90,6 +91,7 @@ fn order_and_ends() {
     assert_eq!(marks[2].1, Some(c - Duration::from_secs(3)));
     assert_eq!(marks[3].1, Some(c - Duration::from_secs(3)));
     assert_eq!(marks[4].1, Some(c));
+    assert_eq!(marks[5].1, Some(c + Duration::from_millis(250)));
     let seen = seen.lock().unwrap();
     assert_eq!(
         seen.iter().map(|s| s.0).collect::<Vec<_>>(),

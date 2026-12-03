@@ -270,6 +270,11 @@ jobs:
       run:
         shell: bash
     steps:
+      # The start of the job, for the failure step's crash reports: a report counts when its
+      # mtime is not older than this file's (a heuristic for "written during this job").
+      - name: Mark the job's start
+        run: touch "$RUNNER_TEMP/job-start"
+
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -324,6 +329,10 @@ jobs:
         working-directory: packages/web
         run: mise exec -- pnpm exec playwright install chromium webkit
 
+      # The failure step's report summary: validated tokens only, no file name or free text.
+      - name: Test the crash report summary
+        run: mise exec -- node --test scripts/crash-reports.test.mjs
+
       # Its global setup builds FakeCli; the release chaldea is already built.
       - name: Run Playwright
         working-directory: packages/web
@@ -339,6 +348,18 @@ jobs:
       - name: Smoke the release binary
         if: needs.changes.outputs.release == 'true'
         run: mise exec -- node scripts/release-smoke.mjs
+
+      # What the OS recorded during this job: one line of validated tokens per Playwright,
+      # WebKit, or JetsamEvent report (scripts/crash-reports.mjs), then the memory pressure
+      # level, swap, and vm_stat.
+      - name: Summarize browser crash reports and memory
+        if: failure()
+        run: |
+          mise exec -- node scripts/crash-reports.mjs "$RUNNER_TEMP/job-start" \
+            "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports \
+            || echo "crash reports: the summary could not run"
+          sysctl kern.memorystatus_vm_pressure_level vm.swapusage hw.memsize || echo "memory: sysctl could not run"
+          vm_stat || echo "memory: vm_stat could not run"
 
   # The release smoke on Windows (docs/design/w1-pwa.md §2.1 "Release").
   web-smoke:
