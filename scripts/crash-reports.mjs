@@ -1,31 +1,31 @@
 // One line per browser crash or jetsam report written during a CI job (the web job's
-// `if: failure()` step): `node scripts/crash-reports.mjs <since-file> <dir>...` prints, for
-// each report in the dirs whose name names Playwright, WebKit, or JetsamEvent and whose mtime
-// is not older than <since-file>'s, the file name, the exception type, the termination reason or
-// signal, and the faulting thread's top 3 frames (symbol and image name). For a JetsamEvent:
-// the largest process and the processes it killed, with their reasons. Report bodies, paths,
-// and URLs are never printed: every printed field is a name or a short code, with anything
-// URL-shaped or path-shaped reduced.
+// `if: failure()` step): `node scripts/crash-reports.mjs <since-file> <dir>...`.
+//
+// A report counts when its name contains Playwright, WebKit, or JetsamEvent, it is a regular
+// file (not a symlink), and its mtime is not older than <since-file>'s. The mtime is a
+// heuristic for "written during this job": a report copied in or touched later counts too.
+//
+// The output goes to a public CI log, so it holds only validated tokens, never free text: a
+// report's index (not its file name), its kind, the process name if allowlisted (else
+// `other`), the exception type, signal, and termination namespace and code if each has its
+// expected shape (else `?`), and `simulated` for a simulated fault report. A jetsam report
+// gives its largest process and the processes it killed, through the same allowlist, with
+// each reason if it has the expected shape. No frame, path, URL, or error message is printed.
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const NAME = /(Playwright|WebKit|JetsamEvent)/i;
 const EXT = /\.(ips|crash)$/;
+const PROCESS = /^(Playwright|MiniBrowser|Safari|WebKit|com\.apple\.WebKit\.(WebContent|Networking|GPU)(\.Development)?)$/;
 
-/** A printed field: no URL, no path beyond its last segment, one line, bounded. */
-export function field(v) {
-  if (v === undefined || v === null) return "-";
-  return String(v)
-    .replace(/[a-z][a-z0-9+.-]*:\/\/\S*/gi, "<url>")
-    .replace(/(?:~|\/[^\s/]+)(?:\/[^\s/]*)+/g, (p) => basename(p))
-    .replace(/\s+/g, " ")
-    .slice(0, 200);
-}
+const proc = (v) => (typeof v === "string" && PROCESS.test(v) ? v : "other");
+const token = (v, re) => (typeof v === "string" && re.test(v) ? v : "?");
+const code = (v) => (Number.isSafeInteger(v) ? String(v) : typeof v === "string" && /^\d+$/.test(v) ? v : "?");
 
-/** The summary line of one `.ips` report's text, or null when it is not JSON as expected. */
-export function ipsLine(name, text) {
+/** The tokens of one `.ips` report's text. */
+export function ipsLine(text) {
   const nl = text.indexOf("\n");
   let head;
   let body;
@@ -33,84 +33,87 @@ export function ipsLine(name, text) {
     head = JSON.parse(text.slice(0, nl));
     body = JSON.parse(text.slice(nl + 1));
   } catch {
-    return `${name}: unreadable`;
+    return "unreadable";
   }
-  if (String(head.bug_type) === "298" || /JetsamEvent/i.test(name)) {
-    const largest = body.largestProcess ?? "-";
+  if (typeof head !== "object" || head === null || typeof body !== "object" || body === null) return "unreadable";
+  if (String(head.bug_type) === "298") {
     const killed = (Array.isArray(body.processes) ? body.processes : [])
-      .filter((p) => p && typeof p === "object" && p.reason)
-      .map((p) => `${field(p.name)} (${field(p.reason)})`);
-    return `${name}: jetsam; largest process ${field(largest)}; killed ${killed.join(", ") || "none"}`;
+      .filter((p) => p && typeof p === "object" && p.reason !== undefined)
+      .map((p) => `${proc(p.name)}/${token(p.reason, /^[a-z-]+$/)}`);
+    return `jetsam largest=${proc(body.largestProcess)} killed=${killed.join(",") || "none"}`;
   }
-  const ex = body.exception ?? {};
-  const term = body.termination ?? {};
-  const termination = [term.namespace, term.indicator ?? term.reason, term.code !== undefined ? `code ${term.code}` : undefined]
-    .filter((x) => x !== undefined)
-    .join(" ");
-  const images = Array.isArray(body.usedImages) ? body.usedImages : [];
-  const threads = Array.isArray(body.threads) ? body.threads : [];
-  const faulting = threads.find((t) => t && t.triggered) ?? threads[body.faultingThread];
-  const frames = (faulting?.frames ?? []).slice(0, 3).map((f) => `${field(f.symbol ?? "?")} [${field(images[f.imageIndex]?.name ?? "?")}]`);
-  return (
-    `${name}: process ${field(body.procName ?? head.app_name)}; exception ${field(ex.type)}${ex.signal ? ` (${field(ex.signal)})` : ""}; ` +
-    `termination ${field(termination || "-")}; frames ${frames.join(" < ") || "none"}` +
-    (head.is_simulated || body.isSimulated ? "; simulated (a fault report; the process went on)" : "")
-  );
+  const ex = typeof body.exception === "object" && body.exception !== null ? body.exception : {};
+  const term = typeof body.termination === "object" && body.termination !== null ? body.termination : {};
+  return [
+    "crash",
+    `process=${proc(body.procName ?? head.app_name)}`,
+    `exception=${token(ex.type, /^EXC_[A-Z_]+$/)}`,
+    `signal=${ex.signal === undefined ? "-" : token(ex.signal, /^SIG[A-Z0-9]+$/)}`,
+    `termination=${token(term.namespace, /^[A-Z_]+$/)}/${code(term.code)}`,
+    ...(head.is_simulated || body.isSimulated ? ["simulated"] : []),
+  ].join(" ");
 }
 
-/** The summary line of one legacy `.crash` text report. */
-export function crashLine(name, text) {
-  const get = (label) => text.match(new RegExp(`^${label}:\\s*(.*)$`, "m"))?.[1];
-  const crashed = get("Crashed Thread")?.match(/^\d+/)?.[0];
-  let frames = [];
-  if (crashed !== undefined) {
-    const at = text.search(new RegExp(`^Thread ${crashed} Crashed:`, "m"));
-    if (at >= 0) {
-      frames = text
-        .slice(at)
-        .split("\n")
-        .slice(1, 4)
-        .map((l) => l.match(/^\d+\s+(\S+)\s+0x[0-9a-f]+\s+(.*?)(?:\s+\+\s+\d+)?$/i))
-        .filter(Boolean)
-        .map((m) => `${field(m[2])} [${field(m[1])}]`);
-    }
-  }
-  return (
-    `${name}: process ${field(get("Process")?.split(" [")[0])}; exception ${field(get("Exception Type"))}; ` +
-    `termination ${field(get("Termination Reason"))}; frames ${frames.join(" < ") || "none"}`
-  );
+/** The tokens of one legacy `.crash` text report. */
+export function crashLine(text) {
+  const get = (label) => text.match(new RegExp(`^${label}:[ \\t]*(.*)$`, "m"))?.[1] ?? "";
+  const exception = get("Exception Type").match(/^(EXC_[A-Z_]+)(?: \((SIG[A-Z0-9]+)\))?$/);
+  const termination = get("Termination Reason").match(/^Namespace ([A-Z_]+), Code (\d+)\b/);
+  return [
+    "crash",
+    `process=${proc(get("Process").split(" [")[0])}`,
+    `exception=${exception?.[1] ?? "?"}`,
+    `signal=${exception?.[2] ?? "-"}`,
+    `termination=${termination ? `${termination[1]}/${termination[2]}` : "?/?"}`,
+  ].join(" ");
 }
 
-/** The lines for `dir`'s matching reports modified at or after `sinceMs`, oldest first. */
-export function summarize(dir, sinceMs) {
+/** The matching regular files of `dir` modified at or after `sinceMs`, oldest first. */
+function reports(dir, sinceMs) {
   let names;
   try {
     names = readdirSync(dir);
   } catch {
     return [];
   }
-  return names
-    .filter((n) => NAME.test(n) && EXT.test(n))
-    .map((n) => ({ n, at: statSync(join(dir, n)).mtimeMs }))
-    .filter((r) => r.at >= sinceMs)
-    .sort((a, b) => a.at - b.at)
-    .map(({ n }) => {
+  const out = [];
+  for (const n of names) {
+    if (!NAME.test(n) || !EXT.test(n)) continue;
+    try {
+      const st = lstatSync(join(dir, n));
+      if (st.isFile() && st.mtimeMs >= sinceMs) out.push({ path: join(dir, n), crash: n.endsWith(".crash"), at: st.mtimeMs });
+    } catch {
+      // Gone or unreadable: skipped.
+    }
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/** One line per report in `dirs` since `sinceMs`, numbered from 1. */
+export function summarize(dirs, sinceMs) {
+  return dirs
+    .flatMap((d) => reports(d, sinceMs))
+    .map((r, i) => {
+      let line;
       try {
-        const text = readFileSync(join(dir, n), "utf8");
-        return n.endsWith(".ips") ? ipsLine(n, text) : crashLine(n, text);
+        const text = readFileSync(r.path, "utf8");
+        line = r.crash ? crashLine(text) : ipsLine(text);
       } catch {
-        return `${n}: unreadable`;
+        line = "unreadable";
       }
+      return `crash report ${i + 1}: ${line}`;
     });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [since, ...dirs] = process.argv.slice(2);
-  if (!since || dirs.length === 0) {
-    console.error("usage: node scripts/crash-reports.mjs <since-file> <dir>...");
-    process.exit(2);
+  let at;
+  try {
+    at = statSync(since).mtimeMs;
+  } catch {
+    console.log("crash reports: no job start marker; nothing summarized");
+    process.exit(0);
   }
-  const at = statSync(since).mtimeMs;
-  const lines = dirs.flatMap((d) => summarize(d, at));
+  const lines = summarize(dirs, at);
   console.log(lines.length === 0 ? "crash reports: none for Playwright, WebKit, or JetsamEvent during this job" : lines.join("\n"));
 }

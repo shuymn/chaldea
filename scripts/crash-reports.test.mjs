@@ -1,16 +1,20 @@
-// The crash-report summary (`node --test scripts/crash-reports.test.mjs`): one line per
-// matching report written since the marker, with no body, path, or URL in the output.
+// The crash-report summary (`node --test scripts/crash-reports.test.mjs`): one line of
+// validated tokens per matching report written since the marker; no file name, free text,
+// path, URL, secret, or workflow command reaches the output.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 
 const SCRIPT = fileURLToPath(new URL("./crash-reports.mjs", import.meta.url));
-const SECRET = "chdt_SECRET";
+
+/** Text no output may hold: secrets, a pairing fragment, URLs, paths, workflow commands. */
+const HOSTILE = "chd_A1 chdp_B2 chdt_C3 #pair=D4 http://127.0.0.1:1/x /Users/someone/y\n::error::E5 ##[group]F6";
+const FORBIDDEN = /chd_|chdp_|chdt_|#pair|:\/\/|\/Users|::error::|##\[|A1|B2|C3|D4|E5|F6/;
 
 const ips = (head, body) => `${JSON.stringify(head)}\n${JSON.stringify(body, null, 2)}`;
 
@@ -18,23 +22,17 @@ const crash = ips(
   { app_name: "Playwright", bug_type: "309" },
   {
     procName: "Playwright",
-    procPath: "/Users/runner/Library/Caches/ms-playwright/webkit-2388/Playwright.app/Contents/MacOS/Playwright",
-    exception: { type: "EXC_BAD_ACCESS", signal: "SIGSEGV", subtype: `KERN_INVALID_ADDRESS at http://127.0.0.1:1/#pair=${SECRET}` },
-    termination: { namespace: "SIGNAL", indicator: "Segmentation fault: 11", code: 11 },
-    usedImages: [{ name: "JavaScriptCore", path: "/Users/someone/private/JavaScriptCore" }, { name: "WebKit" }],
-    threads: [
-      { frames: [{ imageIndex: 1, symbol: "idle" }] },
-      {
-        triggered: true,
-        frames: [
-          { imageIndex: 0, symbol: "JSC::Wasm::Callee::run" },
-          { imageIndex: 0, symbol: `JSC::load(http://example.test/${SECRET})` },
-          { imageIndex: 1, symbol: "WebKit::WebPage::dispatch" },
-          { imageIndex: 1, symbol: "a fourth frame" },
-        ],
-      },
-    ],
+    procPath: `/Users/runner/${HOSTILE}`,
+    exception: { type: "EXC_BAD_ACCESS", signal: "SIGSEGV", subtype: HOSTILE },
+    termination: { namespace: "SIGNAL", indicator: HOSTILE, code: 11 },
+    threads: [{ triggered: true, frames: [{ imageIndex: 0, symbol: HOSTILE }] }],
+    usedImages: [{ name: HOSTILE }],
   },
+);
+
+const hostile = ips(
+  { app_name: HOSTILE, bug_type: "309", is_simulated: 1 },
+  { procName: HOSTILE, exception: { type: HOSTILE, signal: HOSTILE }, termination: { namespace: HOSTILE, code: HOSTILE } },
 );
 
 const jetsam = ips(
@@ -42,82 +40,76 @@ const jetsam = ips(
   {
     largestProcess: "Playwright",
     processes: [
-      { name: "com.apple.WebKit.WebContent", reason: "vm-pageshortage", rpages: 1 },
-      { name: "node", rpages: 2 },
+      { name: "com.apple.WebKit.WebContent", reason: "vm-pageshortage" },
+      { name: HOSTILE, reason: HOSTILE },
+      { name: "node" },
     ],
   },
 );
 
 const legacy = `Process:               Playwright [4242]
-Path:                  /Users/runner/Library/Caches/ms-playwright/Playwright.app/Contents/MacOS/Playwright
+Path:                  /Users/runner/Playwright
 Exception Type:        EXC_CRASH (SIGABRT)
 Termination Reason:    Namespace SIGNAL, Code 6 Abort trap: 6
-Crashed Thread:        2  Dispatch queue: com.apple.main-thread
+Crashed Thread:        2
 
 Thread 2 Crashed:
-0   libsystem_kernel.dylib        	0x0000000180a1 __pthread_kill + 8
-1   libsystem_c.dylib             	0x0000000180b2 abort + 124
-2   WebCore                       	0x0000000180c3 WebCore::crash + 12
-3   WebCore                       	0x0000000180d4 WebCore::later + 1
+0   WebCore   0x0000000180c3 ${HOSTILE}
 `;
 
 function fixture() {
   const d = mkdtempSync(join(tmpdir(), "crash-reports-"));
   const since = join(d, "since");
   writeFileSync(since, "");
-  const old = new Date(Date.now() - 3_600_000);
-  utimesSync(since, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
-  writeFileSync(join(d, "Playwright-2026-11-29-154633.ips"), crash);
-  writeFileSync(join(d, "JetsamEvent-2026-11-29-154634.ips"), jetsam);
-  writeFileSync(join(d, "com.apple.WebKit.WebContent_2026-11-29-154635.crash"), legacy);
-  writeFileSync(join(d, "bash-2026-11-29-154636.ips"), crash);
-  writeFileSync(join(d, "Playwright-2026-11-29-090000.ips"), crash);
-  utimesSync(join(d, "Playwright-2026-11-29-090000.ips"), old, old);
-  writeFileSync(join(d, "WebKit-broken.ips"), "{not json");
+  const t = (s) => new Date(Date.now() + s * 1000);
+  utimesSync(since, t(-60), t(-60));
+  const put = (name, text, s) => {
+    writeFileSync(join(d, name), text);
+    utimesSync(join(d, name), t(s), t(s));
+  };
+  put("Playwright-1.ips", crash, -50);
+  put("JetsamEvent-2.ips", jetsam, -40);
+  put("com.apple.WebKit.WebContent_3.crash", legacy, -30);
+  put(`WebKit-${HOSTILE.replace(/\//g, "_")}.ips`, hostile, -20);
+  put("WebKit-broken.ips", "{not json", -10);
+  put("bash-1.ips", crash, -5);
+  put("Playwright-old.ips", crash, -3600);
+  mkdirSync(join(d, "WebKit-dir.ips"));
+  symlinkSync(join(d, "Playwright-1.ips"), join(d, "Playwright-link.ips"));
   return { d, since };
 }
 
-test("one line per matching report since the marker, without bodies, paths, or URLs", () => {
+const run = (args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8" });
+
+test("one line of validated tokens per matching report since the marker", () => {
   const { d, since } = fixture();
   try {
-    const r = spawnSync(process.execPath, [SCRIPT, since, d, join(d, "missing")], { encoding: "utf8" });
+    const r = run([since, d, join(d, "missing")]);
     assert.equal(r.status, 0, r.stderr);
-    const lines = r.stdout.trim().split("\n");
-    assert.deepEqual(lines.map((l) => l.split(":")[0]).sort(), [
-      "JetsamEvent-2026-11-29-154634.ips",
-      "Playwright-2026-11-29-154633.ips",
-      "WebKit-broken.ips",
-      "com.apple.WebKit.WebContent_2026-11-29-154635.crash",
+    assert.deepEqual(r.stdout.trim().split("\n"), [
+      "crash report 1: crash process=Playwright exception=EXC_BAD_ACCESS signal=SIGSEGV termination=SIGNAL/11",
+      "crash report 2: jetsam largest=Playwright killed=com.apple.WebKit.WebContent/vm-pageshortage,other/?",
+      "crash report 3: crash process=Playwright exception=EXC_CRASH signal=SIGABRT termination=SIGNAL/6",
+      "crash report 4: crash process=other exception=? signal=? termination=?/? simulated",
+      "crash report 5: unreadable",
     ]);
-    const byName = Object.fromEntries(lines.map((l) => [l.split(":")[0], l]));
-    assert.equal(
-      byName["Playwright-2026-11-29-154633.ips"],
-      "Playwright-2026-11-29-154633.ips: process Playwright; exception EXC_BAD_ACCESS (SIGSEGV); termination SIGNAL Segmentation fault: 11 code 11; " +
-        "frames JSC::Wasm::Callee::run [JavaScriptCore] < JSC::load(<url> [JavaScriptCore] < WebKit::WebPage::dispatch [WebKit]",
-    );
-    assert.equal(
-      byName["JetsamEvent-2026-11-29-154634.ips"],
-      "JetsamEvent-2026-11-29-154634.ips: jetsam; largest process Playwright; killed com.apple.WebKit.WebContent (vm-pageshortage)",
-    );
-    assert.equal(
-      byName["com.apple.WebKit.WebContent_2026-11-29-154635.crash"],
-      "com.apple.WebKit.WebContent_2026-11-29-154635.crash: process Playwright; exception EXC_CRASH (SIGABRT); " +
-        "termination Namespace SIGNAL, Code 6 Abort trap: 6; frames __pthread_kill [libsystem_kernel.dylib] < abort [libsystem_c.dylib] < WebCore::crash [WebCore]",
-    );
-    assert.equal(byName["WebKit-broken.ips"], "WebKit-broken.ips: unreadable");
-    assert.doesNotMatch(r.stdout, /SECRET|\/Users\/|:\/\//);
+    assert.doesNotMatch(r.stdout, FORBIDDEN);
+    assert.equal(r.stderr, "");
   } finally {
     rmSync(d, { recursive: true, force: true });
   }
 });
 
-test("no matching report prints one fixed line", () => {
+test("no matching report, and a missing marker, each print one fixed line", () => {
   const d = mkdtempSync(join(tmpdir(), "crash-reports-"));
   try {
     writeFileSync(join(d, "since"), "");
-    const r = spawnSync(process.execPath, [SCRIPT, join(d, "since"), d], { encoding: "utf8" });
-    assert.equal(r.status, 0, r.stderr);
-    assert.equal(r.stdout, "crash reports: none for Playwright, WebKit, or JetsamEvent during this job\n");
+    const none = run([join(d, "since"), d]);
+    assert.equal(none.stdout, "crash reports: none for Playwright, WebKit, or JetsamEvent during this job\n");
+    const marker = run([join(d, `no-marker-${HOSTILE.replace(/\//g, "_")}`), d]);
+    assert.equal(marker.status, 0);
+    assert.equal(marker.stdout, "crash reports: no job start marker; nothing summarized\n");
+    assert.equal(marker.stderr, "");
   } finally {
     rmSync(d, { recursive: true, force: true });
   }
