@@ -218,6 +218,17 @@ impl Coordinator {
     #[cfg(not(test))]
     fn mark(&self, _what: &str, _end: Option<Instant>) {}
 
+    /// [`deadline_first`] with `end` marked as `what`: the mark is the deadline the wait has.
+    fn deadline_marked<F: Future>(
+        &self,
+        what: &str,
+        end: Instant,
+        fut: F,
+    ) -> impl Future<Output = Result<F::Output, Elapsed>> + use<F> {
+        self.mark(what, Some(end));
+        deadline_first(end, fut)
+    }
+
     /// Awaits `fut`, unless a console end is observed first; answers test probes meanwhile.
     async fn guarded<F: Future>(&mut self, fut: F) -> Result<F::Output, Crashed> {
         let mut fut = std::pin::pin!(fut);
@@ -243,7 +254,10 @@ impl Coordinator {
         let reason = report.reason.map_or("clean", FailReason::as_str);
         self.log
             .info(&format!("exiting: code {} ({reason})", report.code.code()));
-        self.log.flush(self.budgets.log_flush);
+        let flush = self.budgets.log_flush;
+        #[cfg(test)]
+        let _ = self.faults.final_flush.set(flush);
+        self.log.flush(flush);
         report
     }
 
@@ -325,6 +339,8 @@ impl Coordinator {
         #[cfg(not(test))]
         let budget = RECORD_REMOVAL;
         let end = Instant::now() + budget;
+        #[cfg(test)]
+        let _ = self.faults.record_budget.set(budget);
         // Why the last attempt failed; once the budget is spent it is the warning.
         let mut failed: Option<String> = None;
         loop {
@@ -376,7 +392,10 @@ impl Coordinator {
             if self.gate.crashed().is_some() {
                 return Err(Crashed);
             }
-            if Instant::now() >= end {
+            let spent = Instant::now() >= end;
+            #[cfg(test)]
+            self.faults.record_check(!spent);
+            if spent {
                 // An earlier refusal or failed re-read says more than the budget's end.
                 match &failed {
                     Some(why) => self.log.warn(why),
@@ -712,10 +731,8 @@ impl Coordinator {
             {
                 p.hold_blocking();
             }
-            match self
-                .guarded(deadline_first(cutoff + b.report_grace, h))
-                .await
-            {
+            let wait = self.deadline_marked("store_report", cutoff + b.report_grace, h);
+            match self.guarded(wait).await {
                 Err(Crashed) => return self.crash_exit(held_now(&st)),
                 Ok(Ok(Ok(r))) => {
                     self.log.info(&format!(

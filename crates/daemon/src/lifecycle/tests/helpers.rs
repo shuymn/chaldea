@@ -45,7 +45,7 @@ fn returned() -> bool {
 
 /// The time since the first stop request, measured from the instant the gate read for its
 /// cutoff (`C − total`), so the controller's own scheduling before the request is not counted
-/// against the run's bounds (design §6.2 PR8-CL-4: "within its cutoff plus 1 s").
+/// against the wall-clock bounds of the tests that read it.
 fn since_request(faults: &Faults, total: Duration) -> Option<Duration> {
     let s = faults.gate.get()?.stopping()?;
     Some((s.cutoff - total).elapsed())
@@ -219,7 +219,12 @@ fn drop_does_not_release() {
 // ---- PR8-CL-4: the lock is kept unless every condition holds ----
 
 /// A writer job held past the cutoff: `writer_exited: false`; `run` returns within its
-/// cutoff plus 1 s.
+/// cutoff plus 1 s, checked through the deadlines the coordinator's steps past `C` were
+/// given, not by wall clock (design §2.10 "Scheduling limits": a scheduling pause or a
+/// synchronous OS call between a check and its effect is outside the bound): the store's
+/// shutdown `C`, its report's wait `C + 250 ms`, the record's removal a 500 ms budget whose
+/// checks admitted exactly the attempts made and none after one refused, and the final log
+/// flush 100 ms. The refusal itself is `shutdown::no_unlink_after_the_record_budget`'s.
 #[test]
 fn blocked_writer_keeps_the_lock() {
     if in_helper() {
@@ -238,13 +243,42 @@ fn blocked_writer_keeps_the_lock() {
                 rx.recv_timeout(WAIT).unwrap();
                 c.stop();
                 std::mem::forget(_ticket);
+                assert!(returned());
+                let f = &c.faults;
+                let cutoff = f.gate.get().unwrap().stopping().unwrap().cutoff;
+                let end = |what: &str| {
+                    f.marks()
+                        .into_iter()
+                        .find(|m| m.0 == what)
+                        .and_then(|m| m.1)
+                };
+                let checks = f.record_checks.lock().unwrap().clone();
+                let attempts = f.record_remove_attempts.load(Ordering::SeqCst);
+                let admitted = checks.iter().filter(|&&a| a).count();
+                let refused_first = checks.iter().position(|&a| !a);
+                report(&format!(
+                    "deadlines store={} report={} removal={} checks={} flush={} detail={:?},{attempts}",
+                    end("store") == Some(cutoff),
+                    end("store_report") == Some(cutoff + Duration::from_millis(250)),
+                    f.record_budget.get() == Some(&Duration::from_millis(500)),
+                    usize::try_from(attempts).unwrap() == admitted
+                        && refused_first.is_none_or(|i| checks[i..].iter().all(|&a| !a)),
+                    f.final_flush.get() == Some(&Duration::from_millis(100)),
+                    checks,
+                ));
             },
         );
     }
     let (mut h, dir) = parent("blocked_writer_keeps_the_lock", &[]);
-    let since = h.expect("since_stop_ms", WAIT);
-    let ms: u64 = field(&since, "since_stop_ms").parse().unwrap();
-    assert!(ms <= 11_000, "{ms} ms; stderr:\n{}", h.stderr());
+    let d = h.expect("deadlines", WAIT);
+    for key in ["store", "report", "removal", "checks", "flush"] {
+        assert_eq!(
+            field(&d, key),
+            "true",
+            "{key}: {d}; stderr:\n{}",
+            h.stderr()
+        );
+    }
     let r = h.expect("returned", WAIT);
     assert_eq!(field(&r, "lock"), "HeldUntilExit", "{r}");
     assert_eq!(field(&r, "reason"), "lock_held_at_exit", "{r}");
