@@ -7,11 +7,12 @@
 import { hintLaunch, readyLaunch, slots, stopLaunch } from "../commands/controls";
 import { hintText } from "../commands/messages";
 import { busy, type CmdState } from "../commands/reducer";
-import { HOST, type State } from "../sync/state";
+import { HOST, type State, threadCopy } from "../sync/state";
 import { attentionEntries, type Entry } from "./attention";
 import { CommandLine } from "./CommandLine";
 import { InputActions } from "./Inputs";
 import type { Ops } from "./ops";
+import { cardPreview, visible } from "./preview";
 import { useLaunchConfirm } from "./ThreadActions";
 
 const TITLE: Record<Entry["kind"], string> = {
@@ -23,9 +24,6 @@ const TITLE: Record<Entry["kind"], string> = {
   awaiting_approval: "Awaiting an approval in the CLI",
   card: "Approval",
 };
-
-/** The banner's `tool_input` preview, in characters. */
-const PREVIEW_CHARS = 200;
 
 /** "Answer in terminal" on one card of a thread. */
 type AnswerCard = (thread: string, approvalId: string, button: HTMLButtonElement) => void;
@@ -41,6 +39,9 @@ function ThreadEntries(props: {
   const { state, cmds, thread, entries, ops, onAnswer } = props;
   const { ask, dialogs } = useLaunchConfirm(state, thread, ops);
   const hint = hintLaunch(state, thread);
+  // A turn that ended with no hook leaves it `unknown`; its `Stop` may not settle, so the
+  // queued input can need one more Mark ready (SB14, docs/design/esc-orphan-card.md §2).
+  const turnUnknown = threadCopy(state, thread)?.turn === "unknown";
   const host = state.streams[HOST]?.copy;
   const info = host?.kind === "host" ? host.threads[thread]?.info : undefined;
   return (
@@ -63,10 +64,10 @@ function ThreadEntries(props: {
             {e.kind === "card" && (
               <>
                 <span className="font-semibold" data-tool="">
-                  {e.card.toolName}
+                  {visible(e.card.toolName)}
                 </span>
                 <code className="break-all text-sm" dir="auto" data-tool-input="">
-                  {e.card.preview.length > PREVIEW_CHARS ? `${e.card.preview.slice(0, PREVIEW_CHARS)}…` : e.card.preview}
+                  {cardPreview(e.card.preview)}
                 </code>
                 {onAnswer !== undefined && (
                   <button type="button" className="control" onClick={(ev) => onAnswer(thread, e.card.approvalId, ev.currentTarget)}>
@@ -90,6 +91,11 @@ function ThreadEntries(props: {
               >
                 Mark ready
               </button>
+            )}
+            {e.kind === "input_gate_timeout" && turnUnknown && (
+              <span className="hint break-words text-sm" data-ready-hint="">
+                The CLI's turn may have ended without a signal: if its composer is empty, one more Mark ready may be needed.
+              </span>
             )}
             {(e.kind === "session_start_timeout" || e.kind === "startup_stall") && (
               <button

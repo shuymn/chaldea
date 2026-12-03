@@ -133,7 +133,7 @@ module thread_input_traces {
   run trace_competing_human_submission =
     readyLaunch
       .then(humanWrite(Attach))
-      .then(ownerReady)
+      .then(ownerReady(0))
       .then(send(1))
       .then(open(1))
       .expect(st.inputs.get(1).competing)
@@ -154,7 +154,7 @@ module thread_input_traces {
       .then(outcome(1))
       .then(windowExpired(1))
       .then(resolveInput(1, false))
-      .then(ownerReady)
+      .then(ownerReady(0))
       .then(send(2))
       .then(open(2))
       .then(dispatch(2))
@@ -272,7 +272,10 @@ module thread_input_traces {
       .expect(not(ownerReadyAllowed(st)) and not(openAllowed(st, 2)))
       .then(writerDone(1, true))
       .expect(not(openAllowed(st, 2)) and last.gate == Closed(WriteAfterEvidence))
-      .then(ownerReady)
+      .then(ownerReady(0))
+      .expect(last.calls == [] and not(ownerReadyAllowed(st)))
+      .then(outcome(1))
+      .then(ownerReady(0))
       .then(open(2))
       .expect(stateOf(st, 2) == Sending)
 
@@ -314,7 +317,7 @@ module thread_input_traces {
       .then(humanWrite(Attach))
       .then(settle)
       .expect(last.gate == Closed(EvidenceOfSameTurn))
-      .then(ownerReady)
+      .then(ownerReady(0))
       .expect(last.gate == Open)
 
   /// mvp §2.3, §2.10: a card key answers its own open card and closes nothing beyond the
@@ -495,7 +498,7 @@ module thread_input_traces {
   run trace_refused_recheck_same_turn_evidence =
     readyLaunch
       .then(humanWrite(Key))
-      .then(ownerReady)
+      .then(ownerReady(0))
       .then(send(1))
       .then(open(1))
       .then(turnStop)
@@ -635,7 +638,7 @@ module thread_input_traces {
       .then(dispatch(1))
       .then(writerDone(1, true))
       .then(outcome(1))
-      .then(ownerReady)
+      .then(ownerReady(0))
       .expect(last.gate == Closed(InputInFlight))
       .then(send(2))
       .then(rejectInput(2))
@@ -716,6 +719,90 @@ module thread_input_traces {
       .then(bind)
       .then(prompt(Set(1)))
       .expect(stateOf(st, 1) == Acked)
+
+  /// docs/design/esc-orphan-card.md E1, E2, E3: a card left open by an Esc the CLI sent no
+  /// hook for. A plain `ready` and a dismissal naming another set are refused with nothing
+  /// done; the dismissal naming the open card closes it and asserts readiness in one step
+  /// (one reducer call, turn `idle`), and the next send opens.
+  run trace_dismiss_orphan_card =
+    readyLaunch
+      .then(prompt(Set()))
+      .then(cardOpen(1))
+      .then(humanWrite(cardKey(st, 1)))
+      .then(ownerReady(0))
+      .expect(last.calls == [] and st.thread.turn == AwaitingApproval and openCards(st) == Set(1))
+      .then(ownerDismiss(st.launch, Set(1, 2)))
+      .expect(last.calls == [] and openCards(st) == Set(1))
+      .then(ownerDismiss(st.launch, Set(1)))
+      .expect(last.calls == [{ kind: Reduce(OwnerDismissedReady), ok: true, changes: [
+        TurnChanged({ from: AwaitingApproval, to: Idle, cause: "readiness_observed" }),
+      ] }])
+      .expect(st.cards.get(1).state == CardSuperseded and st.gp.evidence == OwnerAsserted)
+      .expect(last.gate == Open)
+      .then(send(1))
+      .then(open(1))
+      .expect(not(st.inputs.get(1).competing))
+      .then(dispatch(1))
+      .then(writerDone(1, true))
+      .then(outcome(1))
+      .then(prompt(Set(1)))
+      .expect(stateOf(st, 1) == Acked)
+
+  /// docs/design/esc-orphan-card.md B2: after a raw Esc the dismissal opens the gate, but the
+  /// released send competes with the Esc and its hook leaves it `unconfirmed`; a dismissed
+  /// card refuses its key, and its late resolution changes nothing.
+  run trace_dismiss_after_raw_esc =
+    readyLaunch
+      .then(prompt(Set()))
+      .then(cardOpen(1))
+      .then(humanWrite(Key))
+      .then(ownerDismiss(st.launch, Set(1)))
+      .expect(last.gate == Open)
+      .then(humanWrite(cardKey(st, 1)))
+      .expect(st.cardKeys == [])
+      .then(lateResolve(1))
+      .expect(st.thread == last.prevThread and st.cards.get(1).state == CardSuperseded)
+      .then(send(1))
+      .then(open(1))
+      .expect(st.inputs.get(1).competing)
+      .then(dispatch(1))
+      .then(writerDone(1, true))
+      .then(outcome(1))
+      .then(prompt(Set(1)))
+      .expect(stateOf(st, 1) == Unconfirmed)
+
+  /// The card-free controls of `trace_dismiss_refusals` for a plain `ready`: a stale pin is
+  /// refused and the current pin taken; after a stop, the current pin is refused.
+  run trace_owner_ready_refusals =
+    readyLaunch
+      .then(ownerReady(st.launch + 1))
+      .expect(last.calls == [] and openCards(st) == Set())
+      .then(ownerReady(st.launch))
+      .expect(last.calls.length() == 1)
+      .then(stop)
+      .then(ownerReady(st.launch))
+      .expect(last.calls == [] and openCards(st) == Set())
+
+  /// docs/design/esc-orphan-card.md §2: refusals write nothing. With a unit whose record is
+  /// pending (`unit_running` until the completion job) neither form is taken; after the
+  /// record, a stale pin is `launch_changed`; a stopping launch is `no_live_launch`.
+  run trace_dismiss_refusals =
+    readyLaunch
+      .then(send(1))
+      .then(open(1))
+      .then(dispatch(1))
+      .then(writerDone(1, true))
+      .then(cardOpen(1))
+      .then(ownerDismiss(st.launch, Set(1)))
+      .expect(last.calls == [] and openCards(st) == Set(1) and not(st.inputs.get(1).recorded))
+      .then(outcome(1))
+      .then(ownerDismiss(st.launch + 1, Set(1)))
+      .expect(last.calls == [] and openCards(st) == Set(1))
+      .then(ownerReady(st.launch + 1))
+      .expect(last.calls == [] and openCards(st) == Set(1))
+      .then(stop)
+      .then(ownerDismiss(st.launch, Set(1)))
+      .expect(last.calls == [] and openCards(st) == Set(1) and st.thread.turn == last.prevThread.turn)
 
   /// SB5: an attach write after `launch_started` makes the positional prompt's hook not
   /// attributable.

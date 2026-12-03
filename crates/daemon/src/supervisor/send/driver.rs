@@ -468,8 +468,75 @@ pub(crate) fn readiness_in(
     } else {
         (SourceKind::Daemon, chaldea_core::ids::Actor::Daemon)
     };
-    let launch = basis.launch_id;
     let mut job = ThreadJob::new(t.thread_id, t.agent, t.state.clone(), source, command);
+    readiness_job(
+        &mut job,
+        key,
+        kind,
+        basis,
+        by,
+        &StateInput::ReadinessObserved,
+    )?;
+    job.flush(tx)?;
+    Ok(())
+}
+
+/// A `ready` that dismisses `cards` (`docs/design/esc-orphan-card.md` E3): one
+/// `approval_resolved { superseded }` per card, keyed `command:<cid>:<1 + i>`, then
+/// `readiness_observed { owner_asserted, by: human }` and the `status_changed` of
+/// `OwnerDismissedReady`, in one job.
+///
+/// # Errors
+///
+/// A store error or a rule refusal: the job rolls back.
+pub(crate) fn dismissal_in(
+    tx: &mut crate::store::WriteTx<'_>,
+    t: &ThreadRow,
+    cards: &[chaldea_core::ids::ApprovalId],
+    basis: WriteBasis,
+    command: chaldea_core::ids::CommandId,
+) -> Result<(), crate::store::JobError> {
+    use chaldea_core::payload::{ApprovalOutcome, ApprovalResolved};
+    let launch = basis.launch_id;
+    let mut job = ThreadJob::new(
+        t.thread_id,
+        t.agent,
+        t.state.clone(),
+        SourceKind::Command,
+        Some(command),
+    );
+    for (i, &approval_id) in cards.iter().enumerate() {
+        job.push(
+            super::super::events::command_key(command, 1 + i),
+            TypedEvent::ApprovalResolved(ApprovalResolved {
+                approval_id,
+                outcome: ApprovalOutcome::Superseded,
+            }),
+            Some(launch),
+        );
+    }
+    readiness_job(
+        &mut job,
+        &super::super::events::command_key(command, 0),
+        ReadinessEvidence::OwnerAsserted,
+        basis,
+        chaldea_core::ids::Actor::Human,
+        &StateInput::OwnerDismissedReady,
+    )?;
+    job.flush(tx)?;
+    Ok(())
+}
+
+/// `readiness_observed` with its basis, then `input` through the reducer.
+fn readiness_job(
+    job: &mut ThreadJob,
+    key: &IdempotencyKey,
+    kind: ReadinessEvidence,
+    basis: WriteBasis,
+    by: chaldea_core::ids::Actor,
+    input: &StateInput,
+) -> Result<(), crate::store::JobError> {
+    let launch = basis.launch_id;
     job.push_annex(
         key.clone(),
         TypedEvent::ReadinessObserved(chaldea_core::payload::ReadinessObserved {
@@ -480,14 +547,7 @@ pub(crate) fn readiness_in(
         Some(launch),
         EventAnnex::Readiness(basis),
     );
-    job.apply(
-        key,
-        "readiness",
-        &StateInput::ReadinessObserved,
-        Some(launch),
-    )?;
-    job.flush(tx)?;
-    Ok(())
+    job.apply(key, "readiness", input, Some(launch))
 }
 
 // ---- open and submit ------------------------------------------------------------------------

@@ -76,6 +76,10 @@ pub enum Command {
     },
     /// Assert that a thread's agent CLI is idle with an empty composer, so a queued prompt
     /// may be written.
+    ///
+    /// Refused (exit 1, nothing done) while a permission card of the launch is open. When
+    /// the terminal shows no dialog any more, name every open card with `--dismiss-card` (and
+    /// the launch with `--launch`): the cards are closed and the assertion recorded together.
     Ready {
         #[arg(value_parser = crate::agent_cmd::thread_id)]
         thread: ThreadId,
@@ -83,6 +87,9 @@ pub enum Command {
         /// the command exits 1); without it, the current launch is read first.
         #[arg(long, value_parser = crate::agent_cmd::launch_id)]
         launch: Option<LaunchId>,
+        /// An open card of the launch whose dialog is gone; repeat it for each open card.
+        #[arg(long = "dismiss-card", value_parser = crate::agent_cmd::approval_id, requires = "launch")]
+        dismiss_card: Vec<chaldea_core::ids::ApprovalId>,
     },
     /// Write keys to a thread's agent CLI: enter, escape, tab, backspace, ctrl_c, up, down,
     /// left, right, or one printable character.

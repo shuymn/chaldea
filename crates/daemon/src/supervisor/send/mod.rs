@@ -287,6 +287,15 @@ pub(crate) struct SendHooks {
     pub after_human_record: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs inside the settle job (on the store writer).
     pub settle_job: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs in a dismissal's effect before its fresh read of the target and the set.
+    pub ready_before_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs in a `ready` effect before it submits its job, after a dismissal decided whether
+    /// to advance the card fence.
+    pub ready_before_job: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs in a card key's effect before it loads the card fence.
+    pub key_before_card_fence: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs in a card key's effect after its fresh reads, before its unit is submitted.
+    pub key_after_reads: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs inside the open job (on the store writer).
     pub open_job: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs inside the open job after its first check of the running and human units, before
@@ -349,6 +358,10 @@ pub(crate) struct SendLaunch {
     /// The launch's live entry: its observation and `removed` (send §2.5, §2.4).
     pub entry: Arc<LiveLaunch>,
     pub fence: Arc<AtomicU64>,
+    /// The card fence (`docs/design/esc-orphan-card.md` E5): advanced by a `ready` that
+    /// dismisses cards, from a fresh read that saw its set exactly to its job's outcome; a card key needs it quiet
+    /// before its reads and the same word at its writer recheck. Nothing else reads it.
+    pub card_fence: Arc<AtomicU64>,
     pub latest_intake: AtomicU64,
     /// The highest receipt ordinal among the launch's committed turn boundaries (§2.4),
     /// raised only by the store writer after a delivery job's `COMMIT`.
@@ -399,6 +412,7 @@ impl SendLaunch {
             positional: e.positional,
             entry: e.clone(),
             fence: Arc::new(AtomicU64::new(0)),
+            card_fence: Arc::new(AtomicU64::new(0)),
             latest_intake: AtomicU64::new(0),
             turn_watermark: Arc::new(AtomicU64::new(0)),
             running_flag: AtomicBool::new(false),

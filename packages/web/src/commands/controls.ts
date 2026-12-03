@@ -42,6 +42,7 @@ export function refusal(s: State, name: Command["name"], thread: string | null, 
   // for a Retry (their first dispatch uses the latest valid copy).
   const needsCurrent = name !== "spawn" && (retry || (name !== "stop" && name !== "resume"));
   if (needsCurrent && thread !== null && !current(s, threadStream(thread))) return "waiting for the thread to catch up";
+  if (name === "ready") return "the launch is not available or its open permission cards changed";
   return "it is not available now";
 }
 
@@ -60,6 +61,28 @@ export function readyLaunch(s: State, thread: string): string | null {
   const c = threadCopy(s, thread);
   if (lockReason(s, thread) !== null || !open(s, thread) || c === null || c.process !== "running") return null;
   return c.launch !== null && !c.launch.exited ? c.launch.id : null;
+}
+
+/**
+ * The open cards of `launch`, sorted: the set a Mark ready pinned to it names
+ * (docs/design/esc-orphan-card.md E2, E6). Another launch's cards never count.
+ */
+export function readyCards(s: State, thread: string, launch: string): string[] {
+  return (threadCopy(s, thread)?.cards ?? [])
+    .filter((k) => k.launch === launch)
+    .map((k) => k.approvalId)
+    .sort();
+}
+
+/**
+ * Whether a Mark ready pinned to `launch` and naming `cards` (sorted; empty for a plain
+ * ready) may go: the launch is still the one Mark ready would pin, and its open cards are
+ * exactly `cards`.
+ */
+export function canReady(s: State, thread: string, launch: string, cards: readonly string[]): boolean {
+  if (readyLaunch(s, thread) !== launch) return false;
+  const now = readyCards(s, thread, launch);
+  return now.length === cards.length && now.every((c, i) => c === cards[i]);
 }
 
 /** The launch Stop would pin, or null. */
@@ -139,7 +162,8 @@ export function keyOutcome(c: Pick<Command, "phase" | "reply">): "inflight" | "w
 
 /**
  * The gate of a command's target, read from its frozen body: the launch it named must be
- * the one its control would pin now (Ready, Stop, Resume), and the input must still be in
+ * the one its control would pin now (Ready, Stop, Resume), Ready's cards the launch's open
+ * ones, and the input must still be in
  * the state its command acts on. A Retry is shown and dispatched only through this gate.
  */
 export function targetGate(c: Pick<Command, "name" | "thread" | "body">): (s: State) => boolean {
@@ -152,11 +176,14 @@ export function targetGate(c: Pick<Command, "name" | "thread" | "body">): (s: St
   }
   const launch = typeof args.expected_launch_id === "string" ? args.expected_launch_id : null;
   const input = typeof args.input_id === "string" ? args.input_id : null;
+  const dismiss = args.dismiss_approval_ids;
+  const cards = Array.isArray(dismiss) && dismiss.every((x) => typeof x === "string") ? [...(dismiss as string[])].sort() : null;
   switch (c.name) {
     case "send":
       return (s) => canSend(s, t);
     case "ready":
-      return (s) => launch !== null && readyLaunch(s, t) === launch;
+      // A Retry of a dismissal needs the same open cards; a plain one, none.
+      return (s) => launch !== null && (cards !== null || dismiss === undefined) && canReady(s, t, launch, cards ?? []);
     // Stop and Resume dispatch on the latest valid copy, but their Retry also waits for a
     // current one: a refollow still paging may show a launch already replaced.
     case "stop":

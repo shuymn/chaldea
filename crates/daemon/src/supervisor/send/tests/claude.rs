@@ -905,6 +905,30 @@ async fn open(rig: &SRig, live: &Live, f: &Fixture) -> ApprovalId {
     ApprovalId(h.emit)
 }
 
+/// EC-11 (`docs/design/esc-orphan-card.md`): the dismissed call's captured `PostToolUse`
+/// keeps its `tool_activity` and resolves nothing; the card stays `superseded`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn post_tool_use_after_dismiss_keeps_activity() {
+    let rig = claude_rig().await;
+    let live = bound(&rig).await;
+    start(&rig, &live, "t1").await;
+    let (pr, done) = turn_hooks("t1");
+    let c = open(&rig, &live, &pr).await;
+    let args = json!({
+        "thread_id": live.t, "expected_launch_id": live.l, "dismiss_approval_ids": [c],
+    });
+    assert_eq!(rig.cmd("ready", &args).await.status, 200);
+    let n = rig.of_kind(live.t, "tool_activity").len();
+    post(&rig, &live, &own(&rig, &live, &done)).await;
+    assert_eq!(outcome(&rig, c), Some(ApprovalOutcome::Superseded));
+    assert_eq!(rig.of_kind(live.t, "tool_activity").len(), n + 1);
+    assert_eq!(
+        rig.thread(live.t).state.turn,
+        chaldea_core::state::TurnState::Idle
+    );
+    rig.stop().await;
+}
+
 /// C1-7 (D15) control: the call's captured `PostToolUse`, received after the card, resolves
 /// the one equal open card `ran`; its key was written before. A denial (no hook after the
 /// card) leaves the card open until the turn boundary supersedes it.

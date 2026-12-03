@@ -35,6 +35,8 @@ const CODES: Partial<Record<ErrorCode, string>> = {
   unit_running: "another write is still running",
   card_closed: "the card is no longer open",
   key_not_written: "the key was not written (nothing reached the CLI)",
+  card_open:
+    "the open permission cards changed, or could not be read in time; nothing was closed. Check the terminal and the listed cards, then Mark ready again",
 };
 
 const REJECT: Record<RejectReason, string> = {

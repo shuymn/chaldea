@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use chaldea_core::adapter::capabilities;
 use chaldea_core::auth::{Action, ThreadGraph, grant, may_act_on_thread};
+use chaldea_core::canonical::CanonicalJson;
 use chaldea_core::command::{
     InputCancelArgs, InputCommandResult, InputResolveArgs, KeyArgs, KeyOutcome, KeyResult,
     ReadyArgs, ReadyResult, SendArgs, SendResult,
@@ -33,7 +34,7 @@ use super::super::events::{ThreadJob, command_key, refusal};
 use super::super::ops::{code, ok, refused_result};
 use super::super::record::{JobOf, Recorded, record};
 use super::super::{COMMAND_DEADLINE, Supervisor};
-use super::driver::{classes, counted, readiness_in};
+use super::driver::{classes, counted, dismissal_in, readiness_in};
 use super::{KEY_WAIT, KeyReport, READ_WAIT, fence_quiet};
 use crate::deadline::settle_before;
 use crate::http::{
@@ -191,6 +192,8 @@ struct ReadyReq {
     thread: ThreadId,
     launch: LaunchId,
     command_id: CommandId,
+    /// The cards a dismissal closes, sorted; `None` for a plain `ready`.
+    dismiss: Option<Vec<ApprovalId>>,
 }
 
 impl CommandHandler for ReadyHandler {
@@ -203,7 +206,19 @@ impl CommandHandler for ReadyHandler {
     }
 
     fn prepare(&self, args: &RawValue) -> Result<Prepared, ApiError> {
-        let (a, normalized) = parse::<ReadyArgs>(args)?;
+        let mut a: ReadyArgs =
+            serde_json::from_str(args.get()).map_err(|_| ApiError::bad_args())?;
+        // A dismissal names its launch and a non-empty set of distinct cards; the set's order
+        // has no meaning, so the canonical form holds it sorted.
+        if let Some(ids) = a.dismiss_approval_ids.as_mut() {
+            ids.sort_unstable();
+            let n = ids.len();
+            ids.dedup();
+            if a.expected_launch_id.is_none() || ids.is_empty() || ids.len() != n {
+                return Err(ApiError::bad_args());
+            }
+        }
+        let normalized = CanonicalJson::of(&a).map_err(|_| ApiError::bad_args())?;
         Ok(Prepared {
             normalized,
             intent: Box::new(move |tx, auth, ctx| {
@@ -213,6 +228,7 @@ impl CommandHandler for ReadyHandler {
                     thread: a.thread_id,
                     launch,
                     command_id: ctx.command_id(),
+                    dismiss: a.dismiss_approval_ids,
                 })))
             }),
         })
@@ -261,7 +277,11 @@ impl CommandEffect for ReadyHandler {
     }
 }
 
-/// `ready`'s effect (send §2.4 "Owner assertion").
+/// `ready`'s effect (send §2.4 "Owner assertion"; `docs/design/esc-orphan-card.md`).
+#[allow(
+    clippy::too_many_lines,
+    reason = "the assertion's checks, the dismissal's card fence, and its job in order"
+)]
 async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
     let Some(sl) = sup.send.launch(req.launch) else {
         return done(ErrorCode::NoLiveLaunch);
@@ -272,6 +292,35 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
     let Some(entry) = sup.live(req.thread, req.launch) else {
         return done(ErrorCode::NoLiveLaunch);
     };
+    // A dismissal holds the card fence from here to the job's outcome, so that no card key
+    // admitted meanwhile writes; it advances it only when a fresh read saw the named set
+    // exactly on the pinned launch. The read answers nothing: on a mismatch, or a read that
+    // cannot complete, the job decides and, holding no fence, can only refuse.
+    let hold = match &req.dismiss {
+        None => None,
+        Some(ids) => {
+            #[cfg(test)]
+            super::run_hook(&sl.hooks.ready_before_read);
+            let (thread, launch, want) = (req.thread, req.launch, ids.clone());
+            let exact = crate::supervisor::read_bounded(&sup, move |r| {
+                let Some(t) = r.thread(thread)? else {
+                    return Ok(false);
+                };
+                Ok(!t.closed
+                    && t.current_launch_id == Some(launch)
+                    && open_cards(r, thread, launch)? == want)
+            })
+            .await
+                == Some(true);
+            exact.then(|| {
+                super::fence_advance(&sl.card_fence);
+                CardHold(sl.clone())
+            })
+        }
+    };
+    let held = hold.is_some();
+    #[cfg(test)]
+    super::run_hook(&sl.hooks.ready_before_job);
     let mask = counted(sl.caps);
     let basis = match entry
         .with_session(&sup, sup.now() + READ_WAIT, |s| {
@@ -284,32 +333,51 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
         Err(super::super::live::SessionError::Gone) => return done(ErrorCode::NoLiveLaunch),
     };
     let (thread, launch, cid) = (req.thread, req.launch, req.command_id);
+    let dismiss = req.dismiss;
     let me = sl.clone();
     let job: JobOf<Result<(), ErrorCode>> = Arc::new(move |tx| {
-        if me.running_flag.load(Ordering::SeqCst) {
-            return Ok(Err(ErrorCode::UnitRunning));
-        }
         let Some(t) = tx.read().thread(thread)? else {
             return Ok(Err(ErrorCode::NoLiveLaunch));
         };
         if let Err(c) = ready_checks(tx, &t, Some(launch)) {
             return Ok(Err(c));
         }
-        readiness_in(
-            tx,
-            &t,
-            &command_key(cid, 0),
-            ReadinessEvidence::OwnerAsserted,
-            WriteBasis {
-                launch_id: launch,
-                position: basis,
-                counted: mask,
-            },
-            Some(cid),
-        )?;
+        // After the card fence's advance: a card key whose recheck saw the word before it
+        // is a human unit not yet recorded.
+        if me.running_flag.load(Ordering::SeqCst)
+            || (dismiss.is_some() && me.human_flag.load(Ordering::SeqCst) > 0)
+        {
+            return Ok(Err(ErrorCode::UnitRunning));
+        }
+        let open = open_cards(&tx.read(), thread, launch)?;
+        // A dismissal commits only under the card fence: a set that became exact after the
+        // fresh read is refused too.
+        if open.as_slice() != dismiss.as_deref().unwrap_or_default() || (dismiss.is_some() && !held)
+        {
+            return Ok(Err(ErrorCode::CardOpen));
+        }
+        let basis = WriteBasis {
+            launch_id: launch,
+            position: basis,
+            counted: mask,
+        };
+        if dismiss.is_some() {
+            dismissal_in(tx, &t, &open, basis, cid)?;
+        } else {
+            readiness_in(
+                tx,
+                &t,
+                &command_key(cid, 0),
+                ReadinessEvidence::OwnerAsserted,
+                basis,
+                Some(cid),
+            )?;
+        }
         Ok(Ok(()))
     });
     match record(&sup, job, false).await {
+        // The dismissed cards' cache entries stay: a key whose store read finds a card
+        // closed drops its entry.
         Recorded::Done(Ok(())) => EffectOutcome::Done(ok(&ReadyResult { launch_id: launch })),
         Recorded::Done(Err(c)) => done(c),
         Recorded::Refused(e) => {
@@ -318,6 +386,31 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
         }
         Recorded::Unrecorded(_) => EffectOutcome::Unrecorded,
         Recorded::ShuttingDown => EffectOutcome::ShuttingDown,
+    }
+}
+
+/// The open cards of `launch`, sorted.
+fn open_cards(
+    r: &crate::store::ReadTx<'_>,
+    thread: ThreadId,
+    launch: LaunchId,
+) -> Result<Vec<ApprovalId>, crate::store::StoreError> {
+    let mut ids: Vec<ApprovalId> = r
+        .open_approvals(thread)?
+        .into_iter()
+        .filter(|c| c.launch_id == launch)
+        .map(|c| c.approval_id)
+        .collect();
+    ids.sort_unstable();
+    Ok(ids)
+}
+
+/// A dismissal's hold of the card fence: released when dropped, after the job's outcome.
+struct CardHold(Arc<super::SendLaunch>);
+
+impl Drop for CardHold {
+    fn drop(&mut self) {
+        super::fence_release(&self.0.card_fence);
     }
 }
 
@@ -422,6 +515,19 @@ async fn key_op(sup: Arc<Supervisor>, req: KeyReq) -> EffectOutcome {
     if !fence_quiet(word) {
         return done(ErrorCode::KeyNotWritten);
     }
+    // A card key also needs the card fence quiet: no dismissal is deciding its cards.
+    let card_word = match req.card {
+        None => None,
+        Some(_) => {
+            #[cfg(test)]
+            super::run_hook(&sl.hooks.key_before_card_fence);
+            let w = sl.card_fence.load(Ordering::Acquire);
+            if !fence_quiet(w) {
+                return done(ErrorCode::KeyNotWritten);
+            }
+            Some(w)
+        }
+    };
     // 2. The launch and the card, read afresh.
     let (thread, launch, card) = (req.thread, req.launch, req.card);
     let Some((t, l, c)) = crate::supervisor::read_bounded(&sup, move |r| {
@@ -453,12 +559,17 @@ async fn key_op(sup: Arc<Supervisor>, req: KeyReq) -> EffectOutcome {
             }
         }
     };
+    #[cfg(test)]
+    if card.is_some() {
+        super::run_hook(&sl.hooks.key_after_reads);
+    }
     // 3. The unit, inside `with_session`.
     let now = sup.now();
     let not_after = now + KEY_WAIT;
     let (tx_report, rx_report) = tokio::sync::oneshot::channel::<KeyReport>();
     let me = sl.clone();
     let keys = req.keys.clone();
+    let card_fence = sl.card_fence.clone();
     let real_not_after = sup.real(not_after);
     let submitted = entry
         .with_session(&sup, now + READ_WAIT, move |s| {
@@ -476,11 +587,15 @@ async fn key_op(sup: Arc<Supervisor>, req: KeyReq) -> EffectOutcome {
                 }),
                 bracketed_paste: None,
                 recheck: Some(Box::new(move |ctx| {
-                    if ctx.modes.modes.app_cursor == app_cursor {
-                        Ok(())
-                    } else {
-                        Err("modes_changed".into())
+                    if ctx.modes.modes.app_cursor != app_cursor {
+                        return Err("modes_changed".into());
                     }
+                    // `SeqCst`: either this load sees a dismissal's advance, or that
+                    // dismissal's job sees this unit unrecorded (`human_flag`).
+                    if card_word.is_some_and(|w| card_fence.load(Ordering::SeqCst) != w) {
+                        return Err("card_dismissed".into());
+                    }
+                    Ok(())
                 })),
                 fence: Some(Fence {
                     word: me.fence.clone(),

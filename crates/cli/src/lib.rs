@@ -250,9 +250,18 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
         Command::Send { thread, text } => {
             agent_cmd::run(&state_dir, agent_cmd::Verb::Send { thread, text })
         }
-        Command::Ready { thread, launch } => {
-            agent_cmd::run(&state_dir, agent_cmd::Verb::Ready { thread, launch })
-        }
+        Command::Ready {
+            thread,
+            launch,
+            dismiss_card,
+        } => agent_cmd::run(
+            &state_dir,
+            agent_cmd::Verb::Ready {
+                thread,
+                launch,
+                dismiss: dismiss_card,
+            },
+        ),
         Command::Key {
             thread,
             keys,

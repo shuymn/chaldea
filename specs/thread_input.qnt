@@ -60,6 +60,7 @@ module thread_input {
     | ExitedBy(ExitReason)
     | DeathConfirmed
     | ReadinessObserved
+    | OwnerDismissedReady
     | PromptSubmitted
     | Interrupted
     | TurnStopped
@@ -88,6 +89,8 @@ module thread_input {
     | ExitedBy(_) => "exited"
     | DeathConfirmed => "death_confirmed"
     | ReadinessObserved => "readiness_observed"
+    // The owner's readiness with the cards it closed: the same wire cause.
+    | OwnerDismissedReady => "readiness_observed"
     | PromptSubmitted => "prompt_submitted"
     | Interrupted => "interrupted"
     | TurnStopped => "turn_stopped"
@@ -144,6 +147,9 @@ module thread_input {
       | ReadinessObserved =>
         if (not(alive)) { ok: false, next: s }
         else { ok: true, next: if (s.turn != AwaitingApproval) { ...s, turn: Idle } else s }
+      | OwnerDismissedReady =>
+        if (not(alive)) { ok: false, next: s }
+        else { ok: true, next: { ...s, turn: Idle } }
       | PromptSubmitted =>
         if (not(alive)) { ok: false, next: s }
         else { ok: true, next: { ...s, turn: TurnRunning } }
@@ -469,7 +475,8 @@ module thread_input {
     | ManualFirstTurn
     | Bind
     | Ready({ kind: Evidence, stop: int })
-    | OwnerReady
+    | OwnerReady(int)
+    | OwnerDismiss({ pin: int, cards: Set[int] })
     | Prompt(Set[int])
     | BufferPrompt(Set[int])
     | BufferStop
@@ -792,9 +799,10 @@ module thread_input {
     withState(o1, s => { ...s, evidenceCandidate: StopCandidate({ launch: s.launch, turn: turn, id: id }) })
 
   /// `readiness_observed` with the basis captured at the evidence's intake, consuming the
-  /// candidate that backs it.
-  pure def applyReady(o: Out, ev: Evidence, basis: int, turn: int): Out =
-    val o1 = red(bump(o), ReadinessObserved)
+  /// candidate that backs it; `i` is the reducer input (`ReadinessObserved`, or a
+  /// dismissal's `OwnerDismissedReady`).
+  pure def applyReady(o: Out, i: StateInput, ev: Evidence, basis: int, turn: int): Out =
+    val o1 = red(bump(o), i)
     withState(o1, s => {
       ...s,
       evidenceCandidate: NoEvidenceCandidate,
@@ -984,7 +992,7 @@ module thread_input {
       | BufStop(id) => applyStop(acc, acc.st.turnNo, id)
       | BufReady(r) =>
         if (evidenceBacked(acc.st, acc.st.evidenceCandidate, r.kind, r.stop))
-          applyReady(acc, r.kind, r.basis, evidenceTurnOf(acc.st, r.kind))
+          applyReady(acc, ReadinessObserved, r.kind, r.basis, evidenceTurnOf(acc.st, r.kind))
         else acc
     })
     // Replaying the buffer cannot revive a `Stop` that a later hook invalidated at intake:
@@ -1006,19 +1014,56 @@ module thread_input {
   action ready(ev: Evidence, stop: int): bool = all {
     readyAllowed(st, ev, stop),
     val basis = if (ev == SessionStart) st.sessionStartBasis else countedLen(st)
-    commit(Ready({ kind: ev, stop: stop }), applyReady(start(st), ev, basis, evidenceTurnOf(st, ev))),
+    commit(Ready({ kind: ev, stop: stop }), applyReady(start(st), ReadinessObserved, ev, basis, evidenceTurnOf(st, ev))),
   }
 
-  /// Whether `chaldea ready` is taken: refused with `unit_running` while a unit of the
-  /// launch may still write (docs/design/supervisor-send.md SB15).
-  pure def ownerReadyAllowed(s: State): bool = s.launch > 0 and not(unitRunningIn(s))
+  /// A unit of the current launch may still write, or the writer's result for it is not
+  /// yet recorded: `unit_running` holds until the completion job (docs/design/supervisor-send.md
+  /// SB15).
+  pure def unitUnrecordedIn(s: State): bool =
+    s.inputs.keys().exists(id => and {
+      s.inputs.get(id).launch == s.launch,
+      or {
+        s.inputs.get(id).unitRunning,
+        s.inputs.get(id).writeDone != WriterPending and not(s.inputs.get(id).recorded),
+      },
+    })
 
-  /// `chaldea ready`: accepted only for the current bound launch; otherwise refused,
-  /// writing nothing (mvp §2.3 "Gate").
-  action ownerReady: bool = all {
-    ownerReadyAllowed(st),
-    commit(OwnerReady,
-      if (alive(st) and st.gp.bound) applyReady(start(st), OwnerAsserted, countedLen(st), st.turnNo)
+  /// Whether `chaldea ready` can pass its unit check (`unit_running` otherwise).
+  pure def ownerReadyAllowed(s: State): bool = s.launch > 0 and not(unitUnrecordedIn(s))
+
+  /// The checks of `chaldea ready` pinned to launch `pin` (0: unpinned), in the job's order:
+  /// the pin is the current launch (`launch_changed`), which runs (`no_live_launch`) and is
+  /// bound (`not_bound`), then no unit may still write or is unrecorded (`unit_running`).
+  pure def ownerChecks(s: State, pin: int): bool = and {
+    s.launch > 0,
+    pin == 0 or pin == s.launch,
+    s.thread.process == Running,
+    s.gp.bound,
+    ownerReadyAllowed(s),
+  }
+
+  /// `chaldea ready`: taken only when its checks pass and the launch has no open card;
+  /// otherwise refused (`card_open` for an open card), writing nothing (mvp §2.3 "Gate";
+  /// docs/design/esc-orphan-card.md E1).
+  action ownerReady(pin: int): bool = all {
+    st.launch > 0,
+    commit(OwnerReady(pin),
+      if (ownerChecks(st, pin) and openCards(st).size() == 0)
+        applyReady(start(st), ReadinessObserved, OwnerAsserted, countedLen(st), st.turnNo)
+      else start(st)),
+  }
+
+  /// `chaldea ready` pinned to launch `pin` naming cards `dismiss`
+  /// (docs/design/esc-orphan-card.md E2): it needs a pin, the checks of `ownerReady`, and
+  /// `dismiss` non-empty and exactly the current launch's open cards; otherwise refused
+  /// (`card_open` for another set), writing nothing.
+  action ownerDismiss(pin: int, dismiss: Set[int]): bool = all {
+    st.launch > 0,
+    commit(OwnerDismiss({ pin: pin, cards: dismiss }),
+      if (pin > 0 and ownerChecks(st, pin) and dismiss.size() > 0 and dismiss == openCards(st))
+        // The cards are superseded, then `OwnerDismissedReady` sets the turn `idle`, in one job.
+        applyReady(closeCards(start(st), CardSuperseded), OwnerDismissedReady, OwnerAsserted, countedLen(st), st.turnNo)
       else start(st)),
   }
 
@@ -1458,7 +1503,11 @@ module thread_input {
     nondet ev = Set(SessionStart, StopSettled, PostDecision).oneOf()
     nondet sid = 0.to(st.stopCount).oneOf()
     ready(ev, sid),
-    ownerReady,
+    nondet pin = Set(0, st.launch, st.launch + 1).oneOf()
+    ownerReady(pin),
+    nondet dpin = Set(0, st.launch, st.launch + 1).oneOf()
+    nondet d = 1.to(MAX_CARDS).powerset().oneOf()
+    ownerDismiss(dpin, d),
     turnStop,
   }
 
@@ -1548,7 +1597,7 @@ module thread_input {
   action rawReadyUnbound(ev: Evidence): bool = all {
     alive(st),
     not(st.gp.bound),
-    commit(RawReadyUnbound(ev), applyReady(start(st), ev, countedLen(st), st.turnNo)),
+    commit(RawReadyUnbound(ev), applyReady(start(st), ReadinessObserved, ev, countedLen(st), st.turnNo)),
   }
 
   pure val RAW_INPUTS: Set[StateInput] = Set(

@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use chaldea_core::ids::{Actor, InputId, ThreadId};
 use chaldea_core::payload::ExitReason;
 use chaldea_core::state::{
-    AttentionCause, ProcessState, StateInput, StatusChanged, TaskState, ThreadState, TurnState,
-    reduce,
+    AttentionCause, ProcessState, StateInput, StatusCause, StatusChanged, TaskState, ThreadState,
+    TurnState, reduce,
 };
 use proptest::prelude::*;
 
@@ -90,6 +90,7 @@ fn input() -> impl Strategy<Value = StateInput> {
         exit_reason().prop_map(|reason| StateInput::Exited { reason }),
         Just(StateInput::DeathConfirmed),
         Just(StateInput::ReadinessObserved),
+        Just(StateInput::OwnerDismissedReady),
         Just(StateInput::PromptSubmitted),
         Just(StateInput::Interrupted),
         Just(StateInput::TurnStopped),
@@ -264,6 +265,32 @@ proptest! {
         }
     }
 
+    /// The owner's dismissal readiness always ends `idle` on a live launch, with one
+    /// `status_changed` (cause `readiness_observed`) from any other turn and none from
+    /// `idle`.
+    #[test]
+    fn owner_dismissed_ready_sets_idle(s in state()) {
+        match reduce(&s, &StateInput::OwnerDismissedReady) {
+            Ok((n, changes)) => {
+                prop_assert_eq!(n.turn, TurnState::Idle);
+                let turns: Vec<_> = changes
+                    .iter()
+                    .filter(|c| matches!(c, StatusChanged::TurnState { .. }))
+                    .collect();
+                prop_assert_eq!(turns.len(), usize::from(s.turn != TurnState::Idle));
+                for c in &changes {
+                    if let StatusChanged::TurnState { cause, .. } = c {
+                        prop_assert_eq!(*cause, StatusCause::ReadinessObserved);
+                    }
+                }
+            }
+            Err(_) => prop_assert!(!matches!(
+                s.process,
+                ProcessState::Running | ProcessState::Stopping
+            )),
+        }
+    }
+
     /// `DeathConfirmed` clears `resume_blocked`.
     #[test]
     fn death_confirmed_clears_resume_blocked(mut s in state()) {
@@ -341,6 +368,7 @@ fn spawn_failure_is_an_exit_with_reason() {
         | StateInput::Exited { .. }
         | StateInput::DeathConfirmed
         | StateInput::ReadinessObserved
+        | StateInput::OwnerDismissedReady
         | StateInput::PromptSubmitted
         | StateInput::Interrupted
         | StateInput::TurnStopped
@@ -424,4 +452,22 @@ fn prompt_and_readiness_while_a_card_is_open() {
         reduce(&open, &StateInput::ReadinessObserved).expect("readiness is accepted");
     assert_eq!(n.turn, TurnState::AwaitingApproval);
     assert!(changes.is_empty());
+}
+
+/// The owner's dismissal readiness, recorded with the cards' closure, leaves
+/// `awaiting_approval` for `idle` directly.
+#[test]
+fn owner_dismissed_ready_leaves_an_open_card_turn() {
+    let open = running_with_open_card();
+    let (n, changes) =
+        reduce(&open, &StateInput::OwnerDismissedReady).expect("the dismissal is accepted");
+    assert_eq!(n.turn, TurnState::Idle);
+    assert_eq!(
+        changes,
+        vec![StatusChanged::TurnState {
+            from: TurnState::AwaitingApproval,
+            to: TurnState::Idle,
+            cause: StatusCause::ReadinessObserved,
+        }]
+    );
 }

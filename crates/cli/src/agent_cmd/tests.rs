@@ -835,3 +835,65 @@ fn claude_command_explained() {
         );
     }
 }
+
+/// Esc orphan card EC-18: `--dismiss-card` requires `--launch`; the cards go out as
+/// `dismiss_approval_ids` pinned to that launch with no summary read; `card_open` is exit 1
+/// with the recovery steps naming the thread and the launch.
+#[test]
+fn ready_dismisses_cards() {
+    use chaldea_core::ids::ApprovalId;
+    const A: ApprovalId = ApprovalId::from_u128(0xa);
+    const B: ApprovalId = ApprovalId::from_u128(0xb);
+    let (t, l, a) = (T.to_string(), L.to_string(), A.to_string());
+    let parsed = |args: &[&str]| {
+        let mut v: Vec<std::ffi::OsString> = vec!["chaldea".into()];
+        v.extend(args.iter().map(std::ffi::OsString::from));
+        crate::check_args(&v)
+    };
+    let e = parsed(&["ready", &t, "--dismiss-card", &a]).unwrap_err();
+    assert!(e.contains("--launch"), "{e}");
+    assert!(parsed(&["ready", &t, "--launch", &l, "--dismiss-card", &a]).is_ok());
+    assert!(
+        parsed(&["ready", &t]).is_ok(),
+        "a plain ready keeps auto-pinning"
+    );
+
+    let result = format!(r#"{{"launch_id":"{L}"}}"#);
+    let stub = Stub::start(vec![ok(result)]);
+    let (code, out, err) = run(&stub, |c, o, e| c.ready(T, Some(L), vec![B, A], o, e));
+    assert_eq!(code, ExitCode::Ok, "{err}");
+    assert!(out.contains(&l), "{out}");
+    assert_eq!(stub.gets(), 0, "the given launch is the pin");
+    let posts = stub.posts();
+    assert_eq!(posts.len(), 1);
+    assert_eq!(posts[0].path, "/api/commands/ready");
+    let args = &posts[0].body["args"];
+    assert_eq!(args["expected_launch_id"], serde_json::to_value(L).unwrap());
+    assert_eq!(
+        args["dismiss_approval_ids"],
+        serde_json::to_value([B, A]).unwrap()
+    );
+
+    let stub = Stub::start(vec![ok(running()), Reply::Json(409, error("card_open"))]);
+    let (code, _, err) = run(&stub, |c, o, e| c.ready(T, None, Vec::new(), o, e));
+    assert_eq!(code, ExitCode::Failed);
+    let posts = stub.posts();
+    assert_eq!(posts.len(), 1, "nothing sent again");
+    assert!(
+        posts[0].body["args"].get("dismiss_approval_ids").is_none(),
+        "a plain ready keeps its canonical form: {:?}",
+        posts[0].body
+    );
+    assert_eq!(
+        err,
+        format!(
+            "chaldea: a permission card of launch {l} is open, or the open cards are not the \
+             ones named; nothing was done. A queued input can be written as soon as the cards \
+             close, so go on only while the terminal shows no dialog and an empty composer in \
+             normal edit mode. List the open cards with `chaldea inspect {t} --json` and keep \
+             those whose `launch_id` is {l}; run `chaldea ready {t} --launch {l} --dismiss-card \
+             <card> [--dismiss-card <card>]...` naming every one, or `chaldea ready {t} --launch \
+             {l}` when none is open\n"
+        )
+    );
+}

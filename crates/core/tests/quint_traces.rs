@@ -152,6 +152,7 @@ fn state_input(v: &Value) -> StateInput {
         },
         ("DeathConfirmed", _) => StateInput::DeathConfirmed,
         ("ReadinessObserved", _) => StateInput::ReadinessObserved,
+        ("OwnerDismissedReady", _) => StateInput::OwnerDismissedReady,
         ("PromptSubmitted", _) => StateInput::PromptSubmitted,
         ("Interrupted", _) => StateInput::Interrupted,
         ("TurnStopped", _) => StateInput::TurnStopped,

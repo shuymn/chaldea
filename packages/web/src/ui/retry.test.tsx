@@ -6,73 +6,14 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 
-import { canRetry, context, refusal, slots, threadLabel } from "../commands/controls";
-import {
-  type CmdAction,
-  type CmdEffect,
-  type CmdState,
-  initialCmdState,
-  reduceCommands,
-} from "../commands/reducer";
-import type { CmdInput, CommandRunner } from "../commands/runner";
+import { canRetry, context, slots } from "../commands/controls";
 import { threadId } from "../sync/model/server";
-import { seeded } from "../sync/ops";
 import { MODEL_CONFIG, Sim, TEST_CONFIG } from "../sync/sim";
 import { AttentionBanner } from "./AttentionBanner";
 import { CommandLine } from "./CommandLine";
-import { bindOps } from "./ops";
+import { harness, I1, L1, L2, running, T } from "./commandFixture";
 
 afterEach(cleanup);
-
-const T = threadId(2);
-const L1 = "0193cccc-0000-7000-8000-000000000001";
-const L2 = "0193cccc-0000-7000-8000-000000000002";
-const I1 = "0193dddd-0000-7000-8000-000000000001";
-const BUSY = { kind: "not_done", status: 503, code: "busy", retryAfter: 0 } as const;
-
-type Post = Extract<CmdEffect, { type: "post" }>;
-
-/** The command reducer against a live sim, with a CommandRunner-shaped facade for `bindOps`. */
-function harness(sim: Sim) {
-  let s: CmdState = initialCmdState(0);
-  const posts: Post[] = [];
-  const run = (a: CmdInput) => {
-    const [next, effects] = reduceCommands(s, { ...a, now: 0 } as CmdAction);
-    s = next;
-    for (const e of effects) if (e.type === "post") posts.push(e);
-  };
-  run({ type: "context", ctx: context(sim.state) });
-  const runner = {
-    getState: () => s,
-    dispatch: run,
-    gesture: (g: { slot: string; name: never; thread: string | null; args: Record<string, unknown>; allowed: (x: typeof sim.state) => boolean }) =>
-      run({
-        type: "gesture",
-        ...g,
-        label: g.thread === null ? null : threadLabel(sim.state, g.thread),
-        allowed: g.allowed(sim.state),
-        commandId: `c${posts.length}`,
-        generation: "gen-1",
-      }),
-    retry: (slot: string, attempt: number, name: never, allowed: (x: typeof sim.state) => boolean) =>
-      run({ type: "retry", slot, attempt, name, allowed: allowed(sim.state), why: refusal(sim.state, name, s.slots[slot]?.thread ?? null, true) }),
-  } as unknown as CommandRunner;
-  /** Answers the latest POST with 503 `busy`. */
-  const busy = () => {
-    const last = posts.at(-1);
-    if (last) run({ type: "reply", attempt: last.attempt, reply: BUSY });
-  };
-  return { runner, ops: bindOps(runner), posts, busy, state: () => s, sync: () => run({ type: "context", ctx: context(sim.state) }) };
-}
-
-function running(): Sim {
-  const sim = seeded();
-  sim.server.status(T, "process", "running");
-  sim.server.launchReserved(T, L1);
-  sim.dispatch({ type: "select", thread: T });
-  sim.quiesce();
-  return sim;
-}
 
 /** A's launch replaced by B on the model server. */
 function replace(sim: Sim, cause: "exit" | "stopped" = "exit") {
@@ -88,7 +29,7 @@ describe("slots and Retry", () => {
     const sim = running();
     const h = harness(sim);
     h.ops.stop(T, L1);
-    h.busy();
+    h.reply();
     expect(h.state().slots[slots.launch(T)]?.phase).toBe("not_done");
     replace(sim);
     sim.server.status(T, "attention", [{ kind: "startup_stall" }]);
@@ -118,7 +59,7 @@ describe("slots and Retry", () => {
     sim.quiesce();
     const h = harness(sim);
     h.ops.stop(T, L2);
-    h.busy();
+    h.reply();
     expect(canRetry(h.state(), sim.state, slots.launch(T))).toBe(true);
     const session = context(sim.state).session;
     // Unfollow (another selection), then follow again: the copy replays from seq 1, page by page.
@@ -156,7 +97,7 @@ describe("slots and Retry", () => {
     sim.quiesce();
     const h = harness(sim);
     h.ops.stop(T, L1);
-    h.busy();
+    h.reply();
     expect(canRetry(h.state(), sim.state, slots.launch(T))).toBe(true);
     // B replaces A: A's Retry goes.
     replace(sim, "stopped");
@@ -189,7 +130,7 @@ describe("slots and Retry", () => {
     const h = harness(sim);
     h.ops.edit(T, "earlier prompt");
     h.ops.send(T);
-    h.busy();
+    h.reply();
     h.ops.edit(T, "current draft");
     render(<CommandLine state={sim.state} cmds={h.state()} slot={slots.send(T)} ops={h.ops} />);
     expect(h.state().slots[slots.send(T)]?.phase).toBe("not_done");
@@ -207,7 +148,7 @@ describe("slots and Retry", () => {
       const h = harness(sim);
       if (kind === "stop") h.ops.stop(T, L1);
       else h.ops.resume(T, L1);
-      h.busy();
+      h.reply();
       // The copy falls behind an announced head: not current, same target.
       sim.server.message(T, 3);
       sim.refresh();
@@ -225,7 +166,7 @@ describe("slots and Retry", () => {
     const sim = running();
     const h = harness(sim);
     h.ops.stop(T, L1);
-    h.busy();
+    h.reply();
     const old = attemptOf(h, slots.launch(T));
     // The free slot takes a newer Stop, in flight.
     h.ops.stop(T, L1);
@@ -252,9 +193,9 @@ describe("slots and Retry", () => {
     for (const kind of ["ready", "stop"] as const) {
       const sim = running();
       const h = harness(sim);
-      if (kind === "ready") h.ops.ready(T, L1);
+      if (kind === "ready") h.ops.ready(T, L1, []);
       else h.ops.stop(T, L1);
-      h.busy();
+      h.reply();
       const slot = kind === "ready" ? slots.ready(T) : slots.launch(T);
       expect(canRetry(h.state(), sim.state, slot), kind).toBe(true);
       const session = context(sim.state).session;
@@ -277,7 +218,7 @@ describe("slots and Retry", () => {
     sim.quiesce();
     const h = harness(sim);
     h.ops.cancel(T, I1);
-    h.busy();
+    h.reply();
     expect(canRetry(h.state(), sim.state, slots.input(I1))).toBe(true);
     sim.server.inputState(T, I1, "sending", { kind: "gate_opened" });
     sim.quiesce();
@@ -291,7 +232,7 @@ describe("slots and Retry", () => {
     const sim = running();
     const h = harness(sim);
     h.ops.stop(T, L1);
-    h.busy();
+    h.reply();
     render(<CommandLine state={sim.state} cmds={h.state()} slot={slots.launch(T)} ops={h.ops} />);
     expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
     h.ops.retry(slots.launch(T), attemptOf(h, slots.launch(T)), "stop");
@@ -306,7 +247,7 @@ describe("slots and Retry", () => {
     a.quiesce();
     const h = harness(a);
     h.ops.resume(T, L1);
-    h.busy();
+    h.reply();
     expect(canRetry(h.state(), a.state, slots.launch(T))).toBe(true);
     h.ops.retry(slots.launch(T), attemptOf(h, slots.launch(T)), "resume");
     expect(h.posts).toHaveLength(2);
@@ -317,7 +258,7 @@ describe("slots and Retry", () => {
     b.quiesce();
     const g = harness(b);
     g.ops.resolve(T, I1, true);
-    g.busy();
+    g.reply();
     expect(canRetry(g.state(), b.state, slots.input(I1))).toBe(true);
     g.ops.retry(slots.input(I1), attemptOf(g, slots.input(I1)), "input_resolve");
     expect(g.posts).toHaveLength(2);
