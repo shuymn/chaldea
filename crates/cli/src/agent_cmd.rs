@@ -47,6 +47,19 @@ pub enum Until {
     Idle,
     /// The thread has unresolved attention.
     Attention,
+    /// The thread has unresolved attention or an open permission card.
+    NeedsOwner,
+}
+
+impl Until {
+    fn name(self) -> &'static str {
+        match self {
+            Until::Exited => "exited",
+            Until::Idle => "idle",
+            Until::Attention => "attention",
+            Until::NeedsOwner => "needs-owner",
+        }
+    }
 }
 
 /// The general `death_unconfirmed` line.
@@ -826,11 +839,13 @@ impl Client<'_> {
         }
     }
 
-    /// `chaldea wait` (SD16): polls the summary until `until` holds, against one cutoff.
+    /// `chaldea wait` (SD16, `docs/design/wait-turn.md`): polls the summary until `until`
+    /// holds, or with `input` until that input's turn ended (W1), against one cutoff.
     pub(crate) fn wait(
         &self,
         t: ThreadId,
         until: Until,
+        input: Option<InputId>,
         timeout: Duration,
         out: &mut dyn Write,
         err: &mut dyn Write,
@@ -848,6 +863,9 @@ impl Client<'_> {
                     s.process_state == ProcessState::Running && s.turn_state == TurnState::Idle
                 }
                 Until::Attention => s.attention_count > 0,
+                Until::NeedsOwner => {
+                    s.attention_count > 0 || s.turn_state == TurnState::AwaitingApproval
+                }
             };
             if holds {
                 Some(Ok(()))
@@ -857,13 +875,52 @@ impl Client<'_> {
                 None
             }
         };
-        match self.summary_until(at, t, false, None, &cond) {
+        // W3: whether any read was usable, so a timeout can say the condition was not reached.
+        let used = Cell::new(false);
+        let mut tracker = input.map(input_wait::Tracker::new);
+        let r = match tracker.as_mut() {
+            Some(tr) => self.input_turn(at, t, tr, &used, &cond),
+            None => self.summary_until(at, t, false, None, &|s| {
+                used.set(true);
+                cond(s)
+            }),
+        };
+        match r {
             Ok(s) => {
                 print(out, &s);
                 ExitCode::Ok
             }
+            Err(End::Timeout) if used.get() => {
+                let condition = match (input, &tracker) {
+                    (Some(id), Some(tr)) => format!(
+                        "the end of input {id}'s turn (input {})",
+                        tr.state()
+                            .map_or_else(|| "not found yet".to_owned(), |s| wire(&s))
+                    ),
+                    _ => until.name().to_owned(),
+                };
+                say(
+                    err,
+                    &format!(
+                        "the wait's condition ({condition}) was not reached within {}",
+                        show_duration(timeout)
+                    ),
+                );
+                ExitCode::Timeout
+            }
             Err(e) => ended(e, err),
         }
+    }
+}
+
+/// `d` as `--timeout` takes it: in the largest whole unit of `h`, `m`, `s`, or `ms`.
+fn show_duration(d: Duration) -> String {
+    let ms = d.as_millis();
+    match ms {
+        _ if ms.is_multiple_of(3_600_000) => format!("{}h", ms / 3_600_000),
+        _ if ms.is_multiple_of(60_000) => format!("{}m", ms / 60_000),
+        _ if ms.is_multiple_of(1000) => format!("{}s", ms / 1000),
+        _ => format!("{ms}ms"),
     }
 }
 
@@ -1010,6 +1067,7 @@ pub(crate) enum Verb {
     Wait {
         thread: ThreadId,
         until: Until,
+        input: Option<InputId>,
         timeout: Duration,
     },
     Inspect {
@@ -1108,12 +1166,14 @@ pub(crate) fn run(dir: &Path, verb: Verb) -> ExitCode {
         Verb::Wait {
             thread,
             until,
+            input,
             timeout,
-        } => c.wait(thread, until, timeout, out, err),
+        } => c.wait(thread, until, input, timeout, out, err),
         Verb::Inspect { thread, json } => c.inspect(thread, json, out, err),
     }
 }
 
+mod input_wait;
 mod inspect;
 mod preview;
 

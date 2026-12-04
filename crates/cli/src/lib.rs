@@ -152,7 +152,22 @@ fn fork_failed(cli: &Cli, e: &std::io::Error) -> i32 {
     ExitCode::Failed.code()
 }
 fn parse(args: &[OsString]) -> Result<Cli, clap::Error> {
-    Cli::try_parse_from(args)
+    let cli = Cli::try_parse_from(args)?;
+    // `--input` waits for its turn's `idle` only (`docs/design/wait-turn.md` W1).
+    if let Command::Wait {
+        input: Some(_),
+        until: Some(u),
+        ..
+    } = &cli.command
+        && *u != args::Until::Idle
+    {
+        use clap::CommandFactory;
+        return Err(Cli::command().error(
+            clap::error::ErrorKind::ArgumentConflict,
+            "`--input` waits for `--until idle` only",
+        ));
+    }
+    Ok(cli)
 }
 
 /// The command `args` (the program name first) parse as, in its `Debug` form, or clap's
@@ -318,12 +333,18 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
         Command::Wait {
             thread,
             until,
+            input,
             timeout,
         } => agent_cmd::run(
             &state_dir,
             agent_cmd::Verb::Wait {
                 thread,
-                until,
+                until: until.unwrap_or(if input.is_some() {
+                    agent_cmd::Until::Idle
+                } else {
+                    agent_cmd::Until::Exited
+                }),
+                input,
                 timeout,
             },
         ),

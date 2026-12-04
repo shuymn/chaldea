@@ -426,6 +426,11 @@ impl Proc {
         }
     }
 
+    /// Whether it has not exited yet.
+    pub fn running(&mut self) -> bool {
+        self.status.is_none() && matches!(self.child.try_wait(), Ok(None))
+    }
+
     /// The exit code.
     pub fn code(&mut self) -> i32 {
         self.wait().code().expect("exited by a signal")

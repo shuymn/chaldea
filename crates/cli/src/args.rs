@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use chaldea_core::ids::{Agent, LaunchId, ThreadId};
+use chaldea_core::ids::{Agent, InputId, LaunchId, ThreadId};
 use clap::{Parser, Subcommand};
 
 pub use crate::agent_cmd::Until;
@@ -158,12 +158,17 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Wait until a thread's process exits, its turn is idle, or it needs attention.
+    /// Wait until a thread's process exits, its turn is idle, it needs attention or its
+    /// owner, or the turn an input started ended.
     Wait {
         #[arg(value_parser = crate::agent_cmd::thread_id)]
         thread: ThreadId,
-        #[arg(long, value_enum, default_value = "exited")]
-        until: Until,
+        /// The condition (default `exited`; `idle` with `--input`, the only one it takes).
+        #[arg(long, value_enum)]
+        until: Option<Until>,
+        /// The input `chaldea send` printed: wait until it is acknowledged and its turn ended.
+        #[arg(long, value_parser = crate::agent_cmd::input_id)]
+        input: Option<InputId>,
         /// How long to wait, such as 30s, 10m, or 500ms.
         #[arg(long, value_parser = crate::agent_cmd::duration, default_value = "10m")]
         timeout: Duration,
