@@ -11,7 +11,7 @@
 //! | `Interrupt` | `Interrupt` | — |
 //! | `PermissionRequest` | `CardOpened` (`tool_input` without `description`) | — |
 //! | `PreToolUse` | `Other` | `tool_activity` `started` |
-//! | `PostToolUse` | `CardEvidence` (`tool_name`, `tool_input`, `tool_use_id`) | `tool_activity` `completed` (the string `tool_response`) |
+//! | `PostToolUse` | `CardEvidence` (`tool_name`, `tool_input`, `tool_use_id`) | `tool_activity` `completed` (`tool_response`, any JSON) |
 //!
 //! `turn_ref` is the payload's `turn_id`. A registered hook missing a field its fact needs is
 //! `schema_mismatch`; any other hook is `Other`.
@@ -113,7 +113,11 @@ pub fn parse(event_name: &str, j: &Value) -> Parsed {
             ),
             None => Parsed::Malformed,
         },
-        "PostToolUse" => match (tool(), str_of(j, "tool_use_id"), str_of(j, "tool_response")) {
+        "PostToolUse" => match (
+            tool(),
+            str_of(j, "tool_use_id"),
+            j.get("tool_response").cloned(),
+        ) {
             (Some((tool_name, input)), Some(tool_use_id), Some(output)) => {
                 let fact = HookFact::CardEvidence {
                     tool_name: tool_name.clone(),
@@ -122,7 +126,7 @@ pub fn parse(event_name: &str, j: &Value) -> Parsed {
                 };
                 read(
                     fact,
-                    activity(ToolPhase::Completed, tool_name, input, Some(output.into())),
+                    activity(ToolPhase::Completed, tool_name, input, Some(output)),
                 )
             }
             _ => Parsed::Malformed,

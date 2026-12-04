@@ -151,7 +151,8 @@ fn fixture_hygiene() {
 }
 
 /// A registered hook missing a field its fact needs (a `PostToolUse` without a string
-/// `tool_use_id` and `tool_response`) is `schema_mismatch`; an unregistered
+/// `tool_use_id` or without `tool_response`) is `schema_mismatch`, while an MCP call's
+/// object `tool_response` is kept as JSON in its completion; an unregistered
 /// event is `Other`; a `Stop` without a string `last_assistant_message` is `Stop` with no
 /// event.
 #[test]
@@ -172,10 +173,6 @@ fn malformed_hooks() {
             "PostToolUse",
             json!({ "tool_name": "Bash", "tool_input": {}, "tool_use_id": "u" }),
         ),
-        (
-            "PostToolUse",
-            json!({ "tool_name": "Bash", "tool_input": {}, "tool_use_id": "u", "tool_response": {} }),
-        ),
     ] {
         assert_eq!(
             d.read(event, &body),
@@ -183,6 +180,16 @@ fn malformed_hooks() {
             "{event} {body}"
         );
     }
+    let mcp = json!({
+        "turn_id": "t", "tool_name": "mcp__fs__read", "tool_input": { "path": "/work/a" },
+        "tool_use_id": "u", "tool_response": { "content": [{ "type": "text", "text": "a" }] },
+    });
+    let (fact, said) = d.read("PostToolUse", &mcp);
+    assert!(matches!(fact, HookFact::CardEvidence { .. }), "{fact:?}");
+    let Some(Said::Activity(a)) = said else {
+        panic!("no completion: {said:?}");
+    };
+    assert_eq!(a.output, Some(mcp["tool_response"].clone()));
     assert_eq!(d.read("PreCompact", &json!({})), (HookFact::Other, None));
     for body in [
         json!({ "turn_id": "t", "last_assistant_message": null }),

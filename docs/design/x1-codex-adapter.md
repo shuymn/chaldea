@@ -38,7 +38,7 @@ Each criterion is checked with real Codex 0.172.0 on macOS through the CLI only,
 | `Interrupt` | `Interrupt` | — |
 | `PermissionRequest` | `CardOpened` (D5; `correlation: None`, no `tool_use_id`) | — |
 | `PreToolUse` | `Other` | `tool_activity` `started` |
-| `PostToolUse` | `CardEvidence` (with `tool_use_id`) | `tool_activity` `completed`, output the string `tool_response` (`""` included) |
+| `PostToolUse` | `CardEvidence` (with a string `tool_use_id`) | `tool_activity` `completed`, output `tool_response` as JSON (a string, `""` included, or an object, as an MCP call's) |
 
 ## 3. Out of scope
 
