@@ -72,11 +72,11 @@ Exit 4 (`ExitCode::Timeout`) stays. After at least one usable read (a decoded `2
 Recorded, not fixed (outside #113's cases):
 
 - W1 relies on ack and `PromptSubmitted` sharing one job (`hooks.rs:427-456`). Splitting them would let the pre-prompt `idle` satisfy the wait.
-- A stale `UserPromptSubmit` (below the turn watermark, `hooks.rs:400-403`) acks without `PromptSubmitted`: the turn stays `unknown` (timeout), or an earlier eligible `Stop` settles to `idle` too soon (early 0).
+- A stale `UserPromptSubmit` (below the turn watermark, `hooks.rs:400-403`) acks without `PromptSubmitted`: the turn stays `unknown` (timeout), an earlier eligible `Stop` settles to `idle` too soon (early 0), or the prompt's own eligible `Stop` commits first and the wait returns 0 after the turn ends.
 - When the wait observes `unconfirmed`, a later ack by a late `UserPromptSubmit` comes after its exit 1 (one page holding both: the newest wins).
 - A user `Stop` hook that makes Claude continue after the daemon settled the turn: the wait may return 0 before Claude finishes.
 - An input `acked` by `chaldea input resolve` has no turn tied to it; the wait returns at the next `idle`.
-- Another turn started before the wait reads `idle` extends it to that turn's end.
+- Another turn on the same launch started before the wait reads `idle` extends it to that turn's end (a resumed launch exits 1).
 - A turn left `unknown` (an unsettled `Stop`, supervisor-send SB14) times the wait out; `needs-owner` does not cover it.
 - A card opened mid-turn does not end an `--input` wait; callers wait on `needs-owner` separately.
 - Forward reads run only in the input phase, each poll reading only new events. One that falls behind the replay bounds while the thread snapshot exceeds the client's body limit exits 1 instead of rescanning.
