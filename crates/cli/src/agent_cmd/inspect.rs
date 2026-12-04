@@ -22,7 +22,7 @@ use super::{Client, End, Req, print, say, wire};
 /// own 408 arrives first.
 const READ_CUTOFF: Duration = Duration::from_secs(15);
 /// The snapshot read's body limit (the client's default stays 1 MiB).
-const SNAPSHOT_MAX_BODY: usize = 16 * 1024 * 1024;
+pub(super) const SNAPSHOT_MAX_BODY: usize = 16 * 1024 * 1024;
 
 fn error(code: ErrorCode) -> ErrorBody {
     ErrorBody {
