@@ -173,9 +173,20 @@ pub(crate) async fn launch_op(sup: Arc<Supervisor>, req: LaunchReq) -> EffectOut
     let (r, (entry, mut guard)) = reserved;
     sup.pauses().at(Pause::AfterReserve).await;
     // Step 4: spawn.
-    let program = sup.program(r.agent);
-    let token = program.as_ref().and_then(|_| sup.tracker.admit());
-    let (Some(program), Some(token)) = (program, token) else {
+    let program = match sup.program(r.agent) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!(
+                launch = %req.launch,
+                agent = ?r.agent,
+                error = %e,
+                "spawn failed: the agent's program lookup failed"
+            );
+            return spawn_failed(&sup, &req, &entry, guard, SpawnFailure::NeverStarted).await;
+        }
+    };
+    let Some(token) = sup.tracker.admit() else {
+        tracing::warn!(launch = %req.launch, "spawn failed: the daemon is shutting down");
         return spawn_failed(&sup, &req, &entry, guard, SpawnFailure::NeverStarted).await;
     };
     entry.set_creation_started();

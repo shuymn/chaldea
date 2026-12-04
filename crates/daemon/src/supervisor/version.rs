@@ -177,7 +177,7 @@ impl Supervisor {
         if agent != Agent::Claude {
             return None;
         }
-        let argv = self.program(agent)?;
+        let argv = self.program(agent).ok()?;
         let deadline = self.now() + VERSION_PROBE;
         let s = self.clone();
         let task = self.rt.spawn_blocking(move || probe(&s, &argv, deadline));

@@ -1256,6 +1256,121 @@ fn executable(p: &Path) -> bool {
     }
 }
 
+/// No usable program for an agent was found on `PATH`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LookupError {
+    /// The program's name (`claude` or `codex`).
+    pub name: &'static str,
+    /// The native binaries of npm shims found on `PATH` whose selected binary is missing, in
+    /// `PATH` order.
+    pub missing: Vec<PathBuf>,
+}
+
+impl std::fmt::Display for LookupError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no usable `{}` on PATH", self.name)?;
+        for (i, p) in self.missing.iter().enumerate() {
+            let sep = if i == 0 {
+                "; missing native binary: "
+            } else {
+                ", "
+            };
+            write!(f, "{sep}{}", p.display())?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for LookupError {}
+
+/// `name` on `path` as [`find_program`] finds it, else a [`LookupError`].
+pub fn find_agent_program(name: &'static str, path: &OsStr) -> Result<PathBuf, LookupError> {
+    find_program(name, path).ok_or(LookupError {
+        name,
+        missing: Vec::new(),
+    })
+}
+
+/// The npm platform package names of the daemon's own architecture on Windows
+/// (`docs/design/x2a-windows-spawn.md` D2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NpmPlatform {
+    /// The `<arch>` of `@openai/codex-win32-<arch>`.
+    pub arch: &'static str,
+    /// The `<triple>` of `vendor\<triple>\bin\codex.exe`.
+    pub triple: &'static str,
+}
+
+/// The daemon's [`NpmPlatform`]: `None` off Windows and on other architectures.
+#[must_use]
+pub fn npm_platform() -> Option<NpmPlatform> {
+    if !cfg!(windows) {
+        return None;
+    }
+    if cfg!(target_arch = "x86_64") {
+        Some(NpmPlatform {
+            arch: "x64",
+            triple: "x86_64-pc-windows-msvc",
+        })
+    } else if cfg!(target_arch = "aarch64") {
+        Some(NpmPlatform {
+            arch: "arm64",
+            triple: "aarch64-pc-windows-msvc",
+        })
+    } else {
+        None
+    }
+}
+
+/// Codex on `path`: on Windows, a directory's `codex.exe`, else the native binary of an npm
+/// `codex.cmd` shim there; elsewhere `codex` as [`find_program`] finds it.
+pub fn find_codex(path: &OsStr) -> Result<PathBuf, LookupError> {
+    match npm_platform() {
+        Some(platform) => find_codex_npm(path, platform),
+        None => find_agent_program("codex", path),
+    }
+}
+
+/// [`find_codex`] on Windows, for `platform` (`docs/design/x2a-windows-spawn.md` D2): a
+/// fixed lookup for the supported npm layouts. In each absolute directory of `path`, in
+/// order: its `codex.exe`; else, beside a `codex.cmd` with
+/// `node_modules\@openai\codex\bin\codex.js`, the `vendor\<triple>\bin\codex.exe` of the
+/// platform package whose `package.json` is found first (nested under the package, then
+/// hoisted beside it), or of the package itself when neither manifest exists. A shim whose
+/// selected binary is missing is recorded and the walk continues.
+pub fn find_codex_npm(path: &OsStr, platform: NpmPlatform) -> Result<PathBuf, LookupError> {
+    let mut missing = Vec::new();
+    for dir in std::env::split_paths(path).filter(|d| d.is_absolute()) {
+        let exe = dir.join("codex.exe");
+        if exe.is_file() {
+            return Ok(exe);
+        }
+        let package = dir.join("node_modules").join("@openai").join("codex");
+        if !dir.join("codex.cmd").is_file() || !package.join("bin").join("codex.js").is_file() {
+            continue;
+        }
+        let name = format!("codex-win32-{}", platform.arch);
+        let root = [&package, &dir]
+            .into_iter()
+            .map(|base| base.join("node_modules").join("@openai").join(&name))
+            .find(|p| p.join("package.json").is_file())
+            .unwrap_or_else(|| package.clone());
+        let native = root
+            .join("vendor")
+            .join(platform.triple)
+            .join("bin")
+            .join("codex.exe");
+        if native.is_file() {
+            return Ok(native);
+        }
+        missing.push(native);
+    }
+    Err(LookupError {
+        name: "codex",
+        missing,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::io;
@@ -1284,6 +1399,175 @@ mod tests {
             super::find_program("codex", &path),
             Some(exec.join("codex"))
         );
+    }
+
+    /// X2a D2: the npm layouts of `find_codex_npm`, built under a scratch directory and
+    /// searched with a fixed platform, so every runner checks them.
+    mod codex_npm {
+        use std::path::{Path, PathBuf};
+
+        use super::super::{LookupError, NpmPlatform, find_codex_npm};
+
+        const P: NpmPlatform = NpmPlatform {
+            arch: "x64",
+            triple: "x86_64-pc-windows-msvc",
+        };
+
+        struct Scratch(PathBuf);
+
+        impl Scratch {
+            fn new(tag: &str) -> Scratch {
+                static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let p = std::env::temp_dir().join(format!(
+                    "chaldea-codex-npm-{tag}-{}-{n}",
+                    std::process::id()
+                ));
+                std::fs::create_dir_all(&p).unwrap();
+                Scratch(p)
+            }
+
+            fn dir(&self, name: &str) -> PathBuf {
+                let d = self.0.join(name);
+                std::fs::create_dir_all(&d).unwrap();
+                d
+            }
+        }
+
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        fn touch(p: &Path) {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, b"").unwrap();
+        }
+
+        fn package(prefix: &Path) -> PathBuf {
+            prefix.join("node_modules").join("@openai").join("codex")
+        }
+
+        /// A global npm prefix: the shim and the JS launcher.
+        fn shim(prefix: &Path) {
+            touch(&prefix.join("codex.cmd"));
+            touch(&package(prefix).join("bin").join("codex.js"));
+        }
+
+        fn native(root: &Path) -> PathBuf {
+            root.join("vendor")
+                .join(P.triple)
+                .join("bin")
+                .join("codex.exe")
+        }
+
+        fn nested(prefix: &Path) -> PathBuf {
+            package(prefix)
+                .join("node_modules")
+                .join("@openai")
+                .join("codex-win32-x64")
+        }
+
+        fn hoisted(prefix: &Path) -> PathBuf {
+            prefix
+                .join("node_modules")
+                .join("@openai")
+                .join("codex-win32-x64")
+        }
+
+        /// A platform package: its manifest, and its binary unless `binary` is false.
+        fn platform(root: &Path, binary: bool) {
+            touch(&root.join("package.json"));
+            if binary {
+                touch(&native(root));
+            }
+        }
+
+        fn path(dirs: &[&Path]) -> std::ffi::OsString {
+            std::env::join_paths(dirs).unwrap()
+        }
+
+        #[test]
+        fn nested_then_hoisted_manifest() {
+            let s = Scratch::new("manifest");
+            let a = s.dir("a");
+            shim(&a);
+            platform(&nested(&a), true);
+            platform(&hoisted(&a), true);
+            assert_eq!(find_codex_npm(&path(&[&a]), P), Ok(native(&nested(&a))));
+            let b = s.dir("b");
+            shim(&b);
+            platform(&hoisted(&b), true);
+            assert_eq!(find_codex_npm(&path(&[&b]), P), Ok(native(&hoisted(&b))));
+        }
+
+        /// The package-local `vendor` only without a platform manifest: a stale fallback
+        /// binary beside a manifest whose binary is missing is not taken.
+        #[test]
+        fn fallback_only_without_manifest() {
+            let s = Scratch::new("fallback");
+            let a = s.dir("a");
+            shim(&a);
+            touch(&native(&package(&a)));
+            assert_eq!(find_codex_npm(&path(&[&a]), P), Ok(native(&package(&a))));
+            platform(&nested(&a), false);
+            assert_eq!(
+                find_codex_npm(&path(&[&a]), P),
+                Err(LookupError {
+                    name: "codex",
+                    missing: vec![native(&nested(&a))],
+                })
+            );
+        }
+
+        /// `PATH` order: a directory's `codex.exe` before its shim and before later
+        /// directories; an incomplete shim, a relative directory, and a directory named
+        /// `codex.exe` are passed.
+        #[test]
+        fn path_order_and_skips() {
+            let s = Scratch::new("order");
+            let [broken, folder, exe, npm] = ["broken", "folder", "exe", "npm"].map(|d| s.dir(d));
+            shim(&broken);
+            platform(&nested(&broken), false);
+            std::fs::create_dir_all(folder.join("codex.exe")).unwrap();
+            touch(&exe.join("codex.exe"));
+            shim(&npm);
+            platform(&nested(&npm), true);
+            // A relative directory resolves against the test's cwd: a unique name there.
+            let rel = PathBuf::from(format!("chaldea-codex-npm-rel-{}", std::process::id()));
+            touch(&rel.join("codex.exe"));
+            let found = find_codex_npm(&path(&[&rel, &broken, &folder, &exe, &npm]), P);
+            std::fs::remove_dir_all(&rel).unwrap();
+            assert_eq!(found, Ok(exe.join("codex.exe")));
+            assert_eq!(
+                find_codex_npm(&path(&[&broken, &npm, &exe]), P),
+                Ok(native(&nested(&npm)))
+            );
+            touch(&npm.join("codex.exe"));
+            assert_eq!(find_codex_npm(&path(&[&npm]), P), Ok(npm.join("codex.exe")));
+        }
+
+        /// Nothing usable: every missing native path in `PATH` order, named in the text.
+        #[test]
+        fn error_names_missing_paths() {
+            let s = Scratch::new("missing");
+            let [a, b, plain] = ["a", "b", "plain"].map(|d| s.dir(d));
+            shim(&a);
+            platform(&hoisted(&a), false);
+            shim(&b);
+            touch(&plain.join("codex.cmd"));
+            let e = find_codex_npm(&path(&[&a, &plain, &b]), P).unwrap_err();
+            let want = vec![native(&hoisted(&a)), native(&package(&b))];
+            assert_eq!(e.missing, want);
+            let text = e.to_string();
+            assert!(text.starts_with("no usable `codex` on PATH"), "{text}");
+            for p in &want {
+                assert!(text.contains(&p.display().to_string()), "{text}");
+            }
+            let none = find_codex_npm(&path(&[&plain]), P).unwrap_err();
+            assert_eq!(none.to_string(), "no usable `codex` on PATH");
+        }
     }
 
     use super::{GuiDomain, LaunchctlOutput, classify_gui_probe};
