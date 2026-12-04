@@ -1181,6 +1181,25 @@ pub fn windows_watch(id: &ProcessIdentity) -> io::Result<Watch> {
     crate::windows::hooks::watch(id)
 }
 
+/// Opens `path` and marks it for deletion as a remover without POSIX semantics does: while the
+/// returned handle is open, its name stays listed, delete pending, and opening it by name fails
+/// with `ERROR_ACCESS_DENIED`.
+///
+/// # Errors
+///
+/// `path` cannot be opened for deletion, or its disposition cannot be set.
+#[cfg(windows)]
+pub fn hold_delete_pending(path: &std::path::Path) -> io::Result<std::fs::File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    // DELETE; FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE.
+    let f = std::fs::OpenOptions::new()
+        .access_mode(0x0001_0000)
+        .share_mode(0x7)
+        .open(path)?;
+    crate::windows::sys::mark_delete_pending(&f)?;
+    Ok(f)
+}
+
 /// `GetProcessHandleCount` of this process.
 #[cfg(windows)]
 #[must_use]
