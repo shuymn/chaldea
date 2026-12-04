@@ -207,8 +207,7 @@ pub const CODEX_HOOK_EVENTS: [(&str, u32); 7] = [
 /// for every launch of one emitter: Codex's trust is keyed by them.
 #[must_use]
 pub fn codex_hook_args(emitter: &str) -> Vec<String> {
-    let cmd = format!("{} hook-emit codex", posix_quoted(emitter));
-    let cmd = toml_basic(&cmd);
+    let cmd = toml_basic(&posix_hook_command(emitter, "codex"));
     CODEX_HOOK_EVENTS
         .iter()
         .flat_map(|(event, timeout)| {
@@ -242,9 +241,10 @@ fn toml_basic(s: &str) -> String {
     out
 }
 
-/// `s` single-quoted for a POSIX shell (`'` written `'\''`).
-fn posix_quoted(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
+/// `'<emitter>' hook-emit <agent>`, the path single-quoted for a POSIX shell (`'` written
+/// `'\''`).
+fn posix_hook_command(emitter: &str, agent: &str) -> String {
+    format!("'{}' hook-emit {agent}", emitter.replace('\'', "'\\''"))
 }
 
 /// The command a Claude hook runs: `<emitter> hook-emit claude`. On macOS Claude runs it in
@@ -255,7 +255,7 @@ fn posix_quoted(s: &str) -> String {
 #[must_use]
 pub fn claude_hook_command(emitter: &str, host_os: HostOs) -> String {
     match host_os {
-        HostOs::Macos => format!("{} hook-emit claude", posix_quoted(emitter)),
+        HostOs::Macos => posix_hook_command(emitter, "claude"),
         HostOs::Windows => {
             let mut path = String::with_capacity(emitter.len());
             for c in emitter.chars() {

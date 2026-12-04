@@ -44,7 +44,7 @@ pub use claude::ClaudeDecoder;
 pub use codex::CodexDecoder;
 pub(crate) use commands::register;
 pub(crate) use hooks::SupervisorHooks;
-pub use hooks::{Decoders, HookDecoder, HookFact, NoDecoder};
+pub use hooks::{Decoders, HookDecoder, HookFact};
 pub(crate) use probe::SupervisorProbe;
 
 /// A send unit's dispatch deadline: the writer refuses it with zero bytes after this.

@@ -20,7 +20,7 @@ use chaldea_core::event::TypedEvent;
 use chaldea_core::payload::{AssistantMessage, ToolPhase};
 use serde_json::Value;
 
-use super::claude::{Activity, activity_event};
+use super::claude::{Activity, activity_event, str_of, tool_of};
 use super::hooks::{HookDecoder, HookFact};
 use crate::hook::{AcceptedHook, HookEvent};
 use crate::store::{ReadTx, StoreError, prepare_content};
@@ -54,25 +54,18 @@ pub enum Parsed {
 /// The payload parser `CodexDecoder` runs (a test passes its own).
 pub type ParseFn = fn(&str, &Value) -> Parsed;
 
-fn str_of(j: &Value, k: &str) -> Option<String> {
-    j.get(k).and_then(Value::as_str).map(str::to_owned)
-}
-
 /// Reads one Codex hook (the table above). Pure: no store, lock, or clock.
 #[must_use]
 pub fn parse(event_name: &str, j: &Value) -> Parsed {
     let read = |fact, said| Parsed::Read { fact, said };
     let turn_ref = str_of(j, "turn_id");
-    let tool = || Some((str_of(j, "tool_name")?, j.get("tool_input")?.clone()));
-    let activity = |phase, tool_name, input, output| {
-        Some(Said::Activity(Activity {
-            phase,
-            tool_name,
-            tool_use_id: str_of(j, "tool_use_id"),
-            turn_ref: turn_ref.clone(),
-            input,
-            output,
-        }))
+    let activity = |phase, (tool_name, input), tool_use_id, output| Activity {
+        phase,
+        tool_name,
+        tool_use_id,
+        turn_ref: turn_ref.clone(),
+        input,
+        output,
     };
     match event_name {
         "SessionStart" => read(HookFact::SessionStart, None),
@@ -88,7 +81,7 @@ pub fn parse(event_name: &str, j: &Value) -> Parsed {
             read(HookFact::Stop, said)
         }
         "Interrupt" => read(HookFact::Interrupt, None),
-        "PermissionRequest" => match tool() {
+        "PermissionRequest" => match tool_of(j) {
             Some((tool_name, mut tool_input)) => {
                 // The dialog's reason, absent from the call's `PostToolUse` (D5).
                 if let Some(o) = tool_input.as_object_mut() {
@@ -106,28 +99,26 @@ pub fn parse(event_name: &str, j: &Value) -> Parsed {
             }
             None => Parsed::Malformed,
         },
-        "PreToolUse" => match tool() {
-            Some((tool_name, input)) => read(
-                HookFact::Other,
-                activity(ToolPhase::Started, tool_name, input, None),
-            ),
+        "PreToolUse" => match tool_of(j) {
+            Some(tool) => {
+                let a = activity(ToolPhase::Started, tool, str_of(j, "tool_use_id"), None);
+                read(HookFact::Other, Some(Said::Activity(a)))
+            }
             None => Parsed::Malformed,
         },
         "PostToolUse" => match (
-            tool(),
+            tool_of(j),
             str_of(j, "tool_use_id"),
             j.get("tool_response").cloned(),
         ) {
-            (Some((tool_name, input)), Some(tool_use_id), Some(output)) => {
+            (Some(tool), Some(id), Some(output)) => {
+                let a = activity(ToolPhase::Completed, tool, Some(id), Some(output));
                 let fact = HookFact::CardEvidence {
-                    tool_name: tool_name.clone(),
-                    tool_input: input.clone(),
-                    tool_use_id: Some(tool_use_id),
+                    tool_name: a.tool_name.clone(),
+                    tool_input: a.input.clone(),
+                    tool_use_id: a.tool_use_id.clone(),
                 };
-                read(
-                    fact,
-                    activity(ToolPhase::Completed, tool_name, input, Some(output)),
-                )
+                read(fact, Some(Said::Activity(a)))
             }
             _ => Parsed::Malformed,
         },

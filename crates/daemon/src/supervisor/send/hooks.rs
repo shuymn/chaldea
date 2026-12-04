@@ -73,21 +73,6 @@ pub trait HookDecoder: Send + Sync + 'static {
     ) -> Result<(HookFact, Vec<HookEvent>), StoreError>;
 }
 
-/// Every hook is `Other` with no events: a hook that arrives stays `raw_unknown` (a capture
-/// of a CLI's raw payloads).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct NoDecoder;
-
-impl HookDecoder for NoDecoder {
-    fn decode(
-        &self,
-        _tx: &ReadTx<'_>,
-        _hook: &AcceptedHook<'_>,
-    ) -> Result<(HookFact, Vec<HookEvent>), StoreError> {
-        Ok((HookFact::Other, Vec::new()))
-    }
-}
-
 /// The decoder of each agent (send §2.5 "Decoder seam"): `ClaudeDecoder` for Claude and
 /// `CodexDecoder` for Codex by default; a test may pass one decoder for both.
 #[doc(hidden)]
