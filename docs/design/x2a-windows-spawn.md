@@ -35,7 +35,7 @@ Real Windows host, CLI only, daemon from a plain `chaldea daemon start` in Power
 | X2a-2 | Where Codex is a global npm install with Node and daemon of the same architecture, no earlier `PATH` entry supplies Codex, and no `codex.exe` sits beside the npm shim, `spawn --agent codex` shall start `…\vendor\<triple>\bin\codex.exe` at the launch pid. | Image path of the launch pid |
 | X2a-3 | Where a `codex.exe` precedes the npm directory on `PATH`, the spawn shall start it. | Same, copy placed earlier |
 | X2a-4 | If no usable Codex is found, then `spawn` shall answer `spawn_failed`, start no agent process, and log one `warn` line naming the agent and the missing native path. | A scratch prefix as the only Codex candidate on the daemon `PATH` (shim, `codex.js`, platform manifest, selected `codex.exe` missing) |
-| X2a-5 | If an executable passes lookup and `CreateProcessW` refuses it, then the log shall hold one `warn` line with its path and the OS error text. | Text file `codex.exe` first on `PATH` (error 193) |
+| X2a-5 | If an executable passes lookup and `CreateProcessW` refuses it, then the log shall hold one `warn` line with its path and the OS error text. | Text file `codex.exe` first on `PATH` (an OS error such as 216, `ERROR_EXE_MACHINE_TYPE_MISMATCH`) |
 
 X2a-4 and X2a-5 also assert that `daemon.log` holds neither the sentinel nor a token.
 
