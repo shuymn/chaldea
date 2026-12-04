@@ -2,8 +2,6 @@
 //! summary and backward and forward pages of a scripted thread stream, as the daemon's
 //! `GET /api/events` does.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chaldea_core::ids::{InputId, LaunchId};
@@ -100,7 +98,7 @@ fn page_of(path: &str) -> Page {
 }
 
 /// Answers a forward read `n` (from 0) in place of the stream's page.
-type Hook = Box<dyn Fn(usize) -> Option<Reply> + Send + Sync>;
+type Hook = Box<dyn Fn(usize) -> Option<Reply> + Send>;
 
 /// The stub daemon: the stream as it stands, the events appended before each forward read,
 /// and the summaries answered in order (the last one repeated).
@@ -123,30 +121,28 @@ impl Sim {
     }
 
     fn start(self) -> Stub {
-        let events: Arc<Mutex<Vec<Value>>> = Arc::new(Mutex::new(Vec::new()));
         let push = |all: &mut Vec<Value>, (kind, p): Ev| {
             let seq = all.len() as u64 + 1;
             all.push(env(seq, kind, Some(L), p));
         };
+        let mut all = Vec::new();
         for e in self.stream {
-            push(&mut events.lock().unwrap(), e);
+            push(&mut all, e);
         }
-        let forwards = AtomicUsize::new(0);
-        let summaries = AtomicUsize::new(0);
-        let appends = Mutex::new(self.appends);
-        let (list, hook) = (self.summaries, self.hook);
+        let (mut forwards, mut summaries) = (0, 0);
+        let (mut appends, list, hook) = (self.appends, self.summaries, self.hook);
+        // The listener calls this on one thread, one request at a time.
         Stub::serve(500, move |req: &Seen| {
             if req.path.starts_with("/api/threads/") {
-                let n = summaries.fetch_add(1, Ordering::SeqCst);
-                return ok(list[n.min(list.len() - 1)].clone());
+                summaries += 1;
+                return ok(list[(summaries - 1).min(list.len() - 1)].clone());
             }
-            let mut all = events.lock().unwrap();
             let page = page_of(&req.path);
             if let Page::Forward(..) = page {
-                let n = forwards.fetch_add(1, Ordering::SeqCst);
-                let mut a = appends.lock().unwrap();
-                if n < a.len() {
-                    for e in std::mem::take(&mut a[n]) {
+                let n = forwards;
+                forwards += 1;
+                if n < appends.len() {
+                    for e in std::mem::take(&mut appends[n]) {
                         push(&mut all, e);
                     }
                 }

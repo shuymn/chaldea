@@ -10,7 +10,7 @@ use chaldea_core::event::EventEnvelope;
 use chaldea_core::ids::{Epoch, InputId, LaunchId, StreamId, ThreadId};
 use chaldea_core::input::InputState;
 use chaldea_core::payload::InputInitialState;
-use chaldea_core::sync::{EventsResponse, ThreadSummary};
+use chaldea_core::sync::EventsResponse;
 use serde::Deserialize;
 
 use super::{Client, End, Req, code_name, wire};
@@ -20,7 +20,7 @@ use crate::poll::poll_until_with;
 const BACK_LIMIT: usize = 16;
 /// The first forward page's size.
 const FORWARD_LIMIT: usize = 64;
-const NOT_CURRENT: &str = "the input is not one of this thread's current launch";
+pub(super) const NOT_CURRENT: &str = "the input is not one of this thread's current launch";
 
 /// The fields of `input_created` the wait reads.
 #[derive(Deserialize)]
@@ -96,21 +96,20 @@ impl Tracker {
 }
 
 impl Client<'_> {
-    /// W1: the input phase, then the turn phase, against the cutoff `at`. `used` is set at
-    /// every usable read (W3).
-    pub(super) fn input_turn(
+    /// W1's input phase against the cutoff `at`: polls until the input is `acked` and returns
+    /// the launch it was created for, or ends the wait. `used` is set at every usable read (W3).
+    pub(super) fn input_acked(
         &self,
         at: Instant,
         t: ThreadId,
         tr: &mut Tracker,
         used: &Cell<bool>,
-        idle: &dyn Fn(&ThreadSummary) -> Option<Result<(), End>>,
-    ) -> Result<ThreadSummary, End> {
+    ) -> Result<Option<LaunchId>, End> {
         poll_until_with(&Cell::new(at), self.period, self.now, || {
             match self.observe(at, t, tr, used) {
                 Err(e) => Some(Err(e)),
                 Ok(InputState::Queued | InputState::Sending | InputState::Sent) => None,
-                Ok(InputState::Acked) => Some(Ok(())),
+                Ok(InputState::Acked) => Some(Ok(tr.launch)),
                 Ok(InputState::Unconfirmed) => Some(Err(End::Fail(
                     "the input ended `unconfirmed`: the owner decides with `chaldea input resolve`"
                         .to_owned(),
@@ -118,17 +117,7 @@ impl Client<'_> {
                 Ok(s) => Some(Err(End::Fail(format!("the input ended `{}`", wire(&s))))),
             }
         })
-        .unwrap_or(Err(End::Timeout))?;
-        let launch = tr.launch;
-        self.summary_until(at, t, false, None, &|s| {
-            used.set(true);
-            // Another launch is current (the input's exited, a resume started): its `idle` is
-            // not the end of this input's turn.
-            if launch.is_some() && s.launch.as_ref().map(|l| l.launch_id) != launch {
-                return Some(Err(End::Fail(NOT_CURRENT.to_owned())));
-            }
-            idle(s)
-        })
+        .unwrap_or(Err(End::Timeout))
     }
 
     /// One observation of the input: the backward scan until it is found, then forward reads

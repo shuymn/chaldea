@@ -95,7 +95,7 @@ impl Stub {
     }
 
     /// A stub that answers each of up to `max` connections with `handler` of its request.
-    fn serve(max: usize, handler: impl Fn(&Seen) -> Reply + Send + 'static) -> Stub {
+    fn serve(max: usize, mut handler: impl FnMut(&Seen) -> Reply + Send + 'static) -> Stub {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Vec::new()));

@@ -878,13 +878,21 @@ impl Client<'_> {
         // W3: whether any read was usable, so a timeout can say the condition was not reached.
         let used = Cell::new(false);
         let mut tracker = input.map(input_wait::Tracker::new);
-        let r = match tracker.as_mut() {
-            Some(tr) => self.input_turn(at, t, tr, &used, &cond),
-            None => self.summary_until(at, t, false, None, &|s| {
-                used.set(true);
-                cond(s)
-            }),
-        };
+        // With `--input`, the input phase first; its launch is the one whose `idle` counts.
+        let r = tracker
+            .as_mut()
+            .map_or(Ok(None), |tr| self.input_acked(at, t, tr, &used))
+            .and_then(|launch| {
+                self.summary_until(at, t, false, None, &|s| {
+                    used.set(true);
+                    // Another launch is current (the input's exited, a resume started): its
+                    // `idle` is not the end of this input's turn.
+                    if launch.is_some() && s.launch.as_ref().map(|l| l.launch_id) != launch {
+                        return Some(Err(End::Fail(input_wait::NOT_CURRENT.to_owned())));
+                    }
+                    cond(s)
+                })
+            });
         match r {
             Ok(s) => {
                 print(out, &s);
