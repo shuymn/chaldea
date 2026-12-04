@@ -7,7 +7,7 @@ use std::time::Instant;
 
 use chaldea_core::MAX_SAFE_INTEGER;
 use chaldea_core::event::EventEnvelope;
-use chaldea_core::ids::{Epoch, InputId, StreamId, ThreadId};
+use chaldea_core::ids::{Epoch, InputId, LaunchId, StreamId, ThreadId};
 use chaldea_core::input::InputState;
 use chaldea_core::payload::InputInitialState;
 use chaldea_core::sync::{EventsResponse, ThreadSummary};
@@ -26,6 +26,7 @@ const NOT_CURRENT: &str = "the input is not one of this thread's current launch"
 #[derive(Deserialize)]
 struct Created {
     input_id: InputId,
+    launch_id: Option<LaunchId>,
     initial_state: InputInitialState,
 }
 
@@ -45,6 +46,8 @@ pub(super) struct Tracker {
     cursor: u64,
     /// The epoch of the run the cursor belongs to.
     epoch: Option<Epoch>,
+    /// The launch the input was created for.
+    launch: Option<LaunchId>,
     back: usize,
     forward: usize,
 }
@@ -56,6 +59,7 @@ impl Tracker {
             state: None,
             cursor: 0,
             epoch: None,
+            launch: None,
             back: BACK_LIMIT,
             forward: FORWARD_LIMIT,
         }
@@ -75,15 +79,18 @@ impl Tracker {
             .map(|c| c.to)
     }
 
-    /// This input's initial state, if `e` is its `input_created`.
-    fn created(&self, e: &EventEnvelope) -> Option<InputState> {
+    /// This input's launch and initial state, if `e` is its `input_created`.
+    fn created(&self, e: &EventEnvelope) -> Option<(Option<LaunchId>, InputState)> {
         (e.kind.as_str() == "input_created")
             .then(|| serde_json::from_str::<Created>(e.payload.get()).ok())
             .flatten()
             .filter(|c| c.input_id == self.id)
-            .map(|c| match c.initial_state {
-                InputInitialState::Queued => InputState::Queued,
-                InputInitialState::Sending => InputState::Sending,
+            .map(|c| {
+                let state = match c.initial_state {
+                    InputInitialState::Queued => InputState::Queued,
+                    InputInitialState::Sending => InputState::Sending,
+                };
+                (c.launch_id, state)
             })
     }
 }
@@ -112,8 +119,14 @@ impl Client<'_> {
             }
         })
         .unwrap_or(Err(End::Timeout))?;
+        let launch = tr.launch;
         self.summary_until(at, t, false, None, &|s| {
             used.set(true);
+            // Another launch is current (the input's exited, a resume started): its `idle` is
+            // not the end of this input's turn.
+            if launch.is_some() && s.launch.as_ref().map(|l| l.launch_id) != launch {
+                return Some(Err(End::Fail(NOT_CURRENT.to_owned())));
+            }
             idle(s)
         })
     }
@@ -230,7 +243,8 @@ impl Client<'_> {
                 if newest.is_none() {
                     newest = tr.changed(e);
                 }
-                if let Some(initial) = tr.created(e) {
+                if let Some((launch, initial)) = tr.created(e) {
+                    tr.launch = launch;
                     let state = newest.unwrap_or(initial);
                     tr.state = Some(state);
                     return Ok(state);

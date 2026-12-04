@@ -54,7 +54,7 @@ fn reserved() -> Ev {
 fn created(id: InputId) -> Ev {
     (
         "input_created",
-        json!({ "input_id": id, "initial_state": "queued" }),
+        json!({ "input_id": id, "launch_id": L, "initial_state": "queued" }),
     )
 }
 
@@ -288,6 +288,27 @@ fn wait_input() {
         "{err}"
     );
 
+    // Acked on launch L, then another launch is current and `idle` (L exited, a resume
+    // started between polls): not this launch's turn, exit 1.
+    let sim = Sim::new(
+        vec![reserved(), created(ID), changed(ID, "queued", "acked")],
+        vec![],
+        vec![summary(
+            ProcessState::Running,
+            TurnState::Idle,
+            0,
+            Some((super::OTHER, None, false)),
+        )],
+    );
+    let stub = sim.start();
+    let (code, out, err) = run(&stub, waiting(LONG));
+    assert_eq!(code, ExitCode::Failed);
+    assert!(out.is_empty());
+    assert!(
+        err.contains("the input is not one of this thread's current launch"),
+        "{err}"
+    );
+
     // Acked, then the launch exited before an `idle`: exit 1.
     let sim = Sim::new(
         vec![reserved(), created(ID), changed(ID, "queued", "acked")],
@@ -383,6 +404,32 @@ fn wait_input_pages() {
         })
         .collect();
     assert_eq!(&limits[..5], [64, 32, 16, 8, 4], "{limits:?}");
+}
+
+/// W1: an input `sent` but not acked, with the summary `idle` (the turn before the prompt),
+/// keeps waiting; at the cutoff the line names `sent`.
+#[test]
+fn wait_input_sent_is_not_acked() {
+    let sim = {
+        let mut sim = Sim::new(
+            vec![
+                reserved(),
+                created(ID),
+                changed(ID, "queued", "sending"),
+                changed(ID, "sending", "sent"),
+            ],
+            vec![],
+            vec![idle()],
+        );
+        sim.hook = Box::new(|n| (n == 2).then(|| Reply::Late(60_000, 503, super::error("busy"))));
+        sim
+    };
+    let stub = sim.start();
+    let (code, out, err) = run(&stub, waiting(Duration::from_secs(30)));
+    assert_eq!(code, ExitCode::Timeout, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(err.contains("(input sent))"), "{err}");
+    assert_eq!(summaries_read(&stub), 0);
 }
 
 /// W3 for `--input`: at the cutoff, the line names the input and its state.
