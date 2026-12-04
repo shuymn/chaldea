@@ -150,7 +150,8 @@ fn fixture_hygiene() {
     });
 }
 
-/// A registered hook missing a field its fact needs is `schema_mismatch`; an unregistered
+/// A registered hook missing a field its fact needs (a `PostToolUse` without a string
+/// `tool_use_id` and `tool_response`) is `schema_mismatch`; an unregistered
 /// event is `Other`; a `Stop` without a string `last_assistant_message` is `Stop` with no
 /// event.
 #[test]
@@ -163,6 +164,18 @@ fn malformed_hooks() {
         ("PermissionRequest", json!({ "tool_name": "Bash" })),
         ("PreToolUse", json!({ "tool_name": "Bash" })),
         ("PostToolUse", json!({ "tool_name": "Bash" })),
+        (
+            "PostToolUse",
+            json!({ "tool_name": "Bash", "tool_input": {}, "tool_response": "" }),
+        ),
+        (
+            "PostToolUse",
+            json!({ "tool_name": "Bash", "tool_input": {}, "tool_use_id": "u" }),
+        ),
+        (
+            "PostToolUse",
+            json!({ "tool_name": "Bash", "tool_input": {}, "tool_use_id": "u", "tool_response": {} }),
+        ),
     ] {
         assert_eq!(
             d.read(event, &body),
@@ -198,13 +211,21 @@ async fn parser_panic_is_schema_mismatch() {
     .await;
     let (live, _) = rig.spawn(Agent::Codex, None).await;
     post(&rig, &live, "plain-turn", "SessionStart-1").await;
-    post(&rig, &live, "plain-turn", "Stop-1").await;
-    let raws: Vec<Value> = rig
-        .of_kind(live.t, "raw_unknown")
-        .into_iter()
-        .map(|p| p["reason"].clone())
-        .collect();
-    assert_eq!(raws, [json!("unknown_event"), json!("schema_mismatch")]);
+    let stop = post(&rig, &live, "plain-turn", "Stop-1").await;
+    let raws = rig.of_kind(live.t, "raw_unknown");
+    let reasons: Vec<&Value> = raws.iter().map(|p| &p["reason"]).collect();
+    assert_eq!(
+        reasons,
+        [&json!("unknown_event"), &json!("schema_mismatch")]
+    );
+    // The body kept is the one posted, byte for byte.
+    assert_eq!(
+        (&raws[1]["raw"]["encoding"], &raws[1]["raw"]["inline"]),
+        (
+            &json!("utf8"),
+            &json!(String::from_utf8(stop.body).unwrap())
+        )
+    );
     post(&rig, &live, "plain-turn", "UserPromptSubmit-1").await;
     assert_eq!(rig.of_kind(live.t, "user_message").len(), 1);
     rig.stop().await;
@@ -276,8 +297,17 @@ async fn main_path() {
         live.child.writes(),
         [e.text, e.submit.unwrap().bytes.to_vec()]
     );
+    let ups = fixture("send-ja", "UserPromptSubmit-1");
     post(&rig, &live, "send-ja", "UserPromptSubmit-1").await;
     assert_eq!(rig.input(id).state, InputState::Acked);
+    // The prompt recorded for that input is Codex's, decomposed mark and LF kept.
+    let recorded: Vec<Value> = rig
+        .of_kind(live.t, "user_message")
+        .into_iter()
+        .filter(|p| p["input_id"] == json!(id))
+        .map(|p| p["prompt"]["inline"].clone())
+        .collect();
+    assert_eq!(recorded, [ups.meta["expected_prompt"].clone()]);
     post(&rig, &live, "send-ja", "Stop-1").await;
     advance(&rig, &live, SETTLE).await;
     assert_eq!(count(&rig, &live, "stop_settled"), 2);
@@ -289,7 +319,10 @@ async fn main_path() {
     let card = post(&rig, &live, "permission-approved", "PermissionRequest-1").await;
     let c = chaldea_core::ids::ApprovalId(card.emit);
     assert_eq!(rig.thread(live.t).state.turn, TurnState::AwaitingApproval);
-    assert_eq!(key(&rig, &live, &["enter"], Some(c)).await.0, 200);
+    let before = live.child.writes().len();
+    let k = key(&rig, &live, &["enter"], Some(c)).await;
+    assert_eq!((k.0, &k.1["outcome"]), (200, &json!("written")), "{k:?}");
+    assert_eq!(live.child.writes()[before..], [b"\r".to_vec()]);
     post(&rig, &live, "permission-approved", "PostToolUse-1").await;
     assert_eq!(outcome(&rig, c), Some(ApprovalOutcome::Ran));
     post(&rig, &live, "permission-approved", "Stop-1").await;
@@ -333,11 +366,12 @@ async fn resume_with_prompt() {
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
         .collect();
-    assert!(argv.contains(&"resume".to_owned()), "{argv:?}");
-    assert_eq!(
-        &argv[argv.len() - 3..],
-        [live.session.as_str(), "--", prompt.as_str()]
-    );
+    // The program, then the adapter's argv in order.
+    let mut want = vec!["resume".to_owned(), "--no-daemon".to_owned()];
+    want.extend(chaldea_core::launch::codex_hook_args("/work/bin/chaldea"));
+    want.extend([live.session.clone(), "--".to_owned(), prompt.clone()]);
+    assert_eq!(argv[1..], want);
+    assert_eq!(want.len(), 19);
     let mut live2 = rig.adopt(live.t, l2, Agent::Codex);
     live2.session.clone_from(&live.session);
     rig.paste(&live2, true).await;
