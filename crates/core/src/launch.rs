@@ -71,6 +71,9 @@ pub struct LaunchInput {
     /// The daemon's Claude settings file (`<state_dir>/claude-settings.json`), passed to
     /// every Claude launch as `--settings`; unused for Codex.
     pub claude_settings: String,
+    /// The daemon's own executable, the program of a macOS Codex launch's hook command
+    /// ([`codex_hook_args`]); unused for Claude, whose settings file holds it.
+    pub emitter: String,
 }
 
 impl fmt::Debug for LaunchInput {
@@ -121,8 +124,10 @@ impl fmt::Debug for LaunchPlan {
 ///
 /// | Launch | Claude | Codex |
 /// |---|---|---|
-/// | Fresh | `--settings <file>` `--session-id <launch_id>` | `--no-daemon` [Windows flag] [`--` `<prompt>`] |
-/// | Resume | `--settings <file>` `--resume <session_id>` | `resume` `--no-daemon` [Windows flag] `<session_id>` [`--` `<prompt>`] |
+/// | Fresh | `--settings <file>` `--session-id <launch_id>` | `--no-daemon` [macOS hooks \| Windows flag] [`--` `<prompt>`] |
+/// | Resume | `--settings <file>` `--resume <session_id>` | `resume` `--no-daemon` [macOS hooks \| Windows flag] `<session_id>` [`--` `<prompt>`] |
+///
+/// The macOS hooks are [`codex_hook_args`]; a Windows launch carries none yet.
 ///
 /// The prompt is one argument after a `--` that ends the argv. The environment is the
 /// daemon's minus [`ENV_SCRUB`], plus `CHALDEA_URL`, `CHALDEA_HOOK_URL`, `CHALDEA_HOOK_TOKEN`,
@@ -155,8 +160,9 @@ fn args(input: &LaunchInput) -> Vec<String> {
                 a.push("resume".to_owned());
             }
             a.push("--no-daemon".to_owned());
-            if input.host_os == HostOs::Windows {
-                a.extend(CODEX_WINDOWS_FLAGS.map(str::to_owned));
+            match input.host_os {
+                HostOs::Macos => a.extend(codex_hook_args(&input.emitter)),
+                HostOs::Windows => a.extend(CODEX_WINDOWS_FLAGS.map(str::to_owned)),
             }
             if let Some(session) = &input.resume_session {
                 a.push(session.clone());
@@ -182,6 +188,45 @@ pub const CLAUDE_HOOK_EVENTS: [&str; 6] = [
     "PostToolUse",
 ];
 
+/// The Codex hook events a macOS launch registers, in argv order, each with its timeout in
+/// seconds: Codex clamps `Interrupt`'s to 3, and its trust hash covers the clamped value.
+pub const CODEX_HOOK_EVENTS: [(&str, u32); 7] = [
+    ("SessionStart", 10),
+    ("UserPromptSubmit", 10),
+    ("Stop", 10),
+    ("PermissionRequest", 10),
+    ("PreToolUse", 10),
+    ("PostToolUse", 10),
+    ("Interrupt", 3),
+];
+
+/// A macOS Codex launch's hooks (`docs/design/x1-codex-adapter.md` D1): for each of
+/// [`CODEX_HOOK_EVENTS`], `-c` and `hooks.<Event>=[{hooks=[{type="command",command="<cmd>",
+/// timeout=<t>}]}]`, where `<cmd>` is `'<emitter>' hook-emit codex` (the path quoted for a
+/// POSIX shell, as [`claude_hook_command`] does) written as a TOML basic string. The same
+/// for every launch of one emitter: Codex's trust is keyed by them.
+#[must_use]
+pub fn codex_hook_args(emitter: &str) -> Vec<String> {
+    let cmd = format!("{} hook-emit codex", posix_quoted(emitter));
+    let cmd = cmd.replace('\\', "\\\\").replace('"', "\\\"");
+    CODEX_HOOK_EVENTS
+        .iter()
+        .flat_map(|(event, timeout)| {
+            [
+                "-c".to_owned(),
+                format!(
+                    "hooks.{event}=[{{hooks=[{{type=\"command\",command=\"{cmd}\",timeout={timeout}}}]}}]"
+                ),
+            ]
+        })
+        .collect()
+}
+
+/// `s` single-quoted for a POSIX shell (`'` written `'\''`).
+fn posix_quoted(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 /// The command a Claude hook runs: `<emitter> hook-emit claude`. On macOS Claude runs it in
 /// `sh`: the path single-quoted for a POSIX shell (`'` written `'\''`). On Windows the
 /// settings set `shell` to `powershell` ([`claude_settings`]), with or without Git Bash: the
@@ -190,7 +235,7 @@ pub const CLAUDE_HOOK_EVENTS: [&str; 6] = [
 #[must_use]
 pub fn claude_hook_command(emitter: &str, host_os: HostOs) -> String {
     match host_os {
-        HostOs::Macos => format!("'{}' hook-emit claude", emitter.replace('\'', "'\\''")),
+        HostOs::Macos => format!("{} hook-emit claude", posix_quoted(emitter)),
         HostOs::Windows => {
             let mut path = String::with_capacity(emitter.len());
             for c in emitter.chars() {
@@ -484,6 +529,7 @@ mod tests {
             port: 4100,
             hook_token: "chh_token".to_owned(),
             claude_settings: "/work/state/claude-settings.json".to_owned(),
+            emitter: "/work/bin/chaldea".to_owned(),
         }
     }
 
@@ -507,17 +553,68 @@ mod tests {
             }
         }
         let mut i = input(Agent::Codex, HostOs::Macos);
+        i.resume_session = Some("sess-1".to_owned());
+        assert!(plan(&i).manual, "Codex without a prompt is manual");
+    }
+
+    /// The hook arguments of a macOS Codex launch for the emitter `/work/bin/chaldea`,
+    /// written out byte for byte.
+    const CODEX_HOOKS: [&str; 14] = [
+        "-c",
+        r#"hooks.SessionStart=[{hooks=[{type="command",command="'/work/bin/chaldea' hook-emit codex",timeout=10}]}]"#,
+        "-c",
+        r#"hooks.UserPromptSubmit=[{hooks=[{type="command",command="'/work/bin/chaldea' hook-emit codex",timeout=10}]}]"#,
+        "-c",
+        r#"hooks.Stop=[{hooks=[{type="command",command="'/work/bin/chaldea' hook-emit codex",timeout=10}]}]"#,
+        "-c",
+        r#"hooks.PermissionRequest=[{hooks=[{type="command",command="'/work/bin/chaldea' hook-emit codex",timeout=10}]}]"#,
+        "-c",
+        r#"hooks.PreToolUse=[{hooks=[{type="command",command="'/work/bin/chaldea' hook-emit codex",timeout=10}]}]"#,
+        "-c",
+        r#"hooks.PostToolUse=[{hooks=[{type="command",command="'/work/bin/chaldea' hook-emit codex",timeout=10}]}]"#,
+        "-c",
+        r#"hooks.Interrupt=[{hooks=[{type="command",command="'/work/bin/chaldea' hook-emit codex",timeout=3}]}]"#,
+    ];
+
+    /// X1 D1: a macOS Codex argv is `[resume] --no-daemon <hooks> [<session>] [-- <prompt>]`,
+    /// byte for byte, fresh and resume, with and without a prompt; the hook arguments are the
+    /// same in every launch.
+    #[test]
+    fn codex_macos_argv() {
+        let with = |pre: &[&str], post: &[&str]| {
+            let mut v = s(pre);
+            v.extend(s(&CODEX_HOOKS));
+            v.extend(s(post));
+            v
+        };
+        let mut i = input(Agent::Codex, HostOs::Macos);
+        assert_eq!(plan(&i).args, with(&["--no-daemon"], &[]));
         i.prompt = Some("hi".to_owned());
-        assert_eq!(plan(&i).args, s(&["--no-daemon", "--", "hi"]));
+        assert_eq!(plan(&i).args, with(&["--no-daemon"], &["--", "hi"]));
+        i.launch_id = LaunchId::from_u128(8);
+        i.thread_id = ThreadId::from_u128(9);
+        i.hook_token = "chh_other".to_owned();
+        i.port = 4200;
+        assert_eq!(plan(&i).args, with(&["--no-daemon"], &["--", "hi"]));
         i.resume_session = Some("sess-1".to_owned());
         assert_eq!(
             plan(&i).args,
-            s(&["resume", "--no-daemon", "sess-1", "--", "hi"])
+            with(&["resume", "--no-daemon"], &["sess-1", "--", "hi"])
         );
         i.prompt = None;
-        let p = plan(&i);
-        assert_eq!(p.args, s(&["resume", "--no-daemon", "sess-1"]));
-        assert!(p.manual, "Codex without a prompt is manual");
+        assert_eq!(plan(&i).args, with(&["resume", "--no-daemon"], &["sess-1"]));
+    }
+
+    /// X1 D1: the hook command quotes the emitter path for a POSIX shell, then escapes it for
+    /// a TOML basic string.
+    #[test]
+    fn codex_hook_command_quoting() {
+        let a = codex_hook_args(r#"/work/my "x"\y's/chaldea"#);
+        assert_eq!(a.len(), 14);
+        assert_eq!(
+            a[1],
+            r#"hooks.SessionStart=[{hooks=[{type="command",command="'/work/my \"x\"\\y'\\''s/chaldea' hook-emit codex",timeout=10}]}]"#
+        );
     }
 
     /// PR10a1-CL-2: the OS-dependent argument comes from the mapped `HostOs`, on every

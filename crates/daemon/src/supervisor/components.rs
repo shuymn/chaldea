@@ -64,7 +64,7 @@ impl Components for SupervisorComponents {
     }
 
     /// `claude-settings.json` (C1 D3): the hooks of `claude_settings`, run by this
-    /// executable.
+    /// executable, which is also the program of a macOS Codex launch's hooks (X1 D1).
     fn state_files(&mut self, dir: &Path) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
         let exe = std::env::current_exe()
             .map_err(|e| format!("the daemon's own executable cannot be read: {e}"))?;
@@ -80,6 +80,9 @@ impl Components for SupervisorComponents {
                 "the Claude settings path is not UTF-8: {}",
                 path.display()
             ));
+        }
+        if let Some(cfg) = self.cfg.as_mut() {
+            exe.clone_into(&mut cfg.emitter);
         }
         Ok(vec![(
             CLAUDE_SETTINGS_FILE,

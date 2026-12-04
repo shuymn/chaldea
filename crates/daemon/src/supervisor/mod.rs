@@ -273,6 +273,9 @@ pub struct SupervisorConfig {
     /// The Claude settings file every Claude launch passes as `--settings`: set by
     /// `SupervisorComponents::build` to `<state_dir>/claude-settings.json`.
     pub(crate) claude_settings: String,
+    /// The daemon's own executable, the program of a macOS Codex launch's hooks: set by
+    /// `SupervisorComponents::state_files` from `current_exe()`.
+    pub(crate) emitter: String,
     /// The transcript tailer's poll period (C1 D10; tests shorten it).
     pub(crate) tail_poll: Duration,
     /// The attach socket's bounds (`docs/design/t1-attach.md` §2 "Limits").
@@ -306,6 +309,7 @@ impl Default for SupervisorConfig {
             send_workers: true,
             kill_recorded: Arc::new(chaldea_pty_runtime::orphan::kill_recorded),
             claude_settings: chaldea_core::launch::CLAUDE_SETTINGS_FILE.to_owned(),
+            emitter: "chaldea".to_owned(),
             tail_poll: crate::transcript::TAIL_POLL,
             attach: crate::attach::AttachConfig::default(),
             pwa: crate::http::EMBEDDED,

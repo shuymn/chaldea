@@ -228,6 +228,7 @@ pub(crate) fn config(
                 .collect(),
         }),
         claude_settings: "/work/state/claude-settings.json".to_owned(),
+        emitter: "/work/bin/chaldea".to_owned(),
         tail_poll: crate::transcript::TAIL_POLL,
         attach: crate::attach::AttachConfig::default(),
         pwa: &[],
