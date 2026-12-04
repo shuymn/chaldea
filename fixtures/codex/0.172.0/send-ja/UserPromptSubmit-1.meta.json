@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "「が」と🏓だけ\n返して"
+    }
+  },
+  "events": [],
+  "sent": "「が」と🏓だけ\n返して",
+  "expected_prompt": "「が」と🏓だけ\n返して",
+  "route": "interpret"
+}

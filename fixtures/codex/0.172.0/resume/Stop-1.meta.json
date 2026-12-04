@@ -1,0 +1,11 @@
+{
+  "fact": "stop",
+  "events": [
+    {
+      "kind": "assistant_message",
+      "text": "--version",
+      "turn_ref": "01a24034-f93e-74d0-b782-009e1b1a3adc"
+    }
+  ],
+  "route": "interpret"
+}

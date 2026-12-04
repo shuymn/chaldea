@@ -1,0 +1,13 @@
+{
+  "fact": {
+    "card_opened": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "touch /work/x1-outside.txt"
+      },
+      "turn_ref": "01a24033-eac0-7fa3-be9e-140eb7c121e3"
+    }
+  },
+  "events": [],
+  "route": "interpret"
+}

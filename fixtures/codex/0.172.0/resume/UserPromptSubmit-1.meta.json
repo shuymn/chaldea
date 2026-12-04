@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "--version とだけ書き返して"
+    }
+  },
+  "events": [],
+  "sent": "--version とだけ書き返して",
+  "expected_prompt": "--version とだけ書き返して",
+  "route": "interpret"
+}
