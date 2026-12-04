@@ -1,55 +1,54 @@
 # X2a: Windows Spawn (main path)
 
-On a real Windows 11 host (Claude Code 2.1.332, npm Codex 0.172.0) every spawn ended `spawn_failed` with no cause shown. X2a fixes the three causes; the Windows Codex hook command form is the next step.
+On a real Windows 11 host (Claude Code 2.1.332, npm Codex 0.172.0) every spawn ended `spawn_failed`, causeless. X2a fixes the three causes; the Windows Codex hook command is next.
 
 ## 1. Decisions
 
-**D1. `child_env` drops `=`-prefixed entries on Windows.** Windows keeps per-drive current directories as hidden variables (`=C:`) that every process inherits and `std::env::vars_os` returns. `child_env` (`crates/core/src/launch.rs`) copies them into `SpawnSpec.env`, and `env_block` (`windows/cmdline.rs:100`) refuses the key, so the spawn is `NeverStarted`. Next to `ENV_SCRUB`, on Windows, drop every key whose first UTF-16 unit is `=`; only `cmd.exe` reads them, and it recreates them. *Rejected:* skipping them in the backend, which treats `SpawnSpec.env` as complete and refuses invalid input (`docs/design/pty-windows.md` §2.2).
+**D1. `child_env` drops `=`-prefixed entries on Windows.**
+- **Cause.** Every process inherits the hidden per-drive cwd variables (`=C:`), which `std::env::vars_os` returns. `child_env` (`crates/core/src/launch.rs`) copies them into `SpawnSpec.env`, and `env_block` (`windows/cmdline.rs:100`) refuses the key, so the spawn is `NeverStarted`.
+- **Fix.** Next to `ENV_SCRUB`, drop a key when `input.host_os == HostOs::Windows && (input.key_has_prefix)(k, OsStr::new("="))`. No `cfg`, so tests run everywhere.
+- **Effect.** The child loses inherited per-drive state (`D:repo` resolves against `D:\`); its own cwd is the launch's explicit absolute one.
+- **Rejected:** skipping them in the backend, which treats `SpawnSpec.env` as complete and refuses invalid input (pty-windows §2.2).
 
-**D2. Resolve the npm shim to its native `codex.exe`** (as `docs/design/pty-windows.md` §2.2 asks of an adapter). npm's `codex.cmd`, `codex.ps1`, and `codex` in `%APPDATA%\npm` each run `node <prefix>\node_modules\@openai\codex\bin\codex.js`. On Windows `codex.js` never calls `execve` ("unsupported") and spawns the native binary as a child, found through `require.resolve("@openai/codex-win32-<arch>/package.json")` + `vendor\<triple>\bin\codex.exe`, else through `<package>\vendor\<triple>\bin\codex.exe`.
+**D2. Resolve the npm shim to its native `codex.exe`** (pty-windows §2.2 asks this of an adapter).
 
-In 0.172.0 the first is a nested alias, `…\@openai\codex\node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe`; the path holds no version (one version observed on Windows).
+*Codex's launcher.* npm's shims in the global prefix (`%APPDATA%\npm`) run `node <prefix>\node_modules\@openai\codex\bin\codex.js`, which on Windows never calls `execve` and spawns the native binary as a child: `vendor\<triple>\bin\codex.exe` of `require.resolve("@openai/codex-win32-<arch>/package.json")`, or `<package>\vendor\…` only when that resolve fails. In 0.172.0 the manifest is a nested alias, its path free of versions.
 
-The resolver walks `PATH` in order:
-- A directory's `codex.exe` wins.
-- Else a `codex.cmd` with `node_modules\@openai\codex\bin\codex.js` beside it resolves through both candidates (the daemon's triple).
-- A shim whose native binary is missing is `NotFound`, with that path (D3). Resolution never falls through to a later entry.
+*The resolver* walks `PATH` in order, keeping `find_program`'s absolute-directory filter and `is_file`:
+1. a directory's `codex.exe` is used;
+2. else a `codex.cmd` with `node_modules\@openai\codex\bin\codex.js` beside it picks the platform package by `package.json` as `require.resolve` does, nested (`<package>\node_modules\@openai\codex-win32-<arch>`) then hoisted (`<prefix>\node_modules\…`), and the package-local `vendor` only when neither manifest exists (the daemon's `<arch>` and `<triple>`);
+3. a shim whose selected binary is missing records that path, and the walk continues.
 
-It checks file existence only and lives beside `find_program` in `crates/pty-runtime/src/host/mod.rs`; `Supervisor::program` calls it for Codex. A shim resolution also returns the environment `codex.js` gives the binary: it removes `CODEX_MANAGED_BY_{NPM,BUN,PNPM,VITE_PLUS}` and sets `CODEX_MANAGED_BY_NPM=1` and `CODEX_MANAGED_PACKAGE_ROOT` = the package directory's real path (`realpathSync`, no verbatim prefix). `child_env` applies it after the scrub; a native `codex.exe` from `PATH` gets none.
+If nothing is usable, the lookup error names the agent and every missing path. It sits beside `find_program` (`crates/pty-runtime/src/host/mod.rs`); `Supervisor::program` returns its `Result`. No environment is added.
 
-| Option | Launch pid | Ancestry binding (X1 prerequisite) | Wrapper rule |
-|---|---|---|---|
-| **A. Resolve (adopted)** | `codex.exe` | kept | no `.cmd` reaches `CreateProcessW` |
-| B. Native exe on `PATH` as a prerequisite | `codex.exe` | kept | kept; every npm user edits `PATH` |
-| C. Run `node codex.js` | `node.exe` | lost: `codex.exe` lies between emitter and launch, so `foreign_session` (mvp CL-17) | the non-pid-keeping launcher of mvp §4 "Deferred" |
+*Rejected:* requiring the native exe on `PATH` (every npm user would edit `PATH`; step 1 still honours it), and running `node codex.js` (`node.exe` at the launch pid, with `codex.exe` between emitter and launch, so `foreign_session`, mvp CL-17). Resolution keeps `codex.exe` at the launch pid (X1's prerequisite).
 
-**D3. Log the spawn cause.** `ops.rs:179` and `:208-209` drop the `SpawnError`. Each `spawn_failed` now logs one `warn` line: launch id, kind (`not_found`, `permission_denied`, `setup`, `started_then_failed`, `no_program`, `shutting_down`), stage, the `io::Error` text (fixed backend strings or OS text), and `argv[0]`. The line carries no environment entry, no `argv[1..]` (Codex's argv holds the prompt), and no token. Replies, events, and CLI output are unchanged; a `cause` in `SpawnResult` was rejected as a wire change for a diagnostic.
+**D3. Log the spawn cause.** The cause is dropped where lookup failure and refused shutdown admission share a branch (`ops.rs:176-180`), at `NeverStarted` (`:209-210`), and at `StartedThenFailed` unless cleanup is unresolved (`:212-245`). X2a separates lookup from admission and logs one `warn` line per failure with the launch id and what the path has: lookup, the agent and attempted native paths; admission, `shutting_down`; PTY, `argv[0]`, `NeverStartedKind` or `started_then_failed`, the backend error text, and `stage` where the error carries one (`StartedThenFailed`). No line carries environment entries, `argv[1..]` (Codex's prompt), or tokens. Replies, events, and CLI output are unchanged; a `cause` in `SpawnResult` would be a wire change for a diagnostic.
 
 ## 2. Acceptance criteria
 
-These run on a real Windows host, through the CLI, against a daemon started by a plain `chaldea daemon start` from PowerShell.
+Real Windows host, CLI only, daemon from a plain `chaldea daemon start` in PowerShell, `--prompt "x2a sentinel"`. Checks compare in memory and record only assertions, never environment values or command lines.
 
 | ID | Criterion | Check |
 |---|---|---|
-| X2a-1 | When the daemon environment holds `=`-prefixed entries, `spawn --agent claude` shall answer `started`, and the child shall have every other daemon variable and no `=`-prefixed key. | PEB key names of daemon and child |
-| X2a-2 | Where Codex is installed only by npm, `spawn --agent codex` shall start `…\vendor\<triple>\bin\codex.exe` at the launch pid. | Launch pid's command line |
-| X2a-3 | Where a `codex.exe` precedes the npm directory on `PATH`, the spawn shall start it. | Same, with a copy placed earlier |
-| X2a-4 | Where `codex.exe` was resolved from the shim, its environment shall hold `CODEX_MANAGED_BY_NPM=1` and `CODEX_MANAGED_PACKAGE_ROOT` equal to the package directory. | The PEB environment of the launch pid |
-| X2a-5 | If the package's native binary is missing, then `spawn` shall answer `spawn_failed`, create no process, and the daemon log shall hold one `warn` line with kind `not_found`, the missing path, and `argv[0]`, and no environment value, prompt, or token. | Prefix without `vendor`; sentinels searched in `daemon.log` |
+| X2a-1 | When the daemon environment holds `=`-prefixed entries, `spawn --agent claude` shall answer `started`, and the child's keys shall equal the daemon's after the scrub, minus `=`-prefixed, plus the launch's `CHALDEA_*`. | PEB key sets of daemon and child |
+| X2a-2 | Where Codex is a global npm install with Node and daemon of the same architecture, `spawn --agent codex` shall start `…\vendor\<triple>\bin\codex.exe` at the launch pid. | Image path of the launch pid |
+| X2a-3 | Where a `codex.exe` precedes the npm directory on `PATH`, the spawn shall start it. | Same, copy placed earlier |
+| X2a-4 | If no usable Codex is found, then `spawn` shall answer `spawn_failed`, create no process, and log one `warn` line naming the agent and the missing native path. | Prefix without `vendor` first on `PATH` |
+| X2a-5 | If an executable passes lookup and `CreateProcessW` refuses it, then the log shall hold one `warn` line with its path and the OS error text. | Text file `codex.exe` first on `PATH` (error 193) |
+
+X2a-4 and X2a-5 also assert that `daemon.log` holds neither the sentinel nor a token.
 
 ## 3. Tests
 
-- **D1:** `launch.rs` unit tests (`=C:`, `=ExitCode`, `=::` dropped on Windows; macOS unchanged); a Windows `supervisor_e2e` spawn of FakeCli with `=C:` in `SupervisorConfig.env`.
-- **D2:** `host` tests over temp-dir layouts: nested alias, fallback, `PATH` order, missing binary, no fall-through, the returned environment; a `launch.rs` test that it overrides inherited `CODEX_MANAGED_BY_*`.
-- **D3:** supervisor tests (no program, `NotFound`, injected `CreateProcess` fault) capturing the log line: fields present, sentinels absent.
+- **D1:** `launch.rs` units (`=C:`, `=ExitCode`, `=::` dropped for Windows; macOS unchanged); a spawn with `=C:` in `SupervisorConfig.env` beside the `c.env` test in `crates/daemon/src/supervisor/tests/launch.rs`.
+- **D2:** `host` tests over temp-dir layouts: nested, hoisted, fallback only without manifest, `PATH` order, incomplete shim then `codex.exe`, relative directory, directory named `codex.exe`, error paths.
+- **D3:** supervisor tests capturing the line for lookup, admission, `NotFound`, and an injected `CreateProcess` fault: fields present, sentinels absent.
 
-## 4. Risks
+## 4. Risks and limits
 
-| Risk | Response |
-|---|---|
-| Only the 0.172.0 layout is verified | A limit. A moved binary logs `not_found` with the path. |
-| `codex.js` changes the environment it sets | The mirror drifts until updated; cited above. |
-| pnpm, bun, Volta, Scoop installs | Off the main path; the log names what was found. |
-| x64 daemon on arm64 Windows | A limit: only the daemon's triple is tried. |
+- Limit: only the 0.172.0 layout is verified; a moved binary logs its missing path.
+- Limit: an x64 daemon with arm64 Node tries only the daemon's architecture.
+- Project-local, pnpm, bun, Volta, and Scoop installs are off the main path; the lookup error names what was tried.
 
-On merge, X2a updates mvp §4 "Deferred" (PR 14 resolution), `docs/design/supervisor.md` "Program", `docs/design/hook-ingest.md` row 14, and `docs/design/x1-codex-adapter.md` §5.
+On merge, X2a updates mvp §2.7 "Env scrub" (the Windows `=` filter) and §4 "Deferred" (PR 14 resolution), `docs/design/supervisor.md` "Program", `docs/design/hook-ingest.md` row 14, and `docs/design/x1-codex-adapter.md` §5.
