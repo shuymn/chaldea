@@ -116,6 +116,7 @@ fn a_marker_temp_removed_after_the_listing_is_ignored() {
 
 /// Windows: a temporary a concurrent first start is removing (delete pending: listed, but its
 /// open by name is refused) is ignored like a removed one, so the directory is adopted.
+/// Passes before the fix too: the old failure also needs `symlink_metadata`'s name lookup to fail.
 #[cfg(windows)]
 #[test]
 fn a_delete_pending_marker_temp_is_ignored() {
@@ -125,16 +126,21 @@ fn a_delete_pending_marker_temp_is_ignored() {
     let t = d.join(".CHALDEA_STATE.tmp-other");
     std::fs::write(&t, MARKER_CONTENT).unwrap();
     let held = chaldea_pty_runtime::fake::hold_delete_pending(&t).unwrap();
-    // The control: listed, but its open by name is refused.
+    // The control: listed, but a direct open by name, even with no access, is refused.
     assert!(
         std::fs::read_dir(&d)
             .unwrap()
             .any(|e| e.unwrap().path() == t)
     );
-    assert_eq!(
-        std::fs::symlink_metadata(&t).unwrap_err().kind(),
-        std::io::ErrorKind::PermissionDenied
-    );
+    let refused = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .access_mode(0)
+            .open(&t)
+            .unwrap_err()
+    };
+    // ERROR_ACCESS_DENIED
+    assert_eq!(refused.raw_os_error(), Some(5), "{refused}");
     prepare(&d, INSTANCE).unwrap();
     drop(held);
     assert_eq!(
