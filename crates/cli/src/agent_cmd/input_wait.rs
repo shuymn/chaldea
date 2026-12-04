@@ -20,7 +20,7 @@ pub(super) enum Seen {
     NotYet,
     /// Listed with this state.
     Listed(InputState),
-    /// Listed before, gone from the list now.
+    /// Not listed now: it left the list, or was acked before the first read.
     Left,
 }
 
@@ -100,13 +100,11 @@ fn step(
             ))
         });
     }
-    let Some(l) = *launch else {
-        return Some(Err(End::Fail(
-            "the input was not found among the thread's waiting inputs".to_owned(),
-        )));
-    };
-    seen.set(Seen::Left);
     let current = s.launch.as_ref().map(|c| c.launch_id);
+    // Never listed: acked before the first read (its ack and the turn's start commit together),
+    // so its turn runs or ran on the launch current now.
+    let l = *launch.get_or_insert(current);
+    seen.set(Seen::Left);
     if s.thread.process_state == ProcessState::Exited {
         Some(Err(End::Fail("the launch exited".to_owned())))
     } else if l.is_some() && current != l {

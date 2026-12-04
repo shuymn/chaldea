@@ -377,7 +377,6 @@ fn write_out(s: &str) -> bool {
         .is_ok()
 }
 
-/// The hooks of one `echo --emitter` session.
 /// Whether `gate` exists within `within`, checked every 5 ms.
 fn gate_opened(gate: &std::path::Path, within: Duration) -> bool {
     let end = Instant::now() + within;
@@ -390,6 +389,7 @@ fn gate_opened(gate: &std::path::Path, within: Duration) -> bool {
     true
 }
 
+/// The hooks of one `echo --emitter` session.
 struct Prompts<'a> {
     emitter: &'a str,
     agent: &'a str,

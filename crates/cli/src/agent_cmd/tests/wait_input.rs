@@ -83,7 +83,7 @@ fn waiting(timeout: Duration) -> impl FnOnce(&Client<'_>, &mut Vec<u8>, &mut Vec
 
 /// Listed `queued`, then `sent` with the turn `idle` (the turn before the prompt), then gone
 /// while the turn runs: the wait goes on, and returns 0 only at the `idle` after the input left
-/// the list. `unconfirmed`, another launch current, or an input never listed: exit 1.
+/// the list. `unconfirmed` or another launch current: exit 1.
 #[test]
 fn wait_input() {
     let stub = Stub::start(vec![
@@ -109,10 +109,6 @@ fn wait_input() {
             ],
             "another launch is current",
         ),
-        (
-            vec![snap(L, TurnState::Idle, None)],
-            "the input was not found",
-        ),
     ] {
         let stub = Stub::start(script);
         let (code, out, err) = run(&stub, waiting(LONG));
@@ -120,6 +116,21 @@ fn wait_input() {
         assert!(out.is_empty(), "{out}");
         assert!(err.contains(says), "{err}");
     }
+}
+
+/// An input acked before the first read is never listed: the wait takes the launch current
+/// then and returns only at its `idle`.
+#[test]
+fn wait_input_acked_before_first_read() {
+    let stub = Stub::start(vec![
+        snap(L, TurnState::Running, None),
+        snap(L, TurnState::Running, None),
+        snap(L, TurnState::Idle, None),
+    ]);
+    let (code, out, err) = run(&stub, waiting(LONG));
+    assert_eq!(code, ExitCode::Ok, "{err}");
+    assert!(out.contains(r#""turn_state":"idle""#), "{out}");
+    assert_eq!(stub.gets(), 3, "returned before the turn's idle");
 }
 
 /// W3 for `--input`: at the cutoff, the line names the input and where it stands.
