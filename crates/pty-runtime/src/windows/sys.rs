@@ -709,6 +709,29 @@ pub(crate) fn process_handle_count() -> io::Result<u32> {
     Ok(n)
 }
 
+/// Sets the delete disposition of the file `f` without POSIX semantics: its name stays, delete
+/// pending, until its last handle closes.
+#[cfg(feature = "fake")]
+pub(crate) fn mark_delete_pending(f: &std::fs::File) -> io::Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_DISPOSITION_INFO, FileDispositionInfo, SetFileInformationByHandle,
+    };
+    let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+    // SAFETY: `f` is an open file handle; `info` is a local of the size passed.
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            raw(f),
+            FileDispositionInfo,
+            (&raw const info).cast(),
+            len_u32(std::mem::size_of::<FILE_DISPOSITION_INFO>()),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// A duplicate of `h` with exactly `access` (the `…TerminateDenied` faults).
 #[cfg(any(test, feature = "fake"))]
 pub(crate) fn duplicate_with_access(h: &OwnedHandle, access: u32) -> io::Result<OwnedHandle> {
