@@ -6,7 +6,7 @@ use std::time::Duration;
 use chaldea_core::ids::{Actor, Agent, Epoch, InputId, LaunchId, Open, StreamId, WorkspaceId};
 use chaldea_core::input::InputState;
 use chaldea_core::payload::{Content, InputEncoding, ThreadRole};
-use chaldea_core::state::{ProcessState, TaskState, TurnState};
+use chaldea_core::state::{AttentionCause, ProcessState, TaskState, TurnState};
 use chaldea_core::sync::{
     EventsResponse, GateEvidence, InputInfo, LaunchInfo, SnapshotReason, StreamSnapshot,
     ThreadInfo, ThreadSnapshot,
@@ -19,6 +19,16 @@ const ID: InputId = InputId::from_u128(0x10);
 
 /// A snapshot of launch `launch` with turn `turn`, listing the input in `input` when given.
 fn snap(launch: LaunchId, turn: TurnState, input: Option<InputState>) -> Reply {
+    snap_with(launch, turn, input, Vec::new())
+}
+
+/// [`snap`] with the thread's attention causes.
+fn snap_with(
+    launch: LaunchId,
+    turn: TurnState,
+    input: Option<InputState>,
+    attention: Vec<AttentionCause>,
+) -> Reply {
     let s = ThreadSnapshot {
         thread: ThreadInfo {
             thread_id: T,
@@ -31,7 +41,7 @@ fn snap(launch: LaunchId, turn: TurnState, input: Option<InputState>) -> Reply {
             process_state: ProcessState::Running,
             turn_state: turn,
             task_state: TaskState::None,
-            attention: Vec::new(),
+            attention,
         },
         launch: Some(LaunchInfo {
             launch_id: launch,
@@ -83,7 +93,8 @@ fn waiting(timeout: Duration) -> impl FnOnce(&Client<'_>, &mut Vec<u8>, &mut Vec
 
 /// Listed `queued`, then `sent` with the turn `idle` (the turn before the prompt), then gone
 /// while the turn runs: the wait goes on, and returns 0 only at the `idle` after the input left
-/// the list. `unconfirmed` or another launch current: exit 1.
+/// the list. `unconfirmed`, `input_gate_timeout` for the input, or another launch current:
+/// exit 1. The gate timeout of another input does not end the wait.
 #[test]
 fn wait_input() {
     let stub = Stub::start(vec![
@@ -97,10 +108,36 @@ fn wait_input() {
     assert!(out.contains(r#""turn_state":"idle""#), "{out}");
     assert_eq!(stub.gets(), 4, "returned before the turn's idle");
 
+    let other = AttentionCause::InputGateTimeout {
+        input_id: InputId::from_u128(0x11),
+    };
+    let stub = Stub::start(vec![
+        snap_with(L, TurnState::Idle, Some(InputState::Queued), vec![other]),
+        snap(L, TurnState::Idle, None),
+    ]);
+    let (code, _, err) = run(&stub, waiting(LONG));
+    assert_eq!(code, ExitCode::Ok, "{err}");
+    assert_eq!(
+        stub.gets(),
+        2,
+        "another input's gate timeout ended the wait"
+    );
+
     for (script, says) in [
         (
             vec![snap(L, TurnState::Idle, Some(InputState::Unconfirmed))],
             "the input is `unconfirmed`",
+        ),
+        (
+            vec![snap_with(
+                L,
+                TurnState::Idle,
+                Some(InputState::Queued),
+                vec![AttentionCause::InputGateTimeout { input_id: ID }],
+            )],
+            &format!(
+                "the input is `queued` past the input gate timeout: the owner writes it with `chaldea ready {T} --launch {L}`"
+            ),
         ),
         (
             vec![

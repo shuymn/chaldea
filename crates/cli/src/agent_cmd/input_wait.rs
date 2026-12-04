@@ -1,13 +1,14 @@
 //! `chaldea wait <thread> --input <input_id>` (`docs/design/wait-turn.md`): polls the thread
-//! snapshot `chaldea inspect` reads. While the input is listed as waiting, the wait goes on;
-//! once it has left the list, it waits for the turn on the input's launch to be `idle`.
+//! snapshot `chaldea inspect` reads. While the input is listed as waiting, the wait goes on,
+//! unless it is `unconfirmed` or the thread has `input_gate_timeout` for it; once it has left
+//! the list, it waits for the turn on the input's launch to be `idle`.
 
 use std::cell::Cell;
 use std::time::Instant;
 
 use chaldea_core::ids::{InputId, LaunchId, ThreadId};
 use chaldea_core::input::InputState;
-use chaldea_core::state::{ProcessState, TurnState};
+use chaldea_core::state::{AttentionCause, ProcessState, TurnState};
 use chaldea_core::sync::{ThreadSnapshot, ThreadSummary};
 
 use super::inspect::{SNAPSHOT_MAX_BODY, decode_snapshot, snapshot_path};
@@ -78,12 +79,27 @@ fn step(
     if let Some(i) = s.inputs.iter().find(|i| i.input_id == id) {
         launch.get_or_insert(i.launch_id);
         seen.set(Some(Seen::Listed(i.state)));
-        return (i.state == InputState::Unconfirmed).then(|| {
-            Err(End::Fail(
+        if i.state == InputState::Unconfirmed {
+            return Some(Err(End::Fail(
                 "the input is `unconfirmed`: the owner decides with `chaldea input resolve`"
                     .to_owned(),
-            ))
-        });
+            )));
+        }
+        if s.thread
+            .attention
+            .contains(&AttentionCause::InputGateTimeout { input_id: id })
+        {
+            let t = s.thread.thread_id;
+            let on = match i.launch_id.or(s.launch.as_ref().map(|c| c.launch_id)) {
+                Some(l) => format!("chaldea ready {t} --launch {l}"),
+                None => format!("chaldea ready {t}"),
+            };
+            return Some(Err(End::Fail(format!(
+                "the input is `{}` past the input gate timeout: the owner writes it with `{on}`",
+                wire(&i.state)
+            ))));
+        }
+        return None;
     }
     let current = s.launch.as_ref().map(|c| c.launch_id);
     // Never listed: acked before the first read (its ack and the turn's start commit together),

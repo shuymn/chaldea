@@ -8,6 +8,7 @@ Issue #113 reports three gaps in `chaldea wait` (`docs/mvp-design.md` §2, super
 
 - listed `queued`, `sending`, or `sent` → poll again; the first listing fixes the input's launch;
 - listed `unconfirmed` → exit 1, naming the state and `chaldea input resolve`;
+- listed while the thread's `attention` has `input_gate_timeout` for this input (the gate held it `queued` for 60 s) → exit 1, naming the state and `chaldea ready <thread> --launch <launch>`; attention for another input or another cause does not change the wait;
 - not listed → it has left the gate (never listed: acked before the first read, so its launch is the one current then): the process `exited` or another launch current → exit 1; the process `running` and the turn `idle` → print the summary, exit 0; else poll again.
 
 An acked input leaves the list in the job that starts its turn, so the `idle` before the prompt never satisfies the wait.
@@ -26,7 +27,7 @@ An acked input leaves the list in the job that starts its turn, so the `idle` be
 
 - `supervisor_e2e::send_then_wait_turn`: FakeCli `echo --stop-gate` holds the turn's `Stop`; with the input acked and the turn `running`, `wait --input` is still waiting; after the release it returns `idle`.
 - `supervisor_e2e::wait_needs_owner_on_card`: `needs-owner` times out with the new line before the card, and returns `awaiting_approval` with no attention after `@fake permission-hold`.
-- Unit tests: `wait_input` (snapshot scripts: listed then gone returns only at `idle`; `unconfirmed`, another launch → 1), `wait_input_acked_before_first_read`, `wait_input_cutoff`, `wait_input_args`, `wait_conditions`, `wait_cutoff`.
+- Unit tests: `wait_input` (snapshot scripts: listed then gone returns only at `idle`; another input's `input_gate_timeout` keeps waiting; `unconfirmed`, this input's `input_gate_timeout`, another launch → 1), `wait_input_acked_before_first_read`, `wait_input_cutoff`, `wait_input_args`, `wait_conditions`, `wait_cutoff`.
 - Dogfooding: drive a worker agent with `spawn`, `send`, and `wait` only.
 
 ## Limits
