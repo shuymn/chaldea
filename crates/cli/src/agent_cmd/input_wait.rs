@@ -16,7 +16,6 @@ use super::{Client, End, Req, code_name, wire};
 /// Where the input stands, as the last snapshot showed it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Seen {
-    NotYet,
     /// Listed with this state.
     Listed(InputState),
     /// Not listed now: it left the list, or was acked before the first read.
@@ -27,7 +26,6 @@ impl Seen {
     /// The input's part of a timeout line.
     pub(super) fn describe(self) -> String {
         match self {
-            Seen::NotYet => "not read yet".to_owned(),
             Seen::Listed(s) => wire(&s),
             Seen::Left => "no longer waiting".to_owned(),
         }
@@ -36,17 +34,18 @@ impl Seen {
 
 impl Client<'_> {
     /// Polls the snapshot until the input has left the list and the turn on its launch is
-    /// `idle`, against the cutoff `at`. `seen` follows the input; every usable read moves it
-    /// past `NotYet` (W3's line).
+    /// `idle`, against the cutoff `at`. `seen` follows the input; every usable read sets it
+    /// (W3's line).
     pub(super) fn input_turn(
         &self,
         at: Instant,
         t: ThreadId,
         id: InputId,
-        seen: &Cell<Seen>,
+        seen: &Cell<Option<Seen>>,
     ) -> Result<ThreadSummary, End> {
         let path = snapshot_path(t);
-        // The launch the input was listed for, from the first snapshot that listed it.
+        // The input's launch: the one it was listed for, or, when it was never listed (acked
+        // before the first read), the first snapshot's current launch.
         let mut launch: Option<Option<LaunchId>> = None;
         self.exchange_in(
             at,
@@ -74,11 +73,11 @@ fn step(
     s: &ThreadSnapshot,
     id: InputId,
     launch: &mut Option<Option<LaunchId>>,
-    seen: &Cell<Seen>,
+    seen: &Cell<Option<Seen>>,
 ) -> Option<Result<ThreadSummary, End>> {
     if let Some(i) = s.inputs.iter().find(|i| i.input_id == id) {
         launch.get_or_insert(i.launch_id);
-        seen.set(Seen::Listed(i.state));
+        seen.set(Some(Seen::Listed(i.state)));
         return (i.state == InputState::Unconfirmed).then(|| {
             Err(End::Fail(
                 "the input is `unconfirmed`: the owner decides with `chaldea input resolve`"
@@ -90,7 +89,7 @@ fn step(
     // Never listed: acked before the first read (its ack and the turn's start commit together),
     // so its turn runs or ran on the launch current now.
     let l = *launch.get_or_insert(current);
-    seen.set(Seen::Left);
+    seen.set(Some(Seen::Left));
     if s.thread.process_state == ProcessState::Exited {
         Some(Err(End::Fail("the launch exited".to_owned())))
     } else if l.is_some() && current != l {

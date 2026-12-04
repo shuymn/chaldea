@@ -877,7 +877,7 @@ impl Client<'_> {
         };
         // W3: whether any read was usable, so a timeout can say the condition was not reached.
         let used = Cell::new(false);
-        let seen = Cell::new(input_wait::Seen::NotYet);
+        let seen = Cell::new(None);
         let r = match input {
             Some(id) => self.input_turn(at, t, id, &seen),
             None => self.summary_until(at, t, false, None, &|s| {
@@ -890,13 +890,12 @@ impl Client<'_> {
                 print(out, &s);
                 ExitCode::Ok
             }
-            Err(End::Timeout) if used.get() || seen.get() != input_wait::Seen::NotYet => {
-                let condition = match input {
-                    Some(id) => format!(
-                        "the end of input {id}'s turn (input {})",
-                        seen.get().describe()
-                    ),
-                    None => until.name().to_owned(),
+            Err(End::Timeout) if used.get() || seen.get().is_some() => {
+                let condition = match (input, seen.get()) {
+                    (Some(id), Some(s)) => {
+                        format!("the end of input {id}'s turn (input {})", s.describe())
+                    }
+                    _ => until.name().to_owned(),
                 };
                 say(
                     err,
