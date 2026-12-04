@@ -858,13 +858,34 @@ const SENTINEL_PROMPT: &str = "x2a-sentinel-prompt";
 const SENTINEL_VALUE: &str = "x2a-sentinel-value";
 
 /// A Codex spawn with the sentinel prompt from a daemon environment holding the sentinel
-/// value; returns its reply's outcome and the launch's log lines.
+/// value; returns the launch's cause line. The scenario runs once uncaptured first, so
+/// every callsite it reaches is registered before the subscriber is set: setting it then
+/// rebuilds their interest, which a callsite first registered by a concurrent test's thread
+/// would otherwise have cached without this subscriber.
 async fn failed_spawn(
-    tune: impl FnOnce(&mut crate::supervisor::SupervisorConfig) + Send + 'static,
-    before: impl FnOnce(&Rig),
+    tune: impl Fn(&mut crate::supervisor::SupervisorConfig) + Clone + Send + 'static,
+    before: impl Fn(&Rig),
 ) -> String {
+    spawn_codex_failing(tune.clone(), &before).await;
     let log = Captured::default();
-    let _guard = log.install();
+    let guard = log.install();
+    let l = spawn_codex_failing(tune, &before).await;
+    drop(guard);
+    let text = log.text();
+    assert!(!text.contains(SENTINEL_PROMPT), "{text}");
+    assert!(!text.contains(SENTINEL_VALUE), "{text}");
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains(&l.to_string()) && line.contains("spawn failed"))
+        .collect();
+    assert_eq!(lines.len(), 1, "one cause line: {text}");
+    lines[0].to_owned()
+}
+
+async fn spawn_codex_failing(
+    tune: impl FnOnce(&mut crate::supervisor::SupervisorConfig) + Send + 'static,
+    before: &impl Fn(&Rig),
+) -> chaldea_core::ids::LaunchId {
     let rig = Rig::with(chaldea_core::adapter::HostOs::Macos, move |c| {
         c.env = Some(vec![(
             std::ffi::OsString::from("X2A_SECRET"),
@@ -882,18 +903,8 @@ async fn failed_spawn(
         )
         .await;
     assert_eq!(json(&r)["outcome"], "spawn_failed");
-    let l: chaldea_core::ids::LaunchId =
-        serde_json::from_value(json(&r)["launch_id"].clone()).unwrap();
     rig.srv.stop().await;
-    let text = log.text();
-    assert!(!text.contains(SENTINEL_PROMPT), "{text}");
-    assert!(!text.contains(SENTINEL_VALUE), "{text}");
-    let lines: Vec<&str> = text
-        .lines()
-        .filter(|line| line.contains(&l.to_string()) && line.contains("spawn failed"))
-        .collect();
-    assert_eq!(lines.len(), 1, "one cause line: {text}");
-    lines[0].to_owned()
+    serde_json::from_value(json(&r)["launch_id"].clone()).unwrap()
 }
 
 /// X2a D3: each spawn failure leaves one `warn` line with what its path has, and no
