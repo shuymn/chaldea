@@ -16,13 +16,13 @@ The change is CLI-only; the daemon, API, and PWA are unchanged.
 
 Two phases share the one cutoff:
 
-- **Input phase.** The CLI reads the thread stream backward from the head (`GET /api/events?…&before_seq=<max>&limit=<n>`, `crates/daemon/src/http/sync_api.rs:108-130`) until it finds the input's `input_created` (`crates/core/src/event.rs:194`, `crates/core/src/payload.rs:463`). The newest `input_state_changed` of that id seen on the way (`event.rs:195`, `payload.rs:474-478`, `to`) is its state, else `input_created.initial_state`; the first page's `head_seq` is the cursor and its `epoch` the run's. Reaching a `launch_reserved` before `input_created` ends the wait with exit 1, "the input is not one of this thread's current launch". Each later poll reads forward from the cursor (`after_seq`), takes that id's newest `to`, and moves the cursor to the last returned event's seq, reading the next page at once while `has_more`. A `Snapshot` reply (cursor behind the replay bounds, `crates/core/src/sync.rs:115-133`) or another `epoch` starts the backward scan again from the head. Either direction halves `limit` on a body over the client's limit.
+- **Input phase.** The CLI reads the thread stream backward from the head (`GET /api/events?…&before_seq=<max>&limit=<n>`, `crates/daemon/src/http/sync_api.rs:108-130`) until it finds the input's `input_created`. The newest `input_state_changed` of that id seen on the way is its state, else `input_created.initial_state`; the first page's `head_seq` is the cursor and its `epoch` the run's. Reaching a `launch_reserved` before `input_created` ends the wait with exit 1, "the input is not one of this thread's current launch". Each later poll reads forward from the cursor (`after_seq`), takes that id's newest `to`, and moves the cursor to the last returned event's seq, reading the next page at once while `has_more`. A `Snapshot` reply or another `epoch` starts the backward scan again from the head. Either direction halves `limit` on a body over the client's limit.
   - `queued`, `sending`, `sent` → poll again.
   - `acked` → the turn phase.
   - `rejected`, `cancelled`, `dismissed`, `unconfirmed` → exit 1, "the input ended `<state>`" (for `unconfirmed`: "the owner decides with `chaldea input resolve`"). A late `UserPromptSubmit` can still ack `unconfirmed` (§6), but its attention already asks for the owner.
-- **Turn phase.** The existing `idle` condition on the summary (`crates/core/src/sync.rs:394-404`) → exit 0 with it; `exited` → exit 1.
+- **Turn phase.** The existing `idle` condition on the summary (`crates/core/src/sync.rs:394-404`) → exit 0 with it; `exited`, or a current launch other than the input's (`input_created.launch_id`) → exit 1.
 
-"Acked, then idle" ends that input's turn: the ack and `PromptSubmitted` (turn → `running`) commit in one job (`crates/daemon/src/supervisor/send/hooks.rs:415-456`), and the turn returns to `idle` only through `Stop` and readiness (`crates/core/src/state.rs:188`) or an owner's `ready`. A launch's exit moves `queued` to `cancelled` and `sending`/`sent` to `unconfirmed` in its exit job (`docs/design/supervisor.md:488`). It stays level-triggered: started after the turn ended, it returns at once.
+"Acked, then idle" ends that input's turn: on the non-stale path (§6), the ack and `PromptSubmitted` (turn → `running`) commit in one job (`crates/daemon/src/supervisor/send/hooks.rs:415-456`), and the turn returns to `idle` only through `Stop` and readiness (`crates/core/src/state.rs:188`) or an owner's `ready`. A launch's exit moves `queued` to `cancelled` and `sending`/`sent` to `unconfirmed` in its exit job (`docs/design/supervisor.md:488`). It stays level-triggered: started after the turn ended, it returns at once.
 
 ### W2. `--until needs-owner`
 
@@ -59,7 +59,7 @@ Exit 4 (`ExitCode::Timeout`) stays. After at least one usable read (a decoded `2
 
 | Invariant | Guard |
 |---|---|
-| An `--input` wait never exits 0 before its input is `acked`, whatever the turn. | `wait_input::wait_input` (stub server): the input `queued` (from `initial_state`) then `sending` with an `idle` summary keeps polling; `acked` then `idle` → 0; each of `rejected`, `cancelled`, `dismissed`, `unconfirmed` → 1 naming it; `launch_reserved` before `input_created` → 1; `exited` in the turn phase → 1. |
+| An `--input` wait never exits 0 before its input is `acked`, whatever the turn. | `wait_input::wait_input` (stub server): the input `queued` (from `initial_state`) then `sending` with an `idle` summary keeps polling; `acked` then `idle` → 0; each of `rejected`, `cancelled`, `dismissed`, `unconfirmed` → 1 naming it; `launch_reserved` before `input_created` → 1; `exited`, or another launch `idle`, in the turn phase → 1. `wait_input_sent_is_not_acked`: `sent` with `idle` keeps waiting. |
 | The input phase reads every event once and recovers from the stream's fallbacks. | `wait_input::wait_input_pages`: a backward scan across two pages; a forward read with `has_more` reads on from the last event's seq; a `Snapshot` reply rescans from the head; a body-limit error halves `limit`. |
 | `--input` goes only with `idle`. | `wait_input::wait_input_args`: `--input` with `--until exited`, `attention`, or `needs-owner` is a usage error; alone, or with `--until idle`, it parses. |
 | `needs-owner` holds on a card alone and on attention alone. | `agent_cmd::tests::wait_conditions`: `awaiting_approval` with count 0 → 0; `running` with count 2 and no card → 0; `running`/`idle`/0 → polls; `exited` → 1. |
@@ -72,11 +72,12 @@ Exit 4 (`ExitCode::Timeout`) stays. After at least one usable read (a decoded `2
 Recorded, not fixed (outside #113's cases):
 
 - W1 relies on ack and `PromptSubmitted` sharing one job (`hooks.rs:427-456`). Splitting them would let the pre-prompt `idle` satisfy the wait.
-- A stale `UserPromptSubmit` (its receipt below the launch's turn watermark, `hooks.rs:400-403`) acks without `PromptSubmitted`: if the turn was left `unknown`, the wait times out; if an earlier turn's settle then sets `idle` while this turn runs, it returns 0 early.
-- An input that turns `unconfirmed` (no ack within its window) and is acked later by a late `UserPromptSubmit` has already ended the wait with exit 1.
+- A stale `UserPromptSubmit` (below the turn watermark, `hooks.rs:400-403`) acks without `PromptSubmitted`: the turn stays `unknown` (timeout), or an earlier eligible `Stop` settles to `idle` too soon (early 0).
+- When the wait observes `unconfirmed`, a later ack by a late `UserPromptSubmit` comes after its exit 1 (one page holding both: the newest wins).
 - A user `Stop` hook that makes Claude continue after the daemon settled the turn: the wait may return 0 before Claude finishes.
 - An input `acked` by `chaldea input resolve` has no turn tied to it; the wait returns at the next `idle`.
-- If another turn starts (a human prompt, a later send) before the wait reads `idle`, the wait lasts until that turn ends.
-- A turn left `unknown` (a `Stop` that does not settle, supervisor-send SB14) never becomes `idle`; the wait times out. `needs-owner` does not cover it.
-- An `--input` wait does not return when a card opens during the turn; it runs to its timeout. A caller waits on `needs-owner` separately.
-- Forward reads run only in the input phase; each poll reads only the events since the last, in pages bounded by `limit` and the body limit.
+- Another turn started before the wait reads `idle` extends it to that turn's end.
+- A turn left `unknown` (an unsettled `Stop`, supervisor-send SB14) times the wait out; `needs-owner` does not cover it.
+- A card opened mid-turn does not end an `--input` wait; callers wait on `needs-owner` separately.
+- Forward reads run only in the input phase, each poll reading only new events. One that falls behind the replay bounds while the thread snapshot exceeds the client's body limit exits 1 instead of rescanning.
+- The AC-1 e2e cannot tell a FakeCli `Stop` sent before its gate opened if it lands inside the settle window.
