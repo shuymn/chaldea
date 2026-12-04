@@ -208,7 +208,7 @@ pub const CODEX_HOOK_EVENTS: [(&str, u32); 7] = [
 #[must_use]
 pub fn codex_hook_args(emitter: &str) -> Vec<String> {
     let cmd = format!("{} hook-emit codex", posix_quoted(emitter));
-    let cmd = cmd.replace('\\', "\\\\").replace('"', "\\\"");
+    let cmd = toml_basic(&cmd);
     CODEX_HOOK_EVENTS
         .iter()
         .flat_map(|(event, timeout)| {
@@ -220,6 +220,26 @@ pub fn codex_hook_args(emitter: &str) -> Vec<String> {
             ]
         })
         .collect()
+}
+
+/// `s` as the body of a TOML basic string: `\`, `"`, LF, and TAB escaped, every other
+/// control character (C0 and DEL) as `\u00XX`.
+fn toml_basic(s: &str) -> String {
+    use fmt::Write as _;
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\0'..='\x1f' | '\x7f' => {
+                let _ = write!(out, "\\u{:04X}", u32::from(c));
+            }
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// `s` single-quoted for a POSIX shell (`'` written `'\''`).
@@ -614,6 +634,12 @@ mod tests {
         assert_eq!(
             a[1],
             r#"hooks.SessionStart=[{hooks=[{type="command",command="'/work/my \"x\"\\y'\\''s/chaldea' hook-emit codex",timeout=10}]}]"#
+        );
+        // Control characters, valid in a path, are escaped: the value stays valid TOML.
+        let a = codex_hook_args("/work/a\nb\tc\u{1}d\u{7f}/chaldea");
+        assert_eq!(
+            a[1],
+            r#"hooks.SessionStart=[{hooks=[{type="command",command="'/work/a\nb\tc\u0001d\u007F/chaldea' hook-emit codex",timeout=10}]}]"#
         );
     }
 
