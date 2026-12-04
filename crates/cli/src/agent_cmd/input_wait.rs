@@ -89,15 +89,16 @@ fn step(
             .attention
             .contains(&AttentionCause::InputGateTimeout { input_id: id })
         {
-            let t = s.thread.thread_id;
-            let on = match i.launch_id.or(s.launch.as_ref().map(|c| c.launch_id)) {
-                Some(l) => format!("chaldea ready {t} --launch {l}"),
-                None => format!("chaldea ready {t}"),
-            };
-            return Some(Err(End::Fail(format!(
-                "the input is `{}` past the input gate timeout: the owner writes it with `{on}`",
-                wire(&i.state)
-            ))));
+            let state = Seen::Listed(i.state).describe();
+            let head = format!("the input is `{state}` past the input gate timeout");
+            return Some(Err(End::Fail(match i.launch_id {
+                Some(l) => format!(
+                    "{head}; if the composer is empty and in normal edit mode, assert readiness \
+                     with `chaldea ready {} --launch {l}`",
+                    s.thread.thread_id
+                ),
+                None => format!("{head}; the input has no launch to pin `chaldea ready` to"),
+            })));
         }
         return None;
     }

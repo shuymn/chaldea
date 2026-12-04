@@ -123,21 +123,33 @@ fn wait_input() {
         "another input's gate timeout ended the wait"
     );
 
+    // #117: the turn's state unknown and the input still `queued`; the gate timeout for it,
+    // raised after the first read, ends the wait with the pinned `chaldea ready`.
+    let stub = Stub::start(vec![
+        snap(L, TurnState::Unknown, Some(InputState::Queued)),
+        snap_with(
+            L,
+            TurnState::Unknown,
+            Some(InputState::Queued),
+            vec![AttentionCause::InputGateTimeout { input_id: ID }],
+        ),
+    ]);
+    let (code, out, err) = run(&stub, waiting(LONG));
+    assert_eq!(code, ExitCode::Failed, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert_eq!(stub.gets(), 2);
+    assert!(
+        err.contains(&format!(
+            "the input is `queued` past the input gate timeout; if the composer is empty and in \
+             normal edit mode, assert readiness with `chaldea ready {T} --launch {L}`"
+        )),
+        "{err}"
+    );
+
     for (script, says) in [
         (
             vec![snap(L, TurnState::Idle, Some(InputState::Unconfirmed))],
             "the input is `unconfirmed`",
-        ),
-        (
-            vec![snap_with(
-                L,
-                TurnState::Idle,
-                Some(InputState::Queued),
-                vec![AttentionCause::InputGateTimeout { input_id: ID }],
-            )],
-            &format!(
-                "the input is `queued` past the input gate timeout: the owner writes it with `chaldea ready {T} --launch {L}`"
-            ),
         ),
         (
             vec![

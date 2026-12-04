@@ -6,9 +6,9 @@ Issue #113 reports three gaps in `chaldea wait` (`docs/mvp-design.md` §2, super
 
 **W1. `--input <input_id>`.** `chaldea wait <thread> --input <id>` (the id `send` prints) waits for the turn that input starts. It implies `--until idle` and refuses any other `--until`. Each poll reads the thread snapshot `chaldea inspect` reads (`GET /api/events` past the head, under its 16 MiB bound), whose `inputs` lists the non-terminal inputs with `state` and `launch_id` (`crates/core/src/sync.rs` `ThreadSnapshot`):
 
-- listed `queued`, `sending`, or `sent` → poll again; the first listing fixes the input's launch;
+- listed `queued`, `sending`, or `sent` → poll again, unless the next rule applies; the first listing fixes the input's launch;
 - listed `unconfirmed` → exit 1, naming the state and `chaldea input resolve`;
-- listed while the thread's `attention` has `input_gate_timeout` for this input (the gate held it `queued` for 60 s) → exit 1, naming the state and `chaldea ready <thread> --launch <launch>`; attention for another input or another cause does not change the wait;
+- listed while the thread's `attention` has `input_gate_timeout` for this input (the gate held it `queued` for 60 s) → exit 1, naming the state and, for the owner to assert readiness once the composer is empty and in normal edit mode, `chaldea ready <thread> --launch <launch>` with the input's launch; attention for another input or another cause does not change the wait;
 - not listed → it has left the gate (never listed: acked before the first read, so its launch is the one current then): the process `exited` or another launch current → exit 1; the process `running` and the turn `idle` → print the summary, exit 0; else poll again.
 
 An acked input leaves the list in the job that starts its turn, so the `idle` before the prompt never satisfies the wait.
@@ -19,7 +19,7 @@ An acked input leaves the list in the job that starts its turn, so the `idle` be
 
 ## Acceptance criteria
 
-- **AC-1.** When `chaldea wait <t> --input <id>` runs right after `chaldea send <t> -- <prompt>` printed `<id>`, the CLI shall not exit before the input's turn has started and returned to `idle`, and shall then exit 0 with the summary.
+- **AC-1.** When `chaldea wait <t> --input <id>` runs right after `chaldea send <t> -- <prompt>` printed `<id>`, the CLI shall not exit before the input's turn has started and returned to `idle`, and shall then exit 0 with the summary, unless the thread raises `input_gate_timeout` for the input first, when it shall exit 1 (W1).
 - **AC-2.** While the current launch has an open permission card and no attention cause, `chaldea wait <t> --until needs-owner` shall exit 0 with that summary.
 - **AC-3.** If a wait's cutoff passes after a usable read without its condition, then the CLI shall exit 4 and say the condition was not reached within the timeout.
 
