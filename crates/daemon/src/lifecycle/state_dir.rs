@@ -144,7 +144,10 @@ pub(crate) fn is_empty_with(dir: &Path, mut listed: impl FnMut(&Path)) -> io::Re
             return Ok(false);
         }
         listed(&entry.path());
-        let m = match std::fs::symlink_metadata(entry.path()) {
+        // The entry's own metadata, never followed: on Windows the listing's record, with no
+        // open, since a temporary a concurrent first start is removing is delete pending and
+        // cannot be opened (`ERROR_ACCESS_DENIED`); on macOS an `lstat`.
+        let m = match entry.metadata() {
             Ok(m) => m,
             // A concurrent first start linked its temporary and removed it since the listing.
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
