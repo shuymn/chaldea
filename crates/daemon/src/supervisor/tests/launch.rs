@@ -188,6 +188,46 @@ fn env_of<'a>(spec: &'a chaldea_pty_runtime::SpawnSpec, key: &str) -> Vec<&'a st
         .collect()
 }
 
+/// X2a D1: a Windows launch from a daemon environment holding the hidden per-drive current
+/// directories gets none of them and keeps the other variables.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn windows_drops_per_drive_directories() {
+    use std::ffi::OsString;
+    let env: Vec<(OsString, OsString)> =
+        [("=C:", r"C:\work"), ("=D:", r"D:\"), ("PATH", "/work/bin")]
+            .into_iter()
+            .map(|(k, v)| (OsString::from(k), OsString::from(v)))
+            .collect();
+    let rig = Rig::with(chaldea_core::adapter::HostOs::Windows, move |c| {
+        c.env = Some(env);
+    })
+    .await;
+    let cwd = rig.cwd.path().to_string_lossy().into_owned();
+    let r = rig
+        .cmd("spawn", &json!({ "agent": "claude", "cwd": cwd }))
+        .await;
+    assert_eq!(
+        json(&r)["outcome"],
+        "started",
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    let spawns = rig.pty.spawns();
+    let spec = &spawns[0];
+    assert!(
+        spec.env
+            .iter()
+            .all(|(k, _)| !k.to_string_lossy().starts_with('=')),
+        "{:?}",
+        spec.env.iter().map(|(k, _)| k).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        env_of(spec, "PATH"),
+        vec![std::ffi::OsStr::new("/work/bin")]
+    );
+    rig.srv.stop().await;
+}
+
 /// PR10a1-CL-2: the argv comes from the mapped `host_os`, whatever the runner's OS.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn windows_row() {
