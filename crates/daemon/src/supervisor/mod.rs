@@ -258,8 +258,8 @@ pub struct SupervisorConfig {
     pub(crate) tick_steps: Vec<Arc<dyn TickStep>>,
     /// Whether the tick task runs (tests drive [`Supervisor::tick`] themselves).
     pub(crate) tick_task: bool,
-    /// Each agent's hook decoder (send §2.5): `ClaudeDecoder` for Claude, `NoDecoder` for
-    /// Codex until its adapter; tests pass `FakeDecoder` for both.
+    /// Each agent's hook decoder (send §2.5): `ClaudeDecoder` for Claude, `CodexDecoder` for
+    /// Codex; tests pass `FakeDecoder` for both.
     #[doc(hidden)]
     pub decoders: send::Decoders,
     /// The readiness mode of every row, when a unit test overrides the capability table's.

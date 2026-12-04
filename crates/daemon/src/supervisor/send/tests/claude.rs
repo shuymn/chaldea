@@ -28,11 +28,11 @@ const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/clau
 const VERSION: &str = "2.1.331";
 
 /// One captured hook: its case, event, body, and meta.
-struct Fixture {
-    case: String,
-    event: String,
-    json: Value,
-    meta: Value,
+pub(super) struct Fixture {
+    pub case: String,
+    pub event: String,
+    pub json: Value,
+    pub meta: Value,
 }
 
 fn version_dir() -> PathBuf {
@@ -43,7 +43,7 @@ fn read_json(p: &Path) -> Value {
     serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap_or_else(|e| panic!("{p:?}: {e}"))
 }
 
-fn sorted(dir: &Path) -> Vec<PathBuf> {
+pub(super) fn sorted(dir: &Path) -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -54,8 +54,13 @@ fn sorted(dir: &Path) -> Vec<PathBuf> {
 
 /// Every captured hook, by case and file name.
 fn fixtures() -> Vec<Fixture> {
+    fixtures_in(&version_dir())
+}
+
+/// Every captured hook under one version directory, by case and file name.
+pub(super) fn fixtures_in(dir: &Path) -> Vec<Fixture> {
     let mut out = Vec::new();
-    for case in sorted(&version_dir()).into_iter().filter(|p| p.is_dir()) {
+    for case in sorted(dir).into_iter().filter(|p| p.is_dir()) {
         for f in sorted(&case) {
             let name = f.file_name().unwrap().to_str().unwrap().to_owned();
             let Some(stem) = name.strip_suffix(".json") else {
@@ -105,10 +110,11 @@ async fn post(rig: &SRig, live: &Live, h: &Hook) {
 }
 
 /// The fact as a fixture meta writes it.
-fn fact_json(f: &HookFact) -> Value {
+pub(super) fn fact_json(f: &HookFact) -> Value {
     match f {
         HookFact::SessionStart => json!("session_start"),
         HookFact::Stop => json!("stop"),
+        HookFact::Interrupt => json!("interrupt"),
         HookFact::Other => json!("other"),
         HookFact::PromptSubmitted { prompt } => json!({ "prompt_submitted": { "prompt": prompt } }),
         HookFact::CardOpened {
@@ -126,7 +132,7 @@ fn fact_json(f: &HookFact) -> Value {
         } => json!({ "card_evidence": {
             "tool_name": tool_name, "tool_input": tool_input, "tool_use_id": tool_use_id,
         } }),
-        other => panic!("not a Claude fact: {other:?}"),
+        other => panic!("not a fixture fact: {other:?}"),
     }
 }
 
@@ -152,8 +158,19 @@ fn inline_json(c: &Content) -> Value {
     }
 }
 
-/// The `tool_activity` event `e` as a fixture meta writes it.
-fn event_json(e: &crate::hook::HookEvent) -> Value {
+/// The `tool_activity` or `assistant_message` event `e` as a fixture meta writes it.
+pub(super) fn event_json(e: &crate::hook::HookEvent) -> Value {
+    if let TypedEvent::AssistantMessage(m) = &e.event {
+        assert_eq!(e.name, "assistant_message");
+        let Content::Inline {
+            inline,
+            encoding: Encoding::Utf8,
+        } = &m.text
+        else {
+            panic!("not inline text: {:?}", m.text);
+        };
+        return json!({ "kind": "assistant_message", "text": inline, "turn_ref": m.turn_ref });
+    }
     let TypedEvent::ToolActivity(t) = &e.event else {
         panic!("not a tool_activity: {:?}", e.event);
     };
@@ -246,6 +263,31 @@ fn malformed_hooks() {
 /// every sent prompt is one of [`corpus`].
 #[test]
 fn fixture_hygiene() {
+    scrubbed_tree(Path::new(FIXTURES));
+    metas_consistent(
+        &fixtures(),
+        &chaldea_core::launch::CLAUDE_HOOK_EVENTS,
+        &corpus(),
+        |at, f| {
+            // Only the subagent's completion, which Claude generated, has no sent text:
+            // `sent` is `null`, and the body is the one captured.
+            assert_eq!(at, "subagent/UserPromptSubmit", "{at}");
+            let p = f.json["prompt"].as_str().unwrap();
+            assert_eq!(
+                sha2::Sha256::digest(p.as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>(),
+                SUBAGENT_NOTIFICATION_SHA256,
+                "{at}: {p:?}"
+            );
+        },
+    );
+}
+
+/// Every file under `root` is scrubbed (no home directory, user temp directory, or token),
+/// and each body has its meta and the reverse.
+pub(super) fn scrubbed_tree(root: &Path) {
     const BANNED: [&str; 8] = [
         "/Users/",
         "/home/",
@@ -256,7 +298,7 @@ fn fixture_hygiene() {
         "CHALDEA_HOOK_TOKEN",
         "Bearer ",
     ];
-    let mut stack = vec![PathBuf::from(FIXTURES)];
+    let mut stack = vec![root.to_path_buf()];
     let mut files = 0;
     while let Some(p) = stack.pop() {
         if p.is_dir() {
@@ -299,12 +341,20 @@ fn fixture_hygiene() {
         }
     }
     assert!(files > 0);
-    for f in fixtures() {
+}
+
+/// Each of `fixtures` is a registered event of `events` named as its file; its meta carries
+/// only its keys; a recorded prompt is its meta's expected form, and every sent prompt is one
+/// of `corpus` (a prompt with no sent text goes to `generated`).
+pub(super) fn metas_consistent(
+    fixtures: &[Fixture],
+    events: &[&str],
+    corpus: &[(&str, String)],
+    generated: impl Fn(&str, &Fixture),
+) {
+    for f in fixtures {
         let at = format!("{}/{}", f.case, f.event);
-        assert!(
-            chaldea_core::launch::CLAUDE_HOOK_EVENTS.contains(&f.event.as_str()),
-            "{at}"
-        );
+        assert!(events.contains(&f.event.as_str()), "{at}");
         assert_eq!(f.json["hook_event_name"], json!(f.event), "{at}");
         let keys: Vec<&str> = f
             .meta
@@ -333,23 +383,12 @@ fn fixture_hygiene() {
             assert_eq!(f.json["prompt"], f.meta["expected_prompt"], "{at}");
             match f.meta["sent"].as_str() {
                 Some(sent) => assert!(
-                    corpus().iter().any(|(c, t)| *c == f.case && *t == sent),
+                    corpus.iter().any(|(c, t)| *c == f.case && *t == sent),
                     "{at}: {sent:?} is not a corpus prompt"
                 ),
-                // Only the subagent's completion, which Claude generated, has no sent text:
-                // `sent` is `null`, and the body is the one captured.
                 None => {
                     assert!(keys.contains(&"sent") && f.meta["sent"].is_null(), "{at}");
-                    assert_eq!(at, "subagent/UserPromptSubmit", "{at}");
-                    let p = f.json["prompt"].as_str().unwrap();
-                    assert_eq!(
-                        sha2::Sha256::digest(p.as_bytes())
-                            .iter()
-                            .map(|b| format!("{b:02x}"))
-                            .collect::<String>(),
-                        SUBAGENT_NOTIFICATION_SHA256,
-                        "{at}: {p:?}"
-                    );
+                    generated(&at, f);
                 }
             }
         }

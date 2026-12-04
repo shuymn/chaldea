@@ -13,6 +13,7 @@
 
 mod attribution;
 pub mod claude;
+pub mod codex;
 mod commands;
 mod completion;
 mod driver;
@@ -40,6 +41,7 @@ use super::{Supervisor, SupervisorConfig, lock};
 use crate::hook::TurnMark;
 
 pub use claude::ClaudeDecoder;
+pub use codex::CodexDecoder;
 pub(crate) use commands::register;
 pub(crate) use hooks::SupervisorHooks;
 pub use hooks::{Decoders, HookDecoder, HookFact, NoDecoder};

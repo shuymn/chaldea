@@ -3,6 +3,7 @@
 
 mod ack;
 mod claude;
+mod codex;
 mod evidence;
 mod flow;
 pub(crate) mod gate;
