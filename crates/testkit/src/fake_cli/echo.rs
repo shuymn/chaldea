@@ -378,6 +378,18 @@ fn write_out(s: &str) -> bool {
 }
 
 /// The hooks of one `echo --emitter` session.
+/// Whether `gate` exists within `within`, checked every 5 ms.
+fn gate_opened(gate: &std::path::Path, within: Duration) -> bool {
+    let end = Instant::now() + within;
+    while !gate.exists() {
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
+}
+
 struct Prompts<'a> {
     emitter: &'a str,
     agent: &'a str,
@@ -392,13 +404,9 @@ impl<'a> Prompts<'a> {
         let Some(gate) = self.stop_gate else {
             return;
         };
-        let end = Instant::now() + STOP_GATE;
-        while !gate.exists() {
-            if Instant::now() >= end {
-                rep.send(&json!({"event": "stop_gate_timeout"}));
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
+        if !gate_opened(gate, STOP_GATE) {
+            rep.send(&json!({"event": "stop_gate_timeout"}));
+            return;
         }
         let _ = std::fs::remove_file(gate);
         self.emit(
@@ -411,15 +419,11 @@ impl<'a> Prompts<'a> {
     /// `--session-start-gate` file exists; `None` when the gate did not open or the nested
     /// sequence failed.
     fn start(o: &'a Opts, emitter: &'a str, rep: &Reporter) -> Option<Prompts<'a>> {
-        if let Some(gate) = &o.session_start_gate {
-            let end = Instant::now() + SESSION_START_GATE;
-            while !gate.exists() {
-                if Instant::now() >= end {
-                    rep.send(&json!({"event": "session_start_gate_timeout"}));
-                    return None;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
+        if let Some(gate) = &o.session_start_gate
+            && !gate_opened(gate, SESSION_START_GATE)
+        {
+            rep.send(&json!({"event": "session_start_gate_timeout"}));
+            return None;
         }
         let session = o.session_id.clone().unwrap_or_else(hooks::random_uuid);
         let p = Prompts {
