@@ -1,0 +1,38 @@
+# `chaldea wait` for a Sent Turn and an Owner's Moment
+
+Issue #113 reports three gaps in `chaldea wait` (`docs/mvp-design.md` §2, supervisor SD16): `send` then `wait --until idle` returns at once, before the prompt's turn starts; no `--until` value returns while a permission card is open with no attention cause; and a timeout says "the daemon did not answer in time" though it answered. The change is CLI-only.
+
+## Decisions
+
+**W1. `--input <input_id>`.** `chaldea wait <thread> --input <id>` (the id `send` prints) waits for the turn that input starts. It implies `--until idle` and refuses any other `--until`. Each poll reads the thread snapshot `chaldea inspect` reads (`GET /api/events` past the head, under its 16 MiB bound), whose `inputs` lists the non-terminal inputs with `state` and `launch_id` (`crates/core/src/sync.rs` `ThreadSnapshot`):
+
+- listed `queued`, `sending`, or `sent` → poll again; the first listing fixes the input's launch;
+- listed `unconfirmed` → exit 1, naming the state and `chaldea input resolve`;
+- not listed → it has left the gate (never listed: acked before the first read, so its launch is the one current then): the process `exited` or another launch current → exit 1; the process `running` and the turn `idle` → print the summary, exit 0; else poll again.
+
+An acked input leaves the list in the job that starts its turn, so the `idle` before the prompt never satisfies the wait.
+
+**W2. `--until needs-owner`.** Holds when `attention_count > 0` or `turn_state` is `awaiting_approval`, so an open card counts, the orphan card after an Esc included. `attention` keeps its meaning.
+
+**W3. Timeout wording.** Exit 4 stays. After at least one usable read (a decoded `200`), the line says `the wait's condition (<condition>) was not reached within <timeout>`; for `--input` the condition names the input and where it stands. Without one, it still says the daemon did not answer.
+
+## Acceptance criteria
+
+- **AC-1.** When `chaldea wait <t> --input <id>` runs right after `chaldea send <t> -- <prompt>` printed `<id>`, the CLI shall not exit before the input's turn has started and returned to `idle`, and shall then exit 0 with the summary.
+- **AC-2.** While the current launch has an open permission card and no attention cause, `chaldea wait <t> --until needs-owner` shall exit 0 with that summary.
+- **AC-3.** If a wait's cutoff passes after a usable read without its condition, then the CLI shall exit 4 and say the condition was not reached within the timeout.
+
+## Verification
+
+- `supervisor_e2e::send_then_wait_turn`: FakeCli `echo --stop-gate` holds the turn's `Stop`; with the input acked and the turn `running`, `wait --input` is still waiting; after the release it returns `idle`.
+- `supervisor_e2e::wait_needs_owner_on_card`: `needs-owner` times out with the new line before the card, and returns `awaiting_approval` with no attention after `@fake permission-hold`.
+- Unit tests: `wait_input` (snapshot scripts: listed then gone returns only at `idle`; `unconfirmed`, another launch → 1), `wait_input_acked_before_first_read`, `wait_input_cutoff`, `wait_input_args`, `wait_conditions`, `wait_cutoff`.
+- Dogfooding: drive a worker agent with `spawn`, `send`, and `wait` only.
+
+## Limits
+
+- An acked input whose turn ends and a new turn starts on the same launch before the next poll waits until that later turn ends.
+- A turn that never reaches `idle` (for example, a `Stop` that does not settle) times the wait out.
+- An input the owner resolves as delivered returns at the next `idle`.
+- A `dismissed` or `cancelled` input leaves the list too, so the wait returns at the next `idle` on the same launch.
+- An id the thread never had is never listed, so the wait returns at the next `idle`.

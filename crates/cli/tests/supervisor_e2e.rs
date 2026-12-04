@@ -45,6 +45,14 @@ fn main() {
             run: claude_session_switch,
         },
         Case {
+            name: "send_then_wait_turn",
+            run: send_then_wait_turn,
+        },
+        Case {
+            name: "wait_needs_owner_on_card",
+            run: wait_needs_owner_on_card,
+        },
+        Case {
             name: "banner_changes_nothing",
             run: banner_changes_nothing,
         },
@@ -479,6 +487,140 @@ fn claude_hooks_bind() {
     );
     sent_and_acked(&labels, &d.path, port, &token, &t, "hello", 1);
     emitted_ok(&rx, "UserPromptSubmit");
+    assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
+}
+
+/// The thread summary `GET /api/threads/{t}` answers.
+fn thread_summary(port: u16, token: &str, t: &str) -> Value {
+    let (status, body) = request_complete(port, "GET", &format!("/api/threads/{t}"), token, None);
+    assert_eq!(status, 200, "{body}");
+    serde_json::from_str(&body).unwrap()
+}
+
+/// wait-turn AC-1: `wait --input` after `send` does not return while the input waits or its
+/// turn runs (FakeCli holds the turn's `Stop` until the test releases it), and returns the
+/// `idle` summary once the turn ended.
+fn send_then_wait_turn() {
+    let labels = Labels::new();
+    let d = state();
+    let cwd = tempfile::tempdir().unwrap();
+    let emitter = env!("CARGO_BIN_EXE_chaldea");
+    let gate = SessionGate::new();
+    let [flag, path] = gate.args();
+    let stop = tempfile::tempdir().unwrap();
+    let stop_gate = stop.path().join("stop");
+    let stop_arg = stop_gate.to_string_lossy().into_owned();
+    let (mut daemon, port, rx) = claude_daemon(
+        &labels,
+        &d.path,
+        &[
+            "--mode",
+            "echo",
+            "--emitter",
+            emitter,
+            "--agent",
+            "claude",
+            &flag,
+            &path,
+            "--stop-gate",
+            &stop_arg,
+        ],
+    );
+    let (t, _) = spawn_claude(&labels, &d.path, cwd.path(), None);
+    gate.open();
+    emitted_ok(&rx, "SessionStart");
+    let token = chaldea_daemon::lifecycle::read_owner_token(&d.path).unwrap();
+    events_of(port, &token, &t, "readiness_observed", 1);
+    let (code, v, err) = agent(&labels, &d.path, &["send", &t, "hello"]);
+    assert_eq!(code, 0, "{err}");
+    let input = v["input_id"].as_str().unwrap().to_owned();
+    let mut wait = Proc::spawn(&mut cmd(
+        &labels,
+        &d.path,
+        &["wait", &t, "--input", &input, "--timeout", "60s"],
+        &[],
+    ));
+    assert!(
+        wait_for(|| {
+            of_kind(&envelopes(port, &token, &t), "input_state_changed")
+                .iter()
+                .any(|e| {
+                    e["payload"]["input_id"] == input.as_str() && e["payload"]["to"] == "acked"
+                })
+                && thread_summary(port, &token, &t)["turn_state"] == "running"
+        }),
+        "acked and running: {:?}",
+        envelopes(port, &token, &t)
+    );
+    // Past several of the wait's 250 ms polls: still waiting for the turn's end.
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(wait.running(), "returned early: {}", wait.stdout());
+    std::fs::write(&stop_gate, b"").unwrap();
+    emitted_ok(&rx, "Stop");
+    let status = wait.wait_within(WAIT);
+    assert!(status.success(), "{status:?}: {}", wait.stderr());
+    let out: Value = serde_json::from_str(wait.stdout().trim()).unwrap();
+    assert_eq!(out["turn_state"], "idle", "{out}");
+    assert_eq!(out["process_state"], "running", "{out}");
+    assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
+}
+
+/// wait-turn AC-2 and AC-3: before any card, `wait --until needs-owner` times out saying the
+/// condition was not reached (exit 4); once a permission card is open with no attention cause,
+/// it returns that summary.
+fn wait_needs_owner_on_card() {
+    let labels = Labels::new();
+    let d = state();
+    let cwd = tempfile::tempdir().unwrap();
+    let emitter = env!("CARGO_BIN_EXE_chaldea");
+    let gate = SessionGate::new();
+    let [flag, path] = gate.args();
+    let (mut daemon, port, rx) = claude_daemon(
+        &labels,
+        &d.path,
+        &[
+            "--mode",
+            "echo",
+            "--emitter",
+            emitter,
+            "--agent",
+            "claude",
+            "--directives",
+            &flag,
+            &path,
+        ],
+    );
+    let (t, _) = spawn_claude(&labels, &d.path, cwd.path(), None);
+    gate.open();
+    emitted_ok(&rx, "SessionStart");
+    let token = chaldea_daemon::lifecycle::read_owner_token(&d.path).unwrap();
+    events_of(port, &token, &t, "readiness_observed", 1);
+    let (code, _, err) = agent(
+        &labels,
+        &d.path,
+        &["wait", &t, "--until", "needs-owner", "--timeout", "1s"],
+    );
+    assert_eq!(code, 4, "{err}");
+    assert!(
+        err.contains("the wait's condition (needs-owner) was not reached within 1s"),
+        "{err}"
+    );
+    // The directive typed as raw keys: a human write, which raises no attention.
+    let mut keys = vec!["key", t.as_str()];
+    let line = "@fake permission-hold";
+    let chars: Vec<String> = line.chars().map(String::from).collect();
+    keys.extend(chars.iter().map(String::as_str));
+    keys.push("enter");
+    let (code, _, err) = agent(&labels, &d.path, &keys);
+    assert_eq!(code, 0, "{err}");
+    let (code, v, err) = agent(
+        &labels,
+        &d.path,
+        &["wait", &t, "--until", "needs-owner", "--timeout", "30s"],
+    );
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(v["turn_state"], "awaiting_approval", "{v}");
+    assert_eq!(v["attention_count"], 0, "{v}");
     assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
 }
 

@@ -299,7 +299,7 @@ fn wait(
     until: Until,
     timeout: Duration,
 ) -> impl FnOnce(&Client<'_>, &mut Vec<u8>, &mut Vec<u8>) -> ExitCode {
-    move |c, o, e| c.wait(T, until, timeout, o, e)
+    move |c, o, e| c.wait(T, until, None, timeout, o, e)
 }
 
 const LONG: Duration = Duration::from_secs(20);
@@ -332,10 +332,22 @@ fn wait_conditions() {
             Some((L, None, false)),
         )
     };
+    // `needs-owner` (wait-turn W2): an open card without attention, and attention without a
+    // card.
+    let card = || {
+        summary(
+            ProcessState::Running,
+            TurnState::AwaitingApproval,
+            0,
+            Some((L, None, false)),
+        )
+    };
     for (until, holds) in [
         (Until::Exited, exited()),
         (Until::Idle, idle()),
         (Until::Attention, attention()),
+        (Until::NeedsOwner, card()),
+        (Until::NeedsOwner, attention()),
     ] {
         // At once.
         let stub = Stub::start(vec![ok(holds.clone())]);
@@ -352,7 +364,7 @@ fn wait_conditions() {
     }
     // `idle` and `attention` that find the process exited without their condition: exit 1,
     // even with the turn idle.
-    for until in [Until::Idle, Until::Attention] {
+    for until in [Until::Idle, Until::Attention, Until::NeedsOwner] {
         let stub = Stub::start(vec![ok(exited())]);
         let (code, out, err) = run(&stub, wait(until, LONG));
         assert_eq!(code, ExitCode::Failed, "{until:?}");
@@ -377,6 +389,25 @@ fn wait_cutoff() {
     let (code, out, _) = run(&stub, wait(Until::Exited, Duration::from_secs(30)));
     assert_eq!(code, ExitCode::Timeout);
     assert!(out.is_empty(), "the late body is not adopted: {out}");
+
+    // wait-turn W3: a usable read whose condition did not hold, then the cutoff (during a
+    // 503): the condition was not reached.
+    let stub = Stub::start(vec![ok(running()), Reply::Late(60_000, 503, error("busy"))]);
+    let (code, out, err) = run(&stub, wait(Until::Exited, Duration::from_secs(30)));
+    assert_eq!(code, ExitCode::Timeout);
+    assert!(out.is_empty());
+    assert!(
+        err.contains("the wait's condition (exited) was not reached within 30s"),
+        "{err}"
+    );
+    // Only 503s, which are not usable reads: the daemon did not answer.
+    let stub = Stub::start(vec![
+        Reply::Json(503, error("busy")),
+        Reply::Late(60_000, 503, error("busy")),
+    ]);
+    let (code, _, err) = run(&stub, wait(Until::Exited, Duration::from_secs(30)));
+    assert_eq!(code, ExitCode::Timeout);
+    assert!(err.contains("the daemon did not answer in time"), "{err}");
 
     // A request that ends `TimedOut` at the cutoff.
     let (release, held) = mpsc::channel();
@@ -733,7 +764,7 @@ fn wait_timeout_past_the_last_instant() {
         fault: &|_| None,
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let code = c.wait(T, Until::Exited, timeout, &mut out, &mut err);
+    let code = c.wait(T, Until::Exited, None, timeout, &mut out, &mut err);
     let err = String::from_utf8(err).unwrap();
     assert_eq!(code, ExitCode::Usage, "{err}");
     assert!(err.contains("too long"), "{err}");
@@ -790,6 +821,7 @@ fn send_prints_the_input() {
 
 mod inspect;
 mod preview;
+mod wait_input;
 
 /// C1 D16: a Claude first prompt refused as `lossy_text`, or a resume prompt the daemon
 /// refuses that Claude would run, is explained as a command Claude would run; another is not.

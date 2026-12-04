@@ -62,6 +62,8 @@ use crate::report::Reporter;
 const HANDSHAKE: Duration = Duration::from_secs(20);
 /// How long `--session-start-gate` is waited for.
 const SESSION_START_GATE: Duration = Duration::from_secs(60);
+/// How long `--stop-gate` is waited for after a prompt.
+const STOP_GATE: Duration = Duration::from_secs(60);
 /// How long the `ticker` directive waits for its [`TICKER_GO`] file.
 const TICKER_GATE: Duration = Duration::from_secs(30);
 /// The file, relative to the working directory, that starts the `ticker` directive's output.
@@ -148,6 +150,7 @@ fn act(step: Step, prompts: Option<&Prompts<'_>>, rep: &Reporter) -> bool {
                     }),
                     rep,
                 );
+                p.stop(rep);
             }
             false
         }
@@ -374,33 +377,60 @@ fn write_out(s: &str) -> bool {
         .is_ok()
 }
 
+/// Whether `gate` exists within `within`, checked every 5 ms.
+fn gate_opened(gate: &std::path::Path, within: Duration) -> bool {
+    let end = Instant::now() + within;
+    while !gate.exists() {
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
+}
+
 /// The hooks of one `echo --emitter` session.
 struct Prompts<'a> {
     emitter: &'a str,
     agent: &'a str,
     session: String,
+    stop_gate: Option<&'a std::path::Path>,
 }
 
 impl<'a> Prompts<'a> {
+    /// With `--stop-gate`: once its file exists, removes it and emits the turn's `Stop`; after
+    /// [`STOP_GATE`] without it, reports `stop_gate_timeout` and emits nothing.
+    fn stop(&self, rep: &Reporter) {
+        let Some(gate) = self.stop_gate else {
+            return;
+        };
+        if !gate_opened(gate, STOP_GATE) {
+            rep.send(&json!({"event": "stop_gate_timeout"}));
+            return;
+        }
+        let _ = std::fs::remove_file(gate);
+        self.emit(
+            &json!({"hook_event_name": "Stop", "session_id": self.session}),
+            rep,
+        );
+    }
+
     /// Emits the `SessionStart` (inside the nested sequence with `--nested`), once the
     /// `--session-start-gate` file exists; `None` when the gate did not open or the nested
     /// sequence failed.
     fn start(o: &'a Opts, emitter: &'a str, rep: &Reporter) -> Option<Prompts<'a>> {
-        if let Some(gate) = &o.session_start_gate {
-            let end = Instant::now() + SESSION_START_GATE;
-            while !gate.exists() {
-                if Instant::now() >= end {
-                    rep.send(&json!({"event": "session_start_gate_timeout"}));
-                    return None;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
+        if let Some(gate) = &o.session_start_gate
+            && !gate_opened(gate, SESSION_START_GATE)
+        {
+            rep.send(&json!({"event": "session_start_gate_timeout"}));
+            return None;
         }
         let session = o.session_id.clone().unwrap_or_else(hooks::random_uuid);
         let p = Prompts {
             emitter,
             agent: &o.agent,
             session,
+            stop_gate: o.stop_gate.as_deref(),
         };
         if o.nested {
             if !p.nested(o, rep) {
@@ -503,6 +533,7 @@ fn nested_child(o: &Opts) -> i32 {
         emitter,
         agent: &o.agent,
         session: hooks::random_uuid(),
+        stop_gate: None,
     };
     if !p.emit(&session_start(&p.session), &rep) {
         return 1;
