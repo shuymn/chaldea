@@ -115,12 +115,30 @@ impl Retried {
     }
 }
 
+/// The thread snapshot's read path: past the head, so the daemon answers with a snapshot
+/// (`inspect`, and `wait --input`).
+pub(super) fn snapshot_path(t: ThreadId) -> String {
+    format!(
+        "/api/events?stream_id={}&after_seq={MAX_SAFE_INTEGER}",
+        StreamId::Thread(t)
+    )
+}
+
+/// The thread snapshot in a `200` body of that read, or why there is none.
+pub(super) fn decode_snapshot(body: &[u8]) -> Result<Box<ThreadSnapshot>, String> {
+    match serde_json::from_slice::<EventsResponse>(body) {
+        Ok(EventsResponse::Snapshot {
+            snapshot: StreamSnapshot::Thread(s),
+            ..
+        }) => Ok(s),
+        Ok(_) => Err("the daemon answered the snapshot read with a page".to_owned()),
+        Err(e) => Err(format!("the snapshot is not readable: {e}")),
+    }
+}
+
 impl Client<'_> {
     fn snapshot_read(&self, t: ThreadId, within: Duration) -> SnapshotRead {
-        let path = format!(
-            "/api/events?stream_id={}&after_seq={MAX_SAFE_INTEGER}",
-            StreamId::Thread(t)
-        );
+        let path = snapshot_path(t);
         let retried = Retried::default();
         let r = self.exchange_noting(
             self.cutoff(within),
@@ -133,22 +151,10 @@ impl Client<'_> {
                     retried.busy(&r.body);
                     None
                 }
-                200 => Some(Ok(
-                    match serde_json::from_slice::<EventsResponse>(&r.body) {
-                        Ok(EventsResponse::Snapshot {
-                            snapshot: StreamSnapshot::Thread(s),
-                            ..
-                        }) => SnapshotRead::Read(s),
-                        Ok(_) => SnapshotRead::Failed(
-                            error(ErrorCode::Internal),
-                            "the daemon answered the snapshot read with a page".to_owned(),
-                        ),
-                        Err(e) => SnapshotRead::Failed(
-                            error(ErrorCode::Internal),
-                            format!("the snapshot is not readable: {e}"),
-                        ),
-                    },
-                )),
+                200 => Some(Ok(match decode_snapshot(&r.body) {
+                    Ok(s) => SnapshotRead::Read(s),
+                    Err(m) => SnapshotRead::Failed(error(ErrorCode::Internal), m),
+                })),
                 408 => Some(Ok(SnapshotRead::Fallback(daemon_error(&r.body)))),
                 404 => Some(Ok(SnapshotRead::Failed(
                     daemon_error(&r.body),

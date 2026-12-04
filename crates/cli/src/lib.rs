@@ -339,11 +339,9 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
             &state_dir,
             agent_cmd::Verb::Wait {
                 thread,
-                until: until.unwrap_or(if input.is_some() {
-                    agent_cmd::Until::Idle
-                } else {
-                    agent_cmd::Until::Exited
-                }),
+                // `--input` waits for its turn's `idle` whatever `until` says (parsing refused
+                // any other).
+                until: until.unwrap_or(agent_cmd::Until::Exited),
                 input,
                 timeout,
             },

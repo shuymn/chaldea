@@ -5,13 +5,12 @@
 use std::cell::Cell;
 use std::time::Instant;
 
-use chaldea_core::MAX_SAFE_INTEGER;
-use chaldea_core::ids::{InputId, LaunchId, StreamId, ThreadId};
+use chaldea_core::ids::{InputId, LaunchId, ThreadId};
 use chaldea_core::input::InputState;
 use chaldea_core::state::{ProcessState, TurnState};
-use chaldea_core::sync::{EventsResponse, StreamSnapshot, ThreadSnapshot, ThreadSummary};
+use chaldea_core::sync::{ThreadSnapshot, ThreadSummary};
 
-use super::inspect::SNAPSHOT_MAX_BODY;
+use super::inspect::{SNAPSHOT_MAX_BODY, decode_snapshot, snapshot_path};
 use super::{Client, End, Req, code_name, wire};
 
 /// Where the input stands, as the last snapshot showed it.
@@ -37,20 +36,16 @@ impl Seen {
 
 impl Client<'_> {
     /// Polls the snapshot until the input has left the list and the turn on its launch is
-    /// `idle`, against the cutoff `at`. `used` is set at every usable read and `seen` follows
-    /// the input (W3's line).
+    /// `idle`, against the cutoff `at`. `seen` follows the input; every usable read moves it
+    /// past `NotYet` (W3's line).
     pub(super) fn input_turn(
         &self,
         at: Instant,
         t: ThreadId,
         id: InputId,
-        used: &Cell<bool>,
         seen: &Cell<Seen>,
     ) -> Result<ThreadSummary, End> {
-        let path = format!(
-            "/api/events?stream_id={}&after_seq={MAX_SAFE_INTEGER}",
-            StreamId::Thread(t)
-        );
+        let path = snapshot_path(t);
         // The launch the input was listed for, from the first snapshot that listed it.
         let mut launch: Option<Option<LaunchId>> = None;
         self.exchange_in(
@@ -60,18 +55,9 @@ impl Client<'_> {
             None,
             &mut |r| match r.status {
                 408 | 503 => None,
-                200 => match serde_json::from_slice::<EventsResponse>(&r.body) {
-                    Ok(EventsResponse::Snapshot {
-                        snapshot: StreamSnapshot::Thread(s),
-                        ..
-                    }) => {
-                        used.set(true);
-                        step(&s, id, &mut launch, seen)
-                    }
-                    Ok(_) => Some(Err(End::Fail(
-                        "the daemon answered the snapshot read with a page".to_owned(),
-                    ))),
-                    Err(e) => Some(Err(End::Fail(format!("the snapshot is not readable: {e}")))),
+                200 => match decode_snapshot(&r.body) {
+                    Ok(s) => step(&s, id, &mut launch, seen),
+                    Err(m) => Some(Err(End::Fail(m))),
                 },
                 404 => Some(Err(End::Fail("no such thread or not readable".to_owned()))),
                 s => Some(Err(End::Fail(format!(

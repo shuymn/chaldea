@@ -879,7 +879,7 @@ impl Client<'_> {
         let used = Cell::new(false);
         let seen = Cell::new(input_wait::Seen::NotYet);
         let r = match input {
-            Some(id) => self.input_turn(at, t, id, &used, &seen),
+            Some(id) => self.input_turn(at, t, id, &seen),
             None => self.summary_until(at, t, false, None, &|s| {
                 used.set(true);
                 cond(s)
@@ -890,7 +890,7 @@ impl Client<'_> {
                 print(out, &s);
                 ExitCode::Ok
             }
-            Err(End::Timeout) if used.get() => {
+            Err(End::Timeout) if used.get() || seen.get() != input_wait::Seen::NotYet => {
                 let condition = match input {
                     Some(id) => format!(
                         "the end of input {id}'s turn (input {})",
