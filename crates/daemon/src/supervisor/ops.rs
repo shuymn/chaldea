@@ -191,6 +191,8 @@ pub(crate) async fn launch_op(sup: Arc<Supervisor>, req: LaunchReq) -> EffectOut
     };
     entry.set_creation_started();
     sup.pauses().at(Pause::BeforeSpawn).await;
+    // The executable only: the arguments after it may hold a Codex prompt.
+    let executable = program.first().cloned().unwrap_or_default();
     let mut argv = program;
     argv.extend(r.args.iter().map(OsString::from));
     let spec = SpawnSpec {
@@ -215,6 +217,16 @@ pub(crate) async fn launch_op(sup: Arc<Supervisor>, req: LaunchReq) -> EffectOut
             },
         )
         .await;
+    if let Ok(Err(e)) = &spawned {
+        // The cause, beside any cleanup diagnostic below: its kind or stage and the
+        // backend's text, which never quotes the environment or an argument.
+        tracing::warn!(
+            launch = %req.launch,
+            program = %std::path::Path::new(&executable).display(),
+            error = %e,
+            "spawn failed"
+        );
+    }
     let tracked = match spawned {
         Ok(Ok(t)) => t,
         Ok(Err(SpawnError::NeverStarted { .. })) => {

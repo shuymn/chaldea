@@ -821,3 +821,136 @@ fn claude_hook_command_in_sh() {
         format!("{exe}\nhook-emit\nclaude\n")
     );
 }
+
+/// A log sink for one test: a subscriber set as this thread's default, so a
+/// `current_thread` test sees the records of every task it runs.
+#[derive(Clone, Default)]
+struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Captured {
+    fn install(&self) -> tracing::subscriber::DefaultGuard {
+        let sink = self.clone();
+        tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(move || sink.clone())
+                .finish(),
+        )
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+const SENTINEL_PROMPT: &str = "x2a-sentinel-prompt";
+const SENTINEL_VALUE: &str = "x2a-sentinel-value";
+
+/// A Codex spawn with the sentinel prompt from a daemon environment holding the sentinel
+/// value; returns its reply's outcome and the launch's log lines.
+async fn failed_spawn(
+    tune: impl FnOnce(&mut crate::supervisor::SupervisorConfig) + Send + 'static,
+    before: impl FnOnce(&Rig),
+) -> String {
+    let log = Captured::default();
+    let _guard = log.install();
+    let rig = Rig::with(chaldea_core::adapter::HostOs::Macos, move |c| {
+        c.env = Some(vec![(
+            std::ffi::OsString::from("X2A_SECRET"),
+            std::ffi::OsString::from(SENTINEL_VALUE),
+        )]);
+        tune(c);
+    })
+    .await;
+    before(&rig);
+    let cwd = rig.cwd.path().to_string_lossy().into_owned();
+    let r = rig
+        .cmd(
+            "spawn",
+            &json!({ "agent": "codex", "cwd": cwd, "prompt": SENTINEL_PROMPT }),
+        )
+        .await;
+    assert_eq!(json(&r)["outcome"], "spawn_failed");
+    let l: chaldea_core::ids::LaunchId =
+        serde_json::from_value(json(&r)["launch_id"].clone()).unwrap();
+    rig.srv.stop().await;
+    let text = log.text();
+    assert!(!text.contains(SENTINEL_PROMPT), "{text}");
+    assert!(!text.contains(SENTINEL_VALUE), "{text}");
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains(&l.to_string()) && line.contains("spawn failed"))
+        .collect();
+    assert_eq!(lines.len(), 1, "one cause line: {text}");
+    lines[0].to_owned()
+}
+
+/// X2a D3: each spawn failure leaves one `warn` line with what its path has, and no
+/// prompt or environment value.
+#[tokio::test(flavor = "current_thread")]
+async fn spawn_failure_causes_are_logged() {
+    use chaldea_pty_runtime::fake::FakeScript;
+    use chaldea_pty_runtime::{Cleanup, NeverStartedKind, SpawnError};
+    // Lookup: the agent, and the lookup's text.
+    let line = failed_spawn(|c| c.program = Some(std::sync::Arc::new(|_| None)), |_| {}).await;
+    assert!(line.contains("WARN"), "{line}");
+    assert!(line.contains("agent=Codex"), "{line}");
+    assert!(line.contains("no usable `codex` on PATH"), "{line}");
+    // Admission refused while the daemon shuts down.
+    let line = failed_spawn(|_| {}, |rig| rig.sup.tracker.close_admission()).await;
+    assert!(line.contains("shutting down"), "{line}");
+    // The PTY: the executable, the kind, and the backend's text.
+    let line = failed_spawn(
+        |_| {},
+        |rig| {
+            rig.pty.script_next(FakeScript {
+                fail: Some(SpawnError::NeverStarted {
+                    kind: NeverStartedKind::NotFound,
+                    error: std::io::Error::other("x2a backend text"),
+                    cleanup: Cleanup::Confirmed,
+                }),
+                ..FakeScript::default()
+            });
+        },
+    )
+    .await;
+    assert!(
+        line.contains(&format!("program={}", super::PROGRAM)),
+        "{line}"
+    );
+    assert!(line.contains("NotFound"), "{line}");
+    assert!(line.contains("x2a backend text"), "{line}");
+    // After the child started: the stage, beside the unresolved cleanup's own line.
+    let line = failed_spawn(
+        |_| {},
+        |rig| {
+            rig.pty.script_next(FakeScript {
+                fail: Some(SpawnError::StartedThenFailed {
+                    stage: "x2a_stage",
+                    error: std::io::Error::other("x2a later text"),
+                    identity: None,
+                    cleanup: Cleanup::Unresolved {
+                        kill: None,
+                        close: None,
+                        drain_abandoned: false,
+                    },
+                }),
+                ..FakeScript::default()
+            });
+        },
+    )
+    .await;
+    assert!(line.contains("x2a_stage"), "{line}");
+    assert!(line.contains("x2a later text"), "{line}");
+}
