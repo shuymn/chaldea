@@ -51,4 +51,4 @@ X2a-4 and X2a-5 also assert that `daemon.log` holds neither the sentinel nor a t
 - Limit: an x64 daemon with arm64 Node tries only the daemon's architecture.
 - Project-local, pnpm, bun, Volta, and Scoop installs are off the main path; the lookup error names what was tried.
 
-On merge, X2a updates mvp §2.7 "Env scrub" (the Windows `=` filter) and §4 "Deferred" (PR 14 resolution), `docs/design/supervisor.md` "Program", `docs/design/hook-ingest.md` row 14, and `docs/design/x1-codex-adapter.md` §5.
+mvp §2.7 "Env scrub" and §4 "Deferred", `docs/design/supervisor.md` "Program" and "Environment", `docs/design/hook-ingest.md` row 14, and `docs/design/x1-codex-adapter.md` §5 point here.
