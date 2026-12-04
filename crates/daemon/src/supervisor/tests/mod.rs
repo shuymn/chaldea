@@ -486,3 +486,11 @@ pub(crate) fn cid() -> CommandId {
 pub(crate) fn json(r: &Reply) -> serde_json::Value {
     serde_json::from_slice(&r.body).unwrap()
 }
+
+/// A recorded spawn's argv, the program first, as text.
+pub(crate) fn argv(spec: &chaldea_pty_runtime::SpawnSpec) -> Vec<String> {
+    spec.argv
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect()
+}

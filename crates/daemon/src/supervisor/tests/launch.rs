@@ -6,7 +6,7 @@ use chaldea_pty_runtime::ChildExit;
 use serde_json::json;
 use std::time::Duration;
 
-use super::{Rig, json};
+use super::{Rig, argv, json};
 use crate::http::MonotonicClock;
 use crate::store::tests::support::waits;
 
@@ -178,13 +178,6 @@ async fn close_with_stop() {
     assert_eq!(v["stop"]["death_confirmed"], true);
     assert!(rig.thread(t).closed);
     rig.srv.stop().await;
-}
-
-fn argv(spec: &chaldea_pty_runtime::SpawnSpec) -> Vec<String> {
-    spec.argv
-        .iter()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect()
 }
 
 fn env_of<'a>(spec: &'a chaldea_pty_runtime::SpawnSpec, key: &str) -> Vec<&'a std::ffi::OsStr> {

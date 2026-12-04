@@ -5,6 +5,7 @@ mod ack;
 mod claude;
 mod codex;
 mod evidence;
+mod fixtures;
 mod flow;
 pub(crate) mod gate;
 mod human;

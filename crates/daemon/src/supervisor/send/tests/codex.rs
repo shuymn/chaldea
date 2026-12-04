@@ -3,50 +3,43 @@
 //! parser panic, and the main path of a spawned launch (bind, ack, settle, send, card,
 //! interrupt, resume).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chaldea_core::adapter::HostOs;
 use chaldea_core::ids::{Agent, InputId, LaunchId};
 use chaldea_core::input::InputState;
-use chaldea_core::input::encode::{Purpose, encode};
 use chaldea_core::payload::ApprovalOutcome;
 use chaldea_core::state::TurnState;
 use serde_json::{Value, json};
 
-use super::claude::{Fixture, event_json, fact_json, fixtures_in, metas_consistent, scrubbed_tree};
 use super::evidence::{advance, count};
+use super::fixtures::{
+    Fixture, activity_json, decoded, fixture_at, fixtures_in, hook_with, metas_consistent,
+    scrubbed_tree,
+};
+use super::flow::parts;
 use super::human::{key, outcome};
 use super::{Live, SRig};
 use crate::supervisor::send::codex::{CodexDecoder, Parsed, Said, parse};
-use crate::supervisor::send::{Decoders, HookDecoder, HookFact, SETTLE};
+use crate::supervisor::send::{Decoders, HookFact, SETTLE};
+use crate::supervisor::tests::argv;
 use crate::supervisor::tests::support::hook::Hook;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/codex");
 const VERSION: &str = "0.172.0";
 
-fn fixtures() -> Vec<Fixture> {
-    fixtures_in(&Path::new(FIXTURES).join(VERSION))
+fn version_dir() -> PathBuf {
+    Path::new(FIXTURES).join(VERSION)
 }
 
 fn fixture(case: &str, file: &str) -> Fixture {
-    fixtures()
-        .into_iter()
-        .find(|f| f.case == case && format!("{}-1", f.event) == file)
-        .unwrap_or_else(|| panic!("{case}/{file}"))
+    fixture_at(&version_dir(), case, file)
 }
 
-/// `f` as a hook of `live`, in `live`'s own session.
-fn own(rig: &SRig, live: &Live, f: &Fixture) -> Hook {
-    let mut h = rig.hook_of(live, &f.event, &json!({}));
-    let mut j = f.json.clone();
-    j["session_id"] = live.session.clone().into();
-    h.body = serde_json::to_vec(&j).unwrap();
-    h
-}
-
+/// Posts the hook `<case>/<file>` as a hook of `live` in its own session, requiring 200.
 async fn post(rig: &SRig, live: &Live, case: &str, file: &str) -> Hook {
-    let h = own(rig, live, &fixture(case, file));
+    let h = hook_with(rig, live, &fixture(case, file), &live.session);
     let r = rig.post_for(live, &h).await;
     assert_eq!(r.status, 200, "{case}/{file}: {r:?}");
     h
@@ -55,15 +48,7 @@ async fn post(rig: &SRig, live: &Live, case: &str, file: &str) -> Hook {
 /// The said event as a fixture meta writes it.
 fn said_json(s: &Said) -> Value {
     match s {
-        Said::Activity(a) => json!({
-            "kind": "tool_activity",
-            "phase": a.phase,
-            "tool_name": a.tool_name,
-            "tool_use_id": a.tool_use_id,
-            "turn_ref": a.turn_ref,
-            "input": a.input,
-            "output": a.output,
-        }),
+        Said::Activity(a) => activity_json(a),
         Said::Assistant { text, turn_ref } => {
             json!({ "kind": "assistant_message", "text": text, "turn_ref": turn_ref })
         }
@@ -77,35 +62,10 @@ fn said_json(s: &Said) -> Value {
 async fn fixtures_decode() {
     let rig = SRig::new().await;
     let (live, _) = rig.spawn(Agent::Codex, None).await;
-    let launch = rig.launch(live.l);
     let decoder = CodexDecoder::default();
-    for f in fixtures() {
+    for f in fixtures_in(&version_dir()) {
         let at = format!("{}/{}", f.case, f.event);
-        let body = serde_json::to_vec(&f.json).unwrap();
-        let hook = crate::hook::AcceptedHook {
-            thread: live.t,
-            launch: &launch,
-            emit_id: uuid::Uuid::new_v4(),
-            receipt_ordinal: 1,
-            event_name: &f.event,
-            session_id: &live.session,
-            json: &f.json,
-            body: &body,
-            intake: None,
-            attempt: Some(1),
-            intake_reliable: true,
-            binding_ordinal: 1,
-            promoted: false,
-            turn_watermark: 0,
-        };
-        let (fact, events) = rig.srv.store.read(|tx| decoder.decode(tx, &hook));
-        assert_eq!(fact_json(&fact), f.meta["fact"], "{at}");
-        let events: Vec<Value> = events.iter().map(event_json).collect();
-        assert_eq!(Value::Array(events.clone()), f.meta["events"], "{at}");
-        assert!(
-            fact != HookFact::Other || !events.is_empty(),
-            "{at}: a registered event read as nothing"
-        );
+        let (fact, events) = decoded(&rig, &live, &decoder, &f);
         let Parsed::Read { fact: p, said } = parse(&f.event, &f.json) else {
             panic!("{at}: malformed");
         };
@@ -145,7 +105,7 @@ fn fixture_hygiene() {
         .iter()
         .map(|(e, _)| *e)
         .collect();
-    metas_consistent(&fixtures(), &events, &corpus(), |at, _| {
+    metas_consistent(&fixtures_in(&version_dir()), &events, &corpus(), |at, _| {
         panic!("{at}: no Codex capture has a generated prompt");
     });
 }
@@ -250,17 +210,16 @@ fn replies(rig: &SRig, live: &Live) -> Vec<Value> {
         .collect()
 }
 
-/// A rig with the daemon's decoders and a stopped clock.
+/// A rig with the daemon's decoders (its clock starts stopped).
 async fn mvp_rig() -> SRig {
-    let rig = SRig::with(|c| c.decoders = Decoders::mvp()).await;
-    rig.clock.stop();
-    rig
+    SRig::with(|c| c.decoders = Decoders::mvp()).await
 }
 
-/// A spawned Codex launch with `prompt` taken through the captured `plain-turn` turn: bound,
-/// its positional input acked, settled; returns the launch and the input.
-async fn plain_turn(rig: &SRig, prompt: &str) -> (Live, InputId) {
-    let (live, v) = rig.spawn(Agent::Codex, Some(prompt)).await;
+/// A Codex launch spawned with the captured `plain-turn` prompt and taken through that turn:
+/// bound, its positional input acked, settled.
+async fn plain_turn(rig: &SRig) -> Live {
+    let prompt = fixture("plain-turn", "UserPromptSubmit-1").meta["sent"].clone();
+    let (live, v) = rig.spawn(Agent::Codex, prompt.as_str()).await;
     let id = input_of(&v);
     rig.paste(&live, true).await;
     rig.until_input(id, InputState::Sent).await;
@@ -273,7 +232,7 @@ async fn plain_turn(rig: &SRig, prompt: &str) -> (Live, InputId) {
     assert_eq!(rig.input(id).state, InputState::Acked);
     post(rig, &live, "plain-turn", "Stop-1").await;
     advance(rig, &live, SETTLE).await;
-    (live, id)
+    live
 }
 
 /// X1-1, X1-3, X1-4: with `Decoders::mvp()`, the `plain-turn` hooks bind a spawned launch, ack
@@ -283,11 +242,7 @@ async fn plain_turn(rig: &SRig, prompt: &str) -> (Live, InputId) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn main_path() {
     let rig = mvp_rig().await;
-    let sent = fixture("plain-turn", "UserPromptSubmit-1").meta["sent"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let (live, _) = plain_turn(&rig, &sent).await;
+    let live = plain_turn(&rig).await;
     assert_eq!(replies(&rig, &live), [json!("ぽん")]);
     assert_eq!(count(&rig, &live, "stop_settled"), 1);
     assert_eq!(rig.thread(live.t).state.turn, TurnState::Idle);
@@ -299,10 +254,9 @@ async fn main_path() {
         .to_owned();
     let id = rig.send(&live, &text).await;
     rig.until_input(id, InputState::Sent).await;
-    let e = encode(Agent::Codex, HostOs::Macos, &text, Purpose::Send).unwrap();
     assert_eq!(
         live.child.writes(),
-        [e.text, e.submit.unwrap().bytes.to_vec()]
+        parts(Agent::Codex, HostOs::Macos, &text)
     );
     let ups = fixture("send-ja", "UserPromptSubmit-1");
     post(&rig, &live, "send-ja", "UserPromptSubmit-1").await;
@@ -348,7 +302,7 @@ async fn main_path() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn resume_with_prompt() {
     let rig = mvp_rig().await;
-    let (live, _) = plain_turn(&rig, "「ぽん」とだけ返して 🏓").await;
+    let live = plain_turn(&rig).await;
     let r = rig.cmd("stop", &json!({ "thread_id": live.t })).await;
     assert_eq!(r.status, 200);
     let prompt = fixture("resume", "UserPromptSubmit-1").meta["sent"]
@@ -364,15 +318,7 @@ async fn resume_with_prompt() {
         .await;
     let id = input_of(&v);
     let l2: LaunchId = serde_json::from_value(v["launch_id"].clone()).unwrap();
-    let argv: Vec<String> = rig
-        .pty
-        .spawns()
-        .last()
-        .unwrap()
-        .argv
-        .iter()
-        .map(|a| a.to_string_lossy().into_owned())
-        .collect();
+    let argv = argv(rig.pty.spawns().last().unwrap());
     // The program, then the adapter's argv in order.
     let mut want = vec!["resume".to_owned(), "--no-daemon".to_owned()];
     want.extend(chaldea_core::launch::codex_hook_args("/work/bin/chaldea"));
