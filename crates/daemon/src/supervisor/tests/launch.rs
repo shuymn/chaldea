@@ -874,11 +874,14 @@ async fn failed_spawn(
     let text = log.text();
     assert!(!text.contains(SENTINEL_PROMPT), "{text}");
     assert!(!text.contains(SENTINEL_VALUE), "{text}");
+    // Every daemon token, the launch's hook token included, has this prefix.
+    assert!(!text.contains("chd_"), "{text}");
     let lines: Vec<&str> = text
         .lines()
         .filter(|line| line.contains(&l.to_string()) && line.contains("spawn failed"))
         .collect();
     assert_eq!(lines.len(), 1, "one cause line: {text}");
+    assert!(lines[0].contains(" WARN "), "{text}");
     lines[0].to_owned()
 }
 
@@ -915,7 +918,6 @@ async fn spawn_failure_causes_are_logged() {
     use chaldea_pty_runtime::{Cleanup, NeverStartedKind, SpawnError};
     // Lookup: the agent, and the lookup's text.
     let line = failed_spawn(|c| c.program = Some(std::sync::Arc::new(|_| None)), |_| {}).await;
-    assert!(line.contains("WARN"), "{line}");
     assert!(line.contains("agent=Codex"), "{line}");
     assert!(line.contains("no usable `codex` on PATH"), "{line}");
     // Admission refused while the daemon shuts down.
@@ -964,4 +966,31 @@ async fn spawn_failure_causes_are_logged() {
     .await;
     assert!(line.contains("x2a_stage"), "{line}");
     assert!(line.contains("x2a later text"), "{line}");
+}
+
+/// X2a D3: a program path holding a newline leaves the cause on the launch's one line.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "current_thread")]
+async fn spawn_cause_stays_on_one_line_with_a_newline_in_program_path() {
+    use chaldea_pty_runtime::fake::FakeScript;
+    use chaldea_pty_runtime::{Cleanup, NeverStartedKind, SpawnError};
+    let line = failed_spawn(
+        |c| {
+            c.program = Some(std::sync::Arc::new(|_| {
+                Some(vec!["/work/agent\nfolder/codex".into()])
+            }));
+        },
+        |rig| {
+            rig.pty.script_next(FakeScript {
+                fail: Some(SpawnError::NeverStarted {
+                    kind: NeverStartedKind::NotFound,
+                    error: std::io::Error::other("interpreter missing"),
+                    cleanup: Cleanup::Confirmed,
+                }),
+                ..FakeScript::default()
+            });
+        },
+    )
+    .await;
+    assert!(line.contains("interpreter missing"), "{line}");
 }

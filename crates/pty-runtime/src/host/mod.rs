@@ -1535,10 +1535,13 @@ mod tests {
             shim(&npm);
             platform(&nested(&npm), true);
             // A relative directory resolves against the test's cwd: a unique name there.
-            let rel = PathBuf::from(format!("chaldea-codex-npm-rel-{}", std::process::id()));
-            touch(&rel.join("codex.exe"));
-            let found = find_codex_npm(&path(&[&rel, &broken, &folder, &exe, &npm]), P);
-            std::fs::remove_dir_all(&rel).unwrap();
+            let rel = Scratch(PathBuf::from(format!(
+                "chaldea-codex-npm-rel-{}",
+                std::process::id()
+            )));
+            touch(&rel.0.join("codex.exe"));
+            let found = find_codex_npm(&path(&[&rel.0, &broken, &folder, &exe, &npm]), P);
+            drop(rel);
             assert_eq!(found, Ok(exe.join("codex.exe")));
             assert_eq!(
                 find_codex_npm(&path(&[&broken, &npm, &exe]), P),

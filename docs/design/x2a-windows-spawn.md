@@ -43,12 +43,13 @@ X2a-4 and X2a-5 also assert that `daemon.log` holds neither the sentinel nor a t
 
 - **D1:** `launch.rs` units (`=C:`, `=ExitCode`, `=::` dropped for Windows; macOS unchanged); a spawn with `=C:` in `SupervisorConfig.env` beside the `c.env` test in `crates/daemon/src/supervisor/tests/launch.rs`.
 - **D2:** `host` tests over temp-dir layouts: nested, hoisted, fallback only without manifest, `PATH` order, incomplete shim then `codex.exe`, relative directory, directory named `codex.exe`, error paths.
-- **D3:** supervisor tests capturing the line for lookup, admission, `NotFound`, and an injected `CreateProcess` fault: fields present, sentinels absent.
+- **D3:** supervisor tests capturing the line for lookup, admission, and injected FakePty errors (`NotFound`, `StartedThenFailed`, a program path holding a newline): one `WARN` line, fields present, sentinels and tokens absent. The real `CreateProcess` refusal is X2a-5's real-host check.
 
 ## 4. Risks and limits
 
 - Limit: only the 0.172.0 layout is verified; a moved binary logs its missing path.
 - Limit: an x64 daemon with arm64 Node tries only the daemon's architecture.
+- No automated test drives the Windows resolver through `Supervisor::program` (the rig replaces the program); X2a-2's real-host check covers that wiring.
 - Project-local, pnpm, bun, Volta, and Scoop installs are off the main path; the lookup error names what was tried.
 
 mvp §2.7 "Env scrub" and §4 "Deferred", `docs/design/supervisor.md` "Program" and "Environment", `docs/design/hook-ingest.md` row 14, and `docs/design/x1-codex-adapter.md` §5 point here.
