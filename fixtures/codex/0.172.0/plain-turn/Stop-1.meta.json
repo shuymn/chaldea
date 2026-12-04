@@ -1,0 +1,11 @@
+{
+  "fact": "stop",
+  "events": [
+    {
+      "kind": "assistant_message",
+      "text": "ぽん",
+      "turn_ref": "01a24032-00be-7c92-b717-2d6a9b299d52"
+    }
+  ],
+  "route": "interpret"
+}

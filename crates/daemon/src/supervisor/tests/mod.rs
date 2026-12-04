@@ -228,6 +228,7 @@ pub(crate) fn config(
                 .collect(),
         }),
         claude_settings: "/work/state/claude-settings.json".to_owned(),
+        emitter: "/work/bin/chaldea".to_owned(),
         tail_poll: crate::transcript::TAIL_POLL,
         attach: crate::attach::AttachConfig::default(),
         pwa: &[],
@@ -484,4 +485,12 @@ pub(crate) fn cid() -> CommandId {
 
 pub(crate) fn json(r: &Reply) -> serde_json::Value {
     serde_json::from_slice(&r.body).unwrap()
+}
+
+/// A recorded spawn's argv, the program first, as text.
+pub(crate) fn argv(spec: &chaldea_pty_runtime::SpawnSpec) -> Vec<String> {
+    spec.argv
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect()
 }

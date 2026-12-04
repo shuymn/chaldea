@@ -1,0 +1,17 @@
+{
+  "fact": "other",
+  "events": [
+    {
+      "kind": "tool_activity",
+      "phase": "started",
+      "tool_name": "Bash",
+      "tool_use_id": "exec-ba4f9936-82a8-4445-8adc-bd6dfd0b0d55",
+      "turn_ref": "01a24033-eac0-7fa3-be9e-140eb7c121e3",
+      "input": {
+        "command": "touch /work/x1-outside.txt"
+      },
+      "output": null
+    }
+  ],
+  "route": "interpret"
+}

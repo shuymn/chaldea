@@ -53,8 +53,14 @@ pub enum Parsed {
 /// The payload parser `ClaudeDecoder` runs (a test passes its own).
 pub type ParseFn = fn(&str, &Value) -> Parsed;
 
-fn str_of(j: &Value, k: &str) -> Option<String> {
+/// The string field `k` of `j`.
+pub(super) fn str_of(j: &Value, k: &str) -> Option<String> {
     j.get(k).and_then(Value::as_str).map(str::to_owned)
+}
+
+/// A tool hook's `tool_name` (a string) and `tool_input` (any JSON).
+pub(super) fn tool_of(j: &Value) -> Option<(String, Value)> {
+    Some((str_of(j, "tool_name")?, j.get("tool_input")?.clone()))
 }
 
 /// Reads one Claude hook (the table above). Pure: no store, lock, or clock.
@@ -65,7 +71,7 @@ pub fn parse(event_name: &str, j: &Value) -> Parsed {
         activity: None,
     };
     let turn_ref = str_of(j, "prompt_id");
-    let tool = || Some((str_of(j, "tool_name")?, j.get("tool_input")?.clone()));
+    let tool = || tool_of(j);
     match event_name {
         "SessionStart" => read(HookFact::SessionStart),
         "UserPromptSubmit" => match str_of(j, "prompt") {

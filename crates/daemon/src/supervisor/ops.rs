@@ -441,6 +441,7 @@ fn reservation_job(
             port: sup2.port,
             hook_token: secret.clone(),
             claude_settings: sup2.cfg.claude_settings.clone(),
+            emitter: sup2.cfg.emitter.clone(),
         });
         let rkey = launch_key(launch, "reserved");
         let lid = Some(launch);

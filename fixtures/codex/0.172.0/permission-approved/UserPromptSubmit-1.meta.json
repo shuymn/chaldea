@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "Run the shell command: touch /work/x1-outside.txt"
+    }
+  },
+  "events": [],
+  "sent": "Run the shell command: touch /work/x1-outside.txt",
+  "expected_prompt": "Run the shell command: touch /work/x1-outside.txt",
+  "route": "interpret"
+}

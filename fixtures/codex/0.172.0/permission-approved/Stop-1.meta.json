@@ -1,0 +1,11 @@
+{
+  "fact": "stop",
+  "events": [
+    {
+      "kind": "assistant_message",
+      "text": "`touch /work/x1-outside.txt` completed successfully.",
+      "turn_ref": "01a24033-eac0-7fa3-be9e-140eb7c121e3"
+    }
+  ],
+  "route": "interpret"
+}

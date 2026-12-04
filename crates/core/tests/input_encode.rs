@@ -2115,6 +2115,52 @@ fn claude_recorded_prompts() {
     }
 }
 
+/// Codex 0.172.0's recorded prompts (`fixtures/codex/0.172.0`): each case's `prompt` matches
+/// its meta's `sent` under the case's encoding, the positional first prompt of `spawn` and
+/// `resume` or Codex's paste of `send`.
+#[test]
+fn codex_recorded_prompts() {
+    macro_rules! case {
+        ($case:literal, $encoding:expr) => {
+            (
+                $case,
+                $encoding,
+                include_str!(concat!(
+                    "../../../fixtures/codex/0.172.0/",
+                    $case,
+                    "/UserPromptSubmit-1.json"
+                )),
+                include_str!(concat!(
+                    "../../../fixtures/codex/0.172.0/",
+                    $case,
+                    "/UserPromptSubmit-1.meta.json"
+                )),
+            )
+        };
+    }
+    for (case, encoding, body, meta) in [
+        case!("plain-turn", Positional),
+        case!("resume", Positional),
+        case!("send-ja", BracketedPaste),
+        case!("permission-approved", BracketedPaste),
+        case!("interrupt", BracketedPaste),
+    ] {
+        let field = |text: &str, key: &str| -> String {
+            let v: serde_json::Value = serde_json::from_str(text).unwrap();
+            v[key].as_str().unwrap().to_owned()
+        };
+        let (recorded, sent) = (field(body, "prompt"), field(meta, "sent"));
+        assert!(
+            prompt_matches(Agent::Codex, encoding, &sent, &recorded),
+            "{case}"
+        );
+        assert!(
+            !prompt_matches(Agent::Codex, encoding, &sent, &format!("{recorded}x")),
+            "{case}"
+        );
+    }
+}
+
 // ---- size bound --------------------------------------------------------------------------
 
 /// The facts of §2.8 about the dependency's tables, over every scalar: a scalar whose

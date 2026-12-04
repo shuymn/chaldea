@@ -29,7 +29,7 @@ crates/core/src/http.rs           # ErrorCode::{NoLiveLaunch, NotBound, CardClos
 crates/core/tests/contracts_export.rs, golden.rs # the new wire types
 crates/pty-runtime/src/writer.rs  # Guard.fence, Fence, Refusal::FenceMoved, WriteTicket::started_at, WriteTicket::try_cancel (new, §2.9 W1–W3)
 crates/daemon/src/supervisor/send/ # new: mod (SendSide, SendLaunch, Dispatch, TurnLog), driver (driver, worker, open_job),
-                                  #   completion, hooks (SupervisorHooks, HookDecoder, HookFact, NoDecoder),
+                                  #   completion, hooks (SupervisorHooks, HookDecoder, HookFact),
                                   #   probe (SupervisorProbe, IntakeFactsV1), attribution, exit (SendExitStep),
                                   #   tick (SendTick), commands (the five handlers)
 crates/daemon/src/hook/{adapter,intake,mod,route}.rs, http/ctx.rs # §2.9 P1–P3 (TurnMark, IntakeProbe::finished, IntakeGuard)
@@ -40,7 +40,7 @@ crates/daemon/src/supervisor/send/fake_decoder.rs # new: FakeDecoder, a HookDeco
 specs/thread_input.qnt, thread_input_traces.qnt, traces/ # §7, in the implementation PR
 ```
 
-**New identifiers** besides those above: `CommitStamp` and `WriteTx::commit_stamp` (event-store §2.2), `SendSide`, `SendLaunch` (fields `fence`, `latest_intake`, `human_unsettled`, `running`, `cards`, `exit_set`), `Dispatch` (fields `input_id`, `before`, `written`, `competing`), `RunningUnit` (fields `ticket`, `submitted_at`), `IntakeGuard`, `TurnLog`, `driver`, `open_job`, `SupervisorHooks`, `HookDecoder`, `HookFact` and its variants, `NoDecoder`, `FakeDecoder`, `SupervisorProbe`, `IntakeFactsV1` (fields `v`, `reference`, `last_started`, `running`, `human_running`, `inflight`, `cutoff`), `TurnMark` and its variants `Start`, `End` (field `settle`), `Card` (fields `approval_id`, `human_at`), `Resolved` (field `approval_id`), `Other`, `IntakeProbe::finished`, `write_then`'s `on_reply`, `Fence` (fields `word`, `expect`), `Guard.fence`, `Refusal::FenceMoved`, `WriteTicket::started_at`, `WriteTicket::try_cancel`, `SendExitStep`, `SendTick`, `LiveLaunch::snapshot_before`, `Session::screen`, `Screen`, `ReadinessMode` and its variants `StopSettle`, `PostDecision`, `OwnerOnly`, `Capabilities::readiness_mode`, `Capabilities::card_nav_keys`, `evidence_allowed`, `KeyToken` and its names (`enter`, `escape`, `tab`, `backspace`, `ctrl_c`, `up`, `down`, `right`, `left`, `char`), `encode_keys`, `MAX_KEYS`, `KeyOutcome` and its values (`written`, `incomplete`, `pending`), the `proj_inputs` columns `attempt_seq` and `last_write_before`, the wire types of §2.2, the error codes `no_live_launch`, `not_bound`, `card_closed`, `key_not_written`, `input_state`, `unit_running`, the constants `DISPATCH_WAIT`, `WRITE_STALL`, `ACK_WINDOW`, `GATE_TIMEOUT`, `SETTLE`, the Quint names of §7, and every test name in §5.2.
+**New identifiers** besides those above: `CommitStamp` and `WriteTx::commit_stamp` (event-store §2.2), `SendSide`, `SendLaunch` (fields `fence`, `latest_intake`, `human_unsettled`, `running`, `cards`, `exit_set`), `Dispatch` (fields `input_id`, `before`, `written`, `competing`), `RunningUnit` (fields `ticket`, `submitted_at`), `IntakeGuard`, `TurnLog`, `driver`, `open_job`, `SupervisorHooks`, `HookDecoder`, `HookFact` and its variants, `FakeDecoder`, `SupervisorProbe`, `IntakeFactsV1` (fields `v`, `reference`, `last_started`, `running`, `human_running`, `inflight`, `cutoff`), `TurnMark` and its variants `Start`, `End` (field `settle`), `Card` (fields `approval_id`, `human_at`), `Resolved` (field `approval_id`), `Other`, `IntakeProbe::finished`, `write_then`'s `on_reply`, `Fence` (fields `word`, `expect`), `Guard.fence`, `Refusal::FenceMoved`, `WriteTicket::started_at`, `WriteTicket::try_cancel`, `SendExitStep`, `SendTick`, `LiveLaunch::snapshot_before`, `Session::screen`, `Screen`, `ReadinessMode` and its variants `StopSettle`, `PostDecision`, `OwnerOnly`, `Capabilities::readiness_mode`, `Capabilities::card_nav_keys`, `evidence_allowed`, `KeyToken` and its names (`enter`, `escape`, `tab`, `backspace`, `ctrl_c`, `up`, `down`, `right`, `left`, `char`), `encode_keys`, `MAX_KEYS`, `KeyOutcome` and its values (`written`, `incomplete`, `pending`), the `proj_inputs` columns `attempt_seq` and `last_write_before`, the wire types of §2.2, the error codes `no_live_launch`, `not_bound`, `card_closed`, `key_not_written`, `input_state`, `unit_running`, the constants `DISPATCH_WAIT`, `WRITE_STALL`, `ACK_WINDOW`, `GATE_TIMEOUT`, `SETTLE`, the Quint names of §7, and every test name in §5.2.
 
 ## 2. Design
 
@@ -132,7 +132,7 @@ A binding job's own `SessionStart` folds before the deliveries it promotes, by h
 
 ### 2.5 Hooks: Decoders, Intake Facts, Ack Attribution
 
-**Decoder seam** (SB10). `SupervisorHooks` (new) implements `HookAdapter` and replaces `MvpHooks` in `SupervisorComponents::build` (its `rule` and `expected_session` are `MvpHooks`'s). Its `interpret` asks the launch's agent's `HookDecoder` (`SupervisorConfig.decoders`: `ClaudeDecoder` for Claude, `NoDecoder` for Codex until X1) for a `HookFact` and the adapter's own events:
+**Decoder seam** (SB10). `SupervisorHooks` (new) implements `HookAdapter` and replaces `MvpHooks` in `SupervisorComponents::build` (its `rule` and `expected_session` are `MvpHooks`'s). Its `interpret` asks the launch's agent's `HookDecoder` (`SupervisorConfig.decoders`: `ClaudeDecoder` for Claude, `CodexDecoder` for Codex) for a `HookFact` and the adapter's own events:
 
 ```rust
 // crates/daemon/src/supervisor/send/hooks.rs (new)
@@ -149,7 +149,7 @@ pub(crate) enum HookFact {
 }
 ```
 
-`NoDecoder` returns `Other` with no events for every hook, so a Codex hook stays `raw_unknown` `unknown_event` until X1 configures Codex's hooks and supplies its decoder (sup SD14). `ClaudeDecoder` (C1 D4, D7) reads Claude's six registered events with a pure parser run inside `lifecycle::recoverable`: a panic there, or a registered event missing a field its fact needs, is `SchemaMismatch`. Tests install `FakeDecoder`. Per fact, in the delivery or binding job (`L` is current, live, and bound, hook-ingest §2.1 rule 5):
+`ClaudeDecoder` (C1 D4, D7) reads Claude's six registered events, and `CodexDecoder` (`docs/design/x1-codex-adapter.md` D3) Codex's seven, each with a pure parser run inside `lifecycle::recoverable`: a panic there, or a registered event missing a field its fact needs, is `SchemaMismatch`. Tests install `FakeDecoder`. Per fact, in the delivery or binding job (`L` is current, live, and bound, hook-ingest §2.1 rule 5):
 
 | Fact | Events appended (besides `extra`) | Mark |
 |---|---|---|
@@ -352,7 +352,7 @@ A keeps the model's results for every ordering in which the completion precedes 
 
 ### 5.1 Purpose Layer: Acceptance Criteria
 
-Until PR 14 configures Codex's hooks, no real Codex launch binds (sup SD14, L-4), so on real Codex 10b can show only the paths that need no hook: refusals, queuing, the gate timeout, keys, and the input commands. Rows marked "PR 13/14" are checked by FakeCli now and on real CLIs by those PRs. Windows runs every FakeCli check in CI.
+When 10b was written, no real Codex launch bound (sup SD14, L-4), so on real Codex 10b showed only the paths that need no hook: refusals, queuing, the gate timeout, keys, and the input commands; X1 (`docs/design/x1-codex-adapter.md`) now binds macOS launches. Rows marked "PR 13/14" are checked by FakeCli now and on real CLIs by those PRs. Windows runs every FakeCli check in CI.
 
 | ID | Criterion (EARS) | Source | Scene | Observable result / failure | Real-CLI check |
 |---|---|---|---|---|---|
@@ -401,7 +401,7 @@ Until PR 14 configures Codex's hooks, no real Codex launch binds (sup SD14, L-4)
 | L-1 | A hook taken in between an open job and its unit's first permission cancels the send with zero bytes; the window's length is not measured. | SB7 | the owner sees `cancelled`, with zero bytes written, and sends again; nothing reaches a dialog it was not meant for. |
 | L-2 | After a gate-closing human write with no later turn start, a send opened by `ready` ends `unconfirmed` even when the CLI submitted it. | mvp §2.3 "unknown history"; B2 | the owner sees `unconfirmed` and resolves it; the alternative risks acking a human's submission as the send. |
 | L-3 | A write between `chaldea ready` and its basis sample is inside the basis. | SB6 | only the owner can write such keys (`key` and attach are owner-only), and the assertion is theirs. |
-| L-4 | Until PR 14 configures Codex's hooks, no real Codex launch binds, so `ready` is refused and every Codex `send` waits and times out. | sup SD14, L-4 | the path is tested end to end with FakeCli and `FakeDecoder`, and Claude's with FakeCli and its own decoder (C1); keys work now. |
+| L-4 | A Windows Codex launch gets no injected hooks until X2, so it never binds: `ready` is refused and every Codex `send` waits and times out. | sup SD14, L-4 | the path is tested end to end with FakeCli and `FakeDecoder`, and Claude's with FakeCli and its own decoder (C1); keys work now. |
 | L-5 | Claude's matching accepts only the forms captured from 2.1.331; a version that records a prompt otherwise leaves its inputs `unconfirmed` until new captures. | input-encoders D4; C1 D8 | it fails closed: the owner sees `unconfirmed` and resolves it, and nothing is resent. |
 | L-6 | The writer's completion and the CLI's hook are not ordered: a hook taken in after the unit's last byte was accepted but before its completion ran acks nothing, so that input ends `unconfirmed`. | SB4 | it fails closed: the owner sees `unconfirmed` and resolves it, and no input is acked without proof that its whole write completed; nothing is resent. |
 | L-7 | `SETTLE` (2 s) is not measured on real CLIs. | SB12; mvp D8 | internal default, an adapter row value; PR 12 measures it (P-7); a user `Stop` hook that blocks longer is mvp D8's known race. |

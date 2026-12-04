@@ -131,7 +131,7 @@ async fn admission() {
 }
 
 /// The bytes `encode` gives `text` on `agent`'s row: the text part and the submit part.
-fn parts(agent: Agent, host: HostOs, text: &str) -> Vec<Vec<u8>> {
+pub(super) fn parts(agent: Agent, host: HostOs, text: &str) -> Vec<Vec<u8>> {
     let e = encode(agent, host, text, Purpose::Send).unwrap();
     vec![e.text, e.submit.unwrap().bytes.to_vec()]
 }
