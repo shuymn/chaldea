@@ -219,10 +219,10 @@ A tick job that cannot be recorded within its budget is skipped; the next tick d
 
 | Launch | Claude | Codex |
 |---|---|---|
-| Fresh | `--settings <state_dir>/claude-settings.json` `--session-id <launch_id>` (lowercase hyphenated, as `MvpHooks` `expected_session` computes) | `--no-daemon` [Windows: `-c tui.disable_paste_burst=true`] [`--` `<prompt>`] |
-| Resume | `--settings <state_dir>/claude-settings.json` `--resume <thread session_id>` | `resume` `--no-daemon` [Windows flag] `<session_id>` [`--` `<prompt>`] |
+| Fresh | `--settings <state_dir>/claude-settings.json` `--session-id <launch_id>` (lowercase hyphenated, as `MvpHooks` `expected_session` computes) | `--no-daemon` [macOS: the hooks \| Windows: `-c tui.disable_paste_burst=true`] [`--` `<prompt>`] |
+| Resume | `--settings <state_dir>/claude-settings.json` `--resume <thread session_id>` | `resume` `--no-daemon` [macOS hooks \| Windows flag] `<session_id>` [`--` `<prompt>`] |
 
-The prompt is one argv element after a `--` that ends the argv (input-encoders D5). The "Hook injection" row: Claude's `--settings` (C1 D3) is built; Codex's `-c hooks.<Event>` is PR 14's addition to `plan` (SD14). `LaunchInput` carries `worktree_id`, which PR 16's spawn path sets when the cwd is a managed worktree. `manual` = Codex without a prompt.
+The prompt is one argv element after a `--` that ends the argv (input-encoders D5). The "Hook injection" row: Claude's `--settings` (C1 D3); on macOS, Codex's seven `-c hooks.<Event>=…` running `'<emitter>' hook-emit codex`, the emitter being the daemon's `current_exe()` (`docs/design/x1-codex-adapter.md` D1); a Windows Codex launch carries no hooks yet (X2). `LaunchInput` carries `worktree_id`, which PR 16's spawn path sets when the cwd is a managed worktree. `manual` = Codex without a prompt.
 
 **Program.** The daemon resolves `claude` or `codex` on its own `PATH` to an absolute path of a native executable (`SpawnSpec` requires one, `backend.rs:34`) through `host::find_program`, which holds the OS's file name (`.exe` on Windows) and passes a candidate that cannot run (on macOS, one this process may not execute by its effective ids, checked with `access`), as a shell does, as `host::no_console_window` holds the probe's creation flag (invariant: OS-specific code in `crates/pty-runtime`). Resolving a Windows npm shim to its native binary is PR 14's. Tests replace the program through `SupervisorConfig` with `chaldea-fake-cli <mode flags> --`, so FakeCli ignores the adapter arguments and `report-process` records them.
 

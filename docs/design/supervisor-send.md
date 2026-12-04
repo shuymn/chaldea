@@ -132,7 +132,7 @@ A binding job's own `SessionStart` folds before the deliveries it promotes, by h
 
 ### 2.5 Hooks: Decoders, Intake Facts, Ack Attribution
 
-**Decoder seam** (SB10). `SupervisorHooks` (new) implements `HookAdapter` and replaces `MvpHooks` in `SupervisorComponents::build` (its `rule` and `expected_session` are `MvpHooks`'s). Its `interpret` asks the launch's agent's `HookDecoder` (`SupervisorConfig.decoders`: `ClaudeDecoder` for Claude, `NoDecoder` for Codex until X1) for a `HookFact` and the adapter's own events:
+**Decoder seam** (SB10). `SupervisorHooks` (new) implements `HookAdapter` and replaces `MvpHooks` in `SupervisorComponents::build` (its `rule` and `expected_session` are `MvpHooks`'s). Its `interpret` asks the launch's agent's `HookDecoder` (`SupervisorConfig.decoders`: `ClaudeDecoder` for Claude, `CodexDecoder` for Codex) for a `HookFact` and the adapter's own events:
 
 ```rust
 // crates/daemon/src/supervisor/send/hooks.rs (new)
@@ -149,7 +149,7 @@ pub(crate) enum HookFact {
 }
 ```
 
-`NoDecoder` returns `Other` with no events for every hook, so a Codex hook stays `raw_unknown` `unknown_event` until X1 configures Codex's hooks and supplies its decoder (sup SD14). `ClaudeDecoder` (C1 D4, D7) reads Claude's six registered events with a pure parser run inside `lifecycle::recoverable`: a panic there, or a registered event missing a field its fact needs, is `SchemaMismatch`. Tests install `FakeDecoder`. Per fact, in the delivery or binding job (`L` is current, live, and bound, hook-ingest §2.1 rule 5):
+`NoDecoder` returns `Other` with no events for every hook, so every hook stays `raw_unknown` (a capture of a CLI's raw payloads). `ClaudeDecoder` (C1 D4, D7) reads Claude's six registered events, and `CodexDecoder` (`docs/design/x1-codex-adapter.md` D3) Codex's seven, each with a pure parser run inside `lifecycle::recoverable`: a panic there, or a registered event missing a field its fact needs, is `SchemaMismatch`. Tests install `FakeDecoder`. Per fact, in the delivery or binding job (`L` is current, live, and bound, hook-ingest §2.1 rule 5):
 
 | Fact | Events appended (besides `extra`) | Mark |
 |---|---|---|
