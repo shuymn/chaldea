@@ -1,6 +1,6 @@
 # X1: Codex Adapter (main path)
 
-X1 makes a Codex thread controllable on macOS along the main path: spawn, hooks bind, the first prompt is acked, the turn ends, `send`, `stop`, `resume`. It reuses Claude's adapter paths (`docs/design/c1-claude-adapter.md`: decoder seam, C1 D7, C1 D15, `stop_settle`) and the ancestry binding (`docs/design/hook-ingest.md` §2.5). Payloads and Codex behaviour come from the captures in `fixtures/codex/0.172.0/` (README: cases, fields, findings).
+X1 makes a Codex thread controllable on macOS along the main path: spawn, hooks bind, the first prompt is acked, the turn ends, `send`, `stop`, `resume`. It reuses the Claude paths (`docs/design/c1-claude-adapter.md`: decoder seam, C1 D7, C1 D15, `stop_settle`) and the ancestry binding (`docs/design/hook-ingest.md` §2.5). Payloads and Codex behaviour come from the captures in `fixtures/codex/0.172.0/` (README: cases, fields, findings).
 
 ## 1. Acceptance criteria
 
@@ -8,7 +8,7 @@ Each criterion is checked with real Codex 0.172.0 on macOS through the CLI only,
 
 | ID | Criterion | Real check |
 |---|---|---|
-| X1-1 | When `chaldea spawn --agent codex --prompt` with a fixed expected reply runs in a trusted folder, Codex shall bind the launch on its `SessionStart`, the prompt shall end `acked`, and after the turn the thread shall be `idle` with the assistant's text. (P-2) | `spawn --prompt`; `wait --input <input_id>`; history: `session_bound` for the launch, `input_state_changed` to `acked`, `readiness_observed` (`stop_settled`), an `assistant_message` of that turn equal to the expected reply; turn `idle`. |
+| X1-1 | When `chaldea spawn --agent codex --prompt` asking for a short reply runs in a trusted folder, Codex shall bind the launch on its `SessionStart`, the prompt shall end `acked`, and after the turn the thread shall be `idle` with the assistant's text. (P-2) | `spawn --prompt`; `wait --input <input_id>`; history: `session_bound` for the launch, `input_state_changed` to `acked`, `readiness_observed` (`stop_settled`), an `assistant_message` of that turn equal to the reply Codex displayed; turn `idle`. |
 | X1-2 | When Chaldea's hooks were trusted once, later launches in folders Codex trusts and on `resume` shall deliver them with no review dialog. (P-2) | Three launches (same folder, another folder Codex already trusts, `resume`), zero `key` calls: each binds (`session_bound` for its launch id) and its prompt ends `acked`. |
 | X1-3 | When a prompt with Japanese, emoji, a decomposed mark, and a newline is sent, Codex shall record it equal to the expected form and the input shall end `acked`. (P-6) | On X1-1's launch, without `ready`: `send`; `wait --input <input_id>`; history: `user_message.prompt` equals `prompt_matches`'s form, `input_state_changed` to `acked` for that id. |
 | X1-4 | When Codex asks for an approval, the thread shall show a card, the key shall reach Codex, and the card shall close as `ran` once the call ran. (P-16) | A write outside the workspace (the captured case); `inspect`: card open; `key --approval <id> enter`; `wait --until idle`; history: `approval_resolved` for that card with outcome `ran`, before the turn's `stop_settled`. |
