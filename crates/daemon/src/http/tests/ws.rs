@@ -648,10 +648,17 @@ fn too_big_is_the_typed_capacity_error() {
 /// first makes the close path the one holding the send. The send path must not deliver it.
 /// This covers the send path only: frames other paths flush are the known limit of design
 /// §2.6 "Bounded disconnect".
+///
+/// The windows come from `SEND`: `hello`'s deadline is `SEND` after its send was created,
+/// which is after the upgrade began and before the gate was reached. The close path must be
+/// entered before the earliest such deadline (after it, the loop drops the socket first),
+/// which leaves the revocation's re-check read most of `SEND` on a loaded runner; the block
+/// lasts until the latest such deadline.
 async fn send_due_after_its_deadline(revoke: bool) {
+    const SEND: Duration = Duration::from_secs(5);
     let srv = TestServer::start_with(Mounts::mvp(), |c: &mut HttpConfig| {
-        c.ws.send_timeout = Duration::from_secs(1);
-        c.ws.close_grace = Duration::from_secs(4);
+        c.ws.send_timeout = SEND;
+        c.ws.close_grace = 4 * SEND;
         c.ws.idle_timeout = Duration::from_secs(600);
         c.ws.heads_interval = Duration::from_secs(600);
     })
@@ -660,18 +667,23 @@ async fn send_due_after_its_deadline(revoke: bool) {
     let ticket = mint_ticket(&srv, &owner, TicketPurpose::Events);
     let s = shared(&srv);
     let (reached, held) = s.faults.arm_socket_send_gate();
+    let upgrade = Instant::now();
     let mut ws = srv.ws_with(&ticket).await.expect("a 101");
     wait("hello is held", reached).await;
+    let latest_deadline = Instant::now() + SEND;
     if revoke {
         srv.revoke(&owner).await;
-        eventually(Duration::from_millis(800), "the close path entered", || {
-            s.faults.steps().contains(&"socket close")
-        })
+        let left = (upgrade + SEND).saturating_duration_since(Instant::now());
+        eventually(
+            left,
+            "the close path entered before the send deadline",
+            || s.faults.steps().contains(&"socket close"),
+        )
         .await;
     }
     // The server shares this runtime thread: block it past the send deadline, then make
     // the send ready before the socket task is polled again.
-    std::thread::sleep(Duration::from_millis(1100));
+    std::thread::sleep(latest_deadline.saturating_duration_since(Instant::now()));
     held.send(()).unwrap();
     assert_eq!(
         (ws.next().await, ws.closed),
