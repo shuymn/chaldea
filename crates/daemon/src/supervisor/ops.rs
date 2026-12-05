@@ -107,6 +107,8 @@ pub(crate) struct LaunchReq {
     pub prompt: Option<String>,
     pub input_id: Option<InputId>,
     pub hook_token: MintedToken,
+    /// The launch's `agent` token (o1 D1), persisted only by the reservation job.
+    pub agent_token: MintedToken,
     pub caller: Actor,
 }
 
@@ -368,6 +370,13 @@ fn reservation_job(
     let token =
         TokenService::new_token(&req.hook_token, TokenKind::Hook, Some(thread), Some(launch));
     let secret = req.hook_token.secret.expose().to_owned();
+    let agent_row = TokenService::new_token(
+        &req.agent_token,
+        TokenKind::Agent,
+        Some(thread),
+        Some(launch),
+    );
+    let agent_secret = req.agent_token.secret.expose().to_owned();
     let kind = req.kind.clone();
     Arc::new(move |tx: &mut WriteTx<'_>| {
         let (agent, cwd, prev, resume_session, mut job) = match &kind {
@@ -466,6 +475,7 @@ fn reservation_job(
             key_has_prefix: chaldea_pty_runtime::env_key_has_prefix,
             port: sup2.port,
             hook_token: secret.clone(),
+            agent_token: agent_secret.clone(),
             claude_settings: sup2.cfg.claude_settings.clone(),
             emitter: sup2.cfg.emitter.clone(),
         });
@@ -521,6 +531,7 @@ fn reservation_job(
         }
         job.flush(tx)?;
         tx.token_insert(token.clone())?;
+        tx.token_insert(agent_row.clone())?;
         // The slot, its op lock taken, exists before this job's commit is visible.
         let mut entry = LiveLaunch::new(
             thread,

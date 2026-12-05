@@ -233,6 +233,7 @@ fn run_faulty(
     let c = Client {
         discover,
         token: "chdo_test".to_owned(),
+        agent: false,
         now: &now,
         period: Duration::from_millis(1),
         fault,
@@ -759,6 +760,7 @@ fn wait_timeout_past_the_last_instant() {
     let c = Client {
         discover: &discover,
         token: "chdo_test".to_owned(),
+        agent: false,
         now: &now,
         period: Duration::from_millis(1),
         fault: &|_| None,
@@ -822,6 +824,7 @@ fn send_prints_the_input() {
 mod inspect;
 mod preview;
 mod wait_input;
+mod wait_task;
 
 /// C1 D16: a Claude first prompt refused as `lossy_text`, or a resume prompt the daemon
 /// refuses that Claude would run, is explained as a command Claude would run; another is not.

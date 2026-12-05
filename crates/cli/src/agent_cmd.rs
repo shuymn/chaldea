@@ -7,16 +7,22 @@
 //! `inspect` (C1 D2) sends no command: it reads the thread's snapshot with one
 //! `GET /api/events`, its summary only when the snapshot cannot be read, then
 //! `GET /api/threads/{thread_id}/screen`.
+//!
+//! `task set` is `task_set` (`docs/design/o1-orchestration.md` D2). Inside a launched agent
+//! (D1) every command uses the launch's agent token and URL from its environment, never the
+//! state directory or the owner token file.
 
 use std::cell::Cell;
+use std::ffi::OsString;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use chaldea_core::command::{
     CloseArgs, CloseResult, InputCancelArgs, InputCommandResult, InputResolveArgs, KeyArgs,
-    KeyOutcome, KeyResult, LaunchOutcome, ReadyArgs, ReadyResult, ResumeArgs, ResumeResult,
-    SendArgs, SendResult, SpawnArgs, SpawnResult, StopArgs, StopOutcome, StopResult,
+    KeyOutcome, KeyResult, LaunchOutcome, MAX_TASK_SUMMARY_BYTES, ReadyArgs, ReadyResult,
+    ResumeArgs, ResumeResult, SendArgs, SendResult, SpawnArgs, SpawnResult, StopArgs, StopOutcome,
+    StopResult, TaskSetArgs, TaskSetResult,
 };
 use chaldea_core::http::{ErrorBody, ErrorCode};
 use chaldea_core::ids::{Agent, ApprovalId, CommandId, InputId, LaunchId, ThreadId};
@@ -24,7 +30,7 @@ use chaldea_core::input::encode::{Purpose, check};
 use chaldea_core::input::key::KeyToken;
 use chaldea_core::input::{MAX_PROMPT_BYTES, RejectReason};
 use chaldea_core::payload::{ExitReason, InputEncoding};
-use chaldea_core::state::{ProcessState, TurnState};
+use chaldea_core::state::{ProcessState, TaskState, TurnState};
 use chaldea_core::sync::ThreadSummary;
 use chaldea_daemon::lifecycle::{ExitCode, diag};
 use serde::Serialize;
@@ -49,6 +55,8 @@ pub enum Until {
     Attention,
     /// The thread has unresolved attention or an open permission card.
     NeedsOwner,
+    /// The task is `blocked`, `completed`, `failed`, or `cancelled`, or `needs-owner` holds.
+    Task,
 }
 
 impl Until {
@@ -58,6 +66,7 @@ impl Until {
             Until::Idle => "idle",
             Until::Attention => "attention",
             Until::NeedsOwner => "needs-owner",
+            Until::Task => "task",
         }
     }
 }
@@ -75,6 +84,9 @@ const CONFIRMED_LATE: &str = "The process ended, but its end was not confirmed w
 /// The line of an `already_exited` stop not confirmed within its 5 s: the result does not say
 /// whether the owner's assertion confirmed it.
 const ALREADY_EXITED_LATE: &str = "The process had already ended, but this stop did not confirm its end within 5 s (its end may have been confirmed by the owner's assertion).";
+
+/// A 401 to a launch's agent token.
+const AGENT_TOKEN_INVALID: &str = "the daemon refused CHALDEA_AGENT_TOKEN: the agent token is no longer valid (its launch ended, its thread was closed, or the daemon restarted)";
 
 /// Why a read bound to one run ended when discovery could not re-check that run.
 pub(crate) const UNVERIFIED: &str = "the daemon could not be found serving again after the read";
@@ -102,10 +114,13 @@ fn found(d: Discovery) -> Result<Found, String> {
     }
 }
 
-/// The daemon as the commands reach it: discovery, the owner token, and the clock.
+/// The daemon as the commands reach it: discovery, the owner token (or a launch's agent
+/// token), and the clock.
 pub(crate) struct Client<'a> {
     pub discover: &'a dyn Fn() -> Result<Found, String>,
     pub token: String,
+    /// `token` is a launch's agent token: a 401 says it is no longer valid.
+    pub agent: bool,
     pub now: &'a dyn Fn() -> Instant,
     pub period: Duration,
     /// An error a test injects in place of the request to this path, at the request's
@@ -236,6 +251,9 @@ impl Client<'_> {
                     None
                 }
                 Err(e) => Some(Err(End::Fail(format!("the request failed: {e}")))),
+                Ok(r) if self.agent && r.status == 401 => {
+                    Some(Err(End::Fail(AGENT_TOKEN_INVALID.to_owned())))
+                }
                 Ok(r) => {
                     let decided = decide(r);
                     if run.is_some() && matches!(decided, Some(Ok(_))) {
@@ -839,6 +857,36 @@ impl Client<'_> {
         }
     }
 
+    /// `chaldea task set` (o1 D2).
+    pub(crate) fn task_set(
+        &self,
+        args: &TaskSetArgs,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> ExitCode {
+        if args
+            .summary
+            .as_ref()
+            .is_some_and(|s| s.len() > MAX_TASK_SUMMARY_BYTES)
+        {
+            say(
+                err,
+                &format!(
+                    "the summary is longer than {MAX_TASK_SUMMARY_BYTES} bytes; leave longer detail in the working tree"
+                ),
+            );
+            return ExitCode::Usage;
+        }
+        let cutoff = self.cutoff(COMMAND_CUTOFF);
+        match self.command::<_, TaskSetResult>(cutoff, "task_set", args) {
+            Ok(v) => {
+                print(out, &v);
+                ExitCode::Ok
+            }
+            Err(e) => not_done(e, err),
+        }
+    }
+
     /// `chaldea wait` (SD16, `docs/design/wait-turn.md`): polls the summary until `until`
     /// holds, or with `input` until that input's turn ended (W1), against one cutoff.
     pub(crate) fn wait(
@@ -857,15 +905,15 @@ impl Client<'_> {
         };
         let cond = |s: &ThreadSummary| {
             let exited = s.process_state == ProcessState::Exited;
+            let needs_owner = s.attention_count > 0 || s.turn_state == TurnState::AwaitingApproval;
             let holds = match until {
                 Until::Exited => exited,
                 Until::Idle => {
                     s.process_state == ProcessState::Running && s.turn_state == TurnState::Idle
                 }
                 Until::Attention => s.attention_count > 0,
-                Until::NeedsOwner => {
-                    s.attention_count > 0 || s.turn_state == TurnState::AwaitingApproval
-                }
+                Until::NeedsOwner => needs_owner,
+                Until::Task => task_outcome(s.task_state) || needs_owner,
             };
             if holds {
                 Some(Ok(()))
@@ -878,12 +926,38 @@ impl Client<'_> {
         // W3: whether any read was usable, so a timeout can say the condition was not reached.
         let used = Cell::new(false);
         let seen = Cell::new(None);
-        let r = match input {
-            Some(id) => self.input_turn(at, t, id, &seen),
-            None => self.summary_until(at, t, false, None, &|s| {
-                used.set(true);
-                cond(s)
-            }),
+        let r = loop {
+            let r = match input {
+                Some(id) => self.input_turn(at, t, id, &seen),
+                None => self.summary_until(at, t, false, None, &|s| {
+                    used.set(true);
+                    cond(s)
+                }),
+            };
+            // D4: a task-state match counts once its report is read from the snapshot that
+            // decides it; a snapshot whose state no longer matches polls on.
+            match r {
+                Ok(s) if until == Until::Task && task_outcome(s.task_state) => {
+                    match self.task_report(t) {
+                        task_report::Report::Matched(s, summary) => {
+                            print(
+                                out,
+                                &TaskWait {
+                                    summary: &s,
+                                    task_summary: summary.as_deref(),
+                                },
+                            );
+                            return ExitCode::Ok;
+                        }
+                        task_report::Report::NoLonger => {}
+                        task_report::Report::Unavailable(why) => {
+                            say(err, &format!("state observed, report unavailable: {why}"));
+                            return ExitCode::Failed;
+                        }
+                    }
+                }
+                r => break r,
+            }
         };
         match r {
             Ok(s) => {
@@ -909,6 +983,22 @@ impl Client<'_> {
             Err(e) => ended(e, err),
         }
     }
+}
+
+/// A task state `wait --until task` matches (D4).
+fn task_outcome(s: TaskState) -> bool {
+    matches!(
+        s,
+        TaskState::Blocked | TaskState::Completed | TaskState::Failed | TaskState::Cancelled
+    )
+}
+
+/// `wait --until task`'s output on a task-state match: the summary and the report.
+#[derive(Serialize)]
+struct TaskWait<'a> {
+    #[serde(flatten)]
+    summary: &'a ThreadSummary,
+    task_summary: Option<&'a str>,
 }
 
 /// `d` as `--timeout` takes it: in the largest whole unit of `h`, `m`, `s`, or `ms`.
@@ -992,26 +1082,71 @@ pub(crate) fn thread_id(s: &str) -> Result<ThreadId, String> {
         .map_err(|_| format!("`{s}` is not a thread id"))
 }
 
-/// The client of the daemon serving `dir`, or the exit after printing why there is none.
-fn connect<'a>(
-    dir: &Path,
-    discover: &'a dyn Fn() -> Result<Found, String>,
-    now: &'a dyn Fn() -> Instant,
-) -> Result<Client<'a>, ExitCode> {
-    match client::read_owner_token(dir) {
-        Ok(token) => Ok(Client {
-            discover,
-            token,
-            now,
-            period: PERIOD,
-            #[cfg(test)]
-            fault: &|_| None,
-        }),
-        Err(m) => {
-            say(&mut io::stderr(), &m);
-            Err(ExitCode::Failed)
-        }
+/// The launch environment's agent token (o1 D1).
+pub(crate) const AGENT_TOKEN_ENV: &str = "CHALDEA_AGENT_TOKEN";
+/// The launch environment's daemon URL.
+pub(crate) const URL_ENV: &str = "CHALDEA_URL";
+/// The launch environment's thread.
+pub(crate) const THREAD_ENV: &str = "CHALDEA_THREAD_ID";
+
+/// A launched agent's credentials, from its environment (o1 D1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgentCreds {
+    pub port: u16,
+    pub token: String,
+    /// `CHALDEA_THREAD_ID` when it is a thread id.
+    pub thread: Option<ThreadId>,
+}
+
+/// The launch context (o1 D1): `None` when none of `CHALDEA_AGENT_TOKEN`, `CHALDEA_THREAD_ID`,
+/// and `CHALDEA_URL` is set; else the agent credentials, which need the token and a URL of
+/// exactly `http://127.0.0.1:<port>` or `http://localhost:<port>`.
+///
+/// # Errors
+///
+/// The message naming the variable that is missing or not usable.
+pub(crate) fn launch_context(
+    get: &dyn Fn(&str) -> Option<OsString>,
+) -> Result<Option<AgentCreds>, String> {
+    let (token, url, thread) = (get(AGENT_TOKEN_ENV), get(URL_ENV), get(THREAD_ENV));
+    if token.is_none() && url.is_none() && thread.is_none() {
+        return Ok(None);
     }
+    let context = "this process runs inside a launched agent (CHALDEA_AGENT_TOKEN, \
+                   CHALDEA_THREAD_ID, or CHALDEA_URL is set), where the CLI uses only the \
+                   launch's agent token";
+    let token = token
+        .and_then(|t| t.into_string().ok())
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| format!("{AGENT_TOKEN_ENV} is not set: {context}"))?;
+    let port = url
+        .and_then(|u| u.into_string().ok())
+        .and_then(|u| crate::hook_emit::local_url(&u, "").map(|(_, p)| p))
+        .ok_or_else(|| {
+            format!(
+                "{URL_ENV} is not http://127.0.0.1:<port> or http://localhost:<port>: {context}"
+            )
+        })?;
+    let thread = thread
+        .and_then(|t| t.into_string().ok())
+        .and_then(|t| thread_id(&t).ok());
+    Ok(Some(AgentCreds {
+        port,
+        token,
+        thread,
+    }))
+}
+
+/// How the commands reach the daemon.
+pub(crate) enum Conn<'a> {
+    /// The daemon serving this state directory, with its owner token; `on_owner_token` runs
+    /// before the token file is read (a test seam).
+    Owner {
+        dir: PathBuf,
+        on_owner_token: Option<&'a dyn Fn()>,
+    },
+    /// A launched agent's credentials.
+    Agent(AgentCreds),
 }
 
 /// What the command line asked for.
@@ -1072,17 +1207,73 @@ pub(crate) enum Verb {
         thread: ThreadId,
         json: bool,
     },
+    /// `task set`; without `thread`, the launch's own thread (an agent token only).
+    TaskSet {
+        thread: Option<ThreadId>,
+        to: TaskState,
+        summary: Option<String>,
+    },
 }
 
-/// Runs `verb` against the daemon serving `dir`.
-pub(crate) fn run(dir: &Path, verb: Verb) -> ExitCode {
-    let discover = || found(client::discover(dir));
-    let now = Instant::now;
-    let c = match connect(dir, &discover, &now) {
-        Ok(c) => c,
-        Err(code) => return code,
-    };
+/// Runs `verb` against the daemon `conn` reaches.
+pub(crate) fn run(conn: &Conn<'_>, verb: Verb) -> ExitCode {
     let (out, err) = (&mut io::stdout(), &mut io::stderr());
+    let now = Instant::now;
+    match conn {
+        Conn::Owner {
+            dir,
+            on_owner_token,
+        } => {
+            let discover = || found(client::discover(dir));
+            if let Some(f) = on_owner_token {
+                f();
+            }
+            let token = match client::read_owner_token(dir) {
+                Ok(t) => t,
+                Err(m) => {
+                    say(err, &m);
+                    return ExitCode::Failed;
+                }
+            };
+            let c = client_of(&discover, token, false, &now);
+            run_verb(&c, None, verb, out, err)
+        }
+        Conn::Agent(a) => {
+            let port = a.port;
+            // The launch's URL names the daemon; its run is not known, so every read is
+            // bound to the same constant run.
+            let discover = move || Ok(Found::Port(port, String::new()));
+            let c = client_of(&discover, a.token.clone(), true, &now);
+            run_verb(&c, Some(a), verb, out, err)
+        }
+    }
+}
+
+fn client_of<'a>(
+    discover: &'a dyn Fn() -> Result<Found, String>,
+    token: String,
+    agent: bool,
+    now: &'a dyn Fn() -> Instant,
+) -> Client<'a> {
+    Client {
+        discover,
+        token,
+        agent,
+        now,
+        period: PERIOD,
+        #[cfg(test)]
+        fault: &|_| None,
+    }
+}
+
+/// Runs `verb` with the client `c`; `agent` is the launch's credentials in a launch context.
+fn run_verb(
+    c: &Client<'_>,
+    agent: Option<&AgentCreds>,
+    verb: Verb,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> ExitCode {
     match verb {
         Verb::Spawn {
             agent,
@@ -1168,12 +1359,47 @@ pub(crate) fn run(dir: &Path, verb: Verb) -> ExitCode {
             timeout,
         } => c.wait(thread, until, input, timeout, out, err),
         Verb::Inspect { thread, json } => c.inspect(thread, json, out, err),
+        Verb::TaskSet {
+            thread,
+            to,
+            summary,
+        } => {
+            let thread = match (thread, agent) {
+                (Some(t), _) => t,
+                (None, Some(a)) => match a.thread {
+                    Some(t) => t,
+                    None => {
+                        say(
+                            err,
+                            &format!(
+                                "{THREAD_ENV} is not set to a thread id; name the thread with --thread"
+                            ),
+                        );
+                        return ExitCode::Usage;
+                    }
+                },
+                (None, None) => {
+                    say(err, "name the thread with --thread");
+                    return ExitCode::Usage;
+                }
+            };
+            c.task_set(
+                &TaskSetArgs {
+                    thread_id: thread,
+                    to,
+                    summary,
+                },
+                out,
+                err,
+            )
+        }
     }
 }
 
 mod input_wait;
 mod inspect;
 mod preview;
+mod task_report;
 
 #[cfg(test)]
 mod tests;

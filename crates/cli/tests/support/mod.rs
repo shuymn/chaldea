@@ -258,6 +258,10 @@ pub fn chaldea(args: &[&str], env: &[(&str, &OsStr)]) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_chaldea"));
     c.args(args)
         .env_remove(STATE_DIR_ENV)
+        // A test run inside a launched agent: its commands keep the owner mode.
+        .env_remove("CHALDEA_AGENT_TOKEN")
+        .env_remove("CHALDEA_THREAD_ID")
+        .env_remove("CHALDEA_URL")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

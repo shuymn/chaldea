@@ -70,6 +70,10 @@ pub struct Seams {
     pub host_os: Option<String>,
     /// `open`'s browser launcher instead of `host::open_url`.
     pub launcher: Option<Box<dyn Fn(&str) -> std::io::Result<()>>>,
+    /// Runs before the state directory is resolved.
+    pub on_state_dir: Option<Box<dyn Fn()>>,
+    /// Runs before an agent command reads the owner token file.
+    pub on_owner_token: Option<Box<dyn Fn()>>,
 }
 
 /// The `chaldea` process from its arguments (`argv[0]` first) to its exit; `main` is this one
@@ -217,12 +221,37 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
     {
         return fail_with(ExitCode::Usage, "--launchd is available on macOS only");
     }
+    // The launch context first (`docs/design/o1-orchestration.md` D1): its commands never
+    // resolve the state directory or read the owner token file.
+    let launch = match agent_cmd::launch_context(&|k| std::env::var_os(k)) {
+        Ok(l) => l,
+        Err(m) => return fail(&m),
+    };
+    if let Some(creds) = launch {
+        return match verb(cli.command) {
+            Ok(v) => agent_cmd::run(&agent_cmd::Conn::Agent(creds), v),
+            Err(_) => fail(
+                "`chaldea daemon` and `chaldea open` are not available inside a launched agent \
+                 (CHALDEA_AGENT_TOKEN, CHALDEA_THREAD_ID, or CHALDEA_URL is set)",
+            ),
+        };
+    }
+    if let Some(f) = &seams.on_state_dir {
+        f();
+    }
     let state_dir = match lifecycle::resolve_state_dir(cli.state_dir) {
         Ok(d) => d,
         Err(e) => return fail(&format!("the state directory cannot be resolved: {e}")),
     };
-    match cli.command {
-        Command::Daemon {
+    match verb(cli.command) {
+        Ok(v) => agent_cmd::run(
+            &agent_cmd::Conn::Owner {
+                dir: state_dir,
+                on_owner_token: seams.on_owner_token.as_deref(),
+            },
+            v,
+        ),
+        Err(Command::Daemon {
             command:
                 DaemonCommand::Run {
                     port,
@@ -230,7 +259,7 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
                     detached_child,
                     ready,
                 },
-        } => daemon_cmd::run(
+        }) => daemon_cmd::run(
             state_dir,
             &daemon_cmd::RunArgs {
                 port,
@@ -240,126 +269,118 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
             },
             seams,
         ),
-        Command::Daemon {
+        Err(Command::Daemon {
             command: DaemonCommand::Start { port, launchd },
-        } => daemon_cmd::start(&state_dir, port, launchd, seams),
-        Command::Daemon {
+        }) => daemon_cmd::start(&state_dir, port, launchd, seams),
+        Err(Command::Daemon {
             command: DaemonCommand::Stop,
-        } => daemon_cmd::stop(&state_dir, seams),
-        Command::Open { print_url } => open::run(
+        }) => daemon_cmd::stop(&state_dir, seams),
+        Err(Command::Open { print_url }) => open::run(
             &state_dir,
             print_url,
             seams.launcher.as_deref().unwrap_or(&host::open_url),
         ),
+        Err(_) => ExitCode::Failed,
+    }
+}
+
+/// The agent command `c` is, or `c` itself for `daemon` and `open`.
+fn verb(c: Command) -> Result<agent_cmd::Verb, Command> {
+    Ok(match c {
+        c @ (Command::Daemon { .. } | Command::Open { .. }) => return Err(c),
         Command::Spawn {
             agent,
             cwd,
             prompt,
             task,
-        } => agent_cmd::run(
-            &state_dir,
-            agent_cmd::Verb::Spawn {
-                agent: agent.into(),
-                cwd,
-                prompt,
-                task,
-            },
-        ),
+        } => agent_cmd::Verb::Spawn {
+            agent: agent.into(),
+            cwd,
+            prompt,
+            task,
+        },
         Command::Resume {
             thread,
             prompt,
             launch,
-        } => agent_cmd::run(
-            &state_dir,
-            agent_cmd::Verb::Resume {
-                thread,
-                prompt,
-                launch,
-            },
-        ),
-        Command::Send { thread, text } => {
-            agent_cmd::run(&state_dir, agent_cmd::Verb::Send { thread, text })
-        }
+        } => agent_cmd::Verb::Resume {
+            thread,
+            prompt,
+            launch,
+        },
+        Command::Send { thread, text } => agent_cmd::Verb::Send { thread, text },
         Command::Ready {
             thread,
             launch,
             dismiss_card,
-        } => agent_cmd::run(
-            &state_dir,
-            agent_cmd::Verb::Ready {
-                thread,
-                launch,
-                dismiss: dismiss_card,
-            },
-        ),
+        } => agent_cmd::Verb::Ready {
+            thread,
+            launch,
+            dismiss: dismiss_card,
+        },
         Command::Key {
             thread,
             keys,
             approval,
             launch,
-        } => agent_cmd::run(
-            &state_dir,
-            agent_cmd::Verb::Key {
-                thread,
-                keys,
-                approval,
-                launch,
-            },
-        ),
+        } => agent_cmd::Verb::Key {
+            thread,
+            keys,
+            approval,
+            launch,
+        },
         Command::Input {
             command: args::InputCommand::Resolve { input, outcome },
-        } => agent_cmd::run(
-            &state_dir,
-            agent_cmd::Verb::InputResolve {
-                input,
-                delivered: outcome == args::Resolution::Delivered,
-            },
-        ),
+        } => agent_cmd::Verb::InputResolve {
+            input,
+            delivered: outcome == args::Resolution::Delivered,
+        },
         Command::Input {
             command: args::InputCommand::Cancel { input },
-        } => agent_cmd::run(&state_dir, agent_cmd::Verb::InputCancel { input }),
+        } => agent_cmd::Verb::InputCancel { input },
         Command::Stop {
             thread,
             assume_dead,
             launch,
-        } => agent_cmd::run(
-            &state_dir,
-            agent_cmd::Verb::Stop {
-                thread,
-                launch,
-                assume_dead,
-            },
-        ),
+        } => agent_cmd::Verb::Stop {
+            thread,
+            launch,
+            assume_dead,
+        },
         Command::Close {
             thread,
             stop,
             launch,
-        } => agent_cmd::run(
-            &state_dir,
-            agent_cmd::Verb::Close {
-                thread,
-                stop,
-                launch,
-            },
-        ),
-        Command::Inspect { thread, json } => {
-            agent_cmd::run(&state_dir, agent_cmd::Verb::Inspect { thread, json })
-        }
+        } => agent_cmd::Verb::Close {
+            thread,
+            stop,
+            launch,
+        },
+        Command::Inspect { thread, json } => agent_cmd::Verb::Inspect { thread, json },
+        Command::Task {
+            command:
+                args::TaskCommand::Set {
+                    state,
+                    summary,
+                    thread,
+                },
+        } => agent_cmd::Verb::TaskSet {
+            thread,
+            to: state.into(),
+            summary,
+        },
         Command::Wait {
             thread,
             until,
             input,
             timeout,
-        } => agent_cmd::run(
-            &state_dir,
-            agent_cmd::Verb::Wait {
-                thread,
-                // `--input` waits for its turn's `idle` whatever `until` says (parsing refused
-                // any other).
-                until: until.unwrap_or(agent_cmd::Until::Exited),
-                input,
-                timeout,
-            },
-        ),
-    }
+        } => agent_cmd::Verb::Wait {
+            thread,
+            // `--input` waits for its turn's `idle` whatever `until` says (parsing refused
+            // any other).
+            until: until.unwrap_or(agent_cmd::Until::Exited),
+            input,
+            timeout,
+        },
+    })
 }

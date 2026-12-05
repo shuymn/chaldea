@@ -28,7 +28,7 @@ use chaldea_core::attach::{AttachClientMessage, AttachServerMessage};
 use chaldea_core::command::{
     CloseResult, InputCancelArgs, InputCommandResult, InputResolveArgs, KeyArgs, KeyResult,
     ReadyArgs, ReadyResult, ResumeArgs, ResumeResult, SendArgs, SendResult, SpawnArgs, SpawnResult,
-    StopArgs, StopResult,
+    StopArgs, StopResult, TaskSetArgs, TaskSetResult,
 };
 use chaldea_core::event::{EventEnvelope, GenericEvent, TypedEvent};
 use chaldea_core::http::{
@@ -150,6 +150,8 @@ fn generate(out: &Path) -> (PathBuf, PathBuf) {
     export_ts::<InputResolveArgs>(&cfg);
     export_ts::<InputCancelArgs>(&cfg);
     export_ts::<InputCommandResult>(&cfg);
+    export_ts::<TaskSetArgs>(&cfg);
+    export_ts::<TaskSetResult>(&cfg);
     export_ts::<ScreenResponse>(&cfg);
     export_ts::<InspectOutput>(&cfg);
     trim_line_ends(&ts);
@@ -195,6 +197,8 @@ fn generate(out: &Path) -> (PathBuf, PathBuf) {
     export_schema::<InputResolveArgs>(&schema);
     export_schema::<InputCancelArgs>(&schema);
     export_schema::<InputCommandResult>(&schema);
+    export_schema::<TaskSetArgs>(&schema);
+    export_schema::<TaskSetResult>(&schema);
     export_schema::<ScreenResponse>(&schema);
     export_schema::<InspectOutput>(&schema);
 
@@ -365,6 +369,7 @@ fn success_schemas_have_no_code() {
             "InputCommandResult",
             schemars::schema_for!(InputCommandResult),
         ),
+        ("TaskSetResult", schemars::schema_for!(TaskSetResult)),
     ] {
         let v = serde_json::to_value(schema).unwrap();
         let props = v["properties"].as_object().expect("an object schema");

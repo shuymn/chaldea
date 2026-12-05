@@ -20,6 +20,7 @@ use chaldea_pty_runtime::host;
 
 use self::client::{Tcp, Transport};
 use self::env::Env;
+pub(crate) use self::env::local_url;
 
 /// The emitter's test seam (hook-ingest §2.13 "Test stall"). The shipped binary's `main`
 /// always passes [`Stall::Off`]; no argument or environment variable changes it.

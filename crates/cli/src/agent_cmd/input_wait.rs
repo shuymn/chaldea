@@ -116,16 +116,21 @@ fn step(
     } else if s.thread.process_state == ProcessState::Running
         && s.thread.turn_state == TurnState::Idle
     {
-        Some(Ok(ThreadSummary {
-            thread_id: s.thread.thread_id,
-            closed: s.thread.closed,
-            process_state: s.thread.process_state,
-            turn_state: s.thread.turn_state,
-            task_state: s.thread.task_state,
-            attention_count: u32::try_from(s.thread.attention.len()).unwrap_or(u32::MAX),
-            launch: s.launch.clone(),
-        }))
+        Some(Ok(summary_of(s)))
     } else {
         None
+    }
+}
+
+/// The thread summary a snapshot shows.
+pub(super) fn summary_of(s: &ThreadSnapshot) -> ThreadSummary {
+    ThreadSummary {
+        thread_id: s.thread.thread_id,
+        closed: s.thread.closed,
+        process_state: s.thread.process_state,
+        turn_state: s.thread.turn_state,
+        task_state: s.thread.task_state,
+        attention_count: u32::try_from(s.thread.attention.len()).unwrap_or(u32::MAX),
+        launch: s.launch.clone(),
     }
 }

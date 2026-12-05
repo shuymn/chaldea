@@ -84,6 +84,9 @@ pub const NO_PWA: &str = "CHALDEA_TEST_NO_PWA";
 /// A file: `open`'s launcher appends each URL it is handed to it, a line each, instead of
 /// opening a browser.
 pub const LAUNCHER: &str = "CHALDEA_TEST_LAUNCHER";
+/// A file: the CLI appends `state_dir` before it resolves the state directory and
+/// `owner_token` before an agent command reads the owner token file, a line each.
+pub const CREDENTIAL_LOG: &str = "CHALDEA_TEST_CREDENTIAL_LOG";
 /// Milliseconds a store reader, started at step 9, stays open: the shutdown's store report,
 /// and so the lock decision, waits that long.
 pub const HOLD_READER_MS: &str = "CHALDEA_TEST_HOLD_READER_MS";
@@ -410,6 +413,22 @@ pub fn enter_if_chaldea() {
                 host, cfg,
             )) as Box<dyn Components>
         }));
+    }
+    if let Some(file) = env_path(CREDENTIAL_LOG) {
+        let note = move |what: &'static str| {
+            let file = file.clone();
+            Box::new(move || {
+                use std::io::Write as _;
+                let mut f = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(&file)
+                    .expect("the credential log opens");
+                writeln!(f, "{what}").expect("the credential log is written");
+            }) as Box<dyn Fn()>
+        };
+        seams.on_state_dir = Some(note("state_dir"));
+        seams.on_owner_token = Some(note("owner_token"));
     }
     if let Some(file) = env_path(LAUNCHER) {
         seams.launcher = Some(Box::new(move |url: &str| {
@@ -791,6 +810,10 @@ pub fn chaldea(labels: &Labels, args: &[&OsStr]) -> std::process::Command {
         .env(AS_CHALDEA, "1")
         .env(LABEL_PREFIX, &labels.prefix)
         .env_remove(chaldea_daemon::lifecycle::STATE_DIR_ENV)
+        // A test run inside a launched agent: its commands keep the owner mode.
+        .env_remove("CHALDEA_AGENT_TOKEN")
+        .env_remove("CHALDEA_THREAD_ID")
+        .env_remove("CHALDEA_URL")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());

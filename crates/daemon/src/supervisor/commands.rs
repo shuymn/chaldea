@@ -1,7 +1,8 @@
 //! The four launch commands (design §2.2): `spawn`, `resume`, `stop`, `close`. `prepare`
-//! parses the wire args, admits the prompt, and mints ids and the hook token; the intent
-//! checks the target scope before any other read of the thread; the effect hands its work to
-//! a [`super::ops`] task that outlives the runner.
+//! parses the wire args, admits the prompt, and mints ids and the hook and agent tokens; the
+//! intent checks the target scope before any other read of the thread; the effect hands its
+//! work to a [`super::ops`] task that outlives the runner. Also `task_set`
+//! (`docs/design/o1-orchestration.md` D2), which completes in its intent.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,14 +11,17 @@ use chaldea_core::adapter::{HostOs, capabilities};
 use chaldea_core::auth::{Action, Grant, ThreadGraph, grant, may_act_on_thread};
 use chaldea_core::canonical::CanonicalJson;
 use chaldea_core::command::{
-    CloseArgs, CloseResult, ResumeArgs, SpawnArgs, StopArgs, StopOutcome, StopResult,
+    CloseArgs, CloseResult, MAX_TASK_SUMMARY_BYTES, ResumeArgs, SpawnArgs, StopArgs, StopOutcome,
+    StopResult, TaskSetArgs, TaskSetResult,
 };
 use chaldea_core::event::TypedEvent;
 use chaldea_core::http::ErrorCode;
 use chaldea_core::ids::{Actor, Agent, CommandId, InputId, LaunchId, ThreadId};
 use chaldea_core::input::MAX_PROMPT_BYTES;
 use chaldea_core::input::encode::{Purpose, check};
-use chaldea_core::payload::{LaunchDeathConfirmed, OWNER_ASSERTED, SourceKind, ThreadClosed};
+use chaldea_core::payload::{
+    LaunchDeathConfirmed, OWNER_ASSERTED, SourceKind, TaskSet, ThreadClosed,
+};
 use chaldea_core::state::StateInput;
 use futures_util::future::BoxFuture;
 use serde::Serialize;
@@ -126,6 +130,7 @@ impl CommandHandler for SpawnHandler {
         let launch = LaunchId(Uuid::new_v4());
         let input_id = a.prompt.as_ref().map(|_| InputId(Uuid::new_v4()));
         let token = mint_token();
+        let agent_token = mint_token();
         Ok(Prepared {
             normalized,
             intent: Box::new(move |_tx, auth, ctx| {
@@ -149,6 +154,7 @@ impl CommandHandler for SpawnHandler {
                     prompt: a.prompt,
                     input_id,
                     hook_token: token,
+                    agent_token,
                     caller: caller(auth),
                 })))
             }),
@@ -192,6 +198,7 @@ impl CommandHandler for ResumeHandler {
         let launch = LaunchId(Uuid::new_v4());
         let input_id = a.prompt.as_ref().map(|_| InputId(Uuid::new_v4()));
         let token = mint_token();
+        let agent_token = mint_token();
         Ok(Prepared {
             normalized,
             intent: Box::new(move |tx, auth, ctx| {
@@ -209,6 +216,7 @@ impl CommandHandler for ResumeHandler {
                     prompt: a.prompt,
                     input_id,
                     hook_token: token,
+                    agent_token,
                     caller: caller(auth),
                 })))
             }),
@@ -495,5 +503,62 @@ async fn close_op(sup: Arc<Supervisor>, req: CloseReq) -> EffectOutcome {
         }
         Recorded::Unrecorded(_) => EffectOutcome::Unrecorded,
         Recorded::ShuttingDown => EffectOutcome::ShuttingDown,
+    }
+}
+
+// ---- task_set ---------------------------------------------------------------------------------
+
+/// `task_set` (`docs/design/o1-orchestration.md` D2): the target scope, then `task_set` and
+/// the reducer's `status_changed` in the intent's one job. A set to the current state appends
+/// `task_set` only.
+pub(crate) struct TaskSetHandler;
+
+impl CommandHandler for TaskSetHandler {
+    fn name(&self) -> &'static str {
+        "task_set"
+    }
+
+    fn prepare(&self, args: &RawValue) -> Result<Prepared, ApiError> {
+        let (a, normalized) = parse::<TaskSetArgs>(args)?;
+        if a.summary
+            .as_ref()
+            .is_some_and(|s| s.len() > MAX_TASK_SUMMARY_BYTES)
+        {
+            return Err(ApiError::bad_args());
+        }
+        Ok(Prepared {
+            normalized,
+            intent: Box::new(move |tx, auth, ctx| {
+                let t = target(tx, auth, Action::TaskSet, a.thread_id)?;
+                if t.closed {
+                    return Err(refused(code(ErrorCode::ThreadClosed)));
+                }
+                let by = caller(auth);
+                let launch = t.current_launch_id;
+                let mut job = ThreadJob::new(
+                    t.thread_id,
+                    t.agent,
+                    t.state,
+                    SourceKind::Command,
+                    Some(ctx.command_id()),
+                );
+                let key = command_key(ctx.command_id(), 0);
+                job.push(
+                    key.clone(),
+                    TypedEvent::TaskSet(TaskSet {
+                        to: a.to,
+                        by,
+                        summary: a.summary,
+                    }),
+                    launch,
+                );
+                job.apply(&key, "task", &StateInput::TaskSet { to: a.to, by }, launch)?;
+                job.flush(tx)?;
+                Ok(Intent::Completed(ok(&TaskSetResult {
+                    thread_id: a.thread_id,
+                    task_state: a.to,
+                })))
+            }),
+        })
     }
 }

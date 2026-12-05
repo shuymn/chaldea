@@ -51,6 +51,12 @@ pub(crate) fn from(get: impl Fn(&str) -> Option<OsString>) -> Option<Env> {
 /// Exactly `http://127.0.0.1:<port>/hook` or `http://localhost:<port>/hook`, the port
 /// decimal in 1–65535 with no leading zero.
 pub(crate) fn parse_url(url: &str) -> Option<(&'static str, u16)> {
+    local_url(url, "/hook")
+}
+
+/// Exactly `http://127.0.0.1:<port><path>` or `http://localhost:<port><path>`, the port
+/// decimal in 1–65535 with no leading zero: the host's name and the port.
+pub(crate) fn local_url(url: &str, path: &str) -> Option<(&'static str, u16)> {
     let rest = url.strip_prefix("http://")?;
     let (host, rest) = rest.split_once(':')?;
     let host = match host {
@@ -58,7 +64,7 @@ pub(crate) fn parse_url(url: &str) -> Option<(&'static str, u16)> {
         "localhost" => "localhost",
         _ => return None,
     };
-    let port = rest.strip_suffix("/hook")?;
+    let port = rest.strip_suffix(path)?;
     if port.is_empty()
         || port.len() > 5
         || port.starts_with('0')

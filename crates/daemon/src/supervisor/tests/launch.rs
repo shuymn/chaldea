@@ -325,10 +325,17 @@ async fn env_and_session_args() {
             "CLAUDE_CODE_MESSAGING_TOKEN",
             "CODEX_THREAD_ID",
             "CODEX_SESSION_ID",
-            "CHALDEA_AGENT_TOKEN",
         ] {
             assert!(env_of(spec, name).is_empty(), "{name} scrubbed");
         }
+        // The minted agent token replaces the inherited one (o1 D1).
+        let agent = one("CHALDEA_AGENT_TOKEN");
+        let row = rig
+            .srv
+            .token_row(&agent)
+            .expect("the launch's agent token row");
+        assert_eq!(row.kind, crate::store::TokenKind::Agent);
+        assert_eq!((row.thread_id, row.launch_id), (Some(t), Some(l)));
         assert_eq!(one("CODEX_HOME"), "/work/codex");
         assert_eq!(one("CLAUDE_CODE_USE_BEDROCK"), "1");
         assert_eq!(one("PATH"), "/work/bin");

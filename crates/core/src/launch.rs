@@ -68,6 +68,9 @@ pub struct LaunchInput {
     pub port: u16,
     /// This launch's hook token.
     pub hook_token: String,
+    /// This launch's agent token (`CHALDEA_AGENT_TOKEN`, `docs/design/o1-orchestration.md`
+    /// D1).
+    pub agent_token: String,
     /// The daemon's Claude settings file (`<state_dir>/claude-settings.json`), passed to
     /// every Claude launch as `--settings`; unused for Codex.
     pub claude_settings: String,
@@ -131,7 +134,8 @@ impl fmt::Debug for LaunchPlan {
 ///
 /// The prompt is one argument after a `--` that ends the argv. The environment is the
 /// daemon's minus [`ENV_SCRUB`], plus `CHALDEA_URL`, `CHALDEA_HOOK_URL`, `CHALDEA_HOOK_TOKEN`,
-/// `CHALDEA_THREAD_ID`, and on macOS `TERM=xterm-256color` in place of the daemon's `TERM`.
+/// `CHALDEA_AGENT_TOKEN`, `CHALDEA_THREAD_ID`, and on macOS `TERM=xterm-256color` in place of
+/// the daemon's `TERM`.
 #[must_use]
 pub fn plan(input: &LaunchInput) -> LaunchPlan {
     let args = args(input);
@@ -327,6 +331,7 @@ fn child_env(input: &LaunchInput) -> Vec<(OsString, OsString)> {
         ("CHALDEA_URL", url.clone()),
         ("CHALDEA_HOOK_URL", format!("{url}/hook")),
         ("CHALDEA_HOOK_TOKEN", input.hook_token.clone()),
+        ("CHALDEA_AGENT_TOKEN", input.agent_token.clone()),
         ("CHALDEA_THREAD_ID", input.thread_id.to_string()),
     ];
     env.extend(set.map(|(k, v)| (OsString::from(k), OsString::from(v))));
@@ -553,6 +558,7 @@ mod tests {
             key_has_prefix: exact_prefix,
             port: 4100,
             hook_token: "chh_token".to_owned(),
+            agent_token: "chd_agent".to_owned(),
             claude_settings: "/work/state/claude-settings.json".to_owned(),
             emitter: "/work/bin/chaldea".to_owned(),
         }
@@ -861,7 +867,7 @@ mod tests {
     }
 
     /// PR10a1-CL-6 (environment part): every `ENV_SCRUB` name gone under the host's
-    /// comparison, the user's other variables kept, and the four launch variables set once.
+    /// comparison, the user's other variables kept, and the five launch variables set once.
     #[test]
     fn env_scrub_and_launch_variables() {
         // macOS: exact comparison; the mixed-case names are other variables there.
@@ -880,8 +886,9 @@ mod tests {
         ] {
             assert!(get(&env, n).is_empty(), "{n}");
         }
-        assert!(get(&env, "CHALDEA_AGENT_TOKEN").is_empty());
+        // The minted agent token replaces an inherited one.
         for (k, v) in [
+            ("CHALDEA_AGENT_TOKEN", "chd_agent"),
             ("CODEX_HOME", "/work/codex"),
             ("CLAUDE_CODE_USE_BEDROCK", "1"),
             ("PATH", "/usr/bin"),
