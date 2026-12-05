@@ -681,16 +681,17 @@ mod tests {
         i.prompt = Some("p".to_owned());
         assert_eq!(plan(&i).args, with(&["--no-daemon"], &["--", "p"]));
         i.launch_id = LaunchId::from_u128(8);
+        i.thread_id = ThreadId::from_u128(9);
         i.hook_token = "chh_other".to_owned();
+        i.port = 4200;
         assert_eq!(plan(&i).args, with(&["--no-daemon"], &["--", "p"]));
         i.resume_session = Some("sess".to_owned());
         assert_eq!(
             plan(&i).args,
             with(&["resume", "--no-daemon"], &["sess", "--", "p"])
         );
-        let mut i = input(Agent::Codex, HostOs::Macos);
-        i.prompt = Some("p".to_owned());
-        assert!(!plan(&i).args.iter().any(|a| a.contains("paste_burst")));
+        i.prompt = None;
+        assert_eq!(plan(&i).args, with(&["resume", "--no-daemon"], &["sess"]));
     }
 
     /// X1 D1: on Windows the hook command is the PowerShell form Claude's uses, then escaped

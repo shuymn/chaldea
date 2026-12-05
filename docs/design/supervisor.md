@@ -219,8 +219,8 @@ A tick job that cannot be recorded within its budget is skipped; the next tick d
 
 | Launch | Claude | Codex |
 |---|---|---|
-| Fresh | `--settings <state_dir>/claude-settings.json` `--session-id <launch_id>` (lowercase hyphenated, as `MvpHooks` `expected_session` computes) | `--no-daemon` [macOS: the hooks \| Windows: `-c tui.disable_paste_burst=true`] [`--` `<prompt>`] |
-| Resume | `--settings <state_dir>/claude-settings.json` `--resume <thread session_id>` | `resume` `--no-daemon` [macOS hooks \| Windows flag] `<session_id>` [`--` `<prompt>`] |
+| Fresh | `--settings <state_dir>/claude-settings.json` `--session-id <launch_id>` (lowercase hyphenated, as `MvpHooks` `expected_session` computes) | `--no-daemon` the hooks [Windows: `-c tui.disable_paste_burst=true`] [`--` `<prompt>`] |
+| Resume | `--settings <state_dir>/claude-settings.json` `--resume <thread session_id>` | `resume` `--no-daemon` the hooks [Windows flag] `<session_id>` [`--` `<prompt>`] |
 
 The prompt is one argv element after a `--` that ends the argv (input-encoders D5). The "Hook injection" row: Claude's `--settings` (C1 D3); Codex's seven `-c hooks.<Event>=…` running `'<emitter>' hook-emit codex` on macOS and `& '<emitter>' hook-emit codex` on Windows, the emitter being the daemon's `current_exe()` (`docs/design/x1-codex-adapter.md` D1). `LaunchInput` carries `worktree_id`, which PR 16's spawn path sets when the cwd is a managed worktree. `manual` = Codex without a prompt.
 
