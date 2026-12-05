@@ -19,7 +19,7 @@ Each criterion is checked with real Codex 0.172.0 on macOS through the CLI only,
 
 | ID | Decision | Rejected |
 |---|---|---|
-| D1 | **Public** Codex argv on macOS: `[resume] --no-daemon <hooks> [<session>] [-- <prompt>]`, where `<hooks>` is seven `-c hooks.<Event>=[{hooks=[{type="command",command="<cmd>",timeout=<t>}]}]` in the order `SessionStart`, `UserPromptSubmit`, `Stop`, `PermissionRequest`, `PreToolUse`, `PostToolUse`, `Interrupt`; `<t>` is 10, and 3 for `Interrupt` (Codex clamps it to 3 s, and the trust hash covers the clamped value). `<cmd>` is `'<emitter>' hook-emit codex`, the path POSIX-quoted as in `claude_hook_command`, written as a TOML basic string (`"` and `\` escaped). The Windows hook command (Codex runs hooks through `cmd.exe` there) and Windows resume are X2's. The capture put `<hooks>` before `--no-daemon`; X1-1 checks D1's order. Per-session values stay in the environment (`CHALDEA_HOOK_URL`, `CHALDEA_HOOK_TOKEN`, `CHALDEA_THREAD_ID`). | Per-session values in the command (each launch would need a review). |
+| D1 | **Public** Codex argv: `[resume] --no-daemon <hooks> [-c tui.disable_paste_burst=true] [<session>] [-- <prompt>]`, the `-c` pair on Windows only, where `<hooks>` is seven `-c hooks.<Event>=[{hooks=[{type="command",command="<cmd>",timeout=<t>}]}]` in the order `SessionStart`, `UserPromptSubmit`, `Stop`, `PermissionRequest`, `PreToolUse`, `PostToolUse`, `Interrupt`; `<t>` is 10, and 3 for `Interrupt` (Codex clamps it to 3 s, and the trust hash covers the clamped value). `<cmd>` is `<emitter> hook-emit codex` quoted as in `claude_hook_command`, written as a TOML basic string (`"` and `\` escaped): on macOS `'<emitter>' hook-emit codex`, the path POSIX-quoted; on Windows `& '<emitter>' hook-emit codex`, the path single-quoted for PowerShell with `'` and U+2018–U+201B doubled. Codex runs a hook as its environment shell with the command as one argument; on Windows that shell is PowerShell (pwsh, else Windows PowerShell), run as `<shell> -NoProfile -Command <cmd>` (Codex rust-v0.172.0 `core/src/session/mod.rs:6351-6383`, `core/src/shell.rs:34-43`, `shell-command/src/shell_detect.rs:359-366`). Its trust hash covers the resolved command and the timeout (`hooks/src/engine/discovery.rs:985-1009`), so `<cmd>` stays byte-stable for one emitter path. PowerShell turns a nonzero native exit status into 1, which loses nothing: `chaldea hook-emit` always exits 0. The capture put `<hooks>` before `--no-daemon`; X1-1 checks D1's order. Per-session values stay in the environment (`CHALDEA_HOOK_URL`, `CHALDEA_HOOK_TOKEN`, `CHALDEA_THREAD_ID`). | Per-session values in the command (each launch would need a review). |
 | D2 | Chaldea writes nothing under `~/.codex`. The owner trusts the seven hooks once in Codex's own `Hooks need review` dialog; Codex stores the trust in `config.toml` (`hooks.state`, keyed by `<session-flags>` and the event, independent of the folder). | Writing `hooks.state` (Codex's format and hash are its own). |
 | D3 | `CodexDecoder` (below) is Codex's decoder in `Decoders::mvp`. | Sharing `ClaudeDecoder` (turn key, `Interrupt`, assistant text differ). |
 | D4 | Assistant text is `Stop.last_assistant_message` when it is a string; otherwise no `assistant_message`. | A transcript fallback: no capture had a null, and `Stop` precedes the rollout's `task_complete`, so it needs a tailer. |
@@ -42,7 +42,7 @@ Each criterion is checked with real Codex 0.172.0 on macOS through the CLI only,
 
 ## 3. Out of scope
 
-- `win_keys` paste through the terminal view, the Windows hook command and resume, and the Windows real host: X2.
+- `win_keys` paste through the terminal view and the Windows real host: X2.
 - Startup dialogs (P-12, P-15) run in the M2 dogfooding checklist (mvp §6.1), not as X1 acceptance.
 - Upgrade-triggered `startup_stall` detection, recording the CLI version with trust state, and Codex's `cli_version` (it stays `null`; nothing on the main path reads it): deferred.
 - The events 0.172.0 adds (`PreCompact`, `PostCompact`, `SessionEnd`, `SubagentStart`, `SubagentStop`, `PreModelRequest`, `PostModelRequest`) (trust is per event, so adding one later costs one review).
@@ -52,7 +52,7 @@ Each criterion is checked with real Codex 0.172.0 on macOS through the CLI only,
 
 | Claim | Test |
 |---|---|
-| D1's argv, byte for byte, for fresh and resume launches, with and without a prompt, on macOS; the hook arguments are identical across launches. | `core::launch` unit tests (goldens). |
+| D1's argv, byte for byte, for fresh and resume launches, with and without a prompt, on macOS and Windows; the hook arguments are identical across launches. | `core::launch` unit tests (goldens). |
 | Every fixture decodes to its meta's `fact` and `events`; fixtures stay scrubbed, each body has its meta, and prompts come from the Codex corpus. | `send/tests/codex.rs`: C1's `fixtures_decode` and `fixture_hygiene` over `fixtures/codex/<version>/`, their helpers taught `Interrupt`, `assistant_message`, the Codex hook list, and the Codex prompt corpus. |
 | A missing required field is `schema_mismatch`, an unregistered hook `Other`, and a `Stop` with a null `last_assistant_message` gives `Stop` and no event. | Unit cases, as C1's `malformed_hooks`. |
 | A decoder panic keeps the body as `raw_unknown` `schema_mismatch`. | The C1 panic test, injected through the Codex decoder slot. |
@@ -66,6 +66,7 @@ Each criterion is checked with real Codex 0.172.0 on macOS through the CLI only,
 |---|---|---|
 | `codex` resolves to a launcher that leaves another process at the launch pid (the npm launcher under a Node without `process.execve`); ancestry then rejects the `SessionStart`. | `foreign_session`; `session_start_timeout`. | Prerequisite of §1: the native binary or a pid-keeping launcher on the daemon's `PATH`. |
 | A new emitter path (a Chaldea upgrade) or a Codex upgrade (`openai/codex#58011`) voids the trust: Codex asks for review again. | `session_start_timeout`; the screen. | The owner trusts again; a stable emitter path is a later, additive fix. |
+| On Windows, Codex falls back to `%COMSPEC% /C "<cmd>"` when it has no environment shell (`hooks/src/engine/command_runner.rs:454-472`); `cmd.exe` rejects the PowerShell `<cmd>`. | Every hook fails; `session_start_timeout`. | Not handled: Codex resolves PowerShell on every supported Windows. |
 | The launch on which the owner first trusts the hooks may send none (trust given after the turn started). | `session_start_timeout`. | Stop and spawn again. |
 | An untrusted hook raises `Hooks need review` on every launch; the key that clears it makes the positional prompt `unconfirmed`. | `session_start_timeout`. | Never resent; the owner resolves it. |
 
