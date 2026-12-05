@@ -1254,9 +1254,11 @@ fn held_at_probe(labels: &Labels, dir: &Path, args: &[&str], gate: &Gate) -> (Pr
 /// committed; daemon 3's probe, once released, records the leader with the host's unchecked
 /// scope. On macOS the leader outlives the crashes and the probe ends it (`gone`); on Windows
 /// daemon 1's kill already ended it (its kill-on-close job), so the probe finds it `gone`, or
-/// `replaced` once another process holds its freed pid. Either way the recorded leader is not
-/// live after the probe. No command is sent, death stays unconfirmed, daemon 1's events stay a
-/// prefix of the stream, and the one input change is the restart's `sent -> unconfirmed`.
+/// `replaced` once another process holds its freed pid, or `invalid` when that process is
+/// daemon 3 itself (the daemon's own pid is never read or signalled). Either way the recorded
+/// leader is not live after the probe. No command is sent, death stays unconfirmed, daemon 1's
+/// events stay a prefix of the stream, and the one input change is the restart's
+/// `sent -> unconfirmed`.
 fn second_crash_before_probe() {
     let labels = Labels::new();
     let d = state();
@@ -1336,7 +1338,8 @@ fn second_crash_before_probe() {
     // Daemon 3: the leader is still live with its recorded start (macOS), then the probe.
     let gate = Gate::new();
     let (mut d3, port) = held_at_probe(&labels, &d.path, &args, &gate);
-    let instance = support::serving_record(&d.path).instance;
+    let serving = support::serving_record(&d.path);
+    let instance = serving.instance.clone();
     #[cfg(unix)]
     match chaldea_pty_runtime::process::lookup(leader) {
         chaldea_pty_runtime::process::Lookup::Live(e) => {
@@ -1382,10 +1385,17 @@ fn second_crash_before_probe() {
     };
     // Windows: the kill-on-close job ended the leader at daemon 1's kill, and Windows reuses
     // freed pids, so the probe may find another process holding the leader's pid
-    // (`replaced`). macOS: the leader lives until the probe ends it.
+    // (`replaced`), or daemon 3 may hold it, and the daemon's own pid is `invalid`
+    // (supervisor-recovery §2.2 "Validation"). macOS: the leader lives until the probe ends it.
     let observed = evidence[0]["payload"]["identities"][0]["observed"].clone();
     #[cfg(windows)]
-    assert!(observed == "gone" || observed == "replaced", "{observed}");
+    assert!(
+        observed == "gone"
+            || observed == "replaced"
+            || (observed == "invalid" && leader == serving.pid),
+        "{observed}: leader {leader}, daemon 3 {}",
+        serving.pid
+    );
     #[cfg(not(windows))]
     assert_eq!(observed, "gone");
     assert_eq!(
