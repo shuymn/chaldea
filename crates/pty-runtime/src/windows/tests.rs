@@ -1750,7 +1750,8 @@ fn an_in_job_tree_stop_finds_nothing_outside() {
         .spawn()
         .unwrap();
     let pty = WindowsPty::default();
-    let line = format!("\"{}\" -n 30 127.0.0.1 >nul & pause", ping.display());
+    // Unquoted: the argument is quoted whole, and cmd does not read escaped inner quotes.
+    let line = format!("{} -n 30 127.0.0.1 >nul & pause", ping.display());
     let parts = spawn(&pty, &cmd(&line)).unwrap_or_else(|e| panic!("{e}"));
     // The in-job child started: the job counts `cmd.exe` and `PING.EXE`.
     let leader = parts.child.identity().pid;
