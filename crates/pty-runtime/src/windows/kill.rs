@@ -808,9 +808,10 @@ impl<O: JobOs> Call<'_, O> {
         let Ok(mut rows) = os.snapshot(until) else {
             return false;
         };
-        // An unreadable member the snapshot lacks is gone.
+        // An unreadable member is gone only when the snapshot lists neither it nor a row
+        // naming it as parent.
         for (pid, _h) in members_unread {
-            if rows.iter().any(|r| r.0 == pid) {
+            if rows.iter().any(|r| r.0 == pid || r.1 == pid) {
                 unresolved.push(unread(pid));
             }
         }
@@ -856,8 +857,9 @@ impl<O: JobOs> Call<'_, O> {
                 return false;
             };
             let by_pid: HashMap<u32, u32> = next.iter().copied().collect();
+            // The same rule for an opened candidate whose reads failed.
             for (pid, _h) in unread_open {
-                if by_pid.contains_key(&pid) {
+                if by_pid.contains_key(&pid) || next.iter().any(|r| r.1 == pid) {
                     unresolved.push(unread(pid));
                 }
             }
@@ -2677,5 +2679,50 @@ mod tests {
             .filter(|c| matches!(c, C::JobPids(_)))
             .count();
         assert_eq!(lists, 1, "{calls:?}");
+    }
+
+    /// X2c-3/4: an opened process whose creation time cannot be read exits while the
+    /// snapshot still lists its live child: no proof, as a member or as an outside candidate.
+    #[test]
+    fn an_unreadable_parent_gone_with_a_live_child_cannot_prove() {
+        for member in [false, true] {
+            let os = Os::new();
+            os.add(300, child(1_100, L));
+            os.set(300, |p| p.in_job = member);
+            *os.hook.borrow_mut() = Some(Box::new(|c, os| {
+                if matches!(c, C::Times(300)) {
+                    os.add(400, child(1_200, 300));
+                    os.set(300, |p| {
+                        p.times_error = true;
+                        p.alive = false;
+                    });
+                }
+            }));
+            let r = os.kill(&[], os.at(5_000), &state());
+            assert!(
+                !r.tree_dead || !os.live(400, 1_200),
+                "proved death over a live child (parent in job: {member}): {r:?}"
+            );
+        }
+    }
+
+    /// X2c-3: the same for a member whose membership read fails.
+    #[test]
+    fn an_opened_unreadable_member_gone_with_a_live_child_cannot_prove() {
+        let os = Os::new();
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        *os.hook.borrow_mut() = Some(Box::new(|c, os| {
+            if matches!(c, C::InJob(300)) && !os.procs.borrow().contains_key(&400) {
+                os.add(400, child(1_200, 300));
+                os.set(300, |p| {
+                    p.in_job_error = true;
+                    p.alive = false;
+                });
+            }
+        }));
+        let r = os.kill(&[], os.at(5_000), &state());
+        assert!(os.live(400, 1_200));
+        incomplete(&r);
     }
 }
