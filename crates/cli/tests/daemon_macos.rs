@@ -1,10 +1,12 @@
 //! macOS binary tests (`harness = false`, support/runner.rs; nothing runs on another OS).
 //!
-//! - PR8-CL-13: a detached daemon is in its own session; on a GUI host it was launched through
-//!   its own launchd job (its label gone once `start` returned); a failed GUI-domain probe, a
-//!   refused submission, or an unresolved one fails `start` instead of falling back to
-//!   `setsid`; a timed-out `bootstrap` is resolved by its label within the reserve; only stale
-//!   labels are removed. Every launchd job carries the test's own label prefix.
+//! - PR8-CL-13: a detached daemon is in its own session; by default it is a direct child that
+//!   called `setsid`, without a GUI-domain probe; with `--launchd` on a GUI host it was launched
+//!   through its own launchd job (its label gone once `start` returned), and a failed
+//!   GUI-domain probe, a refused submission, or an unresolved one fails `start` instead of
+//!   falling back to `setsid`; a timed-out `bootstrap` is resolved by its label within the
+//!   reserve; only stale labels are removed. Every launchd job carries the test's own label
+//!   prefix.
 //! - PR8-CL-17: a process that starts with `SIGCHLD` ignored and `SIGTERM`, `SIGINT`, `SIGHUP`,
 //!   `SIGCHLD` blocked gets them restored by `prepare_process`, so a child stays waitable by
 //!   exact pid. std's spawn clears the child's signal mask (and only `posix_spawn`/`exec`
@@ -48,8 +50,8 @@ mod macos {
             run: detached_child_has_its_own_session,
         },
         Case {
-            name: "gui_host_uses_launchd",
-            run: gui_host_uses_launchd,
+            name: "launchd_flag_uses_launchd",
+            run: launchd_flag_uses_launchd,
         },
         Case {
             name: "failed_domain_probe_fails_the_start",
@@ -158,8 +160,9 @@ mod macos {
 
     // ---- PR8-CL-13 ----
 
+    /// `daemon start --launchd`.
     fn start_cmd(labels: &Labels, dir: &Path, env: &[(&str, &OsStr)]) -> Command {
-        faults::cmd(labels, dir, &["daemon", "start"], env)
+        faults::cmd(labels, dir, &["daemon", "start", "--launchd"], env)
     }
 
     fn stop(labels: &Labels, dir: &Path) {
@@ -216,17 +219,18 @@ mod macos {
         assert_eq!(discover(dir), Discovery::NotRunning);
     }
 
-    /// PR8-CL-13: the `setsid` path (forced by `SSH_CONNECTION`, the deliberate SSH path): the
-    /// daemon leads its own session; the starter's process group, killed after the start, does
-    /// not take the daemon with it.
+    /// PR8-CL-13: the default `setsid` path, taken without a GUI-domain probe (a probe that
+    /// would time out does not fail the start): the daemon leads its own session; the
+    /// starter's process group, killed after the start, does not take the daemon with it.
     fn detached_child_has_its_own_session() {
         let labels = Labels::new();
         let d = state();
         let _stop = StopOnDrop(&labels, &d.path);
-        let mut c = start_cmd(
+        let mut c = faults::cmd(
             &labels,
             &d.path,
-            &[("SSH_CONNECTION", OsStr::new("10.0.0.1 1 10.0.0.2 22"))],
+            &["daemon", "start"],
+            &[(faults::LAUNCHCTL, OsStr::new("probe-timeout"))],
         );
         c.process_group(0);
         let mut p = Proc::spawn(&mut c);
@@ -254,10 +258,11 @@ mod macos {
         stop(&labels, &d.path);
     }
 
-    /// PR8-CL-13: on a GUI host the daemon was launched through its own launchd job, leads its
-    /// own session, and the starter removed the job's label once the verdict arrived. Without a
-    /// GUI domain the `setsid` path ran instead, asserted with the reason printed.
-    fn gui_host_uses_launchd() {
+    /// PR8-CL-13: with `--launchd` on a GUI host the daemon was launched through its own
+    /// launchd job, leads its own session, and the starter removed the job's label once the
+    /// verdict arrived. Without a GUI domain the `setsid` path ran instead, asserted with the
+    /// reason printed.
+    fn launchd_flag_uses_launchd() {
         let labels = Labels::new();
         let d = state();
         let _stop = StopOnDrop(&labels, &d.path);
@@ -271,7 +276,7 @@ mod macos {
         assert_eq!(sid(r.pid), i32::try_from(r.pid).unwrap());
         match g {
             GuiDomain::Available => {
-                eprintln!("gui_host_uses_launchd: launchd branch");
+                eprintln!("launchd_flag_uses_launchd: launchd branch");
                 assert_eq!(r.detached.as_deref(), Some("launchd"));
                 let label = label_of(&err);
                 assert!(
@@ -284,7 +289,7 @@ mod macos {
                 );
             }
             GuiDomain::Absent { why } => {
-                eprintln!("gui_host_uses_launchd: setsid branch ({why})");
+                eprintln!("launchd_flag_uses_launchd: setsid branch ({why})");
                 assert_eq!(r.detached.as_deref(), Some("setsid"));
             }
             GuiDomain::ProbeFailed { why } => panic!("the probe failed: {why}"),

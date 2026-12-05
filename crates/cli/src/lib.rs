@@ -226,8 +226,8 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
             seams,
         ),
         Command::Daemon {
-            command: DaemonCommand::Start { port },
-        } => daemon_cmd::start(&state_dir, port, seams),
+            command: DaemonCommand::Start { port, launchd },
+        } => daemon_cmd::start(&state_dir, port, launchd, seams),
         Command::Daemon {
             command: DaemonCommand::Stop,
         } => daemon_cmd::stop(&state_dir, seams),

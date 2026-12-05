@@ -1,8 +1,8 @@
 //! `chaldea daemon run | start | stop` (docs/design/daemon-lifecycle.md §2.10, §2.12).
 //!
 //! `start` launches a detached child and waits for its one readiness line within one 15 s
-//! deadline: on a macOS GUI host through a one-shot launchd job whose process forks the
-//! daemon, on macOS without a GUI domain as a direct child that calls `setsid`, on Windows with
+//! deadline: on macOS as a direct child that calls `setsid`, or with `--launchd` on a GUI host
+//! through a one-shot launchd job whose process forks the daemon; on Windows with
 //! `DETACHED_PROCESS` and the parent job's breakaway. It never kills the child and never falls
 //! back from launchd to a direct child. `stop` signals the published daemon through the OS and
 //! waits, within one 15 s deadline, until that identity is gone.
@@ -173,7 +173,7 @@ type Launchctl<'a> = &'a dyn Fn(&[&OsStr], Instant) -> io::Result<LaunchctlOutpu
 
 /// How the child was launched, for the follow-ups and the timeout message.
 enum Launched {
-    /// A direct child: `setsid` (macOS without a GUI domain) or Windows.
+    /// A direct child: `setsid` (macOS) or Windows.
     Child(DetachedChild),
     /// A launchd job in `target` (`gui/<uid>`).
     Launchd { label: String, target: String },
@@ -190,8 +190,11 @@ impl Launched {
     }
 }
 
-/// `daemon start` (design §2.10).
-pub(crate) fn start(state_dir: &Path, port: Option<u16>, seams: &Seams) -> ExitCode {
+/// `daemon start` (design §2.10); `launchd` is `--launchd`, refused off macOS.
+pub(crate) fn start(state_dir: &Path, port: Option<u16>, launchd: bool, seams: &Seams) -> ExitCode {
+    if launchd && !cfg!(target_os = "macos") {
+        return fail_with(ExitCode::Usage, "--launchd is available on macOS only");
+    }
     let deadline = Instant::now() + seams.deadline.unwrap_or(READY_TIMEOUT);
     let real = |args: &[&OsStr], d: Instant| host::launchctl(args, d);
     let launchctl: Launchctl<'_> = seams.launchctl.as_deref().unwrap_or(&real);
@@ -236,7 +239,13 @@ pub(crate) fn start(state_dir: &Path, port: Option<u16>, seams: &Seams) -> ExitC
         child_args.extend(["--port".into(), p.to_string().into()]);
     }
     // 3. The launch.
-    let launched = if cfg!(target_os = "macos") {
+    let launched = if cfg!(target_os = "macos") && !launchd {
+        say("detaching through setsid");
+        launch_direct(Breakaway::NotRequested, &mut |b| {
+            host::spawn_detached(&exe, &child_args, &temp, b, &mut reader, deadline)
+        })
+        .map_err(|(code, msg)| fail_with(code, &msg))
+    } else if launchd {
         let probe_end = deadline.min(Instant::now() + GUI_PROBE_SHARE);
         match host::gui_domain_via(probe_end, launchctl) {
             GuiDomain::ProbeFailed { why } => {
@@ -358,7 +367,7 @@ fn poll_label(launchctl: Launchctl<'_>, service: &str, until: Instant) -> bool {
     .is_some()
 }
 
-/// The launchd job a GUI-host start submits.
+/// The launchd job a `--launchd` start on a GUI host submits.
 struct Job<'a> {
     exe: &'a Path,
     args: &'a [OsString],

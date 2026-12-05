@@ -1,7 +1,6 @@
 //! `chaldea daemon start` (design §2.10): PR8-CL-14, the `daemon_start` cases of PR8-CL-20 and
 //! PR8-CL-23. Every start runs this binary as `chaldea` with test seams (support/faults.rs), so
-//! its detached child is this binary too, and on a macOS GUI host every launchd job carries
-//! the test's own label prefix and is booted out when the test ends.
+//! its detached child is this binary too (on macOS the default `setsid` path).
 //!
 //! Literals are the design's: the 15 s readiness deadline, the 2 s EOF follow-up.
 
