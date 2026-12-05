@@ -227,16 +227,6 @@ fn serving(dir: &Path) -> chaldea_daemon::lifecycle::DiscoveryRecord {
     }
 }
 
-/// The detach path a default start takes: `setsid` on macOS (never launchd without
-/// `--launchd`).
-fn detach_path() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "setsid"
-    } else {
-        "windows"
-    }
-}
-
 /// PR8-CL-14: `ready` → the URL and pid on stdout, exit 0; the record agrees. The start, on a
 /// fresh state directory without `--port` (built without `faults::cmd`, which would add one),
 /// takes the default path: the child chooses from the range and saves that port. The range's
@@ -262,7 +252,13 @@ fn reports_ready_url() {
             r.pid
         )
     );
-    assert_eq!(r.detached.as_deref(), Some(detach_path()), "{err}");
+    // A default start: `setsid` on macOS (never launchd without `--launchd`).
+    let expected_detach_path = if cfg!(target_os = "macos") {
+        "setsid"
+    } else {
+        "windows"
+    };
+    assert_eq!(r.detached.as_deref(), Some(expected_detach_path), "{err}");
     let port = r.port.unwrap();
     assert!(
         chaldea_daemon::lifecycle::PORT_RANGE.contains(&port),

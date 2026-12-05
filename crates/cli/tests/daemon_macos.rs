@@ -193,16 +193,11 @@ mod macos {
             .get()
     }
 
-    /// The real GUI-domain probe, printed so the log shows which branch a runner has.
-    fn gui_domain() -> GuiDomain {
+    /// The launchd cases submit real jobs: they need the user's GUI domain (the real probe,
+    /// printed).
+    fn require_gui() {
         let g = host::gui_domain(Instant::now() + PROBE_SHARE);
         eprintln!("gui domain of this host: {g:?}");
-        g
-    }
-
-    /// The launchd cases submit real jobs: they need the user's GUI domain.
-    fn require_gui() {
-        let g = gui_domain();
         assert_eq!(
             g,
             GuiDomain::Available,

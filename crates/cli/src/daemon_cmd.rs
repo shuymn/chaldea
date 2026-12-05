@@ -56,8 +56,6 @@ const LAUNCHCTL_NO_SERVICE: i32 = 113;
 
 /// The starter's refusal when its own job allows no breakaway (design §2.12).
 const JOB_REFUSAL: &str = "this terminal runs inside a job that Chaldea cannot leave, so a detached daemon could be killed when the terminal closes; run `chaldea daemon run` in a window you keep open, or start Chaldea from a terminal outside such a job";
-/// `daemon start --launchd` off macOS (exit 2, before the state directory is resolved).
-pub(crate) const LAUNCHD_OFF_MACOS: &str = "--launchd is available on macOS only";
 /// Where a start that cannot detach safely points the user.
 const RUN_INSTEAD: &str = "run `chaldea daemon run` in a terminal you keep open";
 
@@ -239,13 +237,7 @@ pub(crate) fn start(state_dir: &Path, port: Option<u16>, launchd: bool, seams: &
         child_args.extend(["--port".into(), p.to_string().into()]);
     }
     // 3. The launch.
-    let launched = if cfg!(target_os = "macos") && !launchd {
-        say("detaching through setsid");
-        launch_direct(Breakaway::NotRequested, &mut |b| {
-            host::spawn_detached(&exe, &child_args, &temp, b, &mut reader, deadline)
-        })
-        .map_err(|(code, msg)| fail_with(code, &msg))
-    } else if launchd {
+    let launched = if launchd {
         let probe_end = deadline.min(Instant::now() + GUI_PROBE_SHARE);
         match host::gui_domain_via(probe_end, launchctl) {
             GuiDomain::ProbeFailed { why } => {
@@ -259,12 +251,11 @@ pub(crate) fn start(state_dir: &Path, port: Option<u16>, launchd: bool, seams: &
                 ));
             }
             GuiDomain::Available => {
-                let mut args = child_args.clone();
-                args.insert(2, "--from-launchd".into());
+                child_args.insert(2, "--from-launchd".into());
                 launch_launchd(
                     &Job {
                         exe: &exe,
-                        args: &args,
+                        args: &child_args,
                         cwd: &temp,
                         prefix,
                     },
@@ -275,13 +266,17 @@ pub(crate) fn start(state_dir: &Path, port: Option<u16>, launchd: bool, seams: &
             }
         }
     } else {
-        say(&format!(
-            "detaching as a process without a console (breakaway: {})",
-            match breakaway {
-                Breakaway::Explicit => "explicit",
-                Breakaway::NotRequested => "not requested",
-            }
-        ));
+        if cfg!(target_os = "macos") {
+            say("detaching through setsid");
+        } else {
+            say(&format!(
+                "detaching as a process without a console (breakaway: {})",
+                match breakaway {
+                    Breakaway::Explicit => "explicit",
+                    Breakaway::NotRequested => "not requested",
+                }
+            ));
+        }
         launch_direct(breakaway, &mut |b| {
             host::spawn_detached(&exe, &child_args, &temp, b, &mut reader, deadline)
         })

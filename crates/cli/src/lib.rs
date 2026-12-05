@@ -197,8 +197,12 @@ fn usage_error(e: &clap::Error) -> i32 {
 }
 
 fn fail(msg: &str) -> ExitCode {
+    fail_with(ExitCode::Failed, msg)
+}
+
+fn fail_with(code: ExitCode, msg: &str) -> ExitCode {
     let _ = writeln!(std::io::stderr(), "chaldea: {}", diag(msg));
-    ExitCode::Failed
+    code
 }
 
 fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
@@ -211,12 +215,7 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
             }
         )
     {
-        let _ = writeln!(
-            std::io::stderr(),
-            "chaldea: {}",
-            diag(daemon_cmd::LAUNCHD_OFF_MACOS)
-        );
-        return ExitCode::Usage;
+        return fail_with(ExitCode::Usage, "--launchd is available on macOS only");
     }
     let state_dir = match lifecycle::resolve_state_dir(cli.state_dir) {
         Ok(d) => d,
