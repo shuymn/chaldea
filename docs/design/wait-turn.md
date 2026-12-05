@@ -17,6 +17,8 @@ An acked input leaves the list in the job that starts its turn, so the `idle` be
 
 **W3. Timeout wording.** Exit 4 stays. After at least one usable read (a decoded `200`), the line says `the wait's condition (<condition>) was not reached within <timeout>`; for `--input` the condition names the input and where it stands. Without one, it still says the daemon did not answer.
 
+**W4. `--until task`** (`docs/design/o1-orchestration.md` D4). Holds when `task_state` is `blocked`, `completed`, `failed`, or `cancelled`, or W2's `needs-owner` holds; exit 0 means the condition matched, the other exits are as above. A poll whose summary shows one of those task states reads the thread snapshot and decides the match on the snapshot's `task_state`: when it no longer matches, polling goes on. The report is the newest `task_set` at or below the snapshot's `as_of_seq`, taken from its recent events, else from backward pages from `as_of_seq + 1` (the limit halved after a body-limit error) in the snapshot's epoch; a page of another epoch ends the read. This read has its own 10 s cutoff, independent of `--timeout`. Stdout is one JSON object, the snapshot's summary plus `task_summary` (a string, or `null` for a `task_set` without one), so the state and the report always come from one read. A report that cannot be read (an error, the cutoff, an epoch change, no `task_set`) is exit 1 with `chaldea: state observed, report unavailable: <reason>` on stderr and nothing on stdout. A `needs-owner` match prints the summary without `task_summary`.
+
 ## Acceptance criteria
 
 - **AC-1.** When `chaldea wait <t> --input <id>` runs right after `chaldea send <t> -- <prompt>` printed `<id>`, the CLI shall not exit before the input's turn has started and returned to `idle`, and shall then exit 0 with the summary, unless a poll sees `input_gate_timeout` for the input while the input is still listed, when it shall exit 1 (W1).
@@ -28,6 +30,7 @@ An acked input leaves the list in the job that starts its turn, so the `idle` be
 - `supervisor_e2e::send_then_wait_turn`: FakeCli `echo --stop-gate` holds the turn's `Stop`; with the input acked and the turn `running`, `wait --input` is still waiting; after the release it returns `idle`.
 - `supervisor_e2e::wait_needs_owner_on_card`: `needs-owner` times out with the new line before the card, and returns `awaiting_approval` with no attention after `@fake permission-hold`.
 - Unit tests: `wait_input` (snapshot scripts: listed then gone returns only at `idle`; another input's `input_gate_timeout` keeps waiting; `unconfirmed`, this input's `input_gate_timeout`, another launch → 1), `wait_input_acked_before_first_read`, `wait_input_cutoff`, `wait_input_args`, `wait_conditions`, `wait_cutoff`.
+- W4: unit tests `wait_task::wait_conditions` (each task outcome, an open card alone, attention alone, `active` with an idle turn timing out, an exit before a match, an outcome kept after the exit) and `wait_task::task_report` (the report paged backward past the recent events, the snapshot's state with its own report after a later `task set`, a `task_set` above `as_of_seq` ignored, a snapshot without the outcome polling on, the report read's own cutoff, and the unreadable report's exit 1); `orchestration::wait_until_task_e2e` against a daemon with FakeCli.
 - Dogfooding: drive a worker agent with `spawn`, `send`, and `wait` only.
 
 ## Limits
@@ -37,3 +40,5 @@ An acked input leaves the list in the job that starts its turn, so the `idle` be
 - An input the owner resolves as delivered returns at the next `idle`.
 - A `dismissed` or `cancelled` input leaves the list too, so the wait returns at the next `idle` on the same launch.
 - An id the thread never had is never listed, so the wait returns at the next `idle`.
+- `--until task` on a thread whose task outcome was kept across a resume matches at once.
+- A worker that never reports is seen only at the timeout, or at its exit (exit 1).
