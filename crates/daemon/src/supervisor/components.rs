@@ -365,20 +365,30 @@ impl Supervisor {
     }
 
     /// The program and its leading arguments for `agent`: the configured one, else
-    /// `claude` or `codex` resolved on the daemon's own `PATH` to an absolute path.
+    /// `claude` or `codex` resolved on the daemon's own `PATH` to an absolute path (Codex
+    /// through an npm shim's native binary on Windows, `docs/design/x2a-windows-spawn.md`
+    /// D2).
     pub(crate) fn program(
         &self,
         agent: chaldea_core::ids::Agent,
-    ) -> Option<Vec<std::ffi::OsString>> {
-        if let Some(f) = &self.cfg.program {
-            return f(agent);
-        }
+    ) -> Result<Vec<std::ffi::OsString>, chaldea_pty_runtime::host::LookupError> {
+        use chaldea_pty_runtime::host::{LookupError, find_agent_program, find_codex};
         let name = match agent {
             chaldea_core::ids::Agent::Claude => "claude",
             chaldea_core::ids::Agent::Codex => "codex",
         };
-        let path = chaldea_pty_runtime::host::find_program(name, &std::env::var_os("PATH")?)?;
+        if let Some(f) = &self.cfg.program {
+            return f(agent).ok_or(LookupError {
+                name,
+                missing: Vec::new(),
+            });
+        }
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = match agent {
+            chaldea_core::ids::Agent::Claude => find_agent_program(name, &path),
+            chaldea_core::ids::Agent::Codex => find_codex(&path),
+        }?;
         tracing::info!(program = %path.display(), "resolved the agent program");
-        Some(vec![path.into_os_string()])
+        Ok(vec![path.into_os_string()])
     }
 }

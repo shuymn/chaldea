@@ -310,11 +310,15 @@ fn scrubbed(key: &OsStr, eq: KeyRule, has_prefix: KeyRule) -> bool {
 
 fn child_env(input: &LaunchInput) -> Vec<(OsString, OsString)> {
     let macos = input.host_os == HostOs::Macos;
+    let windows = input.host_os == HostOs::Windows;
     let term = OsStr::new("TERM");
     let mut env: Vec<(OsString, OsString)> = input
         .daemon_env
         .iter()
         .filter(|(k, _)| !scrubbed(k, input.key_eq, input.key_has_prefix))
+        // Windows' hidden per-drive current directories (`=C:`): an environment block
+        // refuses a key holding `=` (`docs/design/x2a-windows-spawn.md` D1).
+        .filter(|(k, _)| !(windows && (input.key_has_prefix)(k, OsStr::new("="))))
         .filter(|(k, _)| !(macos && (input.key_eq)(k, term)))
         .cloned()
         .collect();
@@ -851,6 +855,9 @@ mod tests {
             ("CLAUDE_CODE_USE_BEDROCK", "1"),
             ("PATH", "/usr/bin"),
             ("TERM", "screen"),
+            ("=C:", "C:\\work"),
+            ("=ExitCode", "00000000"),
+            ("=::", "::\\"),
         ] {
             env.push((k.into(), v.into()));
         }
@@ -889,6 +896,7 @@ mod tests {
             ("CHALDEA_HOOK_TOKEN", "chh_token"),
             ("CHALDEA_THREAD_ID", "00000000-0000-0000-0000-000000000007"),
             ("TERM", "xterm-256color"),
+            ("=C:", "C:\\work"),
         ] {
             assert_eq!(get(&env, k), vec![&OsString::from(v)], "{k}");
         }
@@ -903,6 +911,10 @@ mod tests {
         assert!(get(&env, "Chaldea_Hook_Token").is_empty());
         assert!(get(&env, "claudecode").is_empty());
         assert_eq!(get(&env, "TERM"), vec![&OsString::from("screen")]);
+        // X2a D1: the per-drive current directories are gone, only on Windows.
+        for k in ["=C:", "=ExitCode", "=::"] {
+            assert!(get(&env, k).is_empty(), "{k}");
+        }
         assert_eq!(
             get(&env, "CODEX_HOME"),
             vec![&OsString::from("/work/codex")]

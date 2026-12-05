@@ -188,6 +188,46 @@ fn env_of<'a>(spec: &'a chaldea_pty_runtime::SpawnSpec, key: &str) -> Vec<&'a st
         .collect()
 }
 
+/// X2a D1: a Windows launch from a daemon environment holding the hidden per-drive current
+/// directories gets none of them and keeps the other variables.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn windows_drops_per_drive_directories() {
+    use std::ffi::OsString;
+    let env: Vec<(OsString, OsString)> =
+        [("=C:", r"C:\work"), ("=D:", r"D:\"), ("PATH", "/work/bin")]
+            .into_iter()
+            .map(|(k, v)| (OsString::from(k), OsString::from(v)))
+            .collect();
+    let rig = Rig::with(chaldea_core::adapter::HostOs::Windows, move |c| {
+        c.env = Some(env);
+    })
+    .await;
+    let cwd = rig.cwd.path().to_string_lossy().into_owned();
+    let r = rig
+        .cmd("spawn", &json!({ "agent": "claude", "cwd": cwd }))
+        .await;
+    assert_eq!(
+        json(&r)["outcome"],
+        "started",
+        "{}",
+        String::from_utf8_lossy(&r.body)
+    );
+    let spawns = rig.pty.spawns();
+    let spec = &spawns[0];
+    assert!(
+        spec.env
+            .iter()
+            .all(|(k, _)| !k.to_string_lossy().starts_with('=')),
+        "{:?}",
+        spec.env.iter().map(|(k, _)| k).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        env_of(spec, "PATH"),
+        vec![std::ffi::OsStr::new("/work/bin")]
+    );
+    rig.srv.stop().await;
+}
+
 /// PR10a1-CL-2: the argv comes from the mapped `host_os`, whatever the runner's OS.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn windows_row() {
@@ -780,4 +820,177 @@ fn claude_hook_command_in_sh() {
         String::from_utf8(out.stdout).unwrap(),
         format!("{exe}\nhook-emit\nclaude\n")
     );
+}
+
+/// A log sink for one test: a subscriber set as this thread's default, so a
+/// `current_thread` test sees the records of every task it runs.
+#[derive(Clone, Default)]
+struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Captured {
+    fn install(&self) -> tracing::subscriber::DefaultGuard {
+        let sink = self.clone();
+        tracing::subscriber::set_default(
+            tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_writer(move || sink.clone())
+                .finish(),
+        )
+    }
+
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
+const SENTINEL_PROMPT: &str = "x2a-sentinel-prompt";
+const SENTINEL_VALUE: &str = "x2a-sentinel-value";
+
+/// A Codex spawn with the sentinel prompt from a daemon environment holding the sentinel
+/// value; returns the launch's cause line. The scenario runs once uncaptured first, so
+/// every callsite it reaches is registered before the subscriber is set: setting it then
+/// rebuilds their interest, which a callsite first registered by a concurrent test's thread
+/// would otherwise have cached without this subscriber.
+async fn failed_spawn(
+    tune: impl Fn(&mut crate::supervisor::SupervisorConfig) + Clone + Send + 'static,
+    before: impl Fn(&Rig),
+) -> String {
+    spawn_codex_failing(tune.clone(), &before).await;
+    let log = Captured::default();
+    let guard = log.install();
+    let l = spawn_codex_failing(tune, &before).await;
+    drop(guard);
+    let text = log.text();
+    assert!(!text.contains(SENTINEL_PROMPT), "{text}");
+    assert!(!text.contains(SENTINEL_VALUE), "{text}");
+    // Every daemon token, the launch's hook token included, has this prefix.
+    assert!(!text.contains("chd_"), "{text}");
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|line| line.contains(&l.to_string()) && line.contains("spawn failed"))
+        .collect();
+    assert_eq!(lines.len(), 1, "one cause line: {text}");
+    assert!(lines[0].contains(" WARN "), "{text}");
+    lines[0].to_owned()
+}
+
+async fn spawn_codex_failing(
+    tune: impl FnOnce(&mut crate::supervisor::SupervisorConfig) + Send + 'static,
+    before: &impl Fn(&Rig),
+) -> chaldea_core::ids::LaunchId {
+    let rig = Rig::with(chaldea_core::adapter::HostOs::Macos, move |c| {
+        c.env = Some(vec![(
+            std::ffi::OsString::from("X2A_SECRET"),
+            std::ffi::OsString::from(SENTINEL_VALUE),
+        )]);
+        tune(c);
+    })
+    .await;
+    before(&rig);
+    let cwd = rig.cwd.path().to_string_lossy().into_owned();
+    let r = rig
+        .cmd(
+            "spawn",
+            &json!({ "agent": "codex", "cwd": cwd, "prompt": SENTINEL_PROMPT }),
+        )
+        .await;
+    assert_eq!(json(&r)["outcome"], "spawn_failed");
+    rig.srv.stop().await;
+    serde_json::from_value(json(&r)["launch_id"].clone()).unwrap()
+}
+
+/// X2a D3: each spawn failure leaves one `warn` line with what its path has, and no
+/// prompt or environment value.
+#[tokio::test(flavor = "current_thread")]
+async fn spawn_failure_causes_are_logged() {
+    use chaldea_pty_runtime::fake::FakeScript;
+    use chaldea_pty_runtime::{Cleanup, NeverStartedKind, SpawnError};
+    // Lookup: the agent, and the lookup's text.
+    let line = failed_spawn(|c| c.program = Some(std::sync::Arc::new(|_| None)), |_| {}).await;
+    assert!(line.contains("agent=Codex"), "{line}");
+    assert!(line.contains("no usable `codex` on PATH"), "{line}");
+    // Admission refused while the daemon shuts down.
+    let line = failed_spawn(|_| {}, |rig| rig.sup.tracker.close_admission()).await;
+    assert!(line.contains("shutting down"), "{line}");
+    // The PTY: the executable, the kind, and the backend's text.
+    let line = failed_spawn(
+        |_| {},
+        |rig| {
+            rig.pty.script_next(FakeScript {
+                fail: Some(SpawnError::NeverStarted {
+                    kind: NeverStartedKind::NotFound,
+                    error: std::io::Error::other("x2a backend text"),
+                    cleanup: Cleanup::Confirmed,
+                }),
+                ..FakeScript::default()
+            });
+        },
+    )
+    .await;
+    assert!(
+        line.contains(&format!("program={}", super::PROGRAM)),
+        "{line}"
+    );
+    assert!(line.contains("NotFound"), "{line}");
+    assert!(line.contains("x2a backend text"), "{line}");
+    // After the child started: the stage, beside the unresolved cleanup's own line.
+    let line = failed_spawn(
+        |_| {},
+        |rig| {
+            rig.pty.script_next(FakeScript {
+                fail: Some(SpawnError::StartedThenFailed {
+                    stage: "x2a_stage",
+                    error: std::io::Error::other("x2a later text"),
+                    identity: None,
+                    cleanup: Cleanup::Unresolved {
+                        kill: None,
+                        close: None,
+                        drain_abandoned: false,
+                    },
+                }),
+                ..FakeScript::default()
+            });
+        },
+    )
+    .await;
+    assert!(line.contains("x2a_stage"), "{line}");
+    assert!(line.contains("x2a later text"), "{line}");
+}
+
+/// X2a D3: a program path holding a newline leaves the cause on the launch's one line.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "current_thread")]
+async fn spawn_cause_stays_on_one_line_with_a_newline_in_program_path() {
+    use chaldea_pty_runtime::fake::FakeScript;
+    use chaldea_pty_runtime::{Cleanup, NeverStartedKind, SpawnError};
+    let line = failed_spawn(
+        |c| {
+            c.program = Some(std::sync::Arc::new(|_| {
+                Some(vec!["/work/agent\nfolder/codex".into()])
+            }));
+        },
+        |rig| {
+            rig.pty.script_next(FakeScript {
+                fail: Some(SpawnError::NeverStarted {
+                    kind: NeverStartedKind::NotFound,
+                    error: std::io::Error::other("interpreter missing"),
+                    cleanup: Cleanup::Confirmed,
+                }),
+                ..FakeScript::default()
+            });
+        },
+    )
+    .await;
+    assert!(line.contains("interpreter missing"), "{line}");
 }
