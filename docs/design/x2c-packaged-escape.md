@@ -60,6 +60,6 @@ State only from explicit events; OS differences in `crates/pty-runtime`; termina
 ## 6. Risks and limits
 
 - **Late creation:** a member created after the pre-kill member list that starts a packaged process before termination reaches it is no parent; that process survives unreported.
-- **Orphans:** a process whose parent ended unheld is not taken.
+- **Orphans:** a process whose parent ended before a walk saw that parent in a snapshot is not taken. A parent gone at its open, or unreadable, whose child the next snapshot lists leaves the proof unresolved, so a visible child never gets a false proof.
 - **Reported parent:** a creator can set another (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`): a process reporting a launch process is treated as its descendant; one a member created under another parent is missed.
 - **Clock rollback:** creation times are wall-clock UTC; after a step back, an old child of a pid's previous owner can look newer than the parent.

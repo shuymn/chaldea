@@ -105,8 +105,11 @@ impl<H> KillState<H> {
 /// One candidate of a walk, opened and read.
 enum Candidate<H> {
     Read(u64, H),
-    /// Gone before the open, or a member of the job: not a descendant to take.
+    /// For a candidate a member of the job, for a member not one: not a process to take.
     Skip,
+    /// Gone at the open (`ERROR_INVALID_PARAMETER`): gone, unless the walk's next snapshot
+    /// lists a row naming it as parent.
+    Gone,
     /// Opened, but its membership or creation time could not be read: the handle keeps its
     /// pid until the walk's next snapshot tells gone from unreadable.
     Unread(H),
@@ -761,6 +764,7 @@ impl<O: JobOs> Call<'_, O> {
             return false;
         };
         let mut members_unread = Vec::new();
+        let mut members_gone = Vec::new();
         for pid in listed {
             if pid == leader_pid || reserved(pid, me) || self.members.contains_key(&pid) {
                 continue;
@@ -770,6 +774,7 @@ impl<O: JobOs> Call<'_, O> {
                     self.members.insert(pid, (t, h));
                 }
                 Candidate::Skip => {}
+                Candidate::Gone => members_gone.push(pid),
                 Candidate::Unread(h) => members_unread.push((pid, h)),
                 Candidate::Unreadable => unresolved.push(unread(pid)),
                 Candidate::Cut => return false,
@@ -798,6 +803,13 @@ impl<O: JobOs> Call<'_, O> {
                 unresolved.push(unread(pid));
             }
         }
+        // A member gone at its open whose child the snapshot lists: that child cannot be
+        // placed under a verified parent.
+        for pid in members_gone {
+            if rows.iter().any(|r| r.1 == pid) {
+                unresolved.push(unread(pid));
+            }
+        }
         let mut seen: HashSet<u32> = HashSet::new();
         loop {
             let wave: Vec<(u32, u32)> = rows
@@ -816,6 +828,7 @@ impl<O: JobOs> Call<'_, O> {
             // (pid, ppid, start, handle, start equal to the parent's)
             let mut opened = Vec::new();
             let mut unread_open = Vec::new();
+            let mut gone_open = Vec::new();
             for (pid, ppid) in wave {
                 seen.insert(pid);
                 let parent_start = parents[&ppid];
@@ -824,12 +837,13 @@ impl<O: JobOs> Call<'_, O> {
                         opened.push((pid, ppid, t, h, t == parent_start));
                     }
                     Candidate::Read(..) | Candidate::Skip => {}
+                    Candidate::Gone => gone_open.push(pid),
                     Candidate::Unread(h) => unread_open.push((pid, h)),
                     Candidate::Unreadable => unresolved.push(unread(pid)),
                     Candidate::Cut => return false,
                 }
             }
-            if opened.is_empty() && unread_open.is_empty() {
+            if opened.is_empty() && unread_open.is_empty() && gone_open.is_empty() {
                 return true;
             }
             // One post-open snapshot for the wave, taken while each handle reserves its pid.
@@ -843,6 +857,12 @@ impl<O: JobOs> Call<'_, O> {
             // The same rule for an opened candidate whose reads failed.
             for (pid, _h) in unread_open {
                 if by_pid.contains_key(&pid) || next.iter().any(|r| r.1 == pid) {
+                    unresolved.push(unread(pid));
+                }
+            }
+            // A candidate gone at its open whose child the snapshot lists.
+            for pid in gone_open {
+                if next.iter().any(|r| r.1 == pid) {
                     unresolved.push(unread(pid));
                 }
             }
@@ -897,7 +917,7 @@ impl<O: JobOs> Call<'_, O> {
     ) -> Candidate<O::Held> {
         let h = match opened {
             Ok(h) => h,
-            Err(e) if code(&e) == Some(ERROR_INVALID_PARAMETER) => return Candidate::Skip,
+            Err(e) if code(&e) == Some(ERROR_INVALID_PARAMETER) => return Candidate::Gone,
             Err(_) => return Candidate::Unreadable,
         };
         if expired(self.os, until) {
@@ -2691,5 +2711,42 @@ mod tests {
         let r = os.kill(&[], os.at(5_000), &state());
         assert!(os.live(400, 1_200));
         incomplete(&r);
+    }
+
+    /// X2c-3/4: a candidate (`cmd` → packaged `pwsh` → sleeper) or a member that exits
+    /// before its open while the snapshot still lists its live child: no proof.
+    #[test]
+    fn a_parent_gone_at_open_with_a_live_child_cannot_prove() {
+        // The outside candidate 400 exits before its open; its child 500 lives.
+        let os = Os::new();
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        os.add(400, child(1_200, 300));
+        os.add(500, child(1_300, 400));
+        *os.hook.borrow_mut() = Some(Box::new(|c, os| {
+            if matches!(c, C::Open(400, _)) {
+                os.set(400, |p| p.alive = false);
+            }
+        }));
+        let r = os.kill(&[], os.at(5_000), &state());
+        assert!(
+            !r.tree_dead || !os.live(500, 1_300),
+            "proved death over a live child of a candidate gone at open: {r:?}"
+        );
+        // The member 300 exits before its open; its outside child 400 lives.
+        let os = Os::new();
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        os.add(400, child(1_200, 300));
+        *os.hook.borrow_mut() = Some(Box::new(|c, os| {
+            if matches!(c, C::Open(300, Access::Wait)) {
+                os.set(300, |p| p.alive = false);
+            }
+        }));
+        let r = os.kill(&[], os.at(5_000), &state());
+        assert!(
+            !r.tree_dead || !os.live(400, 1_200),
+            "proved death over a live child of a member gone at open: {r:?}"
+        );
     }
 }
