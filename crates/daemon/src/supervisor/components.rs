@@ -64,7 +64,7 @@ impl Components for SupervisorComponents {
     }
 
     /// `claude-settings.json` (C1 D3): the hooks of `claude_settings`, run by this
-    /// executable, which is also the program of a macOS Codex launch's hooks (X1 D1).
+    /// executable, which is also the program of a Codex launch's hooks (X1 D1).
     fn state_files(&mut self, dir: &Path) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
         let exe = std::env::current_exe()
             .map_err(|e| format!("the daemon's own executable cannot be read: {e}"))?;
