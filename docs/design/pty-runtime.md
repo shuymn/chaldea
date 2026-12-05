@@ -103,6 +103,7 @@ pub struct KillReport {                      // method → launch_death_confirme
     pub method: String, pub tree_dead: bool, pub survivors: Vec<ProcessIdentity>,
     pub attempt: KillAttempt,                // what this call did to the tree
     pub proved_at: Option<Instant>,          // with tree_dead: the backend's clock read right after the proving read
+    pub outside: Vec<ProcessIdentity>,       // Windows: processes this call's walk found outside the job (x2c); empty elsewhere
 }
 impl KillReport { pub fn is_busy(&self) -> bool; }   // unix_busy, windows_busy, fake_busy
 pub enum KillAttempt { Signalled, AlreadyDead, NotAttempted }   // tree_dead: true only with the first two
