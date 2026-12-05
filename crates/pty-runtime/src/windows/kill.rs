@@ -449,6 +449,7 @@ pub(crate) fn kill_tree<O: JobOs>(
         outside: Vec::new(),
         walk_unresolved: Vec::new(),
         walk_failed: false,
+        opening_walked: false,
     };
     let wanted: Vec<(u32, u64)> = supplied.wanted.iter().map(|w| (w.0, w.1)).collect();
     for w in &wanted {
@@ -470,7 +471,7 @@ pub(crate) fn kill_tree<O: JobOs>(
     }
 
     // 3a. One pre-kill walk, cut off at half the remaining budget so time to signal stays.
-    if !call.expired() {
+    if !call.expired() && !call.opening_walked {
         let cutoff = call.pre_kill_cutoff();
         call.walk(&mut st, cutoff);
     }
@@ -558,7 +559,13 @@ pub(crate) fn kill_tree<O: JobOs>(
     } else {
         vec![leader.identity.clone()]
     };
-    let held = st.held.keys().map(|&(p, t)| held_identity(p, t)).collect();
+    // A find seen signalled stays held as a parent only: it is no survivor.
+    let held = st
+        .held
+        .keys()
+        .filter(|k| !call.found_signalled.contains(k))
+        .map(|&(p, t)| held_identity(p, t))
+        .collect();
     let unresolved = supplied
         .wanted
         .iter()
@@ -618,6 +625,8 @@ struct Call<'a, O: JobOs> {
     /// A walk of this call failed or was cut off: the call cannot prove death, though it
     /// goes on terminating within its budget. A walk not attempted is no failure.
     walk_failed: bool,
+    /// The opening check walked: that walk is the call's pre-kill walk.
+    opening_walked: bool,
 }
 
 impl<O: JobOs> Call<'_, O> {
@@ -964,6 +973,7 @@ impl<O: JobOs> Call<'_, O> {
         }
         // A dead leader's or found process's outside child may live: walk before the proof.
         let cutoff = self.pre_kill_cutoff();
+        self.opening_walked = true;
         let w = self.walk(st, cutoff);
         if w.found || !w.clean {
             return false;
@@ -2627,5 +2637,45 @@ mod tests {
                 assert!(pids(&r).contains(&300), "{r:?}");
             }
         }
+    }
+
+    /// A found process seen signalled is no survivor, though it stays pinned as a parent
+    /// when the proof walk then fails.
+    #[test]
+    fn a_signalled_find_is_no_survivor() {
+        let os = Os::new();
+        let st = state();
+        os.set(L, |p| p.alive = false);
+        os.add(400, child(2_000, L));
+        *os.hook.borrow_mut() = Some(Box::new(|c, os| {
+            if matches!(c, C::Terminate(400)) {
+                os.snapshot_error.set(true);
+            }
+        }));
+        let r = os.kill(&[], os.at(300), &st);
+        incomplete(&r);
+        assert!(!os.live(400, 2_000));
+        assert!(!pids(&r).contains(&400), "{r:?}");
+        assert_eq!(st.lock().unwrap().held_count(), 1, "kept as a parent");
+    }
+
+    /// The opening check's walk is the call's pre-kill walk: step 3a does not walk again.
+    #[test]
+    fn the_opening_walk_is_the_pre_kill_walk() {
+        let os = Os::new();
+        os.set(L, |p| p.alive = false);
+        os.add(400, child(2_000, L));
+        let r = os.kill(&[], os.at(5_000), &state());
+        assert!(r.tree_dead, "{r:?}");
+        let calls = os.calls();
+        let first_kill = calls
+            .iter()
+            .position(|c| matches!(c, C::TerminateJob | C::Terminate(_)))
+            .unwrap();
+        let lists = calls[..first_kill]
+            .iter()
+            .filter(|c| matches!(c, C::JobPids(_)))
+            .count();
+        assert_eq!(lists, 1, "{calls:?}");
     }
 }
