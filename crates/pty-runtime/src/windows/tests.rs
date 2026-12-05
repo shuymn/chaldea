@@ -1752,7 +1752,13 @@ fn an_in_job_tree_stop_finds_nothing_outside() {
     let pty = WindowsPty::default();
     let line = format!("\"{}\" -n 30 127.0.0.1 >nul & pause", ping.display());
     let parts = spawn(&pty, &cmd(&line)).unwrap_or_else(|e| panic!("{e}"));
-    std::thread::sleep(Duration::from_millis(500));
+    // The in-job child started: the job counts `cmd.exe` and `PING.EXE`.
+    let leader = parts.child.identity().pid;
+    let by = Instant::now() + BOUND;
+    while hooks::job_active(leader).unwrap() < 2 {
+        assert!(Instant::now() < by, "the in-job child never started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let k = parts.child.kill_tree(
         &[],
         Instant::now() + Duration::from_secs(5),
