@@ -741,8 +741,19 @@ impl<O: JobOs> Call<'_, O> {
         let os = self.os;
         let me = self.leader.me;
         let leader_pid = self.leader.identity.pid;
-        let Ok(leader_start) = self.leader.identity.start_time.parse::<u64>() else {
-            return false;
+        // The identity's start, else (its read at spawn failed) the leader's own handle; a
+        // leader whose creation time cannot be read is no parent, and the walk is unfinished.
+        let leader_start = match self.leader.identity.start_time.parse::<u64>() {
+            Ok(t) => t,
+            Err(_) => {
+                if expired(os, until) {
+                    return false;
+                }
+                match os.creation_time(self.leader.handle) {
+                    Ok(t) => t,
+                    Err(_) => return false,
+                }
+            }
         };
         // Members.
         let Some(listed) = list_members(os, until) else {
@@ -2432,5 +2443,43 @@ mod tests {
         assert_eq!(outside_pids(&r), [500]);
         assert!(!os.live(500, 2_100));
         assert_eq!(st.lock().unwrap().held_count(), 0);
+    }
+
+    /// A leader identity whose start could not be read at spawn (an empty `start_time`).
+    fn kill_unread_leader(os: &Os, deadline: Instant) -> KillReport {
+        let identity = ProcessIdentity {
+            pid: L,
+            start_time: String::new(),
+            group: format!("job:{L}"),
+        };
+        let h = os.leader_handle();
+        let leader = Leader {
+            identity: &identity,
+            handle: &h,
+            me: ME,
+        };
+        kill_tree(os, &leader, &[], deadline, deadline, &state())
+    }
+
+    /// A leader start missing from the identity is read on the leader's handle: the tree is
+    /// proven, and the leader's outside child is found; when that read fails too, the call
+    /// is unproven and the child is not taken.
+    #[test]
+    fn an_unread_leader_start_comes_from_its_handle() {
+        let os = Os::new();
+        let r = kill_unread_leader(&os, os.at(5_000));
+        assert!(r.tree_dead, "{r:?}");
+        let os = Os::new();
+        os.add(400, child(2_000, L));
+        let r = kill_unread_leader(&os, os.at(5_000));
+        assert!(r.tree_dead, "{r:?}");
+        assert_eq!(outside_pids(&r), [400]);
+        assert!(!os.live(400, 2_000));
+        let os = Os::new();
+        os.set(L, |p| p.times_error = true);
+        os.add(400, child(2_000, L));
+        let r = kill_unread_leader(&os, os.at(300));
+        incomplete(&r);
+        assert!(os.live(400, 2_000));
     }
 }
