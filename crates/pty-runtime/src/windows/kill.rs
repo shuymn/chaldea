@@ -102,15 +102,6 @@ impl<H> KillState<H> {
     }
 }
 
-/// A walk's result.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Walked {
-    /// It found a process.
-    found: bool,
-    /// No walk of this call failed or left a candidate or member unresolved.
-    clean: bool,
-}
-
 /// One candidate of a walk, opened and read.
 enum Candidate<H> {
     Read(u64, H),
@@ -278,7 +269,7 @@ fn split(extra: &[ProcessIdentity], me: u32) -> Supplied {
         }
         let start = id.start_time.parse::<u64>().ok();
         match start {
-            Some(t) if id.pid != 0 && id.pid != SYSTEM_PID && id.pid != me => {
+            Some(t) if !reserved(id.pid, me) => {
                 s.wanted.push((id.pid, t, id.clone()));
             }
             _ => s.malformed.push(id.clone()),
@@ -340,9 +331,9 @@ fn report(method: &str, attempt: KillAttempt, survivors: Vec<ProcessIdentity>) -
     }
 }
 
-/// The report of a proof: `proved_at` is the clock read right after the proving read, taken
-/// before any handle is released.
-fn proved<O: JobOs>(call: &mut Call<'_, O>) -> KillReport {
+/// The report of a proof: `proved_at` is the clock read right after the clean walk that
+/// completed it, taken before any handle is released.
+fn proved<O: JobOs>(call: &mut Call<'_, O>, proved_at: Instant) -> KillReport {
     KillReport {
         method: METHOD.to_owned(),
         tree_dead: true,
@@ -352,7 +343,7 @@ fn proved<O: JobOs>(call: &mut Call<'_, O>) -> KillReport {
         } else {
             KillAttempt::AlreadyDead
         },
-        proved_at: call.observed_at,
+        proved_at: Some(proved_at),
         outside: std::mem::take(&mut call.outside),
     }
 }
@@ -443,7 +434,6 @@ pub(crate) fn kill_tree<O: JobOs>(
         snapshot_taken: false,
         malformed: !supplied.malformed.is_empty(),
         terminated: false,
-        observed_at: None,
         members: HashMap::new(),
         found_signalled: HashSet::new(),
         outside: Vec::new(),
@@ -466,8 +456,8 @@ pub(crate) fn kill_tree<O: JobOs>(
     }
 
     // 3. Opening check: an already dead tree is proven with no termination call.
-    if call.opening_check(&mut st, &wanted) {
-        return proved(&mut call);
+    if let Some(at) = call.opening_check(&mut st, &wanted) {
+        return proved(&mut call, at);
     }
 
     // 3a. One pre-kill walk, cut off at half the remaining budget so time to signal stays.
@@ -502,20 +492,18 @@ pub(crate) fn kill_tree<O: JobOs>(
         call.last_count = count.as_ref().ok().copied();
         match count {
             Ok(0) => {
-                call.observed_at = Some(os.now());
                 call.snapshot = None;
                 if call.wait_handles(&mut st) {
                     progress = true;
                 }
                 if call.all_signalled(&st, &wanted) {
                     // The proof walk: started after every handle was seen signalled.
-                    let w = call.walk(&mut st, deadline);
-                    if w.found {
+                    if call.walk(&mut st, deadline) {
                         progress = true;
-                    } else if w.clean {
-                        call.observed_at = Some(os.now());
+                    } else if call.walks_clean() {
+                        let at = os.now();
                         call.release_found(&mut st);
-                        return proved(&mut call);
+                        return proved(&mut call, at);
                     }
                 }
             }
@@ -545,11 +533,7 @@ pub(crate) fn kill_tree<O: JobOs>(
 
     // 6. At the deadline.
     let found_live = st.found.iter().any(|k| !call.found_signalled.contains(k));
-    let method = if call.last_count == Some(0)
-        && !call.walk_failed
-        && call.walk_unresolved.is_empty()
-        && !found_live
-    {
+    let method = if call.last_count == Some(0) && call.walks_clean() && !found_live {
         METHOD
     } else {
         METHOD_INCOMPLETE
@@ -607,10 +591,6 @@ struct Call<'a, O: JobOs> {
     malformed: bool,
     /// A `terminate_job` or `terminate` call was made in this call.
     terminated: bool,
-    /// The clock read right after the latest observation that counts toward the proof (a
-    /// zero count, a handle seen signalled, or a clean walk's end), before a signalled handle
-    /// is released.
-    observed_at: Option<Instant>,
     /// Job members verified in this call, by pid: start and handle, held to the call's end so
     /// each stays a walk parent after it leaves the job.
     members: HashMap<u32, (u64, O::Held)>,
@@ -673,7 +653,6 @@ impl<O: JobOs> Call<'_, O> {
                 return any;
             };
             if self.os.signalled(self.leader.handle, wait).unwrap_or(false) {
-                self.observed_at = Some(self.os.now());
                 self.leader_dead = true;
                 any = true;
             }
@@ -691,7 +670,6 @@ impl<O: JobOs> Call<'_, O> {
                 .get(&k)
                 .is_some_and(|h| self.os.signalled(h, wait).unwrap_or(false))
             {
-                self.observed_at = Some(self.os.now());
                 self.signalled(st, k);
                 any = true;
             }
@@ -733,8 +711,9 @@ impl<O: JobOs> Call<'_, O> {
 
     /// One walk of x2c D1 until `until` (capped at the deadline): verifies new job members,
     /// then takes the snapshot's descendants of every parent in waves, one post-open snapshot
-    /// per wave. Records what it could not resolve and whether it was clean.
-    fn walk(&mut self, st: &mut KillState<O::Held>, until: Instant) -> Walked {
+    /// per wave. Records what it could not resolve and whether it failed; true when it found
+    /// a process.
+    fn walk(&mut self, st: &mut KillState<O::Held>, until: Instant) -> bool {
         let until = until.min(self.deadline);
         let mut unresolved = Vec::new();
         let mut found = false;
@@ -745,8 +724,12 @@ impl<O: JobOs> Call<'_, O> {
             }
         }
         self.walk_failed |= !finished;
-        let clean = !self.walk_failed && self.walk_unresolved.is_empty();
-        Walked { found, clean }
+        found
+    }
+
+    /// No walk of this call failed or left a candidate or member unresolved.
+    fn walks_clean(&self) -> bool {
+        !self.walk_failed && self.walk_unresolved.is_empty()
     }
 
     fn walk_waves(
@@ -893,11 +876,7 @@ impl<O: JobOs> Call<'_, O> {
         if expired(self.os, until) {
             return Candidate::Cut;
         }
-        match self.os.open_process(pid, Access::Wait) {
-            Ok(h) => self.read(h, until, false),
-            Err(e) if code(&e) == Some(ERROR_INVALID_PARAMETER) => Candidate::Skip,
-            Err(_) => Candidate::Unreadable,
-        }
+        self.read(self.os.open_process(pid, Access::Wait), until, false)
     }
 
     /// A walk candidate, opened as `open_verified` opens; a member of the job is skipped.
@@ -905,15 +884,22 @@ impl<O: JobOs> Call<'_, O> {
         let Some(opened) = open_for_kill(self.os, pid, until) else {
             return Candidate::Cut;
         };
-        match opened {
-            Ok(h) => self.read(h, until, true),
-            Err(e) if code(&e) == Some(ERROR_INVALID_PARAMETER) => Candidate::Skip,
-            Err(_) => Candidate::Unreadable,
-        }
+        self.read(opened, until, true)
     }
 
-    /// Membership and creation time on `h`; `outside` wants a non-member, else a member.
-    fn read(&self, h: O::Held, until: Instant, outside: bool) -> Candidate<O::Held> {
+    /// An open's result, then membership and creation time on its handle; `outside` wants a
+    /// non-member, else a member.
+    fn read(
+        &self,
+        opened: io::Result<O::Held>,
+        until: Instant,
+        outside: bool,
+    ) -> Candidate<O::Held> {
+        let h = match opened {
+            Ok(h) => h,
+            Err(e) if code(&e) == Some(ERROR_INVALID_PARAMETER) => return Candidate::Skip,
+            Err(_) => return Candidate::Unreadable,
+        };
         if expired(self.os, until) {
             return Candidate::Cut;
         }
@@ -932,57 +918,57 @@ impl<O: JobOs> Call<'_, O> {
     }
 
     /// Step 3: a zero count read, every handle signalled with a zero wait, every supplied
-    /// identity resolved, and no malformed entry.
-    fn opening_check(&mut self, st: &mut KillState<O::Held>, wanted: &[(u32, u64)]) -> bool {
+    /// identity resolved, no malformed entry, then a clean walk; the proof's time.
+    fn opening_check(
+        &mut self,
+        st: &mut KillState<O::Held>,
+        wanted: &[(u32, u64)],
+    ) -> Option<Instant> {
         if self.malformed || !wanted.iter().all(|w| self.resolved.contains(w)) {
-            return false;
+            return None;
         }
         if self.expired() {
-            return false;
+            return None;
         }
         let count = self.os.active_processes();
         self.last_count = count.as_ref().ok().copied();
         if count.ok() != Some(0) {
-            return false;
+            return None;
         }
-        self.observed_at = Some(self.os.now());
         if self.expired() {
-            return false;
+            return None;
         }
         if !self
             .os
             .signalled(self.leader.handle, Duration::ZERO)
             .unwrap_or(false)
         {
-            return false;
+            return None;
         }
-        self.observed_at = Some(self.os.now());
         self.leader_dead = true;
         let keys: Vec<(u32, u64)> = st.held.keys().copied().collect();
         for k in keys {
             if self.expired() {
-                return false;
+                return None;
             }
             let signalled = st
                 .held
                 .get(&k)
                 .is_some_and(|h| self.os.signalled(h, Duration::ZERO).unwrap_or(false));
             if !signalled {
-                return false;
+                return None;
             }
-            self.observed_at = Some(self.os.now());
             self.signalled(st, k);
         }
         // A dead leader's or found process's outside child may live: walk before the proof.
         let cutoff = self.pre_kill_cutoff();
         self.opening_walked = true;
-        let w = self.walk(st, cutoff);
-        if w.found || !w.clean {
-            return false;
+        if self.walk(st, cutoff) || !self.walks_clean() {
+            return None;
         }
-        self.observed_at = Some(self.os.now());
+        let at = self.os.now();
         self.release_found(st);
-        true
+        Some(at)
     }
 }
 
@@ -2171,56 +2157,37 @@ mod tests {
         assert_eq!(r.proved_at, Some(os.at(80)), "{r:?}");
         // The proving read is the clean walk's last snapshot, taken after the extra handle
         // signalled and was closed (closing it costs 2 ms here): `proved_at` is the clock
-        // right after that snapshot.
-        let os = Os::new();
-        os.cost.set(Duration::from_millis(1));
-        os.set(L, |p| p.alive = false);
-        os.add(200, proc(5, false));
-        os.set(200, |p| {
-            p.dies_at = Some(Duration::from_millis(4));
-            p.close_cost = Some(Duration::from_millis(2));
-        });
-        let seen = Rc::new(Cell::new(None));
-        let at = seen.clone();
-        *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
-            if matches!(c, C::Snapshot) {
-                at.set(Some(os.now()));
-            }
-        }));
-        let r = os.kill(&[id(200, 5)], os.at(5_000), &state());
-        assert_eq!(
-            (r.tree_dead, r.attempt),
-            (true, KillAttempt::AlreadyDead),
-            "{r:?} {:?}",
-            os.calls()
-        );
-        assert!(seen.get().is_some(), "{:?}", os.calls());
-        assert_eq!(r.proved_at, seen.get(), "{:?}", os.calls());
-        // The same in the proof loop after termination: the extra handle is the last to
-        // signal, and `proved_at` is the clock right after the proof walk's snapshot.
-        let os = Os::new();
-        os.cost.set(Duration::from_millis(1));
-        os.add(200, proc(5, false));
-        os.set(200, |p| {
-            p.dies_at = Some(Duration::from_millis(50));
-            p.close_cost = Some(Duration::from_millis(2));
-        });
-        let seen = Rc::new(Cell::new(None));
-        let at = seen.clone();
-        *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
-            if matches!(c, C::Snapshot) {
-                at.set(Some(os.now()));
-            }
-        }));
-        let r = os.kill(&[id(200, 5)], os.at(5_000), &state());
-        assert_eq!(
-            (r.tree_dead, r.attempt),
-            (true, KillAttempt::Signalled),
-            "{r:?} {:?}",
-            os.calls()
-        );
-        assert!(seen.get().is_some(), "{:?}", os.calls());
-        assert_eq!(r.proved_at, seen.get(), "{:?}", os.calls());
+        // right after that snapshot. Once with the tree already dead (the opening check),
+        // once in the proof loop after termination, the extra the last to signal.
+        for (leader_alive, dies_ms, attempt) in [
+            (false, 4, KillAttempt::AlreadyDead),
+            (true, 50, KillAttempt::Signalled),
+        ] {
+            let os = Os::new();
+            os.cost.set(Duration::from_millis(1));
+            os.set(L, |p| p.alive = leader_alive);
+            os.add(200, proc(5, false));
+            os.set(200, |p| {
+                p.dies_at = Some(Duration::from_millis(dies_ms));
+                p.close_cost = Some(Duration::from_millis(2));
+            });
+            let seen = Rc::new(Cell::new(None));
+            let at = seen.clone();
+            *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
+                if matches!(c, C::Snapshot) {
+                    at.set(Some(os.now()));
+                }
+            }));
+            let r = os.kill(&[id(200, 5)], os.at(5_000), &state());
+            assert_eq!(
+                (r.tree_dead, r.attempt),
+                (true, attempt),
+                "{r:?} {:?}",
+                os.calls()
+            );
+            assert!(seen.get().is_some(), "{:?}", os.calls());
+            assert_eq!(r.proved_at, seen.get(), "{:?}", os.calls());
+        }
     }
 
     // ---- X2c: processes Windows placed outside the job (x2c-packaged-escape.md) ----
