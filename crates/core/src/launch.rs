@@ -202,9 +202,9 @@ pub const CODEX_HOOK_EVENTS: [(&str, u32); 7] = [
 
 /// A Codex launch's hooks (`docs/design/x1-codex-adapter.md` D1): for each of
 /// [`CODEX_HOOK_EVENTS`], `-c` and `hooks.<Event>=[{hooks=[{type="command",command="<cmd>",
-/// timeout=<t>}]}]`, where `<cmd>` is `<emitter> hook-emit codex` quoted for the host's hook
-/// shell as [`claude_hook_command`] does (POSIX `sh` on macOS, PowerShell on Windows) and
-/// written as a TOML basic string. The same for every launch of one emitter: Codex's trust
+/// timeout=<t>}]}]`, where `<cmd>` is `hook_command`'s `<emitter> hook-emit codex`, quoted
+/// for the host's hook shell (POSIX `sh` on macOS, PowerShell on Windows), written as a TOML
+/// basic string. The same for every launch of one emitter: Codex's trust
 /// hash covers the command and the timeout.
 #[must_use]
 pub fn codex_hook_args(emitter: &str, host_os: HostOs) -> Vec<String> {
@@ -703,10 +703,6 @@ mod tests {
     #[test]
     fn codex_windows_hook_command_quoting() {
         let exe = "C:\\work\\a\u{2019}b $x `y\"z\\chaldea.exe";
-        assert_eq!(
-            hook_command(exe, "codex", HostOs::Windows),
-            "& 'C:\\work\\a\u{2019}\u{2019}b $x `y\"z\\chaldea.exe' hook-emit codex"
-        );
         assert_eq!(
             codex_hook_args(exe, HostOs::Windows)[1],
             "hooks.SessionStart=[{hooks=[{type=\"command\",command=\"& 'C:\\\\work\\\\a\u{2019}\u{2019}b $x `y\\\"z\\\\chaldea.exe' hook-emit codex\",timeout=10}]}]"

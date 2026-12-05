@@ -1,6 +1,6 @@
 # X2a: Windows Spawn (main path)
 
-On a real Windows 11 host (Claude Code 2.1.332, npm Codex 0.172.0) every spawn ended `spawn_failed`, causeless. X2a fixes the three causes; the Windows Codex hook command is next.
+On a real Windows 11 host (Claude Code 2.1.332, npm Codex 0.172.0) every spawn ended `spawn_failed`, causeless. X2a fixes the three causes.
 
 ## 1. Decisions
 

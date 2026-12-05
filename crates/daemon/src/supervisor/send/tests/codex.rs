@@ -323,7 +323,7 @@ async fn resume_with_prompt() {
     let mut want = vec!["resume".to_owned(), "--no-daemon".to_owned()];
     want.extend(chaldea_core::launch::codex_hook_args(
         "/work/bin/chaldea",
-        chaldea_core::adapter::HostOs::Macos,
+        HostOs::Macos,
     ));
     want.extend([live.session.clone(), "--".to_owned(), prompt.clone()]);
     assert_eq!(argv[1..], want);
