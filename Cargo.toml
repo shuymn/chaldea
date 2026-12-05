@@ -23,7 +23,7 @@ uuid = { version = "=1.29.1", features = ["serde"] }
 proptest = "=1.12.0"
 # Dev only: checks that the generated JSON Schema agrees with Rust decoding. No default
 # features, so no HTTP or file reference resolution.
-jsonschema = { version = "=0.60.2", default-features = false }
+jsonschema = { version = "=0.63.2", default-features = false }
 # NFC, canonical decomposition, and General_Category=Mark for the `win_keys` composition
 # and Claude's expected form (docs/design/input-encoders.md §2.4).
 unicode-normalization = "=0.1.26"
