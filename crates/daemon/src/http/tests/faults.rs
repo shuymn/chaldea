@@ -34,6 +34,8 @@ pub(crate) struct Points {
     pub(crate) expired_writes: AtomicUsize,
     /// The server-clock instant of each timer set through `Shared::timer`, in order.
     pub(crate) timers: Mutex<Vec<std::time::Instant>>,
+    /// The deadline of each `/api/ws` socket send, in order of creation.
+    pub(crate) send_deadlines: Mutex<Vec<std::time::Instant>>,
     /// The deadline of each hook pid wait, in order.
     pub(crate) pid_wait_deadlines: Mutex<Vec<std::time::Instant>>,
     /// Held once by an upgrade admission between its final read and the ticket removal.
@@ -218,6 +220,20 @@ impl Points {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(at);
+    }
+
+    pub(crate) fn send_deadline_set(&self, at: std::time::Instant) {
+        self.send_deadlines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(at);
+    }
+
+    pub(crate) fn send_deadlines(&self) -> Vec<std::time::Instant> {
+        self.send_deadlines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub(crate) fn timers(&self) -> Vec<std::time::Instant> {
