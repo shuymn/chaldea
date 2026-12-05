@@ -949,6 +949,7 @@ impl Client<'_> {
                             );
                             return ExitCode::Ok;
                         }
+                        task_report::Report::NeedsOwner(s) => break Ok(s),
                         task_report::Report::NoLonger => {}
                         task_report::Report::Unavailable(why) => {
                             say(err, &format!("state observed, report unavailable: {why}"));

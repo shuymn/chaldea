@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use chaldea_core::ids::{Actor, Agent, Epoch, Open, StreamId, WorkspaceId};
 use chaldea_core::payload::{ExitReason, TaskSet, ThreadRole};
-use chaldea_core::state::{ProcessState, TaskState, TurnState};
+use chaldea_core::state::{AttentionCause, ProcessState, TaskState, TurnState};
 use chaldea_core::sync::{
     EventsResponse, GateEvidence, LaunchInfo, SnapshotReason, StreamSnapshot, ThreadInfo,
     ThreadSnapshot, ThreadSummary,
@@ -77,6 +77,17 @@ fn pad(seq: u64) -> Value {
 
 /// The thread snapshot with `task` and `recent` events, at `as_of_seq`.
 fn snapshot(task: TaskState, recent: Vec<Value>, as_of_seq: u64) -> Reply {
+    snapshot_with(task, TurnState::Idle, Vec::new(), recent, as_of_seq)
+}
+
+/// [`snapshot`] with the turn and the attention causes.
+fn snapshot_with(
+    task: TaskState,
+    turn: TurnState,
+    attention: Vec<AttentionCause>,
+    recent: Vec<Value>,
+    as_of_seq: u64,
+) -> Reply {
     let s = ThreadSnapshot {
         thread: ThreadInfo {
             thread_id: T,
@@ -87,9 +98,9 @@ fn snapshot(task: TaskState, recent: Vec<Value>, as_of_seq: u64) -> Reply {
             role: ThreadRole::Standard,
             closed: false,
             process_state: ProcessState::Running,
-            turn_state: TurnState::Idle,
+            turn_state: turn,
             task_state: task,
-            attention: Vec::new(),
+            attention,
         },
         launch: Some(LaunchInfo {
             launch_id: L,
@@ -327,6 +338,26 @@ fn task_report() {
     assert_eq!(code, ExitCode::Ok, "{err}");
     assert_eq!(out_json(&out)["task_summary"], "stuck", "{out}");
     assert_eq!(stub.gets(), 4);
+
+    // The snapshot no longer shows the outcome but `needs-owner` holds on it (an open card, or
+    // attention): that match, without a report and without another poll.
+    for (turn, attention) in [
+        (TurnState::AwaitingApproval, Vec::new()),
+        (TurnState::Running, vec![AttentionCause::ResumeBlocked]),
+    ] {
+        let stub = Stub::start(vec![
+            task(TaskState::Completed),
+            snapshot_with(TaskState::Active, turn, attention.clone(), vec![], 5),
+        ]);
+        let (code, out, err) = run(&stub, wait(LONG));
+        assert_eq!(code, ExitCode::Ok, "{err}");
+        let v = out_json(&out);
+        assert!(v.get("task_summary").is_none(), "{out}");
+        assert_eq!(v["task_state"], "active", "{out}");
+        assert_eq!(v["turn_state"], json!(turn), "{out}");
+        assert_eq!(v["attention_count"], attention.len(), "{out}");
+        assert_eq!(stub.gets(), 2);
+    }
 
     // The report read has its own cutoff: a snapshot answered past the wait's `--timeout`
     // still counts.

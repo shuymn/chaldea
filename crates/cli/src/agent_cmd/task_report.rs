@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use chaldea_core::event::{EventEnvelope, TypedEvent};
 use chaldea_core::ids::{Epoch, StreamId, ThreadId};
+use chaldea_core::state::TurnState;
 use chaldea_core::sync::{EventsResponse, StreamSnapshot, ThreadSnapshot, ThreadSummary};
 
 use super::input_wait::summary_of;
@@ -23,7 +24,10 @@ pub(super) enum Report {
     /// The snapshot's summary, with its task outcome, and the summary of its `task_set`
     /// (`None` for a `task_set` without one).
     Matched(ThreadSummary, Option<String>),
-    /// The snapshot shows no task outcome any more: the wait polls on.
+    /// The snapshot shows no task outcome any more, but `needs-owner` holds on it: its
+    /// summary, matched without a report.
+    NeedsOwner(ThreadSummary),
+    /// The snapshot shows neither a task outcome nor `needs-owner`: the wait polls on.
     NoLonger,
     /// The report could not be read: why.
     Unavailable(String),
@@ -107,7 +111,12 @@ impl Client<'_> {
             Err(e) => return Report::Unavailable(reason(e)),
         };
         if !task_outcome(snap.snapshot.thread.task_state) {
-            return Report::NoLonger;
+            let th = &snap.snapshot.thread;
+            return if !th.attention.is_empty() || th.turn_state == TurnState::AwaitingApproval {
+                Report::NeedsOwner(summary_of(&snap.snapshot))
+            } else {
+                Report::NoLonger
+            };
         }
         let recent = snap
             .snapshot
