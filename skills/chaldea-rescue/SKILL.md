@@ -25,7 +25,7 @@ Run a command only when the human asked for that action on that thread, and only
 - Pass each value as exactly one literal argument, with no shell expansion: `<text>` after `--`, and `<path>` as an absolute path in `--cwd=<path>`. Use one of these ways, and hand back if none of them passes the value exactly:
   - Start the `chaldea` executable itself (`chaldea.exe` on Windows, never a `.cmd` or `.bat` wrapper) with an argument array, one element per argument, through a process API that passes each element unchanged. Not `Start-Process -ArgumentList`, which joins the elements into one command line.
   - On macOS, in a POSIX shell, quote with single quotes, writing an embedded `'` as `'\''`.
-  - On Windows, only the argument array above: never a PowerShell, `cmd.exe`, or MSYS2/Git Bash command line, which can rewrite a value (by version, mode, or path conversion). Without an argument array, hand back.
+  - On Windows, in PowerShell running `chaldea.exe` itself, a nonempty value made only of ASCII letters, digits, `-`, and `_` (an id, a key name such as `ctrl_c`, an outcome) in single quotes, each key its own argument (`'down' 'enter'`): Windows PowerShell 5.1 and PowerShell 7 pass such a value unchanged in every mode. Every other value, `<text>` and `<path>` included, needs the argument array above. Never a `cmd.exe` or MSYS2/Git Bash command line, which can rewrite a value (by expansion or path conversion).
 - A value containing a NUL character cannot be passed as an argument: hand back.
 
 | Command | Pinned form | Confirm |
