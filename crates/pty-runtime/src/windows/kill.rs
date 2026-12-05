@@ -116,6 +116,10 @@ enum Candidate<H> {
     Read(u64, H),
     /// Gone before the open, or a member of the job: not a descendant to take.
     Skip,
+    /// Opened, but its membership or creation time could not be read: the handle keeps its
+    /// pid until the walk's next snapshot tells gone from unreadable.
+    Unread(H),
+    /// Not opened, though not gone.
     Unreadable,
     Cut,
 }
@@ -764,6 +768,7 @@ impl<O: JobOs> Call<'_, O> {
         let Some(listed) = list_members(os, until) else {
             return false;
         };
+        let mut members_unread = Vec::new();
         for pid in listed {
             if pid == leader_pid || reserved(pid, me) || self.members.contains_key(&pid) {
                 continue;
@@ -773,6 +778,7 @@ impl<O: JobOs> Call<'_, O> {
                     self.members.insert(pid, (t, h));
                 }
                 Candidate::Skip => {}
+                Candidate::Unread(h) => members_unread.push((pid, h)),
                 Candidate::Unreadable => unresolved.push(unread(pid)),
                 Candidate::Cut => return false,
             }
@@ -793,6 +799,12 @@ impl<O: JobOs> Call<'_, O> {
         let Ok(mut rows) = os.snapshot(until) else {
             return false;
         };
+        // An unreadable member the snapshot lacks is gone.
+        for (pid, _h) in members_unread {
+            if rows.iter().any(|r| r.0 == pid) {
+                unresolved.push(unread(pid));
+            }
+        }
         let mut seen: HashSet<u32> = HashSet::new();
         loop {
             let wave: Vec<(u32, u32)> = rows
@@ -810,6 +822,7 @@ impl<O: JobOs> Call<'_, O> {
             }
             // (pid, ppid, start, handle, start equal to the parent's)
             let mut opened = Vec::new();
+            let mut unread_open = Vec::new();
             for (pid, ppid) in wave {
                 seen.insert(pid);
                 let parent_start = parents[&ppid];
@@ -818,12 +831,13 @@ impl<O: JobOs> Call<'_, O> {
                         opened.push((pid, ppid, t, h, t == parent_start));
                     }
                     Candidate::Read(..) | Candidate::Skip => {}
+                    Candidate::Unread(h) => unread_open.push((pid, h)),
                     Candidate::Unreadable => unresolved.push(unread(pid)),
                     Candidate::Cut => return false,
                 }
             }
-            if opened.is_empty() {
-                continue;
+            if opened.is_empty() && unread_open.is_empty() {
+                return true;
             }
             // One post-open snapshot for the wave, taken while each handle reserves its pid.
             if expired(os, until) {
@@ -832,11 +846,22 @@ impl<O: JobOs> Call<'_, O> {
             let Ok(next) = os.snapshot(until) else {
                 return false;
             };
+            let by_pid: HashMap<u32, u32> = next.iter().copied().collect();
+            for (pid, _h) in unread_open {
+                if by_pid.contains_key(&pid) {
+                    unresolved.push(unread(pid));
+                }
+            }
             for (pid, ppid, t, h, equal) in opened {
-                match next.iter().find(|r| r.0 == pid) {
+                match by_pid.get(&pid) {
+                    // Gone while a listed row still reports it as parent: that child cannot
+                    // be placed under a verified parent.
+                    None if next.iter().any(|r| r.1 == pid) => {
+                        unresolved.push(held_identity(pid, t));
+                    }
                     // Gone, or reported with another parent: not a descendant.
                     None => {}
-                    Some(&(_, reported)) if reported != ppid => {}
+                    Some(&reported) if reported != ppid => {}
                     Some(_) if equal => unresolved.push(held_identity(pid, t)),
                     Some(_) => {
                         st.held.insert((pid, t), h);
@@ -884,14 +909,14 @@ impl<O: JobOs> Call<'_, O> {
         match self.os.in_job(&h) {
             Ok(member) if member == outside => return Candidate::Skip,
             Ok(_) => {}
-            Err(_) => return Candidate::Unreadable,
+            Err(_) => return Candidate::Unread(h),
         }
         if expired(self.os, until) {
             return Candidate::Cut;
         }
         match self.os.creation_time(&h) {
             Ok(t) => Candidate::Read(t, h),
-            Err(_) => Candidate::Unreadable,
+            Err(_) => Candidate::Unread(h),
         }
     }
 
@@ -2529,5 +2554,78 @@ mod tests {
         let r = kill_unread_leader(&os, os.at(300));
         incomplete(&r);
         assert!(os.live(400, 2_000));
+    }
+
+    /// X2c-4: an opened candidate missing from the post-open snapshot while a row there
+    /// still reports it as parent: its child cannot be placed, so no proof.
+    #[test]
+    fn an_opened_escape_gone_with_a_live_child_cannot_prove() {
+        let os = Os::new();
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        os.add(400, child(1_200, 300));
+        *os.hook.borrow_mut() = Some(Box::new(|c, os| {
+            if matches!(c, C::Times(400)) && !os.procs.borrow().contains_key(&500) {
+                os.add(500, child(1_300, 400));
+                os.set(400, |p| p.alive = false);
+            }
+        }));
+        let r = os.kill(&[], os.at(5_000), &state());
+        assert!(
+            !r.tree_dead || !os.live(500, 1_300),
+            "proved death over a live descendant: {r:?}"
+        );
+    }
+
+    /// X2c-4: an opened candidate whose reads fail because it exited, absent from the
+    /// post-open snapshot, is gone; one still listed stays unresolved.
+    #[test]
+    fn an_opened_unreadable_candidate_is_resolved_by_the_snapshot() {
+        for exits in [true, false] {
+            let os = Os::new();
+            os.set(L, |p| p.alive = false);
+            os.add(400, child(2_000, L));
+            *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
+                if matches!(c, C::InJob(400)) {
+                    os.set(400, |p| {
+                        p.in_job_error = true;
+                        p.alive = !exits;
+                    });
+                }
+            }));
+            let r = os.kill(&[], os.at(300), &state());
+            if exits {
+                assert!(r.tree_dead && !pids(&r).contains(&400), "{r:?}");
+            } else {
+                incomplete(&r);
+                assert!(pids(&r).contains(&400), "{r:?}");
+            }
+        }
+    }
+
+    /// X2c-3: the same for a listed member: gone from the walk's snapshot, it is gone.
+    #[test]
+    fn an_opened_unreadable_member_is_resolved_by_the_snapshot() {
+        for exits in [true, false] {
+            let os = Os::new();
+            os.add(300, proc(1_100, true));
+            *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
+                if matches!(c, C::InJob(300)) {
+                    os.set(300, |p| {
+                        p.in_job_error = true;
+                        if exits {
+                            p.alive = false;
+                        }
+                    });
+                }
+            }));
+            let r = os.kill(&[], os.at(300), &state());
+            if exits {
+                assert!(r.tree_dead, "{r:?}");
+            } else {
+                incomplete(&r);
+                assert!(pids(&r).contains(&300), "{r:?}");
+            }
+        }
     }
 }
