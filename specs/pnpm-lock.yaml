@@ -9,8 +9,8 @@ importers:
   .:
     devDependencies:
       '@informalsystems/quint':
-        specifier: 0.33.1
-        version: 0.33.1
+        specifier: 0.34.0
+        version: 0.34.0
 
 packages:
 
@@ -28,8 +28,8 @@ packages:
     engines: {node: '>=6'}
     hasBin: true
 
-  '@informalsystems/quint@0.33.1':
-    resolution: {integrity: sha512-EYsgxr9SEsumYiix6pD8jbXPiPJoNbQaUxnrLE+dSVL+B9eQHPkVjSW7CBFEoBeMhau/1n70DAQOKvgxa1pVfw==}
+  '@informalsystems/quint@0.34.0':
+    resolution: {integrity: sha512-+lErYsupIixqctj52iu1ddw+0zQ5P9JUff66XjgNvxCVGht+SXT9OFuHVRbW5Wv25jYSe/A+w/lEar+Tu3SJbg==}
     engines: {node: '>=18'}
     hasBin: true
 
@@ -315,7 +315,7 @@ snapshots:
       protobufjs: 7.6.6
       yargs: 17.7.3
 
-  '@informalsystems/quint@0.33.1':
+  '@informalsystems/quint@0.34.0':
     dependencies:
       '@grpc/grpc-js': 1.14.7
       '@grpc/proto-loader': 0.7.15
