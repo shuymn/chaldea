@@ -604,8 +604,8 @@ fn restarts_keep_a_usable_saved_endpoint() {
     }
 }
 
-/// The daemon serves the MVP command table: an MVP command no PR has implemented yet answers
-/// 501 `not_implemented` and leaves no receipt.
+/// The daemon serves the MVP command table: an MVP command with no handler (the deferred
+/// `mailbox_send`) answers 501 `not_implemented` and leaves no receipt.
 #[test]
 fn mvp_command_is_501_without_receipt() {
     let _s = serial();
@@ -616,7 +616,7 @@ fn mvp_command_is_501_without_receipt() {
     let (status, body) = support::request_complete(
         port,
         "POST",
-        "/api/commands/task_set",
+        "/api/commands/mailbox_send",
         &token,
         Some(&format!(r#"{{"command_id":"{cmd}","args":{{}}}}"#)),
     );
