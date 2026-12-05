@@ -877,7 +877,7 @@ fn kill_task(
         let now = sup.now();
         let lock_by = (now + KILL_LOCK_WAIT).min(kill_end);
         let r = tracked.kill_by(extra, sup.real(lock_by), sup.real(kill_end));
-        tracing::info!(%launch, ?lock_by, attempt = ?r.attempt, method = %r.method, proved_at = ?r.proved_at, "kill call");
+        tracing::info!(%launch, ?lock_by, attempt = ?r.attempt, method = %r.method, proved_at = ?r.proved_at, outside = ?r.outside, "kill call");
         if proving(&r) {
             let _ = tx.send(r);
             break;

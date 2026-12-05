@@ -1,7 +1,8 @@
 //! The Windows tree kill (`docs/design/pty-windows.md` §2.5): job termination plus the
-//! verified recorded descendants of this call, death proven from the job's own count and
-//! the handles held. It runs over a [`JobOs`], so the unit tests drive it with a synthetic
-//! process table and clock on every OS.
+//! verified recorded descendants of this call and the processes a walk of the process list
+//! finds outside the job (`docs/design/x2c-packaged-escape.md` D1), death proven from the
+//! job's own count, the handles held, and a clean walk. It runs over a [`JobOs`], so the unit
+//! tests drive it with a synthetic process table and clock on every OS.
 
 use std::collections::{HashMap, HashSet};
 use std::io;
@@ -65,6 +66,8 @@ pub(crate) trait JobOs: ProcessOs {
     fn active_processes(&self) -> io::Result<u32>;
     fn job_pids(&self, capacity: usize) -> io::Result<PidList>;
     fn in_job(&self, h: &Self::Held) -> io::Result<bool>;
+    /// One process snapshot, `(pid, reported parent pid)` rows; no call at or after `until`.
+    fn snapshot(&self, until: Instant) -> io::Result<Vec<(u32, u32)>>;
 }
 
 /// The leader: its identity and the handle the child holds.
@@ -75,15 +78,19 @@ pub(crate) struct Leader<'a, H> {
     pub(crate) me: u32,
 }
 
-/// Verified extras' handles: the only state kept across calls.
+/// Verified extras' and found processes' handles: the only state kept across calls.
 pub(crate) struct KillState<H> {
     held: HashMap<(u32, u64), H>,
+    /// The keys of `held` a walk found: parents of every walk, kept after they signal until a
+    /// clean walk (x2c D1).
+    found: HashSet<(u32, u64)>,
 }
 
 impl<H> Default for KillState<H> {
     fn default() -> Self {
         KillState {
             held: HashMap::new(),
+            found: HashSet::new(),
         }
     }
 }
@@ -93,6 +100,22 @@ impl<H> KillState<H> {
     pub(crate) fn held_count(&self) -> usize {
         self.held.len()
     }
+}
+
+/// One candidate of a walk, opened and read.
+enum Candidate<H> {
+    Read(u64, H),
+    /// For a candidate a member of the job, for a member not one: not a process to take.
+    Skip,
+    /// Gone at the open (`ERROR_INVALID_PARAMETER`): gone, unless the walk's next snapshot
+    /// lists a row naming it as parent.
+    Gone,
+    /// Opened, but its membership or creation time could not be read: the handle keeps its
+    /// pid until the walk's next snapshot tells gone from unreadable.
+    Unread(H),
+    /// Not opened, though not gone.
+    Unreadable,
+    Cut,
 }
 
 /// The result of one `open_verified`.
@@ -144,17 +167,8 @@ pub(crate) fn open_verified<O: ProcessOs>(
     start: u64,
     deadline: Instant,
 ) -> Opened<O::Held> {
-    if expired(os, deadline) {
+    let Some(opened) = open_for_kill(os, pid, deadline) else {
         return Opened::Cut;
-    }
-    let opened = match os.open_process(pid, Access::Kill) {
-        Err(e) if code(&e) == Some(ERROR_ACCESS_DENIED) => {
-            if expired(os, deadline) {
-                return Opened::Cut;
-            }
-            os.open_process(pid, Access::Wait)
-        }
-        r => r,
     };
     let h = match opened {
         Ok(h) => h,
@@ -168,6 +182,24 @@ pub(crate) fn open_verified<O: ProcessOs>(
         Ok(t) if t == start => Opened::Held(h),
         Ok(_) => Opened::Stale,
         Err(_) => Opened::Unverifiable,
+    }
+}
+
+/// Opens `pid` with terminate rights, falling back to query and wait on
+/// `ERROR_ACCESS_DENIED`, checking the clock before each open; `None` when the deadline came
+/// first.
+fn open_for_kill<O: ProcessOs>(os: &O, pid: u32, deadline: Instant) -> Option<io::Result<O::Held>> {
+    if expired(os, deadline) {
+        return None;
+    }
+    match os.open_process(pid, Access::Kill) {
+        Err(e) if code(&e) == Some(ERROR_ACCESS_DENIED) => {
+            if expired(os, deadline) {
+                return None;
+            }
+            Some(os.open_process(pid, Access::Wait))
+        }
+        r => Some(r),
     }
 }
 
@@ -240,13 +272,26 @@ fn split(extra: &[ProcessIdentity], me: u32) -> Supplied {
         }
         let start = id.start_time.parse::<u64>().ok();
         match start {
-            Some(t) if id.pid != 0 && id.pid != SYSTEM_PID && id.pid != me => {
+            Some(t) if !reserved(id.pid, me) => {
                 s.wanted.push((id.pid, t, id.clone()));
             }
             _ => s.malformed.push(id.clone()),
         }
     }
     s
+}
+
+fn reserved(pid: u32, me: u32) -> bool {
+    pid == 0 || pid == SYSTEM_PID || pid == me
+}
+
+/// An identity whose creation time could not be read.
+fn unread(pid: u32) -> ProcessIdentity {
+    ProcessIdentity {
+        pid,
+        start_time: String::new(),
+        group: String::new(),
+    }
 }
 
 fn held_identity(pid: u32, start: u64) -> ProcessIdentity {
@@ -285,12 +330,13 @@ fn report(method: &str, attempt: KillAttempt, survivors: Vec<ProcessIdentity>) -
         survivors,
         attempt,
         proved_at: None,
+        outside: Vec::new(),
     }
 }
 
-/// The report of a proof: `proved_at` is the clock read right after the proving read, taken
-/// before any handle is released.
-fn proved<O: JobOs>(call: &Call<'_, O>) -> KillReport {
+/// The report of a proof: `proved_at` is the clock read right after the clean walk that
+/// completed it, taken before any handle is released.
+fn proved<O: JobOs>(call: &mut Call<'_, O>, proved_at: Instant) -> KillReport {
     KillReport {
         method: METHOD.to_owned(),
         tree_dead: true,
@@ -300,7 +346,8 @@ fn proved<O: JobOs>(call: &Call<'_, O>) -> KillReport {
         } else {
             KillAttempt::AlreadyDead
         },
-        proved_at: call.observed_at,
+        proved_at: Some(proved_at),
+        outside: std::mem::take(&mut call.outside),
     }
 }
 
@@ -390,7 +437,12 @@ pub(crate) fn kill_tree<O: JobOs>(
         snapshot_taken: false,
         malformed: !supplied.malformed.is_empty(),
         terminated: false,
-        observed_at: None,
+        members: HashMap::new(),
+        found_signalled: HashSet::new(),
+        outside: Vec::new(),
+        walk_unresolved: Vec::new(),
+        walk_failed: false,
+        opening_walked: false,
     };
     let wanted: Vec<(u32, u64)> = supplied.wanted.iter().map(|w| (w.0, w.1)).collect();
     for w in &wanted {
@@ -407,8 +459,14 @@ pub(crate) fn kill_tree<O: JobOs>(
     }
 
     // 3. Opening check: an already dead tree is proven with no termination call.
-    if call.opening_check(&mut st, &wanted) {
-        return proved(&call);
+    if let Some(at) = call.opening_check(&mut st, &wanted) {
+        return proved(&mut call, at);
+    }
+
+    // 3a. One pre-kill walk, cut off at half the remaining budget so time to signal stays.
+    if !call.expired() && !call.opening_walked {
+        let cutoff = call.pre_kill_cutoff();
+        call.walk(&mut st, cutoff);
     }
 
     // 4. Terminate. Failures are not recorded as proof either way: step 5 reads.
@@ -437,13 +495,19 @@ pub(crate) fn kill_tree<O: JobOs>(
         call.last_count = count.as_ref().ok().copied();
         match count {
             Ok(0) => {
-                call.observed_at = Some(os.now());
                 call.snapshot = None;
                 if call.wait_handles(&mut st) {
                     progress = true;
                 }
-                if call.proven(&st, &wanted) {
-                    return proved(&call);
+                if call.all_signalled(&st, &wanted) {
+                    // The proof walk: started after every handle was seen signalled.
+                    if call.walk(&mut st, deadline) {
+                        progress = true;
+                    } else if call.walks_clean() {
+                        let at = os.now();
+                        call.release_found(&mut st);
+                        return proved(&mut call, at);
+                    }
                 }
             }
             Ok(_) => {
@@ -471,7 +535,8 @@ pub(crate) fn kill_tree<O: JobOs>(
     }
 
     // 6. At the deadline.
-    let method = if call.last_count == Some(0) {
+    let found_live = st.found.iter().any(|k| !call.found_signalled.contains(k));
+    let method = if call.last_count == Some(0) && call.walks_clean() && !found_live {
         METHOD
     } else {
         METHOD_INCOMPLETE
@@ -481,19 +546,26 @@ pub(crate) fn kill_tree<O: JobOs>(
     } else {
         vec![leader.identity.clone()]
     };
-    let held = st.held.keys().map(|&(p, t)| held_identity(p, t)).collect();
+    // A find seen signalled stays held as a parent only: it is no survivor.
+    let held = st
+        .held
+        .keys()
+        .filter(|k| !call.found_signalled.contains(k))
+        .map(|&(p, t)| held_identity(p, t))
+        .collect();
     let unresolved = supplied
         .wanted
         .iter()
         .filter(|w| !call.resolved.contains(&(w.0, w.1)))
         .map(|w| w.2.clone())
+        .chain(std::mem::take(&mut call.walk_unresolved))
         .collect();
     let attempt = if call.terminated {
         KillAttempt::Signalled
     } else {
         KillAttempt::NotAttempted
     };
-    report(
+    let mut r = report(
         method,
         attempt,
         dedup([
@@ -503,7 +575,9 @@ pub(crate) fn kill_tree<O: JobOs>(
             unresolved,
             supplied.malformed,
         ]),
-    )
+    );
+    r.outside = call.outside;
+    r
 }
 
 struct Call<'a, O: JobOs> {
@@ -520,9 +594,22 @@ struct Call<'a, O: JobOs> {
     malformed: bool,
     /// A `terminate_job` or `terminate` call was made in this call.
     terminated: bool,
-    /// The clock read right after the latest observation that counts toward the proof (a
-    /// zero count, or a handle seen signalled), before a signalled handle is released.
-    observed_at: Option<Instant>,
+    /// Job members verified in this call, by pid: start and handle, held to the call's end so
+    /// each stays a walk parent after it leaves the job.
+    members: HashMap<u32, (u64, O::Held)>,
+    /// Found keys seen signalled in this call: not terminated again, released after a clean
+    /// walk.
+    found_signalled: HashSet<(u32, u64)>,
+    /// The processes this call's walks found.
+    outside: Vec<ProcessIdentity>,
+    /// The candidates and members this call's walks could not resolve: each blocks the
+    /// call's proof.
+    walk_unresolved: Vec<ProcessIdentity>,
+    /// A walk of this call failed or was cut off: the call cannot prove death, though it
+    /// goes on terminating within its budget. A walk not attempted is no failure.
+    walk_failed: bool,
+    /// The opening check walked: that walk is the call's pre-kill walk.
+    opening_walked: bool,
 }
 
 impl<O: JobOs> Call<'_, O> {
@@ -530,9 +617,12 @@ impl<O: JobOs> Call<'_, O> {
         expired(self.os, self.deadline)
     }
 
-    /// `terminate()` on each held handle while time remains.
+    /// `terminate()` on each held handle not seen signalled while time remains.
     fn terminate_held(&mut self, st: &KillState<O::Held>) {
-        for h in st.held.values() {
+        for (k, h) in &st.held {
+            if self.found_signalled.contains(k) {
+                continue;
+            }
             if self.expired() {
                 break;
             }
@@ -558,7 +648,7 @@ impl<O: JobOs> Call<'_, O> {
     }
 
     /// Waits on the leader and each held handle under the clock rules; releases each held
-    /// handle seen signalled. True when some handle signalled.
+    /// extra seen signalled and marks a found one. True when some handle signalled.
     fn wait_handles(&mut self, st: &mut KillState<O::Held>) -> bool {
         let mut any = false;
         if !self.leader_dead {
@@ -566,13 +656,15 @@ impl<O: JobOs> Call<'_, O> {
                 return any;
             };
             if self.os.signalled(self.leader.handle, wait).unwrap_or(false) {
-                self.observed_at = Some(self.os.now());
                 self.leader_dead = true;
                 any = true;
             }
         }
         let keys: Vec<(u32, u64)> = st.held.keys().copied().collect();
         for k in keys {
+            if self.found_signalled.contains(&k) {
+                continue;
+            }
             let Some(wait) = budget(self.os, self.deadline, PROOF_WAIT) else {
                 break;
             };
@@ -581,64 +673,322 @@ impl<O: JobOs> Call<'_, O> {
                 .get(&k)
                 .is_some_and(|h| self.os.signalled(h, wait).unwrap_or(false))
             {
-                self.observed_at = Some(self.os.now());
-                st.held.remove(&k);
+                self.signalled(st, k);
                 any = true;
             }
         }
         any
     }
 
-    fn proven(&self, st: &KillState<O::Held>, wanted: &[(u32, u64)]) -> bool {
+    /// A held handle seen signalled: an extra is released, a found one kept as a parent.
+    fn signalled(&mut self, st: &mut KillState<O::Held>, k: (u32, u64)) {
+        if st.found.contains(&k) {
+            self.found_signalled.insert(k);
+        } else {
+            st.held.remove(&k);
+        }
+    }
+
+    /// Releases the found handles seen signalled (after a clean walk).
+    fn release_found(&mut self, st: &mut KillState<O::Held>) {
+        for k in self.found_signalled.drain() {
+            st.held.remove(&k);
+            st.found.remove(&k);
+        }
+    }
+
+    /// Today's proof rule, a found handle counting once seen signalled; the proof also needs
+    /// a clean walk after it.
+    fn all_signalled(&self, st: &KillState<O::Held>, wanted: &[(u32, u64)]) -> bool {
         self.leader_dead
-            && st.held.is_empty()
+            && st.held.keys().all(|k| self.found_signalled.contains(k))
             && !self.malformed
             && wanted.iter().all(|w| self.resolved.contains(w))
     }
 
-    /// Step 3: a zero count read, every handle signalled with a zero wait, every supplied
-    /// identity resolved, and no malformed entry.
-    fn opening_check(&mut self, st: &mut KillState<O::Held>, wanted: &[(u32, u64)]) -> bool {
-        if self.malformed || !wanted.iter().all(|w| self.resolved.contains(w)) {
+    /// Half of the remaining budget from now.
+    fn pre_kill_cutoff(&self) -> Instant {
+        let now = self.os.now();
+        now + self.deadline.saturating_duration_since(now) / 2
+    }
+
+    /// One walk of x2c D1 until `until` (capped at the deadline): verifies new job members,
+    /// then takes the snapshot's descendants of every parent in waves, one post-open snapshot
+    /// per wave. Records what it could not resolve and whether it failed; true when it found
+    /// a process.
+    fn walk(&mut self, st: &mut KillState<O::Held>, until: Instant) -> bool {
+        let until = until.min(self.deadline);
+        let mut unresolved = Vec::new();
+        let mut found = false;
+        let finished = self.walk_waves(st, until, &mut unresolved, &mut found);
+        for id in unresolved {
+            if !self.walk_unresolved.iter().any(|u| u.pid == id.pid) {
+                self.walk_unresolved.push(id);
+            }
+        }
+        self.walk_failed |= !finished;
+        found
+    }
+
+    /// No walk of this call failed or left a candidate or member unresolved.
+    fn walks_clean(&self) -> bool {
+        !self.walk_failed && self.walk_unresolved.is_empty()
+    }
+
+    fn walk_waves(
+        &mut self,
+        st: &mut KillState<O::Held>,
+        until: Instant,
+        unresolved: &mut Vec<ProcessIdentity>,
+        found: &mut bool,
+    ) -> bool {
+        let os = self.os;
+        let me = self.leader.me;
+        let leader_pid = self.leader.identity.pid;
+        // The identity's start, else (its read at spawn failed) the leader's own handle; a
+        // leader whose creation time cannot be read is no parent, and the walk is unfinished.
+        let leader_start = match self.leader.identity.start_time.parse::<u64>() {
+            Ok(t) => t,
+            Err(_) => {
+                if expired(os, until) {
+                    return false;
+                }
+                match os.creation_time(self.leader.handle) {
+                    Ok(t) => t,
+                    Err(_) => return false,
+                }
+            }
+        };
+        // Members.
+        let Some(listed) = list_members(os, until) else {
+            return false;
+        };
+        let mut members_unread = Vec::new();
+        let mut members_gone = Vec::new();
+        for pid in listed {
+            if pid == leader_pid || reserved(pid, me) || self.members.contains_key(&pid) {
+                continue;
+            }
+            match self.member(pid, until) {
+                Candidate::Read(t, h) => {
+                    self.members.insert(pid, (t, h));
+                }
+                Candidate::Skip => {}
+                Candidate::Gone => members_gone.push(pid),
+                Candidate::Unread(h) => members_unread.push((pid, h)),
+                Candidate::Unreadable => unresolved.push(unread(pid)),
+                Candidate::Cut => return false,
+            }
+        }
+        // Parents.
+        let mut parents: HashMap<u32, u64> = HashMap::new();
+        parents.insert(leader_pid, leader_start);
+        for (pid, (t, _)) in &self.members {
+            parents.insert(*pid, *t);
+        }
+        for &(pid, t) in &st.found {
+            parents.insert(pid, t);
+        }
+        // Waves.
+        if expired(os, until) {
             return false;
         }
-        if self.expired() {
+        let Ok(mut rows) = os.snapshot(until) else {
             return false;
+        };
+        // An unreadable member is gone only when the snapshot lists neither it nor a row
+        // naming it as parent.
+        for (pid, _h) in members_unread {
+            if rows.iter().any(|r| r.0 == pid || r.1 == pid) {
+                unresolved.push(unread(pid));
+            }
+        }
+        // A member gone at its open whose child the snapshot lists: that child cannot be
+        // placed under a verified parent.
+        for pid in members_gone {
+            if rows.iter().any(|r| r.1 == pid) {
+                unresolved.push(unread(pid));
+            }
+        }
+        let mut seen: HashSet<u32> = HashSet::new();
+        loop {
+            let wave: Vec<(u32, u32)> = rows
+                .iter()
+                .filter(|(pid, ppid)| {
+                    parents.contains_key(ppid)
+                        && !parents.contains_key(pid)
+                        && !reserved(*pid, me)
+                        && !seen.contains(pid)
+                })
+                .copied()
+                .collect();
+            if wave.is_empty() {
+                return true;
+            }
+            // (pid, ppid, start, handle, start equal to the parent's)
+            let mut opened = Vec::new();
+            let mut unread_open = Vec::new();
+            let mut gone_open = Vec::new();
+            for (pid, ppid) in wave {
+                seen.insert(pid);
+                let parent_start = parents[&ppid];
+                match self.candidate(pid, until) {
+                    Candidate::Read(t, h) if t >= parent_start => {
+                        opened.push((pid, ppid, t, h, t == parent_start));
+                    }
+                    Candidate::Read(..) | Candidate::Skip => {}
+                    Candidate::Gone => gone_open.push(pid),
+                    Candidate::Unread(h) => unread_open.push((pid, h)),
+                    Candidate::Unreadable => unresolved.push(unread(pid)),
+                    Candidate::Cut => return false,
+                }
+            }
+            if opened.is_empty() && unread_open.is_empty() && gone_open.is_empty() {
+                return true;
+            }
+            // One post-open snapshot for the wave, taken while each handle reserves its pid.
+            if expired(os, until) {
+                return false;
+            }
+            let Ok(next) = os.snapshot(until) else {
+                return false;
+            };
+            let by_pid: HashMap<u32, u32> = next.iter().copied().collect();
+            // The same rule for an opened candidate whose reads failed.
+            for (pid, _h) in unread_open {
+                if by_pid.contains_key(&pid) || next.iter().any(|r| r.1 == pid) {
+                    unresolved.push(unread(pid));
+                }
+            }
+            // A candidate gone at its open whose child the snapshot lists.
+            for pid in gone_open {
+                if next.iter().any(|r| r.1 == pid) {
+                    unresolved.push(unread(pid));
+                }
+            }
+            for (pid, ppid, t, h, equal) in opened {
+                match by_pid.get(&pid) {
+                    // Gone while a listed row still reports it as parent: that child cannot
+                    // be placed under a verified parent.
+                    None if next.iter().any(|r| r.1 == pid) => {
+                        unresolved.push(held_identity(pid, t));
+                    }
+                    // Gone, or reported with another parent: not a descendant.
+                    None => {}
+                    Some(&reported) if reported != ppid => {}
+                    Some(_) if equal => unresolved.push(held_identity(pid, t)),
+                    Some(_) => {
+                        st.held.insert((pid, t), h);
+                        st.found.insert((pid, t));
+                        parents.insert(pid, t);
+                        self.outside.push(held_identity(pid, t));
+                        *found = true;
+                    }
+                }
+            }
+            rows = next;
+        }
+    }
+
+    /// A listed pid as a member: opened for query and wait, membership and creation time read
+    /// on that handle. Not in the job: a pid a new process took.
+    fn member(&self, pid: u32, until: Instant) -> Candidate<O::Held> {
+        if expired(self.os, until) {
+            return Candidate::Cut;
+        }
+        self.read(self.os.open_process(pid, Access::Wait), until, false)
+    }
+
+    /// A walk candidate, opened as `open_verified` opens; a member of the job is skipped.
+    fn candidate(&self, pid: u32, until: Instant) -> Candidate<O::Held> {
+        let Some(opened) = open_for_kill(self.os, pid, until) else {
+            return Candidate::Cut;
+        };
+        self.read(opened, until, true)
+    }
+
+    /// An open's result, then membership and creation time on its handle; `outside` wants a
+    /// non-member, else a member.
+    fn read(
+        &self,
+        opened: io::Result<O::Held>,
+        until: Instant,
+        outside: bool,
+    ) -> Candidate<O::Held> {
+        let h = match opened {
+            Ok(h) => h,
+            Err(e) if code(&e) == Some(ERROR_INVALID_PARAMETER) => return Candidate::Gone,
+            Err(_) => return Candidate::Unreadable,
+        };
+        if expired(self.os, until) {
+            return Candidate::Cut;
+        }
+        match self.os.in_job(&h) {
+            Ok(member) if member == outside => return Candidate::Skip,
+            Ok(_) => {}
+            Err(_) => return Candidate::Unread(h),
+        }
+        if expired(self.os, until) {
+            return Candidate::Cut;
+        }
+        match self.os.creation_time(&h) {
+            Ok(t) => Candidate::Read(t, h),
+            Err(_) => Candidate::Unread(h),
+        }
+    }
+
+    /// Step 3: a zero count read, every handle signalled with a zero wait, every supplied
+    /// identity resolved, no malformed entry, then a clean walk; the proof's time.
+    fn opening_check(
+        &mut self,
+        st: &mut KillState<O::Held>,
+        wanted: &[(u32, u64)],
+    ) -> Option<Instant> {
+        if self.malformed || !wanted.iter().all(|w| self.resolved.contains(w)) {
+            return None;
+        }
+        if self.expired() {
+            return None;
         }
         let count = self.os.active_processes();
         self.last_count = count.as_ref().ok().copied();
         if count.ok() != Some(0) {
-            return false;
+            return None;
         }
-        self.observed_at = Some(self.os.now());
         if self.expired() {
-            return false;
+            return None;
         }
         if !self
             .os
             .signalled(self.leader.handle, Duration::ZERO)
             .unwrap_or(false)
         {
-            return false;
+            return None;
         }
-        self.observed_at = Some(self.os.now());
         self.leader_dead = true;
         let keys: Vec<(u32, u64)> = st.held.keys().copied().collect();
         for k in keys {
             if self.expired() {
-                return false;
+                return None;
             }
             let signalled = st
                 .held
                 .get(&k)
                 .is_some_and(|h| self.os.signalled(h, Duration::ZERO).unwrap_or(false));
             if !signalled {
-                return false;
+                return None;
             }
-            self.observed_at = Some(self.os.now());
-            st.held.remove(&k);
+            self.signalled(st, k);
         }
-        true
+        // A dead leader's or found process's outside child may live: walk before the proof.
+        let cutoff = self.pre_kill_cutoff();
+        self.opening_walked = true;
+        if self.walk(st, cutoff) || !self.walks_clean() {
+            return None;
+        }
+        let at = self.os.now();
+        self.release_found(st);
+        Some(at)
     }
 }
 
@@ -665,6 +1015,7 @@ mod tests {
         InJob(u32),
         Signalled(u32, Duration),
         Terminate(u32),
+        Snapshot,
     }
 
     #[derive(Debug, Clone)]
@@ -681,6 +1032,10 @@ mod tests {
         times_error: bool,
         /// Closing a handle opened on it advances the clock this much.
         close_cost: Option<Duration>,
+        /// The reported parent's pid (0: none).
+        ppid: u32,
+        /// `in_job` on it fails.
+        in_job_error: bool,
     }
 
     fn proc(start: u64, in_job: bool) -> P {
@@ -694,6 +1049,16 @@ mod tests {
             open_error: None,
             times_error: false,
             close_cost: None,
+            ppid: 0,
+            in_job_error: false,
+        }
+    }
+
+    /// A process outside the job reported as `ppid`'s child.
+    fn child(start: u64, ppid: u32) -> P {
+        P {
+            ppid,
+            ..proc(start, false)
         }
     }
 
@@ -729,6 +1094,9 @@ mod tests {
         /// `job_pids` answers `TooSmall` below this capacity.
         list_needs: Cell<usize>,
         terminate_job_error: Cell<bool>,
+        snapshot_error: Cell<bool>,
+        /// Snapshot rows in descending pid order.
+        reverse_rows: Cell<bool>,
         /// Clock advance of every OS call (not `now`).
         cost: Cell<Duration>,
         hook: RefCell<Option<Hook>>,
@@ -747,6 +1115,8 @@ mod tests {
                 list_error: Cell::new(false),
                 list_needs: Cell::new(0),
                 terminate_job_error: Cell::new(false),
+                snapshot_error: Cell::new(false),
+                reverse_rows: Cell::new(false),
                 cost: Cell::new(Duration::ZERO),
                 hook: RefCell::new(None),
                 held_lock: RefCell::new(None),
@@ -964,11 +1334,33 @@ mod tests {
 
         fn in_job(&self, h: &H) -> io::Result<bool> {
             self.call(C::InJob(h.pid));
-            Ok(self
-                .procs
-                .borrow()
+            let procs = self.procs.borrow();
+            if procs.get(&h.pid).is_some_and(|p| p.in_job_error) {
+                return Err(e(ERROR_ACCESS_DENIED));
+            }
+            Ok(procs
                 .get(&h.pid)
                 .is_some_and(|p| p.start == h.start && p.in_job))
+        }
+
+        fn snapshot(&self, until: Instant) -> io::Result<Vec<(u32, u32)>> {
+            assert!(self.now() < until, "snapshot at or after its cutoff");
+            self.call(C::Snapshot);
+            if self.snapshot_error.get() {
+                return Err(e(ERROR_ACCESS_DENIED));
+            }
+            let mut rows: Vec<(u32, u32)> = self
+                .procs
+                .borrow()
+                .iter()
+                .filter(|(_, p)| self.alive(p))
+                .map(|(k, p)| (*k, p.ppid))
+                .collect();
+            rows.sort_unstable();
+            if self.reverse_rows.get() {
+                rows.reverse();
+            }
+            Ok(rows)
         }
     }
 
@@ -1200,7 +1592,8 @@ mod tests {
         let r = os.kill(&[], os.at(500), &state());
         assert_eq!(r.method, METHOD_INCOMPLETE);
         assert!(!pids(&r).contains(&300), "no snapshot: {r:?}");
-        assert_eq!(os.count(|c| matches!(c, C::JobPids(_))), 1, "taken once");
+        // The pre-kill walk's list and the survivor snapshot's, each once.
+        assert_eq!(os.count(|c| matches!(c, C::JobPids(_))), 2);
     }
 
     #[test]
@@ -1770,69 +2163,590 @@ mod tests {
             (r.tree_dead, r.attempt, r.proved_at),
             (false, KillAttempt::Signalled, None)
         );
-        // The last observation started before the deadline and finished after it: the
-        // proof counts, with a `proved_at` past the deadline.
+        // The last observation, the proof walk's snapshot, started before the deadline and
+        // finished after it: the proof counts, with a `proved_at` past the deadline.
+        let os = Os::new();
+        os.cost.set(Duration::from_millis(10));
+        let deadline = os.at(75);
+        let r = os.kill(&[], deadline, &state());
+        assert_eq!(
+            (r.tree_dead, r.attempt),
+            (true, KillAttempt::Signalled),
+            "{r:?}"
+        );
+        assert_eq!(r.proved_at, Some(os.at(80)), "{r:?}");
+        // The proving read is the clean walk's last snapshot, taken after the extra handle
+        // signalled and was closed (closing it costs 2 ms here): `proved_at` is the clock
+        // right after that snapshot. Once with the tree already dead (the opening check),
+        // once in the proof loop after termination, the extra the last to signal.
+        for (leader_alive, dies_ms, attempt) in [
+            (false, 4, KillAttempt::AlreadyDead),
+            (true, 50, KillAttempt::Signalled),
+        ] {
+            let os = Os::new();
+            os.cost.set(Duration::from_millis(1));
+            os.set(L, |p| p.alive = leader_alive);
+            os.add(200, proc(5, false));
+            os.set(200, |p| {
+                p.dies_at = Some(Duration::from_millis(dies_ms));
+                p.close_cost = Some(Duration::from_millis(2));
+            });
+            let seen = Rc::new(Cell::new(None));
+            let at = seen.clone();
+            *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
+                if matches!(c, C::Snapshot) {
+                    at.set(Some(os.now()));
+                }
+            }));
+            let r = os.kill(&[id(200, 5)], os.at(5_000), &state());
+            assert_eq!(
+                (r.tree_dead, r.attempt),
+                (true, attempt),
+                "{r:?} {:?}",
+                os.calls()
+            );
+            assert!(seen.get().is_some(), "{:?}", os.calls());
+            assert_eq!(r.proved_at, seen.get(), "{:?}", os.calls());
+        }
+    }
+
+    // ---- X2c: processes Windows placed outside the job (x2c-packaged-escape.md) ----
+
+    fn outside_pids(r: &KillReport) -> Vec<u32> {
+        r.outside.iter().map(|s| s.pid).collect()
+    }
+
+    /// X2c-1: member → outside child → no-job grandchild, rows in reverse order.
+    #[test]
+    fn outside_chain_is_found_and_ended() {
+        let os = Os::new();
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        os.add(400, child(1_200, 300));
+        os.add(500, child(1_300, 400));
+        os.reverse_rows.set(true);
+        let r = os.kill(&[], os.at(5_000), &state());
+        assert!(r.tree_dead, "{r:?}");
+        assert_eq!(outside_pids(&r), [400, 500]);
+        assert!(!os.live(400, 1_200) && !os.live(500, 1_300));
+        // Both waves ran in the pre-kill walk, before the job's termination.
+        let calls = os.calls();
+        let grandchild = calls.iter().position(|c| matches!(c, C::Open(500, _)));
+        let term = calls.iter().position(|c| *c == C::TerminateJob);
+        assert!(grandchild < term, "{calls:?}");
+    }
+
+    /// X2c-1: a grandchild's pid taken by an unrelated process before its open.
+    #[test]
+    fn a_pid_replaced_before_its_open_is_not_taken() {
+        let os = Os::new();
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        os.add(400, child(1_200, 300));
+        os.add(500, child(1_300, 400));
+        let replaced = Cell::new(false);
+        *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
+            if matches!(c, C::Open(500, _)) && !replaced.replace(true) {
+                os.procs.borrow_mut().insert(500, child(1_400, 999));
+            }
+        }));
+        let r = os.kill(&[], os.at(5_000), &state());
+        assert!(r.tree_dead, "{r:?}");
+        assert_eq!(outside_pids(&r), [400]);
+        assert!(os.live(500, 1_400), "the unrelated process survives");
+    }
+
+    /// X2c-1: a member leaves the job list (it ends) while the child it started after the
+    /// pre-kill walk lives; the member verified earlier in the call stays a parent.
+    #[test]
+    fn a_member_that_left_the_job_stays_a_parent() {
+        let os = Os::new();
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        *os.hook.borrow_mut() = Some(Box::new(|c, os| {
+            if matches!(c, C::TerminateJob) && !os.procs.borrow().contains_key(&400) {
+                os.procs.borrow_mut().insert(400, child(1_200, 300));
+            }
+        }));
+        let r = os.kill(&[], os.at(5_000), &state());
+        assert!(r.tree_dead, "{r:?}");
+        assert_eq!(outside_pids(&r), [400]);
+        assert!(!os.live(400, 1_200));
+    }
+
+    /// X2c-2: a dead leader, an empty job, and the leader's live outside child.
+    #[test]
+    fn the_opening_check_walks_before_already_dead() {
         let os = Os::new();
         os.set(L, |p| p.alive = false);
-        os.cost.set(Duration::from_millis(60));
-        let deadline = os.at(100);
-        let r = os.kill(&[], deadline, &state());
+        os.add(400, child(2_000, L));
+        let r = os.kill(&[], os.at(5_000), &state());
+        assert_eq!(
+            (r.tree_dead, r.attempt),
+            (true, KillAttempt::Signalled),
+            "{r:?}"
+        );
+        assert_eq!(outside_pids(&r), [400]);
+        assert!(!os.live(400, 2_000));
+        // A dead tree with no outside child is still proven without a signal.
+        let os = Os::new();
+        os.set(L, |p| p.alive = false);
+        let r = os.kill(&[], os.at(5_000), &state());
+        assert_eq!((r.tree_dead, r.attempt), (true, KillAttempt::AlreadyDead));
+        assert_eq!(signal_ops(&os), 0);
+    }
+
+    fn incomplete(r: &KillReport) {
+        assert_eq!(
+            (r.tree_dead, r.method.as_str()),
+            (false, METHOD_INCOMPLETE),
+            "{r:?}"
+        );
+    }
+
+    /// X2c-3: a failed snapshot leaves no proof.
+    #[test]
+    fn a_failed_snapshot_is_unproven() {
+        let os = Os::new();
+        os.set(L, |p| p.alive = false);
+        os.snapshot_error.set(true);
+        let r = os.kill(&[], os.at(300), &state());
+        incomplete(&r);
+        assert!(r.survivors.is_empty(), "no survivor invented: {r:?}");
+    }
+
+    /// X2c-3: a member whose membership cannot be read, though it ends with the job (no
+    /// reported parent, so it is never a walk candidate).
+    #[test]
+    fn an_unreadable_member_is_unproven() {
+        let os = Os::new();
+        os.add(300, proc(1_100, true));
+        os.set(300, |p| p.in_job_error = true);
+        let r = os.kill(&[], os.at(300), &state());
+        incomplete(&r);
+        assert!(pids(&r).contains(&300), "{r:?}");
+    }
+
+    /// X2c-3: a candidate that cannot be opened is a survivor, never terminated.
+    #[test]
+    fn an_unreadable_candidate_is_unproven() {
+        let os = Os::new();
+        os.set(L, |p| p.alive = false);
+        os.add(400, child(2_000, L));
+        os.set(400, |p| p.open_error = Some(ERROR_ACCESS_DENIED));
+        let r = os.kill(&[], os.at(300), &state());
+        incomplete(&r);
+        assert!(pids(&r).contains(&400), "{r:?}");
+        assert!(os.live(400, 2_000));
+        assert_eq!(os.count(|c| matches!(c, C::Terminate(400))), 0);
+    }
+
+    /// X2c-3: a found process opened without terminate rights, and one whose termination
+    /// succeeds but never signals.
+    #[test]
+    fn a_found_process_that_does_not_end_is_unproven() {
+        for deny in [true, false] {
+            let os = Os::new();
+            os.set(L, |p| p.alive = false);
+            os.add(400, child(2_000, L));
+            os.set(400, |p| {
+                p.deny_kill_access = deny;
+                p.immortal = !deny;
+            });
+            let r = os.kill(&[], os.at(300), &state());
+            incomplete(&r);
+            assert_eq!(outside_pids(&r), [400]);
+            assert!(pids(&r).contains(&400), "{r:?}");
+        }
+    }
+
+    /// X2c-3: only the pre-kill walk's first snapshot runs past its cutoff. Termination
+    /// still runs before the deadline, later walks find and end the member's outside child,
+    /// and the unfinished walk keeps the call unproven.
+    #[test]
+    fn the_pre_kill_walk_leaves_time_to_signal() {
+        let os = Os::new();
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        os.add(400, child(2_000, 300));
+        let stalled = Cell::new(false);
+        *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
+            if matches!(c, C::Snapshot) && !stalled.replace(true) {
+                os.now.set(os.now.get() + Duration::from_millis(300));
+            }
+        }));
+        let r = os.kill(&[], os.at(500), &state());
+        incomplete(&r);
+        let calls = os.calls();
+        let snap = calls.iter().position(|c| *c == C::Snapshot).unwrap();
+        let term = calls.iter().position(|c| *c == C::TerminateJob);
+        assert!(term.is_some_and(|t| t > snap), "{calls:?}");
+        assert!(!os.live(400, 2_000), "{calls:?}");
+    }
+
+    /// X2c-3: only the first member census fails; the member dies with the job unverified,
+    /// so a later empty census cannot prove death over its live outside child.
+    #[test]
+    fn a_failed_first_census_keeps_the_call_unproven() {
+        let os = Os::new();
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        os.add(400, child(1_200, 300));
+        let first = Cell::new(true);
+        *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
+            if matches!(c, C::JobPids(_)) {
+                os.list_error.set(first.replace(false));
+            }
+        }));
+        let r = os.kill(&[], os.at(5_000), &state());
+        incomplete(&r);
+    }
+
+    /// X2c-3: the pre-kill member list alone runs past the cutoff.
+    #[test]
+    fn a_census_cut_before_member_verification_keeps_the_call_unproven() {
+        let os = Os::new();
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        os.add(400, child(1_200, 300));
+        let stalled = Cell::new(false);
+        *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
+            if matches!(c, C::JobPids(_)) && !stalled.replace(true) {
+                os.now.set(Duration::from_millis(500));
+            }
+        }));
+        let r = os.kill(&[], os.at(1_000), &state());
+        assert!(
+            os.live(400, 1_200),
+            "400 survived because 300 died unverified"
+        );
+        incomplete(&r);
+    }
+
+    /// X2c-4: created before its parent (an older owner's child): neither taken nor a
+    /// survivor.
+    #[test]
+    fn an_older_candidate_is_ignored() {
+        let os = Os::new();
+        os.set(L, |p| p.alive = false);
+        os.add(400, child(500, L));
+        let r = os.kill(&[], os.at(5_000), &state());
         assert_eq!(
             (r.tree_dead, r.attempt),
             (true, KillAttempt::AlreadyDead),
             "{r:?}"
         );
-        assert!(r.proved_at.unwrap() > deadline, "{r:?}");
-        // The proving read is the extra handle's: `proved_at` is the clock right after it,
-        // before that handle is closed (closing it costs 2 ms here).
+        assert!(os.live(400, 500));
+    }
+
+    /// X2c-3/4: a creation time equal to the parent's never authorizes termination and
+    /// leaves the proof unconfirmed.
+    #[test]
+    fn an_equal_creation_time_is_unresolved() {
         let os = Os::new();
-        os.cost.set(Duration::from_millis(1));
         os.set(L, |p| p.alive = false);
-        os.add(200, proc(5, false));
-        os.set(200, |p| {
-            p.dies_at = Some(Duration::from_millis(4));
-            p.close_cost = Some(Duration::from_millis(2));
-        });
-        let seen = Rc::new(Cell::new(None));
-        let at = seen.clone();
-        *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
-            if matches!(c, C::Signalled(200, _)) {
-                at.set(Some(os.now()));
-            }
-        }));
-        let r = os.kill(&[id(200, 5)], os.at(5_000), &state());
-        assert_eq!(
-            (r.tree_dead, r.attempt),
-            (true, KillAttempt::AlreadyDead),
-            "{r:?} {:?}",
-            os.calls()
-        );
-        assert!(seen.get().is_some(), "{:?}", os.calls());
-        assert_eq!(r.proved_at, seen.get(), "{:?}", os.calls());
-        // The same in the proof loop after termination: the extra handle is the last to
-        // signal, and `proved_at` is the clock right after that read, before its close.
+        os.add(400, child(1_000, L));
+        let r = os.kill(&[], os.at(300), &state());
+        incomplete(&r);
+        assert!(pids(&r).contains(&400), "{r:?}");
+        assert!(os.live(400, 1_000));
+        assert_eq!(os.count(|c| matches!(c, C::Terminate(400))), 0);
+    }
+
+    /// X2c-4: reported with another parent after the open, or gone mid-walk.
+    #[test]
+    fn reparented_or_gone_candidates_are_ignored() {
+        // Another parent in the post-open snapshot.
         let os = Os::new();
-        os.cost.set(Duration::from_millis(1));
-        os.add(200, proc(5, false));
-        os.set(200, |p| {
-            p.dies_at = Some(Duration::from_millis(50));
-            p.close_cost = Some(Duration::from_millis(2));
-        });
-        let seen = Rc::new(Cell::new(None));
-        let at = seen.clone();
-        *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
-            if matches!(c, C::Signalled(200, _)) {
-                at.set(Some(os.now()));
+        os.set(L, |p| p.alive = false);
+        os.add(400, child(2_000, L));
+        *os.hook.borrow_mut() = Some(Box::new(|c, os| {
+            if matches!(c, C::Times(400)) {
+                os.procs.borrow_mut().get_mut(&400).unwrap().ppid = 999;
             }
         }));
-        let r = os.kill(&[id(200, 5)], os.at(5_000), &state());
-        assert_eq!(
-            (r.tree_dead, r.attempt),
-            (true, KillAttempt::Signalled),
-            "{r:?} {:?}",
-            os.calls()
+        let r = os.kill(&[], os.at(5_000), &state());
+        assert!(r.tree_dead && r.outside.is_empty(), "{r:?}");
+        assert!(os.live(400, 2_000));
+        // Gone before its open, and gone between the open and the post-open snapshot.
+        for at_open in [true, false] {
+            let os = Os::new();
+            os.set(L, |p| p.alive = false);
+            os.add(400, child(2_000, L));
+            *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
+                let hit = if at_open {
+                    matches!(c, C::Open(400, _))
+                } else {
+                    matches!(c, C::Times(400))
+                };
+                if hit {
+                    os.procs.borrow_mut().get_mut(&400).unwrap().alive = false;
+                }
+            }));
+            let r = os.kill(&[], os.at(5_000), &state());
+            assert!(r.tree_dead && r.outside.is_empty(), "{r:?}");
+            assert!(!pids(&r).contains(&400));
+        }
+    }
+
+    /// X2c-5: a process found and pinned by one call, a later scan failing, then an
+    /// empty-job close that still walks from it.
+    #[test]
+    fn a_found_process_stays_a_parent_across_calls() {
+        let os = Os::new();
+        let st = state();
+        os.set(L, |p| p.alive = false);
+        os.add(400, child(2_000, L));
+        os.set(400, |p| p.immortal = true);
+        let r = os.kill(&[], os.at(300), &st);
+        incomplete(&r);
+        assert_eq!(outside_pids(&r), [400]);
+        // A failing scan: 400 ends, its proof cannot be completed.
+        os.set(400, |p| p.immortal = false);
+        os.add(500, child(2_100, 400));
+        os.snapshot_error.set(true);
+        let r = os.kill(&[], os.at(600), &st);
+        incomplete(&r);
+        assert!(!os.live(400, 2_000));
+        // The close: the job is empty and 400 is dead, yet its child is found and ended.
+        os.snapshot_error.set(false);
+        let r = os.kill(&[], os.at(5_000), &st);
+        assert!(r.tree_dead, "{r:?}");
+        assert_eq!(outside_pids(&r), [500]);
+        assert!(!os.live(500, 2_100));
+        assert_eq!(st.lock().unwrap().held_count(), 0);
+    }
+
+    /// A leader identity whose start could not be read at spawn (an empty `start_time`).
+    fn kill_unread_leader(os: &Os, deadline: Instant) -> KillReport {
+        let identity = ProcessIdentity {
+            pid: L,
+            start_time: String::new(),
+            group: format!("job:{L}"),
+        };
+        let h = os.leader_handle();
+        let leader = Leader {
+            identity: &identity,
+            handle: &h,
+            me: ME,
+        };
+        kill_tree(os, &leader, &[], deadline, deadline, &state())
+    }
+
+    /// A leader start missing from the identity is read on the leader's handle: the tree is
+    /// proven, and the leader's outside child is found; when that read fails too, the call
+    /// is unproven and the child is not taken.
+    #[test]
+    fn an_unread_leader_start_comes_from_its_handle() {
+        let os = Os::new();
+        let r = kill_unread_leader(&os, os.at(5_000));
+        assert!(r.tree_dead, "{r:?}");
+        let os = Os::new();
+        os.add(400, child(2_000, L));
+        let r = kill_unread_leader(&os, os.at(5_000));
+        assert!(r.tree_dead, "{r:?}");
+        assert_eq!(outside_pids(&r), [400]);
+        assert!(!os.live(400, 2_000));
+        let os = Os::new();
+        os.set(L, |p| p.times_error = true);
+        os.add(400, child(2_000, L));
+        let r = kill_unread_leader(&os, os.at(300));
+        incomplete(&r);
+        assert!(os.live(400, 2_000));
+    }
+
+    /// X2c-4: an opened candidate missing from the post-open snapshot while a row there
+    /// still reports it as parent: its child cannot be placed, so no proof.
+    #[test]
+    fn an_opened_escape_gone_with_a_live_child_cannot_prove() {
+        let os = Os::new();
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        os.add(400, child(1_200, 300));
+        *os.hook.borrow_mut() = Some(Box::new(|c, os| {
+            if matches!(c, C::Times(400)) && !os.procs.borrow().contains_key(&500) {
+                os.add(500, child(1_300, 400));
+                os.set(400, |p| p.alive = false);
+            }
+        }));
+        let r = os.kill(&[], os.at(5_000), &state());
+        assert!(
+            !r.tree_dead || !os.live(500, 1_300),
+            "proved death over a live descendant: {r:?}"
         );
-        assert!(seen.get().is_some(), "{:?}", os.calls());
-        assert_eq!(r.proved_at, seen.get(), "{:?}", os.calls());
+    }
+
+    /// X2c-4: an opened candidate whose reads fail because it exited, absent from the
+    /// post-open snapshot, is gone; one still listed stays unresolved.
+    #[test]
+    fn an_opened_unreadable_candidate_is_resolved_by_the_snapshot() {
+        for exits in [true, false] {
+            let os = Os::new();
+            os.set(L, |p| p.alive = false);
+            os.add(400, child(2_000, L));
+            *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
+                if matches!(c, C::InJob(400)) {
+                    os.set(400, |p| {
+                        p.in_job_error = true;
+                        p.alive = !exits;
+                    });
+                }
+            }));
+            let r = os.kill(&[], os.at(300), &state());
+            if exits {
+                assert!(r.tree_dead && !pids(&r).contains(&400), "{r:?}");
+            } else {
+                incomplete(&r);
+                assert!(pids(&r).contains(&400), "{r:?}");
+            }
+        }
+    }
+
+    /// X2c-3: the same for a listed member: gone from the walk's snapshot, it is gone.
+    #[test]
+    fn an_opened_unreadable_member_is_resolved_by_the_snapshot() {
+        for exits in [true, false] {
+            let os = Os::new();
+            os.add(300, proc(1_100, true));
+            *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
+                if matches!(c, C::InJob(300)) {
+                    os.set(300, |p| {
+                        p.in_job_error = true;
+                        if exits {
+                            p.alive = false;
+                        }
+                    });
+                }
+            }));
+            let r = os.kill(&[], os.at(300), &state());
+            if exits {
+                assert!(r.tree_dead, "{r:?}");
+            } else {
+                incomplete(&r);
+                assert!(pids(&r).contains(&300), "{r:?}");
+            }
+        }
+    }
+
+    /// A found process seen signalled is no survivor, though it stays pinned as a parent
+    /// when the proof walk then fails.
+    #[test]
+    fn a_signalled_find_is_no_survivor() {
+        let os = Os::new();
+        let st = state();
+        os.set(L, |p| p.alive = false);
+        os.add(400, child(2_000, L));
+        *os.hook.borrow_mut() = Some(Box::new(|c, os| {
+            if matches!(c, C::Terminate(400)) {
+                os.snapshot_error.set(true);
+            }
+        }));
+        let r = os.kill(&[], os.at(300), &st);
+        incomplete(&r);
+        assert!(!os.live(400, 2_000));
+        assert!(!pids(&r).contains(&400), "{r:?}");
+        assert_eq!(st.lock().unwrap().held_count(), 1, "kept as a parent");
+    }
+
+    /// The opening check's walk is the call's pre-kill walk: step 3a does not walk again.
+    #[test]
+    fn the_opening_walk_is_the_pre_kill_walk() {
+        let os = Os::new();
+        os.set(L, |p| p.alive = false);
+        os.add(400, child(2_000, L));
+        let r = os.kill(&[], os.at(5_000), &state());
+        assert!(r.tree_dead, "{r:?}");
+        let calls = os.calls();
+        let first_kill = calls
+            .iter()
+            .position(|c| matches!(c, C::TerminateJob | C::Terminate(_)))
+            .unwrap();
+        let lists = calls[..first_kill]
+            .iter()
+            .filter(|c| matches!(c, C::JobPids(_)))
+            .count();
+        assert_eq!(lists, 1, "{calls:?}");
+    }
+
+    /// X2c-3/4: an opened process whose creation time cannot be read exits while the
+    /// snapshot still lists its live child: no proof, as a member or as an outside candidate.
+    #[test]
+    fn an_unreadable_parent_gone_with_a_live_child_cannot_prove() {
+        for member in [false, true] {
+            let os = Os::new();
+            os.add(300, child(1_100, L));
+            os.set(300, |p| p.in_job = member);
+            *os.hook.borrow_mut() = Some(Box::new(|c, os| {
+                if matches!(c, C::Times(300)) {
+                    os.add(400, child(1_200, 300));
+                    os.set(300, |p| {
+                        p.times_error = true;
+                        p.alive = false;
+                    });
+                }
+            }));
+            let r = os.kill(&[], os.at(5_000), &state());
+            assert!(
+                !r.tree_dead || !os.live(400, 1_200),
+                "proved death over a live child (parent in job: {member}): {r:?}"
+            );
+        }
+    }
+
+    /// X2c-3: the same for a member whose membership read fails.
+    #[test]
+    fn an_opened_unreadable_member_gone_with_a_live_child_cannot_prove() {
+        let os = Os::new();
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        *os.hook.borrow_mut() = Some(Box::new(|c, os| {
+            if matches!(c, C::InJob(300)) && !os.procs.borrow().contains_key(&400) {
+                os.add(400, child(1_200, 300));
+                os.set(300, |p| {
+                    p.in_job_error = true;
+                    p.alive = false;
+                });
+            }
+        }));
+        let r = os.kill(&[], os.at(5_000), &state());
+        assert!(os.live(400, 1_200));
+        incomplete(&r);
+    }
+
+    /// X2c-3/4: a candidate (`cmd` → packaged `pwsh` → sleeper) or a member that exits
+    /// before its open while the snapshot still lists its live child: no proof.
+    #[test]
+    fn a_parent_gone_at_open_with_a_live_child_cannot_prove() {
+        // The outside candidate 400 exits before its open; its child 500 lives.
+        let os = Os::new();
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        os.add(400, child(1_200, 300));
+        os.add(500, child(1_300, 400));
+        *os.hook.borrow_mut() = Some(Box::new(|c, os| {
+            if matches!(c, C::Open(400, _)) {
+                os.set(400, |p| p.alive = false);
+            }
+        }));
+        let r = os.kill(&[], os.at(5_000), &state());
+        assert!(
+            !r.tree_dead || !os.live(500, 1_300),
+            "proved death over a live child of a candidate gone at open: {r:?}"
+        );
+        // The member 300 exits before its open; its outside child 400 lives.
+        let os = Os::new();
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        os.add(400, child(1_200, 300));
+        *os.hook.borrow_mut() = Some(Box::new(|c, os| {
+            if matches!(c, C::Open(300, Access::Wait)) {
+                os.set(300, |p| p.alive = false);
+            }
+        }));
+        let r = os.kill(&[], os.at(5_000), &state());
+        assert!(
+            !r.tree_dead || !os.live(400, 1_200),
+            "proved death over a live child of a member gone at open: {r:?}"
+        );
     }
 }

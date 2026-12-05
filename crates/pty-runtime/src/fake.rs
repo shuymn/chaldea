@@ -551,6 +551,7 @@ impl FakeProcess {
                 },
                 attempt,
                 proved_at,
+                outside: Vec::new(),
             }
         };
         // An expired call performs no operation, as a native expired call makes no OS call.

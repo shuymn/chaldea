@@ -11,7 +11,7 @@ use std::marker::PhantomData;
 use std::os::windows::ffi::OsStringExt;
 use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
     FILETIME, HANDLE, INVALID_HANDLE_VALUE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
@@ -611,6 +611,20 @@ const ERROR_NO_MORE_FILES: i32 = 18;
 /// Every process of one `CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS)`, through
 /// `Process32FirstW` / `Process32NextW`; the snapshot handle is closed on return.
 pub(crate) fn process_snapshot() -> io::Result<Vec<SnapshotEntry>> {
+    process_snapshot_until(None)
+}
+
+/// [`process_snapshot`], reading the clock before each of its calls: one at or after `until`
+/// is not made, and the snapshot fails with `TimedOut`.
+pub(crate) fn process_snapshot_until(until: Option<Instant>) -> io::Result<Vec<SnapshotEntry>> {
+    let cut = || {
+        if until.is_some_and(|t| Instant::now() >= t) {
+            Err(io::Error::from(io::ErrorKind::TimedOut))
+        } else {
+            Ok(())
+        }
+    };
+    cut()?;
     // SAFETY: plain call; the result is checked (INVALID_HANDLE_VALUE) before wrapping.
     let snap = owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) })?;
     let mut e = PROCESSENTRY32W {
@@ -618,6 +632,7 @@ pub(crate) fn process_snapshot() -> io::Result<Vec<SnapshotEntry>> {
         ..PROCESSENTRY32W::default()
     };
     let mut out = Vec::new();
+    cut()?;
     // SAFETY: the snapshot handle is borrowed and valid; `e` is a local with `dwSize` set.
     let mut ok = unsafe { Process32FirstW(raw(&snap), &raw mut e) };
     while ok != 0 {
@@ -631,6 +646,7 @@ pub(crate) fn process_snapshot() -> io::Result<Vec<SnapshotEntry>> {
             ppid: e.th32ParentProcessID,
             exe: String::from_utf16_lossy(&e.szExeFile[..len]),
         });
+        cut()?;
         // SAFETY: as for `Process32FirstW`.
         ok = unsafe { Process32NextW(raw(&snap), &raw mut e) };
     }

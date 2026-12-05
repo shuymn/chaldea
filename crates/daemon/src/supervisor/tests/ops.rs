@@ -63,6 +63,7 @@ fn proving_report(method: &str) -> chaldea_pty_runtime::KillReport {
         survivors: Vec::new(),
         attempt: chaldea_pty_runtime::KillAttempt::Signalled,
         proved_at: Some(std::time::Instant::now()),
+        outside: Vec::new(),
     }
 }
 

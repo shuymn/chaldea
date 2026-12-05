@@ -557,6 +557,7 @@ fn unresolved(leader: Leader, extra: &[(u32, u64)], method: &'static str) -> Kil
         survivors,
         attempt: KillAttempt::NotAttempted,
         proved_at: None,
+        outside: Vec::new(),
     }
 }
 
@@ -734,6 +735,7 @@ fn finish<O: Os>(call: &Call<'_, O>, st: &KillState, proved_at: Option<Instant>)
         tree_dead,
         attempt,
         proved_at,
+        outside: Vec::new(),
         survivors: if tree_dead {
             Vec::new()
         } else {

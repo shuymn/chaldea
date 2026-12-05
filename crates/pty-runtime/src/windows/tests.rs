@@ -1733,3 +1733,44 @@ fn panicking_close_kill_closes_the_job() {
         "kill-on-close ended the leader"
     );
 }
+
+// ---- X2c-6 ----
+
+/// A tree wholly inside the job: the stop proves death and its walks find nothing outside
+/// the job; a process this test started outside the tree survives
+/// (`docs/design/x2c-packaged-escape.md` X2c-6).
+#[test]
+fn an_in_job_tree_stop_finds_nothing_outside() {
+    let _s = serial();
+    let ping = cmd_exe().with_file_name("PING.EXE");
+    let mut unrelated = Command::new(&ping)
+        .args(["-n", "30", "127.0.0.1"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pty = WindowsPty::default();
+    // Unquoted: the argument is quoted whole, and cmd does not read escaped inner quotes.
+    let line = format!("{} -n 30 127.0.0.1 >nul & pause", ping.display());
+    let parts = spawn(&pty, &cmd(&line)).unwrap_or_else(|e| panic!("{e}"));
+    // The in-job child started: the job counts `cmd.exe` and `PING.EXE`.
+    let leader = parts.child.identity().pid;
+    let by = Instant::now() + BOUND;
+    while hooks::job_active(leader).unwrap() < 2 {
+        assert!(Instant::now() < by, "the in-job child never started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let k = parts.child.kill_tree(
+        &[],
+        Instant::now() + Duration::from_secs(5),
+        Instant::now() + Duration::from_secs(5),
+    );
+    let alive = unrelated.try_wait().unwrap().is_none();
+    let _ = unrelated.kill();
+    let _ = unrelated.wait();
+    assert!(k.tree_dead, "{k:?}");
+    assert!(k.outside.is_empty(), "{k:?}");
+    assert!(alive, "the unrelated process survives");
+    drop(take_child(&pty));
+    let _ = release(parts);
+}
