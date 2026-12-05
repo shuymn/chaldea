@@ -22,7 +22,15 @@ use support::faults::{AGENT_PROGRAM, CREDENTIAL_LOG, Labels, chaldea, cmd};
 use support::runner::{Case, main as run_cases};
 use support::{Proc, WAIT, marked_dir, request_complete, run_to_exit, state};
 
+/// The first argument that makes this binary the worker a daemon launches
+/// ([`worker_reports_from_launch_env`]).
+const WORKER: &str = "--o1-worker";
+
 fn main() {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    if args.get(1).is_some_and(|a| a == WORKER) {
+        worker(&args[2..]);
+    }
     run_cases(&[
         Case {
             name: "dispatch_launch_context",
@@ -32,7 +40,35 @@ fn main() {
             name: "wait_until_task_e2e",
             run: wait_until_task_e2e,
         },
+        Case {
+            name: "worker_reports_from_launch_env",
+            run: worker_reports_from_launch_env,
+        },
     ]);
+}
+
+/// The launched worker: `<chaldea> task set completed --summary <summary>` with only the
+/// environment its launch gave it, its outcome on stdout (the PTY), then alive for up to
+/// 60 s so its launch stays current. The launch's own arguments after these are ignored.
+fn worker(args: &[std::ffi::OsString]) -> ! {
+    let (Some(chaldea), Some(summary)) = (args.first(), args.get(1)) else {
+        std::process::exit(2);
+    };
+    let mut c = std::process::Command::new(chaldea);
+    c.args([
+        OsStr::new("task"),
+        OsStr::new("set"),
+        OsStr::new("completed"),
+    ])
+    .arg("--summary")
+    .arg(summary)
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::piped());
+    let (code, out, err) = run_to_exit(&mut c);
+    println!("task set: {code} {} {}", out.trim(), err.trim());
+    std::thread::sleep(std::time::Duration::from_secs(60));
+    std::process::exit(0);
 }
 
 // ---- O1-C11 -----------------------------------------------------------------------------------
@@ -132,7 +168,7 @@ fn owner_state() -> (support::Dir, String) {
     (d, token)
 }
 
-/// `chaldea --state-dir <dir> <args>` with the credential log, `HOME` unset, and `env` set.
+/// `chaldea <args> --state-dir <dir>` with the credential log, `HOME` unset, and `env` set.
 fn run_logged(
     labels: &Labels,
     dir: &Path,
@@ -140,8 +176,13 @@ fn run_logged(
     args: &[&str],
     env: &[(&str, &str)],
 ) -> (i32, String, String) {
-    let mut c = chaldea(labels, &[OsStr::new("--state-dir"), dir.as_os_str()]);
-    c.args(args).env(CREDENTIAL_LOG, log).env_remove("HOME");
+    // `--state-dir` last: the launchd job's form must start `daemon run --from-launchd`.
+    let mut c = chaldea(labels, &[]);
+    c.args(args)
+        .arg("--state-dir")
+        .arg(dir)
+        .env(CREDENTIAL_LOG, log)
+        .env_remove("HOME");
     for (k, v) in env {
         c.env(k, v);
     }
@@ -261,11 +302,23 @@ fn dispatch_launch_context() {
             "CHALDEA_URL is not http://127.0.0.1:<port> or http://localhost:<port>",
         ));
     }
+    // The launchd job's form is refused before its fork: the fork's parent would exit 0.
+    let ready = logs.path().join("ready.sock");
+    let ready = ready.to_str().unwrap();
+    let ready = if cfg!(windows) { "stdout" } else { ready };
     for args in [
         vec!["open", "--print-url"],
         vec!["daemon", "start"],
         vec!["daemon", "stop"],
         vec!["daemon", "run"],
+        vec![
+            "daemon",
+            "run",
+            "--from-launchd",
+            "--detached-child",
+            "--ready",
+            ready,
+        ],
     ] {
         refusals.push((
             "refused command",
@@ -436,5 +489,78 @@ fn wait_until_task_e2e() {
     assert_eq!(v["task_summary"], Value::Null, "{v}");
     assert!(v.as_object().unwrap().contains_key("task_summary"), "{v}");
 
+    assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
+}
+
+/// The real worker path: a PTY child the daemon launches runs `chaldea task set completed
+/// --summary <unique>` with only its inherited launch environment (no `--thread`, no owner
+/// token, no state directory), and the owner's `wait --until task` returns that summary,
+/// recorded as set by the thread itself.
+fn worker_reports_from_launch_env() {
+    let labels = Labels::new();
+    let d = state();
+    let cwd = tempfile::tempdir().unwrap();
+    let unique = format!("V={}", uuid::Uuid::new_v4());
+    let argv = vec![
+        std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
+        WORKER.to_owned(),
+        env!("CARGO_BIN_EXE_chaldea").to_owned(),
+        unique.clone(),
+    ];
+    let json = serde_json::to_string(&argv).unwrap();
+    let mut daemon = Proc::spawn(&mut cmd(
+        &labels,
+        &d.path,
+        &["daemon", "run"],
+        &[(AGENT_PROGRAM, OsStr::new(&json))],
+    ));
+    let port = daemon.serving();
+    let token = chaldea_daemon::lifecycle::read_owner_token(&d.path).unwrap();
+    let (code, v, err) = agent(
+        &labels,
+        &d.path,
+        &[
+            "spawn",
+            "--agent",
+            "codex",
+            "--cwd",
+            &cwd.path().to_string_lossy(),
+        ],
+    );
+    assert_eq!(code, 0, "{err}");
+    let t = v["thread_id"].as_str().unwrap().to_owned();
+    let (code, v, err) = agent(
+        &labels,
+        &d.path,
+        &["wait", &t, "--until", "task", "--timeout", "15s"],
+    );
+    let screen = request_complete(
+        port,
+        "GET",
+        &format!("/api/threads/{t}/screen"),
+        &token,
+        None,
+    )
+    .1;
+    assert_eq!(code, 0, "{err}\nscreen: {screen}");
+    assert_eq!(v["task_state"], "completed", "{v}");
+    assert_eq!(v["task_summary"], unique.as_str(), "{v}");
+    let path = format!("/api/events?stream_id=thread:{t}&after_seq=0&limit=200");
+    let (status, body) = request_complete(port, "GET", &path, &token, None);
+    assert_eq!(status, 200, "{body}");
+    let page: Value = serde_json::from_str(&body).unwrap();
+    let set: Vec<&Value> = page["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|e| e["kind"] == "task_set")
+        .collect();
+    assert_eq!(set.len(), 1, "{set:?}");
+    assert_eq!(set[0]["payload"]["by"], format!("thread:{t}"));
+    let (code, _, err) = agent(&labels, &d.path, &["stop", &t]);
+    assert_eq!(code, 0, "{err}");
     assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
 }

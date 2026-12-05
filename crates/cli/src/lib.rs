@@ -94,8 +94,14 @@ pub fn dispatch_with(args: &[OsString], stall: Stall, mut seams: Seams) -> ! {
         hook_emit::main(args, stall);
     }
     // The launchd job's process forks the daemon while it has one thread (design §2.2), and
-    // only for a usable invocation: an invalid one exits 2 from this process.
-    let fork_error = if from_launchd(args) && parse(args).is_ok_and(|cli| usable(&cli)) {
+    // only for a usable invocation: an invalid one exits 2 from this process, and one in a
+    // launch context (`docs/design/o1-orchestration.md` D1) is refused by `command` unforked.
+    let fork_error = if from_launchd(args)
+        && parse(args).is_ok_and(|cli| usable(&cli))
+        && matches!(
+            agent_cmd::launch_context(&|k| std::env::var_os(k)),
+            Ok(None)
+        ) {
         host::leave_launchd_job().err()
     } else {
         None
