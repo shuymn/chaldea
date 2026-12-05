@@ -649,16 +649,14 @@ fn too_big_is_the_typed_capacity_error() {
 /// This covers the send path only: frames other paths flush are the known limit of design
 /// §2.6 "Bounded disconnect".
 ///
-/// The windows come from `SEND`: `hello`'s deadline is `SEND` after its send was created,
-/// which is after the upgrade began and before the gate was reached. The close path must be
-/// entered before the earliest such deadline (after it, the loop drops the socket first),
-/// which leaves the revocation's re-check read most of `SEND` on a loaded runner; the block
-/// lasts until the latest such deadline.
+/// The windows come from `hello`'s own send deadline, recorded when the send is created:
+/// the close path must be seen entered before it (after it, the loop drops the socket
+/// first), which leaves the revocation's re-check read most of `send_timeout` on a loaded
+/// runner, and the block lasts until it.
 async fn send_due_after_its_deadline(revoke: bool) {
-    const SEND: Duration = Duration::from_secs(5);
     let srv = TestServer::start_with(Mounts::mvp(), |c: &mut HttpConfig| {
-        c.ws.send_timeout = SEND;
-        c.ws.close_grace = 4 * SEND;
+        c.ws.send_timeout = Duration::from_secs(5);
+        c.ws.close_grace = Duration::from_secs(20);
         c.ws.idle_timeout = Duration::from_secs(600);
         c.ws.heads_interval = Duration::from_secs(600);
     })
@@ -667,15 +665,15 @@ async fn send_due_after_its_deadline(revoke: bool) {
     let ticket = mint_ticket(&srv, &owner, TicketPurpose::Events);
     let s = shared(&srv);
     let (reached, held) = s.faults.arm_socket_send_gate();
-    let upgrade = Instant::now();
     let mut ws = srv.ws_with(&ticket).await.expect("a 101");
     wait("hello is held", reached).await;
-    let latest_deadline = Instant::now() + SEND;
+    let [deadline] = s.faults.send_deadlines()[..] else {
+        panic!("one send: hello's");
+    };
     if revoke {
         srv.revoke(&owner).await;
-        let left = (upgrade + SEND).saturating_duration_since(Instant::now());
-        eventually(
-            left,
+        seen_before(
+            deadline,
             "the close path entered before the send deadline",
             || s.faults.steps().contains(&"socket close"),
         )
@@ -683,7 +681,7 @@ async fn send_due_after_its_deadline(revoke: bool) {
     }
     // The server shares this runtime thread: block it past the send deadline, then make
     // the send ready before the socket task is polled again.
-    std::thread::sleep(latest_deadline.saturating_duration_since(Instant::now()));
+    std::thread::sleep(deadline.saturating_duration_since(Instant::now()));
     held.send(()).unwrap();
     assert_eq!(
         (ws.next().await, ws.closed),
@@ -691,6 +689,19 @@ async fn send_due_after_its_deadline(revoke: bool) {
         "dropped, no frame"
     );
     srv.stop().await;
+}
+
+/// Waits until `cond` holds, polling with yields; the clock is sampled after each check, so
+/// a condition seen true was true before `until`.
+async fn seen_before(until: Instant, what: &str, mut cond: impl FnMut() -> bool) {
+    loop {
+        let hit = cond();
+        assert!(Instant::now() < until, "not before {until:?}: {what}");
+        if hit {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
 }
 
 /// The loop's send path never delivers a send that became ready after its deadline.

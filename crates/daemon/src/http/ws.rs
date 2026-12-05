@@ -522,10 +522,10 @@ pub(crate) async fn events_socket(s: UpgradedSocket) {
         return;
     };
     if let Out::Free(sink) = out {
-        out = Out::Sending(
-            send(&shared, sink, vec![Message::Text(text.into())]),
-            tokio::time::Instant::now() + wcfg.send_timeout,
-        );
+        let at = tokio::time::Instant::now() + wcfg.send_timeout;
+        #[cfg(test)]
+        shared.faults.send_deadline_set(at.into_std());
+        out = Out::Sending(send(&shared, sink, vec![Message::Text(text.into())]), at);
     }
 
     let mut st = SocketState::default();
@@ -551,10 +551,10 @@ pub(crate) async fn events_socket(s: UpgradedSocket) {
                     if ping {
                         msgs.push(Message::Ping(Vec::new().into()));
                     }
-                    Out::Sending(
-                        send(&shared, sink, msgs),
-                        tokio::time::Instant::now() + wcfg.send_timeout,
-                    )
+                    let at = tokio::time::Instant::now() + wcfg.send_timeout;
+                    #[cfg(test)]
+                    shared.faults.send_deadline_set(at.into_std());
+                    Out::Sending(send(&shared, sink, msgs), at)
                 }
                 None => Out::Free(sink),
             },
