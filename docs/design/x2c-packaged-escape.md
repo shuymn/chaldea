@@ -14,17 +14,17 @@ So pty-windows §2.5 "a process created by a member is a member" (W11) fails her
 
 ## 2. Decisions
 
-**D1. The Windows kill engine walks the process list.** In the Windows backend behind `PtyChild::kill_tree` (`windows/child.rs:87-110`); `JobOs` gains `snapshot()`, one `sys::process_snapshot()` (`sys.rs:611`). FakePty, macOS, and `PtyRuntime` are unchanged.
+**D1. The Windows kill engine walks the process list.** In the Windows backend (`windows/child.rs:87-110`); `JobOs` gains `snapshot()`, one `sys::process_snapshot()` (`sys.rs:611`). FakePty, macOS, and `PtyRuntime` are unchanged.
 
 *Parents.* Every walk's parents: the leader (the handle `WindowsChild` keeps); every job member this call verified (listed at each walk, opened, membership and creation time read on that handle, held to the call's end, so a member that left the job stays a parent); and every *found* process in `KillState.held` from this or an earlier call (tagged found). Nothing else is kept across calls.
 
-*A walk* proceeds in waves. A wave's candidates are the snapshot's rows whose `ppid` is a parent's pid, that are not parents, in any row order; reserved pids (0, 4, the daemon's) are skipped. Each is opened as `open_verified` does (`kill.rs:141`, query-and-wait on `ERROR_ACCESS_DENIED`), then one post-open snapshot serves the whole wave and is the next wave's snapshot. A candidate is ignored when it is in Chaldea's job, created before its parent, or reported with another parent by the post-open snapshot; it is gone when its open fails with `ERROR_INVALID_PARAMETER` or the post-open snapshot lacks it. Otherwise it is found: its handle joins `held`, which termination reaches (`kill.rs:534`), and it is a parent for the next wave.
+*A walk* proceeds in waves. A wave's candidates are the snapshot's rows whose `ppid` is a parent's pid, that are not parents, in any row order; reserved pids (0, 4, the daemon's) are skipped. Each is opened as `open_verified` does (`kill.rs:141`, query-and-wait on `ERROR_ACCESS_DENIED`), then one post-open snapshot serves the whole wave and is the next wave's snapshot. A candidate is ignored when it is in Chaldea's job, created before its parent, or reported with another parent by the post-open snapshot; it is gone when its open fails with `ERROR_INVALID_PARAMETER`, or the post-open snapshot lacks it and lists no row reporting it as parent (else it stays unresolved). An opened candidate whose reads fail is gone or unresolved by that snapshot; a member, by the first. Otherwise it is found: its handle joins `held`, which termination reaches (`kill.rs:534`), and it is a parent for the next wave.
 
-*Where.* (1) The opening check (`kill.rs:409`) walks before it may return `AlreadyDead`. (2) One pre-kill walk before `terminate_job` (`:414`), cut off at half the remaining budget, so time to signal stays. (3) A proof round (`:421`) whose count reads 0 and whose handles are all signalled walks; a find is progress. Every native call, each Toolhelp call included, checks the clock first (pty-windows §2.5 clock rules); a walk cut off is unfinished.
+*Where.* (1) The opening check walks before it may return `AlreadyDead`. (2) Unless (1) walked, one pre-kill walk before `terminate_job`, cut off at half the remaining budget. (3) A proof round whose count reads 0 and whose handles are all signalled walks; a find is progress. Every native call, Toolhelp's included, checks the clock first (pty-windows §2.5).
 
 *Proof.* `tree_dead: true` also needs a clean walk started after the count read 0 and the leader and every held process were seen signalled. Members counted out have stopped (pty-windows §2.5 "Bound") and ended processes create nothing, so it sees every live reported child. `proved_at` is read when it completes. A signalled found handle is skipped by `terminate()` and released only after such a walk.
 
-*Fail closed* (`tree_dead: false`, method `windows_job_incomplete`) for: a failed or unfinished walk (a failed snapshot or member list); a candidate or member whose open, membership, or creation time fails while it is not gone, or a candidate otherwise matching whose creation time equals its parent's (never terminated), each an `unresolved` survivor; a found process opened without terminate rights, or one not seen signalled by the deadline (`TerminateProcess` is asynchronous), a survivor through `held`.
+*Fail closed* (`tree_dead: false`, method `windows_job_incomplete`) for: a failed or cut-off walk, latched for the call, which keeps terminating; a candidate or member whose open, membership, or creation time fails while it is not gone, or a candidate otherwise matching whose creation time equals its parent's (never terminated), each an `unresolved` survivor; a find opened without terminate rights, or not seen signalled by the deadline (`TerminateProcess` is asynchronous), a survivor through `held`.
 
 **D2. The guarantee is verified reported ancestry.** A row's `ppid` is the reported parent's pid, never updated (`sys.rs:602`). A held parent's pid names it from its creation on, so a candidate created strictly later that reports it is its reported child; one created earlier belongs to an older owner. The second snapshot, taken while the candidate's handle reserves its pid, reads the opened process's reported parent. Termination goes through that handle only. Nothing is terminated that is not a verified reported descendant, created strictly after its parent, of the leader or a member, under valid creation-time ordering (§6).
 
@@ -32,7 +32,7 @@ So pty-windows §2.5 "a process created by a member is a member" (W11) fails her
 
 **D4. Crash recovery is unchanged.** After a crash no old parent is held, so no walk is safe; outside-job processes without a usable recorded identity stay P-18's exception, `unrecorded_job_and_outside_job` (`docs/design/supervisor-recovery.md` RD9, L-2). Discovery writes no records.
 
-*Rejected:* continuous scanning (serves only orphans and crash recovery); assigning found descendants to the job (refused); a documented limit (confirmed over a survivor); the desktop app policy (§1); a pre-kill fixed-point loop (starves `terminate_job`).
+*Rejected:* continuous scanning (serves only orphans and crash recovery); assigning finds to the job (refused); a documented limit; the desktop app policy (§1); a pre-kill fixed-point loop (starves `terminate_job`).
 
 ## 3. Acceptance criteria
 
@@ -50,7 +50,7 @@ So pty-windows §2.5 "a process created by a member is a member" (W11) fails her
 ## 4. Tests
 
 - **Engine units** (`windows/kill.rs`, every OS), scripted snapshots: X2c-1 to X2c-5, the clock rules, and busy and expired paths taking no snapshot.
-- **Windows CI** (`windows/tests.rs`): a real FakeCli tree's stop finds nothing (X2c-6); an unrelated process survives.
+- **Windows CI** (`windows/tests.rs`): a real in-job tree's stop finds nothing (X2c-6).
 - **The escape itself** needs a packaged executable, which the tests do not rely on `windows-latest` having (its `pwsh` comes from an MSI). It is tested through injected snapshots; the real case is the real-host check.
 
 ## 5. Invariants kept
@@ -60,7 +60,7 @@ State only from explicit events; OS differences in `crates/pty-runtime`; termina
 ## 6. Risks and limits
 
 - **Late creation:** a member created after the pre-kill member list that starts a packaged process before termination reaches it is no parent; that process survives unreported.
-- **Orphans:** a process whose parent ended unheld reports a parent no handle reserves; it is not taken.
+- **Orphans:** a process whose parent ended unheld is not taken.
 - **Reported parent:** a creator can set another (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`): a process reporting a launch process is treated as its descendant; one a member created under another parent is missed.
 - **Clock rollback:** creation times are wall-clock UTC; after a step back, an old child of a pid's previous owner can look newer than the parent.
 
