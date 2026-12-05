@@ -66,7 +66,7 @@ pub const FAKE_PTY_HOLD_WAITER: &str = "CHALDEA_TEST_FAKE_PTY_HOLD_WAITER";
 /// With [`AGENT_PROGRAM`]: the Claude decoder panics on a `UserPromptSubmit`, `in_parse` (in
 /// its payload parser, the recovered region) or `after_parse` (after the parser returned).
 pub const CLAUDE_DECODER_PANIC: &str = "CHALDEA_TEST_CLAUDE_DECODER_PANIC";
-/// The launchd label prefix (every test start on a GUI host uses its own).
+/// The launchd label prefix (every test `daemon start --launchd` uses its own).
 pub const LABEL_PREFIX: &str = "CHALDEA_TEST_LABEL_PREFIX";
 /// A `launchctl` fault: see [`launchctl_fault`].
 pub const LAUNCHCTL: &str = "CHALDEA_TEST_LAUNCHCTL";
@@ -700,6 +700,7 @@ fn is_service_print(args: &[&OsStr]) -> bool {
 /// The `launchctl` faults (stderr notes each service lookup as `fault: print <service> -> <code>`):
 ///
 /// - `probe-timeout`: `print gui/<uid>` waits for its deadline and times out.
+/// - `probe-absent`: `print gui/<uid>` exits 112 with "Could not find domain" (no GUI domain).
 /// - `bootstrap-refused`: `bootstrap` exits 5 without registering anything.
 /// - `bootstrap-late`: the real `bootstrap`, then a wait for its deadline and a timeout.
 /// - `bootstrap-timeout-register-later`: `bootstrap` times out at once without registering
@@ -723,6 +724,13 @@ pub fn launchctl_fault_over(kind: String, real: Launchctl) -> Launchctl {
             ("probe-timeout", Some("print")) if args.len() == 2 && !service_print => {
                 sleep_until(deadline);
                 Err(timed_out())
+            }
+            ("probe-absent", Some("print")) if args.len() == 2 && !service_print => {
+                Ok(LaunchctlOutput {
+                    code: Some(112),
+                    stdout: String::new(),
+                    stderr: "Could not find domain for user gui (injected)".to_owned(),
+                })
             }
             ("bootstrap-refused", Some("bootstrap")) => Ok(LaunchctlOutput {
                 code: Some(5),

@@ -227,11 +227,10 @@ fn serving(dir: &Path) -> chaldea_daemon::lifecycle::DiscoveryRecord {
     }
 }
 
-/// The detach path the starter took, printed for the log of every run.
-fn detach_path(stderr: &str) -> &'static str {
-    if stderr.contains("detaching through launchd") {
-        "launchd"
-    } else if stderr.contains("detaching through setsid") {
+/// The detach path a default start takes: `setsid` on macOS (never launchd without
+/// `--launchd`).
+fn detach_path() -> &'static str {
+    if cfg!(target_os = "macos") {
         "setsid"
     } else {
         "windows"
@@ -253,7 +252,6 @@ fn reports_ready_url() {
     );
     let code = p.code();
     let (out, err) = (p.stdout(), p.stderr());
-    eprintln!("reports_ready_url: path {}", detach_path(&err));
     assert_eq!(code, 0, "{out}{err}");
     let r = serving(&d.path);
     assert_eq!(
@@ -264,7 +262,7 @@ fn reports_ready_url() {
             r.pid
         )
     );
-    assert_eq!(r.detached.as_deref(), Some(detach_path(&err)));
+    assert_eq!(r.detached.as_deref(), Some(detach_path()), "{err}");
     let port = r.port.unwrap();
     assert!(
         chaldea_daemon::lifecycle::PORT_RANGE.contains(&port),

@@ -49,13 +49,15 @@ const POLL: Duration = Duration::from_millis(50);
 /// The owner-token request whose status shows a recorded daemon serves (design §2.10); only
 /// the status line is read.
 const SERVE_CHECK_PATH: &str = "/api/threads";
-/// The prefix of every launchd label `daemon start` submits.
+/// The prefix of every launchd label `daemon start --launchd` submits.
 pub(crate) const LABEL_PREFIX: &str = "dev.chaldea.daemon.";
 /// `launchctl print <service>` for a service that does not exist.
 const LAUNCHCTL_NO_SERVICE: i32 = 113;
 
 /// The starter's refusal when its own job allows no breakaway (design §2.12).
 const JOB_REFUSAL: &str = "this terminal runs inside a job that Chaldea cannot leave, so a detached daemon could be killed when the terminal closes; run `chaldea daemon run` in a window you keep open, or start Chaldea from a terminal outside such a job";
+/// `daemon start --launchd` off macOS (exit 2, before the state directory is resolved).
+pub(crate) const LAUNCHD_OFF_MACOS: &str = "--launchd is available on macOS only";
 /// Where a start that cannot detach safely points the user.
 const RUN_INSTEAD: &str = "run `chaldea daemon run` in a terminal you keep open";
 
@@ -190,11 +192,9 @@ impl Launched {
     }
 }
 
-/// `daemon start` (design §2.10); `launchd` is `--launchd`, refused off macOS.
+/// `daemon start` (design §2.10); `launchd` is `--launchd`, which `command` already refused
+/// off macOS.
 pub(crate) fn start(state_dir: &Path, port: Option<u16>, launchd: bool, seams: &Seams) -> ExitCode {
-    if launchd && !cfg!(target_os = "macos") {
-        return fail_with(ExitCode::Usage, "--launchd is available on macOS only");
-    }
     let deadline = Instant::now() + seams.deadline.unwrap_or(READY_TIMEOUT);
     let real = |args: &[&OsStr], d: Instant| host::launchctl(args, d);
     let launchctl: Launchctl<'_> = seams.launchctl.as_deref().unwrap_or(&real);
@@ -254,11 +254,9 @@ pub(crate) fn start(state_dir: &Path, port: Option<u16>, launchd: bool, seams: &
                 ));
             }
             GuiDomain::Absent { why } => {
-                say(&format!("detaching through setsid: no GUI domain ({why})"));
-                launch_direct(Breakaway::NotRequested, &mut |b| {
-                    host::spawn_detached(&exe, &child_args, &temp, b, &mut reader, deadline)
-                })
-                .map_err(|(code, msg)| fail_with(code, &msg))
+                return fail(&format!(
+                    "no GUI domain is available for a launchd job ({why}); run `chaldea daemon start` without `--launchd`, or {RUN_INSTEAD}"
+                ));
             }
             GuiDomain::Available => {
                 let mut args = child_args.clone();
@@ -741,11 +739,11 @@ fn await_verdict(
         match launchctl(&["bootout".as_ref(), service.as_ref()], deadline) {
             Ok(o) if o.code == Some(0) => say(&format!("removed the launchd job {label}")),
             Ok(o) => say(&format!(
-                "left the launchd job {label} for a later start to remove (bootout exited {:?})",
+                "left the launchd job {label} for a later `daemon start --launchd` to remove (bootout exited {:?})",
                 o.code
             )),
             Err(e) => say(&format!(
-                "left the launchd job {label} for a later start to remove ({e})"
+                "left the launchd job {label} for a later `daemon start --launchd` to remove ({e})"
             )),
         }
     }

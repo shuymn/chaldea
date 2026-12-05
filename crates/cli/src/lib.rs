@@ -202,6 +202,22 @@ fn fail(msg: &str) -> ExitCode {
 }
 
 fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
+    // Before the state directory, whose resolution can fail on its own (design §2.10 step 1).
+    if !cfg!(target_os = "macos")
+        && matches!(
+            cli.command,
+            Command::Daemon {
+                command: DaemonCommand::Start { launchd: true, .. }
+            }
+        )
+    {
+        let _ = writeln!(
+            std::io::stderr(),
+            "chaldea: {}",
+            diag(daemon_cmd::LAUNCHD_OFF_MACOS)
+        );
+        return ExitCode::Usage;
+    }
     let state_dir = match lifecycle::resolve_state_dir(cli.state_dir) {
         Ok(d) => d,
         Err(e) => return fail(&format!("the state directory cannot be resolved: {e}")),

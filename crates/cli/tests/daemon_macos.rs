@@ -2,9 +2,9 @@
 //!
 //! - PR8-CL-13: a detached daemon is in its own session; by default it is a direct child that
 //!   called `setsid`, without a GUI-domain probe; with `--launchd` on a GUI host it was launched
-//!   through its own launchd job (its label gone once `start` returned), and a failed
-//!   GUI-domain probe, a refused submission, or an unresolved one fails `start` instead of
-//!   falling back to `setsid`; a timed-out `bootstrap` is resolved by its label within the
+//!   through its own launchd job (its label gone once `start` returned), and no GUI domain, a
+//!   failed GUI-domain probe, a refused submission, or an unresolved one fails `start` instead
+//!   of falling back to `setsid`; a timed-out `bootstrap` is resolved by its label within the
 //!   reserve; only stale labels are removed. Every launchd job carries the test's own label
 //!   prefix.
 //! - PR8-CL-17: a process that starts with `SIGCHLD` ignored and `SIGTERM`, `SIGINT`, `SIGHUP`,
@@ -40,7 +40,7 @@ mod macos {
     use super::support::runner::Case;
     use super::support::{Proc, get_status, report, run_helper, state, token_of};
 
-    pub(super) const CASES: [Case; 14] = [
+    pub(super) const CASES: [Case; 15] = [
         Case {
             name: "inherited_signal_state_is_reset",
             run: inherited_signal_state_is_reset,
@@ -52,6 +52,10 @@ mod macos {
         Case {
             name: "launchd_flag_uses_launchd",
             run: launchd_flag_uses_launchd,
+        },
+        Case {
+            name: "launchd_flag_without_gui_domain_fails",
+            run: launchd_flag_without_gui_domain_fails,
         },
         Case {
             name: "failed_domain_probe_fails_the_start",
@@ -232,6 +236,7 @@ mod macos {
             &["daemon", "start"],
             &[(faults::LAUNCHCTL, OsStr::new("probe-timeout"))],
         );
+        c.env_remove("SSH_CONNECTION").env_remove("SSH_TTY");
         c.process_group(0);
         let mut p = Proc::spawn(&mut c);
         let starter = p.pid();
@@ -260,13 +265,12 @@ mod macos {
 
     /// PR8-CL-13: with `--launchd` on a GUI host the daemon was launched through its own
     /// launchd job, leads its own session, and the starter removed the job's label once the
-    /// verdict arrived. Without a GUI domain the `setsid` path ran instead, asserted with the
-    /// reason printed.
+    /// verdict arrived.
     fn launchd_flag_uses_launchd() {
+        require_gui();
         let labels = Labels::new();
         let d = state();
         let _stop = StopOnDrop(&labels, &d.path);
-        let g = gui_domain();
         let mut p = Proc::spawn(&mut start_cmd(&labels, &d.path, &[]));
         assert_eq!(p.code(), 0, "{}{}", p.stdout(), p.stderr());
         let err = p.stderr();
@@ -274,27 +278,53 @@ mod macos {
             panic!("not serving")
         };
         assert_eq!(sid(r.pid), i32::try_from(r.pid).unwrap());
-        match g {
-            GuiDomain::Available => {
-                eprintln!("launchd_flag_uses_launchd: launchd branch");
-                assert_eq!(r.detached.as_deref(), Some("launchd"));
-                let label = label_of(&err);
-                assert!(
-                    err.contains(&format!("removed the launchd job {label}")),
-                    "{err}"
-                );
-                assert!(
-                    !labels.present().contains(&label),
-                    "{label} is still loaded"
-                );
-            }
-            GuiDomain::Absent { why } => {
-                eprintln!("launchd_flag_uses_launchd: setsid branch ({why})");
-                assert_eq!(r.detached.as_deref(), Some("setsid"));
-            }
-            GuiDomain::ProbeFailed { why } => panic!("the probe failed: {why}"),
-        }
+        assert_eq!(r.detached.as_deref(), Some("launchd"));
+        let label = label_of(&err);
+        assert!(
+            err.contains(&format!("removed the launchd job {label}")),
+            "{err}"
+        );
+        assert!(
+            !labels.present().contains(&label),
+            "{label} is still loaded"
+        );
         stop(&labels, &d.path);
+    }
+
+    /// PR8-CL-13: `--launchd` without a GUI domain (an SSH session, or the probe's exit 112):
+    /// exit 1 naming the plain start and `daemon run`, no `setsid` fallback, nothing started.
+    fn launchd_flag_without_gui_domain_fails() {
+        let labels = Labels::new();
+        for (env, why) in [
+            (
+                ("SSH_CONNECTION", OsStr::new("10.0.0.1 1 10.0.0.2 22")),
+                "SSH_CONNECTION is set",
+            ),
+            (
+                (faults::LAUNCHCTL, OsStr::new("probe-absent")),
+                "no GUI domain for this user",
+            ),
+        ] {
+            let d = state();
+            let _stop = StopOnDrop(&labels, &d.path);
+            let mut c = start_cmd(&labels, &d.path, &[env]);
+            if env.0 != "SSH_CONNECTION" {
+                c.env_remove("SSH_CONNECTION").env_remove("SSH_TTY");
+            }
+            let mut p = Proc::spawn(&mut c);
+            assert_eq!(p.code(), 1, "{why}: {}{}", p.stdout(), p.stderr());
+            let err = p.stderr();
+            assert!(
+                err.contains("no GUI domain is available for a launchd job"),
+                "{err}"
+            );
+            assert!(err.contains(why), "{err}");
+            assert!(err.contains("without `--launchd`"), "{err}");
+            assert!(err.contains("chaldea daemon run"), "{err}");
+            assert!(!err.contains("detaching through"), "{err}");
+            assert_no_daemon(&d.path);
+            assert!(!d.path.exists(), "a child touched the state directory");
+        }
     }
 
     /// PR8-CL-13: the probe times out: exit 1 with the `daemon run` suggestion, within the
