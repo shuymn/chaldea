@@ -10,15 +10,15 @@ Windows places a process created from a packaged (MSIX) executable, at creation,
 - `AssignProcessToJobObject` on it failed (`ERROR_ACCESS_DENIED`); a child it started was in no job.
 - `PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY` on the child (every flag combination) changed nothing; `UpdateProcThreadAttribute` documents it as "relevant only to win32 applications that have been converted to UWP packages by using the Desktop Bridge".
 
-So pty-windows §2.5 "a process created by a member is a member" (W11) fails here, and the proof (`windows/kill.rs:317`) counts only the job and `extra`.
+So pty-windows §2.5 "a process created by a member is a member" (W11) fails here, and the proof (`windows/kill.rs` `kill_tree`) counts only the job and `extra`.
 
 ## 2. Decisions
 
-**D1. The Windows kill engine walks the process list.** In the Windows backend (`windows/child.rs:87-110`); `JobOs` gains `snapshot()`, one `sys::process_snapshot()` (`sys.rs:611`). FakePty, macOS, and `PtyRuntime` are unchanged.
+**D1. The Windows kill engine walks the process list.** In the Windows backend (`WindowsChild::kill_tree`); `JobOs::snapshot` is one deadline-aware Toolhelp census (`sys::process_snapshot_until`). FakePty, macOS, and `PtyRuntime` are unchanged.
 
 *Parents.* Every walk's parents: the leader (the handle `WindowsChild` keeps); every job member this call verified (listed at each walk, opened, membership and creation time read on that handle, held to the call's end, so a member that left the job stays a parent); and every *found* process in `KillState.held` from this or an earlier call (tagged found). Nothing else is kept across calls.
 
-*A walk* proceeds in waves. A wave's candidates are the snapshot's rows whose `ppid` is a parent's pid, that are not parents, in any row order; reserved pids (0, 4, the daemon's) are skipped. Each is opened as `open_verified` does (`kill.rs:141`, query-and-wait on `ERROR_ACCESS_DENIED`), then one post-open snapshot serves the whole wave and is the next wave's snapshot. A candidate is ignored when it is in Chaldea's job, created before its parent, or reported with another parent by the post-open snapshot; it is gone when its open fails with `ERROR_INVALID_PARAMETER`, or the post-open snapshot lacks it and lists no row reporting it as parent (else it stays unresolved). An opened candidate whose reads fail is gone or unresolved by that snapshot; a member, by the first. Otherwise it is found: its handle joins `held`, which termination reaches (`kill.rs:534`), and it is a parent for the next wave.
+*A walk* proceeds in waves. A wave's candidates are the snapshot's rows whose `ppid` is a parent's pid, that are not parents, in any row order; reserved pids (0, 4, the daemon's) are skipped. Each is opened as `open_verified` does (`open_verified`, query-and-wait on `ERROR_ACCESS_DENIED`), then one post-open snapshot serves the whole wave and is the next wave's snapshot. A candidate is ignored when it is in Chaldea's job, created before its parent, or reported with another parent by the post-open snapshot; it is gone when its open fails with `ERROR_INVALID_PARAMETER`, or the post-open snapshot lacks it and lists no row reporting it as parent (else it stays unresolved). An opened candidate whose reads fail is gone or unresolved by that snapshot; a member, by the first. Otherwise it is found: its handle joins `held`, which termination reaches (`terminate_held`), and it is a parent for the next wave.
 
 *Where.* (1) The opening check walks before it may return `AlreadyDead`. (2) Unless (1) walked, one pre-kill walk before `terminate_job`, cut off at half the remaining budget. (3) A proof round whose count reads 0 and whose handles are all signalled walks; a find is progress. Every native call, Toolhelp's included, checks the clock first (pty-windows §2.5).
 
@@ -26,9 +26,9 @@ So pty-windows §2.5 "a process created by a member is a member" (W11) fails her
 
 *Fail closed* (`tree_dead: false`, method `windows_job_incomplete`) for: a failed or cut-off walk, latched for the call, which keeps terminating; a candidate or member whose open, membership, or creation time fails while it is not gone, or a candidate otherwise matching whose creation time equals its parent's (never terminated), each an `unresolved` survivor; a find opened without terminate rights, or not seen signalled by the deadline (`TerminateProcess` is asynchronous), a survivor through `held`.
 
-**D2. The guarantee is verified reported ancestry.** A row's `ppid` is the reported parent's pid, never updated (`sys.rs:602`). A held parent's pid names it from its creation on, so a candidate created strictly later that reports it is its reported child; one created earlier belongs to an older owner. The second snapshot, taken while the candidate's handle reserves its pid, reads the opened process's reported parent. Termination goes through that handle only. Nothing is terminated that is not a verified reported descendant, created strictly after its parent, of the leader or a member, under valid creation-time ordering (§6).
+**D2. The guarantee is verified reported ancestry.** A row's `ppid` is the reported parent's pid, never updated (`sys::SnapshotEntry::ppid`). A held parent's pid names it from its creation on, so a candidate created strictly later that reports it is its reported child; one created earlier belongs to an older owner. The second snapshot, taken while the candidate's handle reserves its pid, reads the opened process's reported parent. Termination goes through that handle only. Nothing is terminated that is not a verified reported descendant, created strictly after its parent, of the leader or a member, under valid creation-time ordering (§6).
 
-**D3. Reports.** `KillReport` gains `outside: Vec<ProcessIdentity>`, this call's found processes, empty on macOS and FakePty; it is log-only, in the `kill call` line (`daemon/src/supervisor/ops.rs:880`). A survivor among them reaches `close` evidence as `unresolved` (`ops.rs:695`). Replies, events, and evidence schema are unchanged. The 5 s rule applies unchanged (`docs/design/supervisor.md` §2.3 Stop step 5, L-9): `proved_at` at or before `RequestStart` + 5 s is exit 0, an accepted later proof exit 4, none by the kill's submission + 12 s exit 1.
+**D3. Reports.** `KillReport` gains `outside: Vec<ProcessIdentity>`, this call's found processes, empty on macOS and FakePty; it is log-only, in the kill task's `kill call` line (`supervisor/ops.rs`). A survivor among them reaches `close` evidence as `unresolved` (`close_evidence`). Replies, events, and evidence schema are unchanged. The 5 s rule applies unchanged (`docs/design/supervisor.md` §2.3 Stop step 5, L-9): `proved_at` at or before `RequestStart` + 5 s is exit 0, an accepted later proof exit 4, none by the kill's submission + 12 s exit 1.
 
 **D4. Crash recovery is unchanged.** After a crash no old parent is held, so no walk is safe; outside-job processes without a usable recorded identity stay P-18's exception, `unrecorded_job_and_outside_job` (`docs/design/supervisor-recovery.md` RD9, L-2). Discovery writes no records.
 
@@ -63,9 +63,3 @@ State only from explicit events; OS differences in `crates/pty-runtime`; termina
 - **Orphans:** a process whose parent ended unheld is not taken.
 - **Reported parent:** a creator can set another (`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`): a process reporting a launch process is treated as its descendant; one a member created under another parent is missed.
 - **Clock rollback:** creation times are wall-clock UTC; after a step back, an old child of a pid's previous owner can look newer than the parent.
-
-## 7. Documents to update with the implementation
-
-- `docs/architecture.md:71` (the cause, verified) and §6's test inventory.
-- `docs/design/pty-windows.md` lines 45, 213, 542, 583 (D4), §2.5's guarantee, outside-the-guarantee, and steps, and §3.
-- `docs/design/pty-runtime.md` §2.1 `KillReport`; `docs/design/supervisor.md` §2.3 Stop step 4 (`outside`). mvp P-3: unchanged.
