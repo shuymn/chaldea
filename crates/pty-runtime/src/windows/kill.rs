@@ -107,7 +107,7 @@ impl<H> KillState<H> {
 struct Walked {
     /// It found a process.
     found: bool,
-    /// It finished, and left no candidate or member unresolved.
+    /// No walk of this call failed or left a candidate or member unresolved.
     clean: bool,
 }
 
@@ -444,7 +444,7 @@ pub(crate) fn kill_tree<O: JobOs>(
         found_signalled: HashSet::new(),
         outside: Vec::new(),
         walk_unresolved: Vec::new(),
-        walk_clean: false,
+        walk_failed: false,
     };
     let wanted: Vec<(u32, u64)> = supplied.wanted.iter().map(|w| (w.0, w.1)).collect();
     for w in &wanted {
@@ -540,7 +540,11 @@ pub(crate) fn kill_tree<O: JobOs>(
 
     // 6. At the deadline.
     let found_live = st.found.iter().any(|k| !call.found_signalled.contains(k));
-    let method = if call.last_count == Some(0) && call.walk_clean && !found_live {
+    let method = if call.last_count == Some(0)
+        && !call.walk_failed
+        && call.walk_unresolved.is_empty()
+        && !found_live
+    {
         METHOD
     } else {
         METHOD_INCOMPLETE
@@ -607,8 +611,9 @@ struct Call<'a, O: JobOs> {
     /// The candidates and members this call's walks could not resolve: each blocks the
     /// call's proof.
     walk_unresolved: Vec<ProcessIdentity>,
-    /// The last walk finished, and no walk of this call left anything unresolved.
-    walk_clean: bool,
+    /// A walk of this call failed or was cut off: the call cannot prove death, though it
+    /// goes on terminating within its budget. A walk not attempted is no failure.
+    walk_failed: bool,
 }
 
 impl<O: JobOs> Call<'_, O> {
@@ -726,8 +731,8 @@ impl<O: JobOs> Call<'_, O> {
                 self.walk_unresolved.push(id);
             }
         }
-        let clean = finished && self.walk_unresolved.is_empty();
-        self.walk_clean = clean;
+        self.walk_failed |= !finished;
+        let clean = !self.walk_failed && self.walk_unresolved.is_empty();
         Walked { found, clean }
     }
 
@@ -2331,14 +2336,18 @@ mod tests {
         }
     }
 
-    /// X2c-3: a pre-kill walk past its cutoff is unfinished, and termination still runs
-    /// before the deadline.
+    /// X2c-3: only the pre-kill walk's first snapshot runs past its cutoff. Termination
+    /// still runs before the deadline, later walks find and end the member's outside child,
+    /// and the unfinished walk keeps the call unproven.
     #[test]
     fn the_pre_kill_walk_leaves_time_to_signal() {
         let os = Os::new();
-        os.add(400, child(2_000, L));
-        *os.hook.borrow_mut() = Some(Box::new(|c, os| {
-            if matches!(c, C::Snapshot) {
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        os.add(400, child(2_000, 300));
+        let stalled = Cell::new(false);
+        *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
+            if matches!(c, C::Snapshot) && !stalled.replace(true) {
                 os.now.set(os.now.get() + Duration::from_millis(300));
             }
         }));
@@ -2348,7 +2357,46 @@ mod tests {
         let snap = calls.iter().position(|c| *c == C::Snapshot).unwrap();
         let term = calls.iter().position(|c| *c == C::TerminateJob);
         assert!(term.is_some_and(|t| t > snap), "{calls:?}");
-        assert_eq!(os.count(|c| matches!(c, C::Open(400, _))), 0, "{calls:?}");
+        assert!(!os.live(400, 2_000), "{calls:?}");
+    }
+
+    /// X2c-3: only the first member census fails; the member dies with the job unverified,
+    /// so a later empty census cannot prove death over its live outside child.
+    #[test]
+    fn a_failed_first_census_keeps_the_call_unproven() {
+        let os = Os::new();
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        os.add(400, child(1_200, 300));
+        let first = Cell::new(true);
+        *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
+            if matches!(c, C::JobPids(_)) {
+                os.list_error.set(first.replace(false));
+            }
+        }));
+        let r = os.kill(&[], os.at(5_000), &state());
+        incomplete(&r);
+    }
+
+    /// X2c-3: the pre-kill member list alone runs past the cutoff.
+    #[test]
+    fn a_census_cut_before_member_verification_keeps_the_call_unproven() {
+        let os = Os::new();
+        os.add(300, child(1_100, L));
+        os.set(300, |p| p.in_job = true);
+        os.add(400, child(1_200, 300));
+        let stalled = Cell::new(false);
+        *os.hook.borrow_mut() = Some(Box::new(move |c, os| {
+            if matches!(c, C::JobPids(_)) && !stalled.replace(true) {
+                os.now.set(Duration::from_millis(500));
+            }
+        }));
+        let r = os.kill(&[], os.at(1_000), &state());
+        assert!(
+            os.live(400, 1_200),
+            "400 survived because 300 died unverified"
+        );
+        incomplete(&r);
     }
 
     /// X2c-4: created before its parent (an older owner's child): neither taken nor a
