@@ -4,7 +4,7 @@ On a real Windows 11 host, mvp P-3 failed with Claude Code 2.1.332: the stop ans
 
 ## 1. Cause
 
-Windows places a process created from a packaged (MSIX) executable, at creation, in another job, outside the creator's, although Chaldea's job sets only `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (`crates/pty-runtime/src/windows/sys.rs:155-176`) and admits no breakaway (D5). A probe job's child started the target:
+Windows places a process created from a packaged (MSIX) executable, at creation, in another job, outside the creator's, although Chaldea's job sets only `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (`sys::set_job_limit` with `sys::KILL_ON_JOB_CLOSE`) and admits no breakaway (D5). A probe job's child started the target:
 
 - `pwsh` through its alias (from `CreateProcessW`, `cmd /c`, Windows PowerShell 5) or its `WindowsApps` path, and `winget`: each was in another job with its package identity, reported the member as parent with a later creation time, survived the job's close, and ended by `TerminateProcess` on a handle, even created suspended.
 - `AssignProcessToJobObject` on it failed (`ERROR_ACCESS_DENIED`); a child it started was in no job.
