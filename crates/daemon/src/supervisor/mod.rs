@@ -273,7 +273,7 @@ pub struct SupervisorConfig {
     /// The Claude settings file every Claude launch passes as `--settings`: set by
     /// `SupervisorComponents::build` to `<state_dir>/claude-settings.json`.
     pub(crate) claude_settings: String,
-    /// The daemon's own executable, the program of a macOS Codex launch's hooks: set by
+    /// The daemon's own executable, the program of a Codex launch's hooks: set by
     /// `SupervisorComponents::state_files` from `current_exe()`.
     pub(crate) emitter: String,
     /// The transcript tailer's poll period (C1 D10; tests shorten it).
