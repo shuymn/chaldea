@@ -99,7 +99,7 @@ tokio-tungstenite = "=0.29.0"
 # subscriber of the secret-redaction tests.
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt", "std"] }
 # The `chaldea` CLI's argument parsing (docs/design/daemon-lifecycle.md §1); no color, no suggestions.
-clap = { version = "=4.6.8", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+clap = { version = "=4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
