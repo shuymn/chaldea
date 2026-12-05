@@ -1,7 +1,6 @@
 //! `chaldea daemon start` (design §2.10): PR8-CL-14, the `daemon_start` cases of PR8-CL-20 and
 //! PR8-CL-23. Every start runs this binary as `chaldea` with test seams (support/faults.rs), so
-//! its detached child is this binary too, and on a macOS GUI host every launchd job carries
-//! the test's own label prefix and is booted out when the test ends.
+//! its detached child is this binary too (on macOS the default `setsid` path).
 //!
 //! Literals are the design's: the 15 s readiness deadline, the 2 s EOF follow-up.
 
@@ -228,17 +227,6 @@ fn serving(dir: &Path) -> chaldea_daemon::lifecycle::DiscoveryRecord {
     }
 }
 
-/// The detach path the starter took, printed for the log of every run.
-fn detach_path(stderr: &str) -> &'static str {
-    if stderr.contains("detaching through launchd") {
-        "launchd"
-    } else if stderr.contains("detaching through setsid") {
-        "setsid"
-    } else {
-        "windows"
-    }
-}
-
 /// PR8-CL-14: `ready` → the URL and pid on stdout, exit 0; the record agrees. The start, on a
 /// fresh state directory without `--port` (built without `faults::cmd`, which would add one),
 /// takes the default path: the child chooses from the range and saves that port. The range's
@@ -254,7 +242,6 @@ fn reports_ready_url() {
     );
     let code = p.code();
     let (out, err) = (p.stdout(), p.stderr());
-    eprintln!("reports_ready_url: path {}", detach_path(&err));
     assert_eq!(code, 0, "{out}{err}");
     let r = serving(&d.path);
     assert_eq!(
@@ -265,7 +252,13 @@ fn reports_ready_url() {
             r.pid
         )
     );
-    assert_eq!(r.detached.as_deref(), Some(detach_path(&err)));
+    // A default start: `setsid` on macOS (never launchd without `--launchd`).
+    let expected_detach_path = if cfg!(target_os = "macos") {
+        "setsid"
+    } else {
+        "windows"
+    };
+    assert_eq!(r.detached.as_deref(), Some(expected_detach_path), "{err}");
     let port = r.port.unwrap();
     assert!(
         chaldea_daemon::lifecycle::PORT_RANGE.contains(&port),

@@ -1,8 +1,8 @@
 //! `chaldea daemon run | start | stop` (docs/design/daemon-lifecycle.md §2.10, §2.12).
 //!
 //! `start` launches a detached child and waits for its one readiness line within one 15 s
-//! deadline: on a macOS GUI host through a one-shot launchd job whose process forks the
-//! daemon, on macOS without a GUI domain as a direct child that calls `setsid`, on Windows with
+//! deadline: on macOS as a direct child that calls `setsid`, or with `--launchd` on a GUI host
+//! through a one-shot launchd job whose process forks the daemon; on Windows with
 //! `DETACHED_PROCESS` and the parent job's breakaway. It never kills the child and never falls
 //! back from launchd to a direct child. `stop` signals the published daemon through the OS and
 //! waits, within one 15 s deadline, until that identity is gone.
@@ -49,7 +49,7 @@ const POLL: Duration = Duration::from_millis(50);
 /// The owner-token request whose status shows a recorded daemon serves (design §2.10); only
 /// the status line is read.
 const SERVE_CHECK_PATH: &str = "/api/threads";
-/// The prefix of every launchd label `daemon start` submits.
+/// The prefix of every launchd label `daemon start --launchd` submits.
 pub(crate) const LABEL_PREFIX: &str = "dev.chaldea.daemon.";
 /// `launchctl print <service>` for a service that does not exist.
 const LAUNCHCTL_NO_SERVICE: i32 = 113;
@@ -173,7 +173,7 @@ type Launchctl<'a> = &'a dyn Fn(&[&OsStr], Instant) -> io::Result<LaunchctlOutpu
 
 /// How the child was launched, for the follow-ups and the timeout message.
 enum Launched {
-    /// A direct child: `setsid` (macOS without a GUI domain) or Windows.
+    /// A direct child: `setsid` (macOS) or Windows.
     Child(DetachedChild),
     /// A launchd job in `target` (`gui/<uid>`).
     Launchd { label: String, target: String },
@@ -190,8 +190,9 @@ impl Launched {
     }
 }
 
-/// `daemon start` (design §2.10).
-pub(crate) fn start(state_dir: &Path, port: Option<u16>, seams: &Seams) -> ExitCode {
+/// `daemon start` (design §2.10); `launchd` is `--launchd`, which `command` already refused
+/// off macOS.
+pub(crate) fn start(state_dir: &Path, port: Option<u16>, launchd: bool, seams: &Seams) -> ExitCode {
     let deadline = Instant::now() + seams.deadline.unwrap_or(READY_TIMEOUT);
     let real = |args: &[&OsStr], d: Instant| host::launchctl(args, d);
     let launchctl: Launchctl<'_> = seams.launchctl.as_deref().unwrap_or(&real);
@@ -236,7 +237,7 @@ pub(crate) fn start(state_dir: &Path, port: Option<u16>, seams: &Seams) -> ExitC
         child_args.extend(["--port".into(), p.to_string().into()]);
     }
     // 3. The launch.
-    let launched = if cfg!(target_os = "macos") {
+    let launched = if launchd {
         let probe_end = deadline.min(Instant::now() + GUI_PROBE_SHARE);
         match host::gui_domain_via(probe_end, launchctl) {
             GuiDomain::ProbeFailed { why } => {
@@ -245,19 +246,16 @@ pub(crate) fn start(state_dir: &Path, port: Option<u16>, seams: &Seams) -> ExitC
                 ));
             }
             GuiDomain::Absent { why } => {
-                say(&format!("detaching through setsid: no GUI domain ({why})"));
-                launch_direct(Breakaway::NotRequested, &mut |b| {
-                    host::spawn_detached(&exe, &child_args, &temp, b, &mut reader, deadline)
-                })
-                .map_err(|(code, msg)| fail_with(code, &msg))
+                return fail(&format!(
+                    "no GUI domain is available for a launchd job ({why}); run `chaldea daemon start` without `--launchd`, or {RUN_INSTEAD}"
+                ));
             }
             GuiDomain::Available => {
-                let mut args = child_args.clone();
-                args.insert(2, "--from-launchd".into());
+                child_args.insert(2, "--from-launchd".into());
                 launch_launchd(
                     &Job {
                         exe: &exe,
-                        args: &args,
+                        args: &child_args,
                         cwd: &temp,
                         prefix,
                     },
@@ -268,13 +266,17 @@ pub(crate) fn start(state_dir: &Path, port: Option<u16>, seams: &Seams) -> ExitC
             }
         }
     } else {
-        say(&format!(
-            "detaching as a process without a console (breakaway: {})",
-            match breakaway {
-                Breakaway::Explicit => "explicit",
-                Breakaway::NotRequested => "not requested",
-            }
-        ));
+        if cfg!(target_os = "macos") {
+            say("detaching through setsid");
+        } else {
+            say(&format!(
+                "detaching as a process without a console (breakaway: {})",
+                match breakaway {
+                    Breakaway::Explicit => "explicit",
+                    Breakaway::NotRequested => "not requested",
+                }
+            ));
+        }
         launch_direct(breakaway, &mut |b| {
             host::spawn_detached(&exe, &child_args, &temp, b, &mut reader, deadline)
         })
@@ -358,7 +360,7 @@ fn poll_label(launchctl: Launchctl<'_>, service: &str, until: Instant) -> bool {
     .is_some()
 }
 
-/// The launchd job a GUI-host start submits.
+/// The launchd job a `--launchd` start on a GUI host submits.
 struct Job<'a> {
     exe: &'a Path,
     args: &'a [OsString],
@@ -732,11 +734,11 @@ fn await_verdict(
         match launchctl(&["bootout".as_ref(), service.as_ref()], deadline) {
             Ok(o) if o.code == Some(0) => say(&format!("removed the launchd job {label}")),
             Ok(o) => say(&format!(
-                "left the launchd job {label} for a later start to remove (bootout exited {:?})",
+                "left the launchd job {label} for a later `daemon start --launchd` to remove (bootout exited {:?})",
                 o.code
             )),
             Err(e) => say(&format!(
-                "left the launchd job {label} for a later start to remove ({e})"
+                "left the launchd job {label} for a later `daemon start --launchd` to remove ({e})"
             )),
         }
     }

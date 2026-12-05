@@ -3,7 +3,8 @@
 //! global, owner-only, and stops the daemon; a live target without an event is reported),
 //! process setup without a console, PR8-CL-11 and CL-12 (the parent job: `daemon start` breaks
 //! away when the job allows it and refuses otherwise; a detached child in any job fails; a
-//! foreground daemon in a job warns), and CL-13's console half (a detached daemon has none).
+//! foreground daemon in a job warns), CL-13's console half (a detached daemon has none), and
+//! the refusal of `daemon start --launchd`.
 //!
 //! The job cases run `daemon start` in a helper this test assigns to a `fake::TestJob` before
 //! telling it to go (on stdin); each prints its steps to stderr, so a CI log names the step a
@@ -478,6 +479,24 @@ fn detached_child_has_no_console() {
     let r = serving_record(&d.path);
     assert_eq!(r.evidence.console, Some(false), "{:?}", r.evidence);
     assert_eq!(r.detached.as_deref(), Some("windows"));
+}
+
+/// `daemon start --launchd` off macOS: a usage error (exit 2) naming the flag, before the state
+/// directory is resolved or created.
+#[test]
+fn launchd_flag_is_refused() {
+    let d = state();
+    let (code, out, err) = run_to_exit(chaldea(&[], &[]).arg("--state-dir").arg(&d.path).args([
+        "daemon",
+        "start",
+        "--launchd",
+    ]));
+    assert_eq!(code, 2, "{out}{err}");
+    assert!(
+        err.contains("--launchd is available on macOS only"),
+        "{err}"
+    );
+    assert!(!d.path.exists(), "the state directory was created");
 }
 
 /// PR8-CL-15: a live process holding the lock with a valid record of itself and no stop event:

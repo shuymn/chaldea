@@ -442,9 +442,10 @@ pub fn gui_domain_via(
     gui_domain_with(deadline, &|name| std::env::var_os(name), run)
 }
 
-/// Decides the macOS launch path: `Absent` without a probe when `env` gives a non-empty
-/// `SSH_CONNECTION` or `SSH_TTY` (the deliberate SSH path); otherwise `run` probes
-/// `print gui/<uid>` by `deadline` and [`classify_gui_probe`] decides.
+/// Whether the user's GUI domain is available (`daemon start --launchd` refuses `Absent`):
+/// `Absent` without a probe when `env` gives a non-empty `SSH_CONNECTION` or `SSH_TTY` (an SSH
+/// session); otherwise `run` probes `print gui/<uid>` by `deadline` and
+/// [`classify_gui_probe`] decides.
 #[must_use]
 pub fn gui_domain_with(
     deadline: Instant,

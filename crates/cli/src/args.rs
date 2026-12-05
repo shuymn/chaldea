@@ -225,7 +225,7 @@ pub enum DaemonCommand {
         /// Serve on this port (changes the pairing origin when it differs from the saved one).
         #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
         port: Option<u16>,
-        /// The launchd job's process (`daemon start` on a macOS GUI host): `dispatch` forks
+        /// The launchd job's process (`daemon start --launchd` on macOS): `dispatch` forks
         /// before process setup when it is the first argument after `run`.
         #[arg(long, hide = true, requires = "detached_child")]
         from_launchd: bool,
@@ -237,10 +237,21 @@ pub enum DaemonCommand {
         ready: Option<OsString>,
     },
     /// Start the daemon detached from this terminal and wait until it serves.
+    ///
+    /// On macOS the daemon is by default a direct child that leaves this terminal's session; it
+    /// can reach the local network, but quitting the terminal app can stop it.
+    ///
+    /// A start that finds a daemon already running reports that daemon, however it was started;
+    /// stop it first to switch between the default and `--launchd`.
     Start {
         /// Serve on this port (changes the pairing origin when it differs from the saved one).
         #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
         port: Option<u16>,
+        /// macOS only: launch through a one-shot launchd job, so quitting the terminal app does
+        /// not stop the daemon (the local network needs the Local Network permission); fails
+        /// without a GUI session.
+        #[arg(long)]
+        launchd: bool,
     },
     /// Stop the running daemon.
     Stop,

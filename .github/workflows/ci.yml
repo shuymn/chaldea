@@ -165,7 +165,7 @@ jobs:
             start_breaks_away_from_a_kill_on_close_job_with_silent_breakaway \
             start_refuses_a_job_without_breakaway child_rejects_any_job \
             nested_outer_job_refuses foreground_in_a_job_warns detached_child_has_no_console \
-            no_listener_is_reported daemon_holds_no_caller_handle
+            no_listener_is_reported daemon_holds_no_caller_handle launchd_flag_is_refused
 
       # core is Sans-IO: no async runtime, store, HTTP stack, or random source in its
       # dependency tree (core::auth and core::http are pure policy and wire types).

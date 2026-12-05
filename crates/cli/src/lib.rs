@@ -197,11 +197,26 @@ fn usage_error(e: &clap::Error) -> i32 {
 }
 
 fn fail(msg: &str) -> ExitCode {
+    fail_with(ExitCode::Failed, msg)
+}
+
+fn fail_with(code: ExitCode, msg: &str) -> ExitCode {
     let _ = writeln!(std::io::stderr(), "chaldea: {}", diag(msg));
-    ExitCode::Failed
+    code
 }
 
 fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
+    // Before the state directory, whose resolution can fail on its own (design §2.10 step 1).
+    if !cfg!(target_os = "macos")
+        && matches!(
+            cli.command,
+            Command::Daemon {
+                command: DaemonCommand::Start { launchd: true, .. }
+            }
+        )
+    {
+        return fail_with(ExitCode::Usage, "--launchd is available on macOS only");
+    }
     let state_dir = match lifecycle::resolve_state_dir(cli.state_dir) {
         Ok(d) => d,
         Err(e) => return fail(&format!("the state directory cannot be resolved: {e}")),
@@ -226,8 +241,8 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
             seams,
         ),
         Command::Daemon {
-            command: DaemonCommand::Start { port },
-        } => daemon_cmd::start(&state_dir, port, seams),
+            command: DaemonCommand::Start { port, launchd },
+        } => daemon_cmd::start(&state_dir, port, launchd, seams),
         Command::Daemon {
             command: DaemonCommand::Stop,
         } => daemon_cmd::stop(&state_dir, seams),
