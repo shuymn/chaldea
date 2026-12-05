@@ -9,21 +9,21 @@ They replace P-4: one run on macOS with real Claude Code, CLI only, repository `
 | ID | Criterion | Source | Pass / fail | Real check |
 |---|---|---|---|---|
 | O1-1 | When the orchestrator runs `chaldea spawn --agent claude --cwd /work/repo --worktree --task <t> --prompt <brief>`, it shall create branch `chaldea/<id>` at `<state_dir>/wt/<id>` from `HEAD` and run Claude there, the record `active`, owned by the new thread. | mvp §2.6; dogfooding (hand-made worktree) | Pass: all hold. | `spawn`'s `worktree` record; `git worktree list --porcelain`; the cwd in the summary. |
-| O1-3 | While the worker's turn waits on an approval card, `chaldea wait <thread> --until task` shall exit 0 with `awaiting_approval` and `task_state` `active`. | dogfooding (`inspect` loop) | Pass: exit 0, both fields. | First `wait`; `approval_id` and `launch_id` from the snapshot; `key --approval` pinned to that launch; wait again. |
+| O1-3 | While the worker's turn waits on an approval card, `chaldea wait <thread> --until task` shall exit 0 with `awaiting_approval` and `task_state` `active`. | dogfooding (`inspect` loop) | Pass: exit 0, both fields. | First `wait`; `approval_id` and `launch_id` from the snapshot; `key --approval` pinned to that launch; the card seen resolved in the snapshot; wait again. |
 | O1-2 | When the worker runs `task set completed --summary <report>`, `wait --until task` shall exit 0 with `completed` and print that summary. | P-4; dogfooding (no outcome signal, no channel) | Pass: exit 0, V printed, no screen read. | Second `wait`. A second worker told to report `blocked` returns `blocked` with its summary. |
 | O1-4 | After `chaldea stop <thread>` and a daemon restart, `o1-check.txt` with V and the record (path, branch, owner, `active`) shall be unchanged. | P-4; CL-21 | Pass: unchanged. | `git status --porcelain` and the file; `GET /api/worktrees` before and after. |
 
 ## 2. Decisions
 
-**D1. Agent tokens** (mvp §2.5, §2.9). Each reservation transaction (`spawn`, `resume`) issues and persists an `agent` token for the thread and launch beside the hook token, so a refused reservation mints neither. The launch env adds `CHALDEA_AGENT_TOKEN` to `CHALDEA_URL` and `CHALDEA_THREAD_ID`. The existing check (`verify_hash_in`) holds it to its live current launch; restart and `close` revoke it. **CLI credential mode**, chosen first: when any of `CHALDEA_AGENT_TOKEN`, `CHALDEA_THREAD_ID`, or `CHALDEA_URL` is set (launch context), the CLI requires `CHALDEA_AGENT_TOKEN` and a URL exactly `http://127.0.0.1:<port>` or `http://localhost:<port>`, else fails naming the variable; it never resolves the state directory or reads the owner token file, and `open` and `daemon` are refused. `task set` defaults to that thread.
+**D1. Agent tokens** (mvp §2.5, §2.9). Each reservation transaction (`spawn`, `resume`) issues and persists an `agent` token beside the hook token; a refused reservation mints neither. The launch env adds `CHALDEA_AGENT_TOKEN` to `CHALDEA_URL` and `CHALDEA_THREAD_ID`. The existing check (`verify_hash_in`) holds it to its live current launch; restart and `close` revoke it. **CLI credential mode**, chosen first: when any of `CHALDEA_AGENT_TOKEN`, `CHALDEA_THREAD_ID`, or `CHALDEA_URL` is set (launch context), the CLI requires `CHALDEA_AGENT_TOKEN` and a URL exactly `http://127.0.0.1:<port>` or `http://localhost:<port>`, else fails naming the variable; it never resolves the state directory or reads the owner token file, and `open` and `daemon` are refused. `task set` without `--thread` requires a valid `CHALDEA_THREAD_ID`.
 
-**D2. A worker reports with `task set <state> --summary <text>`**, and leaves longer detail in its worktree. `task_set { thread_id, to, summary? }` → `{ thread_id, task_state }`; the summary is at most 4 KiB; a closed thread answers 409 `thread_closed` (mvp §2.11). No event kind or store change: `task_set` already exists. The mailbox (`mailbox_send`, `chaldea mailbox`, between threads or to the human) moves to mvp §4 "Deferred", built when real use shows summary plus worktree files are not enough, or reports must be visible remotely; its `501` inventory route stays.
+**D2. A worker reports with `task set <state> --summary <text>`**, and leaves longer detail in its worktree. `task_set { thread_id, to, summary? }` → `{ thread_id, task_state }`; the summary is at most 4 KiB; a closed thread answers 409 `thread_closed` (mvp §2.11). The mailbox (`mailbox_send`, `chaldea mailbox`, between threads or to the human) moves to mvp §4 "Deferred", built when real use shows summary plus worktree files are not enough, or longer reports must be visible remotely; its `501` inventory route stays.
 
 **D3. Thread-to-thread orchestration is off M3's path;** existing §2.5 grants cover it.
 
-**D4. `wait --until task`** (extends `docs/design/wait-turn.md`). Holds when `task_state` is `blocked`, `completed`, `failed`, or `cancelled`, or `needs-owner` holds. Exit 0 means the condition matched (the summary says which); other exits as `wait`. On a task-state match it also prints the latest `task_set` summary, read backward from the thread stream with the existing preview reader (`ThreadSummary` lacks it). CLI-only.
+**D4. `wait --until task`** (extends `docs/design/wait-turn.md`). Holds when `task_state` is `blocked`, `completed`, `failed`, or `cancelled`, or `needs-owner` holds. Exit 0 means the condition matched; other exits as `wait`. A task-state match is decided on the thread snapshot: the newest `task_set` at or below its `as_of_seq`, same epoch (recent events, then backward pages, under its own short cutoff), is printed as `task_summary` (string or `null`) in the one stdout JSON object. The match counts only once that event is read; otherwise exit 1 with "state observed, report unavailable" on stderr. CLI-only.
 
-**D5. `spawn --worktree [--base <ref>]`.** `spawn` args gain `worktree?: { base_ref? }`; `cwd` is inside the repository; the launch runs at the worktree root; `SpawnResult` gains `worktree` (record or `null`). Every git call is a tracked child under the spawn lock (`CREATE_NO_WINDOW` on Windows), outside `GitSlot`, reaped by shutdown. Creations may overlap.
+**D5. `spawn --worktree [--base <ref>]`.** `spawn` args gain `worktree?: { base_ref? }`; the launch runs at the worktree root; `SpawnResult` gains `worktree` (record or `null`). Every git call is a tracked child under the spawn lock (`CREATE_NO_WINDOW` on Windows), outside `GitSlot`, reaped by shutdown. Creations may overlap.
 
 1. Resolve the top level and common directory (one `rev-parse`) and `base_ref` (default `HEAD`, after `--end-of-options`) to `base_commit`. Failure: 409 `worktree_failed`, no worktree or launch record (an invalid `cwd` keeps its 400).
 2. Commit `worktree_changed { creating, owner_thread_id: null }`.
@@ -34,7 +34,7 @@ The CLI waits 190 s for `spawn --worktree`, retrying one `command_id` on `in_pro
 
 **D6. `worktree_base` is `<state_dir>/wt`, not configurable in M3.** No flag or config key. The configurable short base path (mvp §2.6) is deferred with P-24. Windows CI runs the creation tests under its temporary state directory.
 
-**D7. An interrupted creation is `uncertain`, and nothing is deleted.** At startup one short write job turns every `creating` record `uncertain`, with no git call; a step-3 failure does the same. The owner inspects it by hand; nothing is pruned or removed. `close` passes ownership to the parent or the human in its job. Nothing sets `released` or `failed`.
+**D7. An interrupted creation is `uncertain`, and nothing is deleted.** At startup one short write job turns every `creating` record `uncertain`, with no git call; a step-3 failure does the same. Nothing is pruned or removed. `close` passes ownership to the parent or the human in its job. Nothing sets `released` or `failed`.
 
 ## 3. Plan layer
 
@@ -53,9 +53,9 @@ The CLI waits 190 s for `spawn --worktree`, retrying one `command_id` on `in_pro
 
 ## 4. Canonical-doc changes (with the implementation)
 
-- `docs/mvp-design.md`: §2.4 (D2 args, D4, D5, `worktree_failed`; `mailbox_send` listed as deferred beside `worktree_remove`); §2.5 agent token row, and `mailbox send` added to line 285's deferred rows; §2.6 (tracked child, not `process-wrap`; "Short base path" deferred with P-24; "restart reconciles against git" becomes D7); §4 O1 row (without mailbox and short base path), test line, and "Deferred" (mailbox with D2's trigger; the short base path with P-24); §6.1 `P-4 (M3)` = O1-1 to O1-4, in the checklist; §6.2 CL-21 falsifier.
-- `mailbox` kept as the seam's eventual command, marked deferred in the MVP: `AGENTS.md` line 19, `docs/architecture.md` lines 6 and 43, `docs/mvp-design.md` line 21, `README.md` line 16 ("planned in O1" → "deferred").
-- `wait-turn.md`; `README.md` status.
+- `docs/mvp-design.md`: §2.4 (D2, D4, D5, `worktree_failed`; `mailbox_send` deferred); §2.5 agent token row, line 285's deferred rows (`mailbox send`); §2.6 (tracked child, not `process-wrap`; short base path deferred with P-24; D7); §4 O1 row, test line, and "Deferred" (mailbox with D2's trigger; short base path); §6.1 `P-4 (M3)` = O1-1 to O1-4, in the checklist; §6.2 CL-21 falsifier.
+- `mailbox` kept as the seam's eventual command, marked deferred: `AGENTS.md` line 19, `docs/architecture.md` lines 6 and 43, `docs/mvp-design.md` line 21, `README.md` line 16; in `README.md` and `architecture.md` the Windows short base override too.
+- `http-surface.md` §2.8 (plain 409 `worktree_failed`) and its PR 16 row, `event-store.md`'s PR 16 row (mailbox removed), `wait-turn.md`; `README.md` status.
 
 ## 5. Slices
 
@@ -64,9 +64,9 @@ The CLI waits 190 s for `spawn --worktree`, retrying one `command_id` on `in_pro
 
 ## 6. Risks and limits
 
-- **Codex workers:** Codex's default `shell_environment_policy` drops names containing `TOKEN`, and its sandbox may block localhost (**unverified**); D1 then fails clearly. M3 checks Claude only.
-- **Report size:** 4 KiB per summary; longer detail stays in the worktree, unseen by the PWA.
-- **A worker that never reports** is seen only at the timeout or its exit. A terminal `task_state` kept across a resume matches at once. Other friction is out of scope.
+- **Codex workers:** Codex may drop `TOKEN` variables or block localhost (**unverified**); D1 then fails clearly. M3 checks Claude only.
+- **Report size:** 4 KiB; longer detail stays in the worktree, unseen by the PWA.
+- **A worker that never reports** is seen only at the timeout or its exit. A terminal `task_state` kept across a resume matches at once.
 - **Not a sandbox:** a same-user worker can read the owner token file.
 - **Unknown spawn outcome:** after a stall past the cutoff a worker may start; `GET /api/threads` shows it.
 - **Retained records:** `uncertain` worktrees are found with `GET /api/worktrees`; a killed `git worktree add` may leave checkout subprocesses.
