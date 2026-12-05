@@ -217,4 +217,11 @@ impl JobOs for RealJobOs<'_> {
     fn in_job(&self, h: &OwnedHandle) -> io::Result<bool> {
         sys::in_job(h, self.job)
     }
+
+    fn snapshot(&self, until: Instant) -> io::Result<Vec<(u32, u32)>> {
+        Ok(sys::process_snapshot_until(Some(until))?
+            .into_iter()
+            .map(|e| (e.pid, e.ppid))
+            .collect())
+    }
 }

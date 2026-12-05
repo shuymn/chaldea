@@ -519,6 +519,7 @@ impl PtyRuntime for WindowsPty {
                             survivors: vec![identity],
                             attempt: KillAttempt::Signalled,
                             proved_at: None,
+                            outside: Vec::new(),
                         }),
                         close: Some(close),
                         drain_abandoned: !drained,

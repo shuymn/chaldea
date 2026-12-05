@@ -67,6 +67,7 @@ fn report(dead: bool, survivors: Vec<ProcessIdentity>) -> KillReport {
         survivors,
         attempt: KillAttempt::Signalled,
         proved_at: dead.then(std::time::Instant::now),
+        outside: Vec::new(),
     }
 }
 

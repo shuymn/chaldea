@@ -182,6 +182,10 @@ pub struct KillReport {
     /// unless `tree_dead`. A proof from the last observation started before the deadline
     /// counts, so this instant can fall slightly after the deadline.
     pub proved_at: Option<Instant>,
+    /// Windows: the processes this call found outside the job by walking the process list
+    /// (`docs/design/x2c-packaged-escape.md` D1), one per pid; a diagnostic, never the list
+    /// to resubmit. Empty on macOS and FakePty.
+    pub outside: Vec<ProcessIdentity>,
 }
 
 /// The methods of a report whose call did not get the kill-state lock.
@@ -390,6 +394,7 @@ mod tests {
                 survivors: Vec::new(),
                 attempt: KillAttempt::NotAttempted,
                 proved_at: None,
+                outside: Vec::new(),
             };
             assert_eq!(r.is_busy(), busy, "{method}");
         }
