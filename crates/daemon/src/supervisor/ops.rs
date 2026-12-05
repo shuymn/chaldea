@@ -35,6 +35,7 @@ use crate::deadline::{Settled, settle_before};
 use crate::http::{
     ApiError, COMPLETION_ATTEMPT, EffectOutcome, MintedToken, StoreFatal, TokenService, write_with,
 };
+use crate::lifecycle::diag_line;
 use crate::store::{JobError, LaunchRow, TokenKind, WriteTx};
 
 use super::events::{ThreadJob, command_key, launch_key, refusal, seq_of, thread_row};
@@ -173,13 +174,26 @@ pub(crate) async fn launch_op(sup: Arc<Supervisor>, req: LaunchReq) -> EffectOut
     let (r, (entry, mut guard)) = reserved;
     sup.pauses().at(Pause::AfterReserve).await;
     // Step 4: spawn.
-    let program = sup.program(r.agent);
-    let token = program.as_ref().and_then(|_| sup.tracker.admit());
-    let (Some(program), Some(token)) = (program, token) else {
+    let program = match sup.program(r.agent) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::warn!(
+                launch = %req.launch,
+                agent = ?r.agent,
+                error = %diag_line(&e.to_string()),
+                "spawn failed: the agent's program lookup failed"
+            );
+            return spawn_failed(&sup, &req, &entry, guard, SpawnFailure::NeverStarted).await;
+        }
+    };
+    let Some(token) = sup.tracker.admit() else {
+        tracing::warn!(launch = %req.launch, "spawn failed: the daemon is shutting down");
         return spawn_failed(&sup, &req, &entry, guard, SpawnFailure::NeverStarted).await;
     };
     entry.set_creation_started();
     sup.pauses().at(Pause::BeforeSpawn).await;
+    // The executable only: the arguments after it may hold a Codex prompt.
+    let executable = program.first().cloned().unwrap_or_default();
     let mut argv = program;
     argv.extend(r.args.iter().map(OsString::from));
     let spec = SpawnSpec {
@@ -204,6 +218,18 @@ pub(crate) async fn launch_op(sup: Arc<Supervisor>, req: LaunchReq) -> EffectOut
             },
         )
         .await;
+    if let Ok(Err(e)) = &spawned {
+        // The cause, beside any cleanup diagnostic below: its kind or stage and the
+        // backend's text, which never quotes the environment or an argument; on one line,
+        // whatever the path holds.
+        let program = std::path::Path::new(&executable).display().to_string();
+        tracing::warn!(
+            launch = %req.launch,
+            program = %diag_line(&program),
+            error = %diag_line(&e.to_string()),
+            "spawn failed"
+        );
+    }
     let tracked = match spawned {
         Ok(Ok(t)) => t,
         Ok(Err(SpawnError::NeverStarted { .. })) => {

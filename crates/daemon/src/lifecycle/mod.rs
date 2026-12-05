@@ -53,6 +53,7 @@ pub use files::{
 };
 pub use gate::{ConsoleEvent, GateHandle, ShutdownGate, SignalName, StopCause, Stopping};
 pub use log::diag;
+pub(crate) use log::diag_line;
 pub use process::prepare_process;
 pub use ready::{ReadyOpener, ReadyWriter, early_fail_line, host_ready_opener};
 pub use state_dir::{STATE_DIR_ENV, resolve as resolve_state_dir, set_marker_pause};

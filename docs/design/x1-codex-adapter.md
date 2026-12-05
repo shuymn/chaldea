@@ -64,7 +64,7 @@ Each criterion is checked with real Codex 0.172.0 on macOS through the CLI only,
 
 | Risk | Detection | Limit |
 |---|---|---|
-| `codex` resolves to a launcher that leaves another process at the launch pid (the npm launcher under a Node without `process.execve`); ancestry then rejects the `SessionStart`. | `foreign_session`; `session_start_timeout`. | Prerequisite of §1: the native binary or a pid-keeping launcher on the daemon's `PATH`. |
+| `codex` resolves to a launcher that leaves another process at the launch pid (the npm launcher under a Node without `process.execve`); ancestry then rejects the `SessionStart`. | `foreign_session`; `session_start_timeout`. | Prerequisite of §1: the native binary or a pid-keeping launcher on the daemon's `PATH`; on Windows the daemon resolves the npm shim to the native binary (`docs/design/x2a-windows-spawn.md` D2). |
 | A new emitter path (a Chaldea upgrade) or a Codex upgrade (`openai/codex#58011`) voids the trust: Codex asks for review again. | `session_start_timeout`; the screen. | The owner trusts again; a stable emitter path is a later, additive fix. |
 | The launch on which the owner first trusts the hooks may send none (trust given after the turn started). | `session_start_timeout`. | Stop and spawn again. |
 | An untrusted hook raises `Hooks need review` on every launch; the key that clears it makes the positional prompt `unconfirmed`. | `session_start_timeout`. | Never resent; the owner resolves it. |
