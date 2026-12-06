@@ -5,18 +5,18 @@
 use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::io::{self, Write};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chaldea_core::MAX_SAFE_INTEGER;
 use chaldea_core::http::{ErrorBody, ErrorCode};
-use chaldea_core::ids::{LaunchId, StreamId, ThreadId};
+use chaldea_core::ids::{Epoch, LaunchId, StreamId, ThreadId};
 use chaldea_core::state::AttentionCause;
 use chaldea_core::sync::{
     EventsResponse, InspectOutput, ScreenResponse, StreamSnapshot, ThreadSnapshot,
 };
 use chaldea_daemon::lifecycle::ExitCode;
 
-use super::{Client, End, Req, print, say, wire};
+use super::{Client, End, Req, code_name, print, say, wire};
 
 /// The cutoff of each of the three reads, above the daemon's 5 s read deadline so that its
 /// own 408 arrives first.
@@ -124,15 +124,59 @@ pub(super) fn snapshot_path(t: ThreadId) -> String {
     )
 }
 
+/// A thread snapshot with the epoch and `as_of_seq` it was read at.
+pub(super) struct Snap {
+    pub(super) epoch: Epoch,
+    pub(super) as_of_seq: u64,
+    pub(super) snapshot: Box<ThreadSnapshot>,
+}
+
 /// The thread snapshot in a `200` body of that read, or why there is none.
-pub(super) fn decode_snapshot(body: &[u8]) -> Result<Box<ThreadSnapshot>, String> {
+pub(super) fn decode_snapshot(body: &[u8]) -> Result<Snap, String> {
     match serde_json::from_slice::<EventsResponse>(body) {
         Ok(EventsResponse::Snapshot {
-            snapshot: StreamSnapshot::Thread(s),
+            epoch,
+            snapshot: StreamSnapshot::Thread(snapshot),
+            as_of_seq,
             ..
-        }) => Ok(s),
+        }) => Ok(Snap {
+            epoch,
+            as_of_seq,
+            snapshot,
+        }),
         Ok(_) => Err("the daemon answered the snapshot read with a page".to_owned()),
         Err(e) => Err(format!("the snapshot is not readable: {e}")),
+    }
+}
+
+impl Client<'_> {
+    /// Reads the thread snapshot until `decide` takes one (the waits' reader): 408 and 503
+    /// read again; 404 and any other status end the read with their message.
+    pub(super) fn snapshot_until<T>(
+        &self,
+        cutoff: Instant,
+        t: ThreadId,
+        daemon_required: bool,
+        decide: &mut dyn FnMut(Snap) -> Option<Result<T, End>>,
+    ) -> Result<T, End> {
+        let path = snapshot_path(t);
+        self.exchange(
+            cutoff,
+            &Req::GetUpTo(&path, SNAPSHOT_MAX_BODY),
+            daemon_required,
+            &mut |r| match r.status {
+                408 | 503 => None,
+                200 => match decode_snapshot(&r.body) {
+                    Ok(s) => decide(s),
+                    Err(m) => Some(Err(End::Fail(m))),
+                },
+                404 => Some(Err(End::Fail("no such thread or not readable".to_owned()))),
+                s => Some(Err(End::Fail(format!(
+                    "the daemon answered the snapshot read with {s} {}",
+                    code_name(&r)
+                )))),
+            },
+        )
     }
 }
 
@@ -152,7 +196,7 @@ impl Client<'_> {
                     None
                 }
                 200 => Some(Ok(match decode_snapshot(&r.body) {
-                    Ok(s) => SnapshotRead::Read(s),
+                    Ok(s) => SnapshotRead::Read(s.snapshot),
                     Err(m) => SnapshotRead::Failed(error(ErrorCode::Internal), m),
                 })),
                 408 => Some(Ok(SnapshotRead::Fallback(daemon_error(&r.body)))),

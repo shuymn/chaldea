@@ -8,12 +8,11 @@ use std::time::Duration;
 use chaldea_core::event::{EventEnvelope, TypedEvent};
 use chaldea_core::ids::{Epoch, StreamId, ThreadId};
 use chaldea_core::state::TurnState;
-use chaldea_core::sync::{EventsResponse, StreamSnapshot, ThreadSnapshot, ThreadSummary};
+use chaldea_core::sync::{EventsResponse, ThreadSummary};
 
 use super::input_wait::summary_of;
-use super::inspect::{SNAPSHOT_MAX_BODY, snapshot_path};
 use super::preview::FIRST_LIMIT;
-use super::{Client, End, Req, code_name, task_outcome};
+use super::{Client, End, task_outcome};
 
 /// The report read's cutoff: the snapshot and any backward pages.
 pub(super) const REPORT_CUTOFF: Duration = Duration::from_secs(10);
@@ -31,30 +30,6 @@ pub(super) enum Report {
     NoLonger,
     /// The report could not be read: why.
     Unavailable(String),
-}
-
-/// A snapshot read's fields the report needs.
-struct Snap {
-    epoch: Epoch,
-    as_of_seq: u64,
-    snapshot: Box<ThreadSnapshot>,
-}
-
-fn snap_of(body: &[u8]) -> Result<Snap, String> {
-    match serde_json::from_slice::<EventsResponse>(body) {
-        Ok(EventsResponse::Snapshot {
-            epoch,
-            snapshot: StreamSnapshot::Thread(snapshot),
-            as_of_seq,
-            ..
-        }) => Ok(Snap {
-            epoch,
-            as_of_seq,
-            snapshot,
-        }),
-        Ok(_) => Err("the daemon answered the snapshot read with a page".to_owned()),
-        Err(e) => Err(format!("the snapshot is not readable: {e}")),
-    }
 }
 
 /// The newest `task_set` among `events`: `Some(summary)` when there is one.
@@ -91,21 +66,7 @@ impl Client<'_> {
     /// The report read for thread `t`.
     pub(super) fn task_report(&self, t: ThreadId) -> Report {
         let cutoff = self.cutoff(REPORT_CUTOFF);
-        let path = snapshot_path(t);
-        let read = self.exchange(
-            cutoff,
-            &Req::GetUpTo(&path, SNAPSHOT_MAX_BODY),
-            true,
-            &mut |r| match r.status {
-                408 | 503 => None,
-                200 => Some(snap_of(&r.body).map_err(End::Fail)),
-                404 => Some(Err(End::Fail("no such thread or not readable".to_owned()))),
-                s => Some(Err(End::Fail(format!(
-                    "the daemon answered the snapshot read with {s} {}",
-                    code_name(&r)
-                )))),
-            },
-        );
+        let read = self.snapshot_until(cutoff, t, true, &mut |s| Some(Ok(s)));
         let snap = match read {
             Ok(s) => s,
             Err(e) => return Report::Unavailable(reason(e)),
