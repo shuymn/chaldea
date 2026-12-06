@@ -721,6 +721,7 @@ fn prompt_checked_first() {
             cwd: "/work".to_owned(),
             prompt: Some(prompt.to_owned()),
             task: None,
+            worktree: None,
         };
         let looked = AtomicUsize::new(0);
         let discover = || {
@@ -732,6 +733,97 @@ fn prompt_checked_first() {
         assert!(err.contains(want), "{err}");
         assert_eq!(looked.load(Ordering::SeqCst), 0);
     }
+}
+
+/// `spawn --worktree` (`docs/design/o1-orchestration.md` D5): one `command_id` sent again on
+/// `in_progress`, 503, and 408 past the 60 s of other commands, up to its 190 s cutoff, where
+/// it exits 4 naming that `command_id` and an unknown outcome; without `--worktree` the 60 s
+/// cutoff holds.
+#[test]
+fn spawn_worktree_cutoff() {
+    let args = |worktree| chaldea_core::command::SpawnArgs {
+        agent: chaldea_core::ids::Agent::Codex,
+        cwd: "/work/repo".to_owned(),
+        prompt: None,
+        task: None,
+        worktree,
+    };
+    let wt = Some(chaldea_core::command::WorktreeArgs {
+        base_ref: Some("main".to_owned()),
+    });
+    let parsed = |args: &[&str]| {
+        let mut v: Vec<std::ffi::OsString> = vec!["chaldea".into()];
+        v.extend(args.iter().map(std::ffi::OsString::from));
+        crate::check_args(&v)
+    };
+    let e = parsed(&["spawn", "--agent", "claude", "--base", "main"]).unwrap_err();
+    assert!(e.contains("--worktree"), "{e}");
+    assert!(parsed(&["spawn", "--agent", "claude", "--worktree", "--base", "main"]).is_ok());
+    assert!(parsed(&["spawn", "--agent", "claude", "--worktree"]).is_ok());
+    let result = serde_json::json!({
+        "thread_id": T, "launch_id": L, "input_id": null, "outcome": "started", "worktree": null
+    })
+    .to_string();
+    // Retried to just before 190 s, past a write-side disconnect, then the result.
+    let stub = Stub::start(vec![
+        Reply::Json(409, error("in_progress")),
+        Reply::Late(189_000, 503, error("outcome_unknown")),
+        Reply::Json(408, error("request_timeout")),
+        ok(result.clone()),
+    ]);
+    let attempts = AtomicUsize::new(0);
+    let broken = |_: &str| {
+        (attempts.fetch_add(1, Ordering::SeqCst) == 0).then_some(std::io::ErrorKind::BrokenPipe)
+    };
+    let port = stub.port;
+    let (code, out, err) = run_faulty(
+        &stub,
+        &move || Ok(Found::Port(port, RUN.to_owned())),
+        &broken,
+        |c, o, e| c.spawn(&args(wt.clone()), o, e),
+    );
+    assert_eq!(code, ExitCode::Ok, "{err}");
+    assert!(out.contains("\"outcome\":\"started\""), "{out}");
+    let posts = stub.posts();
+    assert_eq!(posts.len(), 4);
+    assert!(
+        posts
+            .iter()
+            .all(|p| p.body["command_id"] == posts[0].body["command_id"])
+    );
+    assert_eq!(
+        posts[0].body["args"]["worktree"],
+        serde_json::json!({ "base_ref": "main" })
+    );
+    // The cutoff: exit 4, the `command_id`, the outcome unknown, where to look.
+    let stub = Stub::start(vec![
+        Reply::Json(409, error("in_progress")),
+        Reply::Late(191_000, 409, error("in_progress")),
+        ok(result.clone()),
+    ]);
+    let (code, out, err) = run(&stub, |c, o, e| c.spawn(&args(wt.clone()), o, e));
+    assert_eq!(code, ExitCode::Timeout);
+    assert!(out.is_empty());
+    let id = stub.posts()[0].body["command_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    for want in [
+        id.as_str(),
+        "outcome is unknown",
+        "GET /api/threads",
+        "GET /api/worktrees",
+    ] {
+        assert!(err.contains(want), "{want}: {err}");
+    }
+    // Without `--worktree`: the 60 s cutoff.
+    let stub = Stub::start(vec![
+        Reply::Late(70_000, 409, error("in_progress")),
+        ok(result),
+    ]);
+    let (code, _, err) = run(&stub, |c, o, e| c.spawn(&args(None), o, e));
+    assert_eq!(code, ExitCode::Timeout, "{err}");
+    assert_eq!(stub.posts().len(), 1);
 }
 
 /// A timeout the parse accepted that no `Instant` reaches from the wait's own now: a usage

@@ -20,7 +20,7 @@ use chaldea_core::ids::{Actor, Agent, CommandId, InputId, LaunchId, ThreadId};
 use chaldea_core::input::MAX_PROMPT_BYTES;
 use chaldea_core::input::encode::{Purpose, check};
 use chaldea_core::payload::{
-    LaunchDeathConfirmed, OWNER_ASSERTED, SourceKind, TaskSet, ThreadClosed,
+    LaunchDeathConfirmed, OWNER_ASSERTED, SourceKind, TaskSet, ThreadClosed, WorktreeChanged,
 };
 use chaldea_core::state::StateInput;
 use futures_util::future::BoxFuture;
@@ -150,12 +150,14 @@ impl CommandHandler for SpawnHandler {
                         cwd: a.cwd,
                         task: a.task,
                         parent,
+                        worktree: a.worktree,
                     },
                     prompt: a.prompt,
                     input_id,
                     hook_token: token,
                     agent_token,
                     caller: caller(auth),
+                    worktree: None,
                 })))
             }),
         })
@@ -218,6 +220,7 @@ impl CommandHandler for ResumeHandler {
                     hook_token: token,
                     agent_token,
                     caller: caller(auth),
+                    worktree: None,
                 })))
             }),
         })
@@ -400,6 +403,7 @@ fn close_launch(
         return Ok(Err(ErrorCode::DeathUnconfirmed));
     }
     let thread = t.thread_id;
+    let parent = t.parent_thread_id;
     let mut job = ThreadJob::new(thread, t.agent, t.state, SourceKind::Command, Some(cid));
     job.push_host(
         command_key(cid, 0),
@@ -408,6 +412,21 @@ fn close_launch(
             by,
         }),
     );
+    // Ownership passes to the parent, else the human (mvp §2.6), in `worktree_id` order.
+    let owned = tx
+        .read()
+        .worktrees()?
+        .into_iter()
+        .filter(|w| w.record.owner_thread_id == Some(thread));
+    for (i, w) in owned.enumerate() {
+        job.push_host(
+            command_key(cid, 1 + i),
+            TypedEvent::WorktreeChanged(WorktreeChanged {
+                owner_thread_id: parent,
+                ..w.record
+            }),
+        );
+    }
     job.flush(tx)?;
     tx.token_revoke(TokenSelector::Thread(thread))?;
     Ok(Ok(()))

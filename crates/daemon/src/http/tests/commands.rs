@@ -1330,6 +1330,7 @@ async fn launch_codes_at_their_statuses() {
         ("launch_live", 409),
         ("death_unconfirmed", 409),
         ("worktree_unavailable", 409),
+        ("worktree_failed", 409),
         ("no_session", 409),
         ("prompt_rejected", 400),
         ("prompt_too_large", 400),

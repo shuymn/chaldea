@@ -144,6 +144,11 @@
           "type": "string"
         },
         {
+          "const": "worktree_failed",
+          "description": "409: `spawn --worktree` could not create its worktree; a record git may have\ntouched stays, `uncertain`, in `GET /api/worktrees`.",
+          "type": "string"
+        },
+        {
           "const": "prompt_rejected",
           "description": "400: the input encoders' check refused the positional prompt.",
           "type": "string"

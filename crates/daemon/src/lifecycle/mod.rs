@@ -73,6 +73,15 @@ pub(crate) fn production_panic_hook() -> Arc<ShutdownGate> {
     g
 }
 
+/// A gate handle for a test that builds components outside a daemon run.
+#[cfg(test)]
+pub(crate) fn test_gate() -> GateHandle {
+    GateHandle(Arc::new(ShutdownGate::new(
+        Duration::from_secs(5),
+        log::Logger::start(log::LogTarget::Discard),
+    )))
+}
+
 /// The files of the state directory (design §2.4).
 pub mod names {
     pub const MARKER: &str = "CHALDEA_STATE";

@@ -50,6 +50,15 @@ pub enum Command {
         /// The thread's task.
         #[arg(long)]
         task: Option<String>,
+        /// Run the agent in a new git worktree of the working directory's repository, on
+        /// branch `chaldea/<id>` under the state directory's `wt`. May take up to about three
+        /// minutes; if it ends without an outcome, find the thread and the worktree in
+        /// `GET /api/threads` and `GET /api/worktrees`.
+        #[arg(long)]
+        worktree: bool,
+        /// The commit the worktree's branch starts at (else `HEAD`).
+        #[arg(long, value_name = "REF", requires = "worktree")]
+        base: Option<String>,
     },
     /// Start a thread's agent CLI again on its session.
     Resume {

@@ -34,6 +34,7 @@ impl Supervisor {
     pub(crate) async fn tick(self: &Arc<Self>, now: Instant) {
         self.git.reap_left();
         self.version_left.reap();
+        self.worktree_git.reap_left();
         let live = self.live.all();
         let mut jobs: Vec<Job> = Vec::new();
         for l in &live {

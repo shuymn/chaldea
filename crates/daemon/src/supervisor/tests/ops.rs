@@ -28,12 +28,14 @@ async fn outlive_runner() {
             cwd: rig.cwd.path().to_string_lossy().into_owned(),
             task: None,
             parent: None,
+            worktree: None,
         },
         prompt: None,
         input_id: None,
         hook_token: mint_token(),
         agent_token: mint_token(),
         caller: Actor::Human,
+        worktree: None,
     };
     let after = rig.pauses.arm(Pause::AfterReserve);
     let runner = tokio::spawn(SpawnHandler(rig.sup.clone()).run(EffectRun::new(req)));

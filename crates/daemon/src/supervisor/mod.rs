@@ -32,6 +32,7 @@ mod tick;
 mod tracker;
 pub(crate) mod version;
 pub(crate) mod workspace;
+pub(crate) mod worktree;
 
 #[cfg(test)]
 mod tests;
@@ -149,6 +150,12 @@ pub enum Pause {
     ShutdownCloseEnd,
     /// A late creation's close, before it returns (blocking).
     LateCloseEnd,
+    /// A `spawn --worktree` after its `creating` record committed, before `git worktree add`
+    /// (async).
+    WorktreeBeforeAdd,
+    /// A `spawn --worktree` after `git worktree add` succeeded, before the reservation
+    /// (async).
+    WorktreeAfterAdd,
     /// The git probe holding the spawn lock, before `Tracker::admit` (blocking).
     GitBeforeAdmit,
     /// The git probe after its admit, before the OS spawn (blocking).
@@ -238,8 +245,12 @@ pub struct SupervisorConfig {
     pub(crate) env: Option<Vec<(OsString, OsString)>>,
     /// The `git` the workspace probe runs, and its leading arguments.
     pub(crate) git: Vec<OsString>,
-    /// The environment the workspace probe's `git` starts from (unit tests), before git's
-    /// own variables are removed: `None` inherits the process's own.
+    /// `<state_dir>/wt`, the base of `spawn --worktree`'s worktrees
+    /// (`docs/design/o1-orchestration.md` D6): set by `SupervisorComponents::build` from the
+    /// canonical state directory; `None` fails every worktree creation.
+    pub(crate) worktree_base: Option<std::path::PathBuf>,
+    /// The environment the workspace probe's and the worktrees' `git` start from (unit
+    /// tests), before git's own variables are removed: `None` inherits the process's own.
     #[cfg(test)]
     pub(crate) git_env: Option<Vec<(OsString, OsString)>>,
     /// The kill phase of a stop's cleanup budget (5 s).
@@ -294,6 +305,7 @@ impl Default for SupervisorConfig {
             program: None,
             env: None,
             git: vec![OsString::from("git")],
+            worktree_base: None,
             #[cfg(test)]
             git_env: None,
             kill_budget: Duration::from_secs(5),
@@ -338,6 +350,8 @@ pub(crate) struct Supervisor {
     pub(crate) live: LiveMap,
     pub(crate) tracker: Arc<Tracker>,
     pub(crate) git: Arc<GitSlot>,
+    /// The worktree git children (`docs/design/o1-orchestration.md` D5).
+    pub(crate) worktree_git: worktree::WorktreeChildren,
     pub(crate) nudge: OnceLock<RevocationNudge>,
     pub(crate) window: OnceLock<Window>,
     /// The send and ack side (send §2.1).

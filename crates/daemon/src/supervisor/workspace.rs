@@ -112,6 +112,24 @@ const GIT_LOCAL_ENV: [&str; 16] = [
     "GIT_DISCOVERY_ACROSS_FILESYSTEM",
 ];
 
+/// `<git> -C <dir>` with null stdin, without git's own variables ([`GIT_LOCAL_ENV`]) and
+/// without a console window: the configured program and its leading arguments, from the test
+/// environment when one is set. `None` without a git program.
+pub(crate) fn git_command(sup: &Supervisor, dir: &Path) -> Option<Command> {
+    let (program, lead) = sup.cfg.git.split_first()?;
+    let mut cmd = Command::new(program);
+    cmd.args(lead).arg("-C").arg(dir).stdin(Stdio::null());
+    #[cfg(test)]
+    if let Some(env) = &sup.cfg.git_env {
+        cmd.env_clear().envs(env.iter().cloned());
+    }
+    for name in GIT_LOCAL_ENV {
+        cmd.env_remove(name);
+    }
+    chaldea_pty_runtime::host::no_console_window(&mut cmd);
+    Some(cmd)
+}
+
 /// `git -C <cwd> rev-parse --path-format=absolute --git-common-dir` without git's own
 /// variables ([`GIT_LOCAL_ENV`]), bounded by `deadline` (supervisor clock). `Err` names why
 /// the canonical cwd is used instead.
@@ -123,25 +141,12 @@ pub(crate) fn common_dir(
     let Some(mut lease) = sup.git.lease() else {
         return Err("the git slot is busy or holds a child");
     };
-    let Some((program, lead)) = sup.cfg.git.split_first() else {
+    let Some(mut cmd) = git_command(sup, cwd) else {
         return Err("no git program");
     };
-    let mut cmd = Command::new(program);
-    cmd.args(lead)
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
-        .stdin(Stdio::null())
+    cmd.args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
         .stderr(Stdio::null())
         .stdout(Stdio::piped());
-    #[cfg(test)]
-    if let Some(env) = &sup.cfg.git_env {
-        cmd.env_clear().envs(env.iter().cloned());
-    }
-    for name in GIT_LOCAL_ENV {
-        cmd.env_remove(name);
-    }
-    chaldea_pty_runtime::host::no_console_window(&mut cmd);
     let real_deadline = sup.real(deadline);
     let child = match TrackedChild::spawn(&mut cmd, &sup.tracker, real_deadline, sup.pauses()) {
         None => return Err("git was not created (spawn lock, admission, or deadline)"),

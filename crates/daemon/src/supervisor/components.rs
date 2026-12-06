@@ -59,6 +59,7 @@ impl Components for SupervisorComponents {
         vec![
             receipts_reconciler(),
             restart::launches(steps),
+            restart::worktrees(),
             restart::buffers(),
         ]
     }
@@ -97,6 +98,7 @@ impl Components for SupervisorComponents {
             .join(CLAUDE_SETTINGS_FILE)
             .to_string_lossy()
             .into_owned();
+        cfg.worktree_base = super::worktree::base_of(&ctx.state_dir);
         let sup = new_supervisor(
             self.host_os,
             cfg,
@@ -149,6 +151,7 @@ pub(crate) fn new_supervisor(
         live: LiveMap::default(),
         tracker: Arc::new(Tracker::default()),
         git: Arc::new(GitSlot::default()),
+        worktree_git: super::worktree::WorktreeChildren::default(),
         nudge: OnceLock::new(),
         window: OnceLock::new(),
         send,
@@ -323,7 +326,8 @@ async fn git_step(sup: &Arc<Supervisor>, end: Instant) {
             s.pauses().blocking(Pause::GitShutdownReap);
             git.reap_left();
             s.version_left.reap();
-            git.idle() && s.version_left.is_empty()
+            s.worktree_git.reap_left();
+            git.idle() && s.version_left.is_empty() && s.worktree_git.idle()
         });
         // A reap that answers after `end` is not waited for: the step ends with it.
         let Some(reaped) = settle_before(|| sup.now(), end, sup.timer(end), reap)
@@ -392,5 +396,48 @@ impl Supervisor {
         }?;
         tracing::info!(program = %path.display(), "resolved the agent program");
         Ok(vec![path.into_os_string()])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use chaldea_core::adapter::HostOs;
+    use chaldea_pty_runtime::fake::FakePty;
+
+    use super::SupervisorComponents;
+    use crate::lifecycle::{BuildCtx, Components};
+    use crate::supervisor::tests::support::TestStore;
+    use crate::supervisor::tests::support::http::{RecordingSink, SkewClock};
+    use crate::supervisor::tests::{Pauser, config};
+
+    /// `build` sets the worktree base: `<canonical state_dir>/wt` when the state directory
+    /// resolves, none when it does not (no fallback to the path as given).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn build_sets_the_worktree_base() {
+        let root = tempfile::tempdir().unwrap();
+        let canonical = std::fs::canonicalize(root.path()).unwrap();
+        let resolved = chaldea_pty_runtime::host::child_path(&canonical).unwrap();
+        let store = TestStore::new();
+        for (dir, want) in [
+            (root.path().to_path_buf(), Some(resolved.join("wt"))),
+            (root.path().join("missing"), None),
+        ] {
+            let pty = Arc::new(FakePty::new());
+            let clock = Arc::new(SkewClock::default());
+            let pauses = Arc::new(Pauser::default());
+            let mut c = SupervisorComponents::new(HostOs::Macos, config(&pty, &clock, &pauses));
+            let _built = c.build(&BuildCtx {
+                store: store.store().clone(),
+                gate: crate::lifecycle::test_gate(),
+                sink: Arc::new(RecordingSink::default()),
+                port: 0,
+                state_dir: dir.clone(),
+                instance: uuid::Uuid::new_v4().to_string(),
+            });
+            let sup = c.sup.as_ref().unwrap();
+            assert_eq!(sup.cfg.worktree_base, want, "{}", dir.display());
+        }
     }
 }

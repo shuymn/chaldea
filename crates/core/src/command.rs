@@ -11,7 +11,7 @@ use crate::canonical::CanonicalJson;
 use crate::ids::{Agent, ApprovalId, CommandId, InputId, LaunchId, ThreadId, TokenId};
 use crate::input::key::KeyToken;
 use crate::input::{InputState, RejectReason};
-use crate::payload::InputOrigin;
+use crate::payload::{InputOrigin, WorktreeChanged};
 use crate::state::TaskState;
 
 /// The domain of [`request_identity`]: a new identity scheme gets a new one.
@@ -114,6 +114,22 @@ pub struct SpawnArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub task: Option<String>,
+    /// Run the agent in a new git worktree of `cwd`'s repository
+    /// (`docs/design/o1-orchestration.md` D5). Omitted when absent, so a spawn without it
+    /// keeps its canonical form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub worktree: Option<WorktreeArgs>,
+}
+
+/// `spawn`'s worktree request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorktreeArgs {
+    /// The commit the worktree's branch starts at (`HEAD` when absent).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub base_ref: Option<String>,
 }
 
 /// The arguments of `resume`.
@@ -181,6 +197,11 @@ pub struct SpawnResult {
     /// The first prompt's input; `null` without one.
     pub input_id: Option<InputId>,
     pub outcome: LaunchOutcome,
+    /// The worktree record of `spawn --worktree`, `null` without one. Always sent, but
+    /// optional to a reader: a receipt stored before it existed replays without it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub worktree: Option<WorktreeChanged>,
 }
 
 /// The success body of `resume`.

@@ -6,6 +6,7 @@ mod close;
 mod commands;
 mod evidence;
 mod exit;
+pub(crate) mod gitfix;
 mod launch;
 mod live;
 mod ops;
@@ -21,6 +22,7 @@ mod tick;
 mod transcript;
 pub(crate) mod version;
 mod workspace;
+mod worktree;
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -151,6 +153,16 @@ impl Pauser {
         self.passed.lock().unwrap().contains(&p)
     }
 
+    /// How many times `p` was reached.
+    pub(crate) fn count(&self, p: Pause) -> usize {
+        self.passed
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|q| **q == p)
+            .count()
+    }
+
     fn take(&self, p: Pause) -> Option<Hold> {
         self.passed.lock().unwrap().push(p);
         self.holds.lock().unwrap().remove(&p)
@@ -207,6 +219,7 @@ pub(crate) fn config(
         program: Some(Arc::new(|_| Some(vec![OsString::from(PROGRAM)]))),
         env: Some(vec![(OsString::from("HOME_LIKE"), OsString::from("/work"))]),
         git: Vec::new(),
+        worktree_base: None,
         git_env: None,
         kill_budget: Duration::from_secs(5),
         close_bounds: CloseBounds::default(),

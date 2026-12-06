@@ -1123,6 +1123,24 @@ pub fn no_console_window(cmd: &mut std::process::Command) {
     let _ = cmd;
 }
 
+/// `path` in the form a child process takes it (a working directory, a path argument): on
+/// Windows without the verbatim prefix `std::fs::canonicalize` adds (`\\?\C:\…` → `C:\…`,
+/// `\\?\UNC\s\x` → `\\s\x`) when the result names the same directory, by the rule the PTY
+/// backend applies to its working directory; `None` when it would name another. Unchanged
+/// elsewhere.
+#[must_use]
+pub fn child_path(path: &Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        let mut units = crate::windows::process_cwd(path)?;
+        units.pop();
+        Some(PathBuf::from(OsString::from_wide(&units)))
+    }
+    #[cfg(not(windows))]
+    Some(path.to_path_buf())
+}
+
 // ---- A helper's process tree ----
 
 /// The process tree of a short helper the daemon reads (the version probe): the child in a
@@ -1778,6 +1796,25 @@ mod tests {
             .unwrap();
         assert!(crate::spawn::spawn_lock_before(past).is_none(), "granted");
         assert!(!crate::spawn::spawn_lock_held());
+    }
+
+    /// A verbatim drive path and a verbatim UNC path lose their prefix; a plain path is kept.
+    #[cfg(windows)]
+    #[test]
+    fn child_path_strips_verbatim_prefixes() {
+        use std::path::{Path, PathBuf};
+        let p = |s: &str| crate::host::child_path(Path::new(s));
+        assert_eq!(p(r"\\?\C:\work\wt"), Some(PathBuf::from(r"C:\work\wt")));
+        assert_eq!(
+            p(r"\\?\UNC\srv\share\wt"),
+            Some(PathBuf::from(r"\\srv\share\wt"))
+        );
+        assert_eq!(p(r"C:\work\wt"), Some(PathBuf::from(r"C:\work\wt")));
+        assert_eq!(
+            p(r"\\?\C:\work\wt."),
+            None,
+            "normalization would name another"
+        );
     }
 
     /// `with_spawn_lock_before` runs its closure only under the lock acquired before the
