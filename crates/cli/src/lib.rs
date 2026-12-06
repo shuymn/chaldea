@@ -70,10 +70,17 @@ pub struct Seams {
     pub host_os: Option<String>,
     /// `open`'s browser launcher instead of `host::open_url`.
     pub launcher: Option<Box<dyn Fn(&str) -> std::io::Result<()>>>,
-    /// Runs before the state directory is resolved.
-    pub on_state_dir: Option<Box<dyn Fn()>>,
-    /// Runs before an agent command reads the owner token file.
-    pub on_owner_token: Option<Box<dyn Fn()>>,
+    /// Runs before the state directory is resolved and before an agent command reads the
+    /// owner token file, with which one is about to run.
+    pub on_credential: Option<Box<dyn Fn(Credential)>>,
+}
+
+/// A credential step [`Seams::on_credential`] observes.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Credential {
+    StateDir,
+    OwnerToken,
 }
 
 /// The `chaldea` process from its arguments (`argv[0]` first) to its exit; `main` is this one
@@ -98,10 +105,8 @@ pub fn dispatch_with(args: &[OsString], stall: Stall, mut seams: Seams) -> ! {
     // launch context (`docs/design/o1-orchestration.md` D1) is refused by `command` unforked.
     let fork_error = if from_launchd(args)
         && parse(args).is_ok_and(|cli| usable(&cli))
-        && matches!(
-            agent_cmd::launch_context(&|k| std::env::var_os(k)),
-            Ok(None)
-        ) {
+        && !agent_cmd::in_launch_context()
+    {
         host::leave_launchd_job().err()
     } else {
         None
@@ -229,7 +234,7 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
     }
     // The launch context first (`docs/design/o1-orchestration.md` D1): its commands never
     // resolve the state directory or read the owner token file.
-    let launch = match agent_cmd::launch_context(&|k| std::env::var_os(k)) {
+    let launch = match agent_cmd::launch_context() {
         Ok(l) => l,
         Err(m) => return fail(&m),
     };
@@ -242,8 +247,8 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
             ),
         };
     }
-    if let Some(f) = &seams.on_state_dir {
-        f();
+    if let Some(f) = &seams.on_credential {
+        f(Credential::StateDir);
     }
     let state_dir = match lifecycle::resolve_state_dir(cli.state_dir) {
         Ok(d) => d,
@@ -253,7 +258,7 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
         Ok(v) => agent_cmd::run(
             &agent_cmd::Conn::Owner {
                 dir: state_dir,
-                on_owner_token: seams.on_owner_token.as_deref(),
+                on_credential: seams.on_credential.as_deref(),
             },
             v,
         ),

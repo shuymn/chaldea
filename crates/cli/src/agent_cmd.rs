@@ -13,7 +13,6 @@
 //! state directory or the owner token file.
 
 use std::cell::Cell;
-use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -1106,9 +1105,8 @@ pub(crate) struct AgentCreds {
 /// # Errors
 ///
 /// The message naming the variable that is missing or not usable.
-pub(crate) fn launch_context(
-    get: &dyn Fn(&str) -> Option<OsString>,
-) -> Result<Option<AgentCreds>, String> {
+pub(crate) fn launch_context() -> Result<Option<AgentCreds>, String> {
+    let get = std::env::var_os;
     let (token, url, thread) = (get(AGENT_TOKEN_ENV), get(URL_ENV), get(THREAD_ENV));
     if token.is_none() && url.is_none() && thread.is_none() {
         return Ok(None);
@@ -1138,13 +1136,20 @@ pub(crate) fn launch_context(
     }))
 }
 
+/// Whether this process runs in a launch context: any of the three variables is set.
+pub(crate) fn in_launch_context() -> bool {
+    [AGENT_TOKEN_ENV, URL_ENV, THREAD_ENV]
+        .iter()
+        .any(|k| std::env::var_os(k).is_some())
+}
+
 /// How the commands reach the daemon.
 pub(crate) enum Conn<'a> {
-    /// The daemon serving this state directory, with its owner token; `on_owner_token` runs
+    /// The daemon serving this state directory, with its owner token; `on_credential` runs
     /// before the token file is read (a test seam).
     Owner {
         dir: PathBuf,
-        on_owner_token: Option<&'a dyn Fn()>,
+        on_credential: Option<&'a dyn Fn(crate::Credential)>,
     },
     /// A launched agent's credentials.
     Agent(AgentCreds),
@@ -1221,13 +1226,10 @@ pub(crate) fn run(conn: &Conn<'_>, verb: Verb) -> ExitCode {
     let (out, err) = (&mut io::stdout(), &mut io::stderr());
     let now = Instant::now;
     match conn {
-        Conn::Owner {
-            dir,
-            on_owner_token,
-        } => {
+        Conn::Owner { dir, on_credential } => {
             let discover = || found(client::discover(dir));
-            if let Some(f) = on_owner_token {
-                f();
+            if let Some(f) = on_credential {
+                f(crate::Credential::OwnerToken);
             }
             let token = match client::read_owner_token(dir) {
                 Ok(t) => t,

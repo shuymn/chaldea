@@ -415,20 +415,19 @@ pub fn enter_if_chaldea() {
         }));
     }
     if let Some(file) = env_path(CREDENTIAL_LOG) {
-        let note = move |what: &'static str| {
-            let file = file.clone();
-            Box::new(move || {
-                use std::io::Write as _;
-                let mut f = std::fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&file)
-                    .expect("the credential log opens");
-                writeln!(f, "{what}").expect("the credential log is written");
-            }) as Box<dyn Fn()>
-        };
-        seams.on_state_dir = Some(note("state_dir"));
-        seams.on_owner_token = Some(note("owner_token"));
+        seams.on_credential = Some(Box::new(move |step| {
+            use std::io::Write as _;
+            let what = match step {
+                chaldea_cli::Credential::StateDir => "state_dir",
+                chaldea_cli::Credential::OwnerToken => "owner_token",
+            };
+            let mut f = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&file)
+                .expect("the credential log opens");
+            writeln!(f, "{what}").expect("the credential log is written");
+        }));
     }
     if let Some(file) = env_path(LAUNCHER) {
         seams.launcher = Some(Box::new(move |url: &str| {
