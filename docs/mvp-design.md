@@ -298,7 +298,7 @@ The rows `mailbox send`, `worktree remove`, `POST /events`, `surface_action`, an
 
 `chaldea spawn --worktree [--base <ref>]` creates a git worktree with the git CLI (as herdr and T3 Code do), through `process-wrap` with `CREATE_NO_WINDOW` on Windows (prior-art rows 1c, 9). Metadata (public, in `worktree_changed` and `GET /api/worktrees`): `worktree_id` (8 hex, also the directory name), `repo`, `workspace_id`, `path`, `branch` (`chaldea/<id>` unless given), `base_ref`, `base_commit` (resolved SHA), `owner_thread_id`, `created_by` (`human` or `thread:<id>`), `state` (`creating`, `active`, `released`, `removing`, `uncertain`, `removed`, `failed`).
 
-- **Short base path.** `worktree_base` is configurable per workspace, default `<state_dir>/wt`, so a Windows user can pick a short root such as `C:\wt` for MSVC's 260-character limit (arch §5).
+- **Short base path.** In M3 `worktree_base` is `<state_dir>/wt`, not configurable (`docs/design/o1-orchestration.md` D6). The per-workspace override that lets a Windows user pick a short root such as `C:\wt` for MSVC's 260-character limit (arch §5) is deferred with P-24.
 - **Ownership.** On `thread_closed`, ownership passes to the parent thread, or to the human owner when there is none.
 - **Crash safety.** The `creating` intent commits before git runs; restart reconciles against git and never deletes anything.
 - **Reservation guard.** A launch reservation that uses the worktree takes the worktree row in its transaction and requires the worktree to be `active` or `released` (§2.9).
