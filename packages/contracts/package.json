@@ -15,7 +15,7 @@
     "check": "node scripts/codegen.mjs && tsc --noEmit && vitest run"
   },
   "devDependencies": {
-    "@types/node": "24.19.4",
+    "@types/node": "26.6.11",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "typescript": "7.0.2",
