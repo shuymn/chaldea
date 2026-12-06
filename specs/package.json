@@ -11,6 +11,6 @@
     "traces:write": "node scripts/traces.mjs --write"
   },
   "devDependencies": {
-    "@informalsystems/quint": "0.33.1"
+    "@informalsystems/quint": "0.34.0"
   }
 }
