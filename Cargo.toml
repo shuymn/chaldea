@@ -67,7 +67,7 @@ sha2 = "=0.11.1"
 # The store writer's reply channel and commit notifications only.
 tokio = { version = "=1.54.1", default-features = false, features = ["sync"] }
 # Inline `Content` with `encoding: base64` (already in the lock through alacritty_terminal).
-base64 = "=0.22.1"
+base64 = "=0.23.1"
 # Test databases in the OS temp directory (already in the lock through proptest).
 tempfile = "=3.27.0"
 # HTTP routing and extractors (mvp §2.5, arch §3); no defaults: no form, no json, no axum tracing, no http2.
