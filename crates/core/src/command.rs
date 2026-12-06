@@ -12,6 +12,7 @@ use crate::ids::{Agent, ApprovalId, CommandId, InputId, LaunchId, ThreadId, Toke
 use crate::input::key::KeyToken;
 use crate::input::{InputState, RejectReason};
 use crate::payload::InputOrigin;
+use crate::state::TaskState;
 
 /// The domain of [`request_identity`]: a new identity scheme gets a new one.
 pub const IDENTITY_DOMAIN: &str = "chaldea-command-v1";
@@ -345,6 +346,30 @@ pub struct InputCancelArgs {
 pub struct InputCommandResult {
     pub input_id: InputId,
     pub state: InputState,
+}
+
+// ---- task report (`docs/design/o1-orchestration.md` D2) -------------------------------------
+
+/// The longest `task_set` summary in UTF-8 bytes; a longer one is `bad_args`.
+pub const MAX_TASK_SUMMARY_BYTES: usize = 4096;
+
+/// The arguments of `task_set`: a worker's (or its parent's, or the owner's) report.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TaskSetArgs {
+    pub thread_id: ThreadId,
+    pub to: TaskState,
+    /// At most [`MAX_TASK_SUMMARY_BYTES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub summary: Option<String>,
+}
+
+/// The success body of `task_set`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+pub struct TaskSetResult {
+    pub thread_id: ThreadId,
+    pub task_state: TaskState,
 }
 
 #[cfg(test)]

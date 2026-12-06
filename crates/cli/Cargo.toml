@@ -49,6 +49,13 @@ name = "launch_pin"
 path = "tests/launch_pin.rs"
 harness = false
 
+# The orchestration report path: launch-context credentials against a stub daemon, and
+# `wait --until task` against a foreground daemon of this binary whose agent program is FakeCli.
+[[test]]
+name = "orchestration"
+path = "tests/orchestration.rs"
+harness = false
+
 [[test]]
 name = "daemon_macos"
 path = "tests/daemon_macos.rs"

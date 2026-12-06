@@ -258,6 +258,10 @@ pub fn chaldea(args: &[&str], env: &[(&str, &OsStr)]) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_chaldea"));
     c.args(args)
         .env_remove(STATE_DIR_ENV)
+        // A test run inside a launched agent: its commands keep the owner mode.
+        .env_remove("CHALDEA_AGENT_TOKEN")
+        .env_remove("CHALDEA_THREAD_ID")
+        .env_remove("CHALDEA_URL")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -667,4 +671,67 @@ pub fn run_helper(
     out.lines()
         .find_map(|l| l.find(MARK).map(|i| l[i + MARK.len()..].to_owned()))
         .unwrap_or_else(|| panic!("no report from helper {test}\nstdout:\n{out}"))
+}
+
+/// One request a test stub read: method, path, every `Authorization` value in order, and the
+/// body as JSON (`Null` when empty), or its text when it is not JSON.
+pub struct StubRequest {
+    pub method: String,
+    pub path: String,
+    pub authorization: Vec<String>,
+    pub body: Result<serde_json::Value, String>,
+}
+
+/// Reads one request from `c` (head, then a `Content-Length` body), within [`WAIT`].
+pub fn read_request(c: &mut TcpStream) -> Option<StubRequest> {
+    c.set_read_timeout(Some(WAIT)).ok()?;
+    let mut r = BufReader::new(c.try_clone().ok()?);
+    let mut line = String::new();
+    r.read_line(&mut line).ok()?;
+    let mut parts = line.split_whitespace();
+    let (method, path) = (parts.next()?.to_owned(), parts.next()?.to_owned());
+    let (mut len, mut authorization) = (0, Vec::new());
+    loop {
+        let mut h = String::new();
+        r.read_line(&mut h).ok()?;
+        let h = h.trim_end();
+        if h.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = h.split_once(':') {
+            if k.eq_ignore_ascii_case("content-length") {
+                len = v.trim().parse().ok()?;
+            } else if k.eq_ignore_ascii_case("authorization") {
+                authorization.push(v.trim().to_owned());
+            }
+        }
+    }
+    let mut body = vec![0; len];
+    r.read_exact(&mut body).ok()?;
+    let body = if body.is_empty() {
+        Ok(serde_json::Value::Null)
+    } else {
+        serde_json::from_slice(&body).map_err(|_| String::from_utf8_lossy(&body).into_owned())
+    };
+    Some(StubRequest {
+        method,
+        path,
+        authorization,
+        body,
+    })
+}
+
+/// FakeCli, built by `cargo test --workspace` (testkit's binary) next to the test binaries'
+/// `deps/` directory.
+#[must_use]
+pub fn fake_cli() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let p = dir.join(format!("chaldea-fake-cli{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        p.is_file(),
+        "{} is missing: build with cargo test --workspace",
+        p.display()
+    );
+    p
 }

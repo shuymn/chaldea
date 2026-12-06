@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use chaldea_core::ids::{Agent, InputId, LaunchId, ThreadId};
+use chaldea_core::state::TaskState;
 use clap::{Parser, Subcommand};
 
 pub use crate::agent_cmd::Until;
@@ -158,8 +159,17 @@ pub enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Report a thread's task state, with a summary of the outcome.
+    Task {
+        #[command(subcommand)]
+        command: TaskCommand,
+    },
     /// Wait until a thread's process exits, its turn is idle, it needs attention or its
-    /// owner, or the turn an input started ended.
+    /// owner, its task reached an outcome, or the turn an input started ended.
+    ///
+    /// `--until task` prints the summary with `task_summary`, the report of the last
+    /// `chaldea task set`, when the task reached an outcome; it exits 1 when the state was
+    /// seen but its report could not be read.
     Wait {
         #[arg(value_parser = crate::agent_cmd::thread_id)]
         thread: ThreadId,
@@ -191,6 +201,47 @@ pub enum InputCommand {
         #[arg(value_parser = crate::agent_cmd::input_id)]
         input: chaldea_core::ids::InputId,
     },
+}
+
+/// `chaldea task`.
+#[derive(Debug, Subcommand)]
+pub enum TaskCommand {
+    /// Set the task state; inside a launched agent, of its own thread unless `--thread`
+    /// names a direct child.
+    Set {
+        #[arg(value_enum)]
+        state: TaskStateArg,
+        /// The report, at most 4096 bytes; leave longer detail in the working tree.
+        #[arg(long)]
+        summary: Option<String>,
+        /// The thread (required with the owner token).
+        #[arg(long, value_parser = crate::agent_cmd::thread_id)]
+        thread: Option<ThreadId>,
+    },
+}
+
+/// `chaldea task set <state>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum TaskStateArg {
+    None,
+    Active,
+    Blocked,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl From<TaskStateArg> for TaskState {
+    fn from(a: TaskStateArg) -> TaskState {
+        match a {
+            TaskStateArg::None => TaskState::None,
+            TaskStateArg::Active => TaskState::Active,
+            TaskStateArg::Blocked => TaskState::Blocked,
+            TaskStateArg::Completed => TaskState::Completed,
+            TaskStateArg::Failed => TaskState::Failed,
+            TaskStateArg::Cancelled => TaskState::Cancelled,
+        }
+    }
 }
 
 /// `chaldea input resolve --outcome`.

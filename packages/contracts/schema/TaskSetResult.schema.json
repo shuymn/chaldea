@@ -1,0 +1,36 @@
+{
+  "$defs": {
+    "TaskState": {
+      "enum": [
+        "none",
+        "active",
+        "blocked",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "ThreadId": {
+      "description": "A thread: one agent conversation across all its launches.",
+      "format": "uuid",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The success body of `task_set`.",
+  "properties": {
+    "task_state": {
+      "$ref": "#/$defs/TaskState"
+    },
+    "thread_id": {
+      "$ref": "#/$defs/ThreadId"
+    }
+  },
+  "required": [
+    "thread_id",
+    "task_state"
+  ],
+  "title": "TaskSetResult",
+  "type": "object"
+}

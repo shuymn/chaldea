@@ -16,6 +16,7 @@ pub(crate) mod restart;
 mod screen;
 mod shutdown;
 mod stop;
+mod task;
 mod tick;
 mod transcript;
 pub(crate) mod version;

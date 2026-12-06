@@ -16,7 +16,7 @@ use support::faults::{
     SUPERVISOR_PAUSE, cmd,
 };
 use support::runner::{Case, main as run_cases};
-use support::{Proc, WAIT, request_complete, run_to_exit, state, wait_for};
+use support::{Proc, WAIT, fake_cli, request_complete, run_to_exit, state, wait_for};
 
 fn main() {
     run_cases(&[
@@ -96,20 +96,6 @@ fn main() {
             run: assign_failure_child_probed,
         },
     ]);
-}
-
-/// FakeCli, built by `cargo test --workspace` (testkit's binary) next to the test binaries'
-/// `deps/` directory.
-fn fake_cli() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let dir = exe.parent().unwrap().parent().unwrap();
-    let p = dir.join(format!("chaldea-fake-cli{}", std::env::consts::EXE_SUFFIX));
-    assert!(
-        p.is_file(),
-        "{} is missing: build with cargo test --workspace",
-        p.display()
-    );
-    p
 }
 
 /// A foreground daemon whose agent program is FakeCli with `args` (then `--`, so the

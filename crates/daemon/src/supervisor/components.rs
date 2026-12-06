@@ -20,7 +20,7 @@ use crate::lifecycle::{
 use crate::store::Store;
 use crate::transcript::Mode;
 
-use super::commands::{CloseHandler, ResumeHandler, SpawnHandler, StopHandler};
+use super::commands::{CloseHandler, ResumeHandler, SpawnHandler, StopHandler, TaskSetHandler};
 use super::live::LiveMap;
 use super::ops::close_and_record;
 use super::send::{self, SendSide};
@@ -160,13 +160,15 @@ pub(crate) fn new_supervisor(
     })
 }
 
-/// The command registry with the four launch handlers and the five send handlers.
+/// The command registry with the four launch handlers, `task_set`, and the five send
+/// handlers.
 pub(crate) fn registry(sup: &Arc<Supervisor>) -> CommandRegistry {
     let mut commands = CommandRegistry::mvp();
     commands.register(Box::new(SpawnHandler(sup.clone())));
     commands.register(Box::new(ResumeHandler(sup.clone())));
     commands.register(Box::new(StopHandler(sup.clone())));
     commands.register(Box::new(CloseHandler(sup.clone())));
+    commands.register(Box::new(TaskSetHandler));
     send::register(&mut commands, sup);
     commands
 }

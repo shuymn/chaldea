@@ -32,6 +32,7 @@ async fn outlive_runner() {
         prompt: None,
         input_id: None,
         hook_token: mint_token(),
+        agent_token: mint_token(),
         caller: Actor::Human,
     };
     let after = rig.pauses.arm(Pause::AfterReserve);

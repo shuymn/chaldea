@@ -1,0 +1,44 @@
+{
+  "$defs": {
+    "TaskState": {
+      "enum": [
+        "none",
+        "active",
+        "blocked",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "ThreadId": {
+      "description": "A thread: one agent conversation across all its launches.",
+      "format": "uuid",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The arguments of `task_set`: a worker's (or its parent's, or the owner's) report.",
+  "properties": {
+    "summary": {
+      "description": "At most [`MAX_TASK_SUMMARY_BYTES`].",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "thread_id": {
+      "$ref": "#/$defs/ThreadId"
+    },
+    "to": {
+      "$ref": "#/$defs/TaskState"
+    }
+  },
+  "required": [
+    "thread_id",
+    "to"
+  ],
+  "title": "TaskSetArgs",
+  "type": "object"
+}

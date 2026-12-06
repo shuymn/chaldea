@@ -23,7 +23,7 @@ use crate::poll::poll_until_with;
 /// One cutoff for every request of the preview.
 const PREVIEW_CUTOFF: Duration = Duration::from_secs(30);
 /// The first page's size; halved, at the same `before_seq`, after a body-limit error.
-const FIRST_LIMIT: usize = 16;
+pub(super) const FIRST_LIMIT: usize = 16;
 
 const NO_PROBE: &str = "The running daemon has not recorded a probe of this launch: it may still be running, or it was skipped (see the daemon log).";
 const NO_REPORT: &str = "No check report was recorded for this launch (it ended under a daemon version that did not record one).";
@@ -83,11 +83,11 @@ impl Client<'_> {
         .unwrap_or(Err(End::Timeout))
     }
 
-    /// One backward page of `stream`, read from the daemon run `run`.
-    fn page(
+    /// One backward page of `stream`, read from the daemon run `run` when given.
+    pub(super) fn page(
         &self,
         cutoff: std::time::Instant,
-        run: &str,
+        run: Option<&str>,
         stream: StreamId,
         before: u64,
         limit: usize,
@@ -97,7 +97,7 @@ impl Client<'_> {
             cutoff,
             &Req::Get(&path),
             true,
-            Some(run),
+            run,
             &mut |r| match r.status {
                 408 | 503 => None,
                 200 => Some(
@@ -121,7 +121,7 @@ impl Client<'_> {
         let mut limit = FIRST_LIMIT;
         let mut epoch: Option<Epoch> = None;
         'pages: loop {
-            let resp = match self.page(cutoff, run, stream, before, limit) {
+            let resp = match self.page(cutoff, Some(run), stream, before, limit) {
                 Ok(r) => r,
                 Err(End::TooLarge) if limit > 1 => {
                     limit /= 2;
