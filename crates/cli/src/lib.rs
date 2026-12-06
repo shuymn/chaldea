@@ -304,11 +304,14 @@ fn verb(c: Command) -> Result<agent_cmd::Verb, Command> {
             cwd,
             prompt,
             task,
+            worktree,
+            base,
         } => agent_cmd::Verb::Spawn {
             agent: agent.into(),
             cwd,
             prompt,
             task,
+            worktree: worktree.then_some(chaldea_core::command::WorktreeArgs { base_ref: base }),
         },
         Command::Resume {
             thread,

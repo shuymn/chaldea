@@ -340,6 +340,22 @@ fn nullable_result_fields_are_required() {
             "SpawnResult: {f} not required"
         );
     }
+    // `worktree` is always sent (`null` without one) but optional to a reader: a receipt
+    // stored before it existed replays byte for byte and still decodes.
+    assert!(
+        !spawn.iter().any(|r| r == "worktree"),
+        "SpawnResult: worktree required"
+    );
+    let old: SpawnResult = serde_json::from_str(
+        r#"{"thread_id":"00000000-0000-0000-0000-000000000007","launch_id":"00000000-0000-0000-0000-000000000001","input_id":null,"outcome":"started"}"#,
+    )
+    .expect("a pre-O1 SpawnResult decodes");
+    assert_eq!(old.worktree, None);
+    assert_eq!(
+        serde_json::to_value(&old).unwrap().get("worktree"),
+        Some(&Value::Null),
+        "sent as null"
+    );
     let resume = required(serde_json::to_value(schemars::schema_for!(ResumeResult)).unwrap());
     for f in ["launch_id", "input_id", "outcome"] {
         assert!(

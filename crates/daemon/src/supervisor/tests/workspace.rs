@@ -1,65 +1,24 @@
 //! The workspace probe (design §2.3 step 1; PR10a1-CL-28).
 
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use chaldea_core::adapter::HostOs;
 
+use super::gitfix::GitFixture;
 use super::{Rig, real_git};
 use crate::supervisor::workspace::workspace_of;
-
-/// Runs git on a fixture repository. Every inherited `GIT_*` variable is removed: a
-/// git hook (e.g. pre-push running the tests) exports `GIT_DIR`, which would point
-/// these commands at the enclosing repository instead of `dir`.
-fn git(dir: &Path, args: &[&str]) {
-    let mut cmd = Command::new("git");
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            cmd.env_remove(key);
-        }
-    }
-    cmd.arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    let status = crate::lifecycle::spawn_locked(&mut cmd)
-        .unwrap()
-        .wait()
-        .unwrap();
-    assert!(status.success(), "git {args:?}");
-}
 
 /// A repository and its worktree share one id (git's common directory), also reached
 /// through a symlink; a plain directory gets its own, from its canonical path.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ids() {
-    let rig = Rig::with(HostOs::Macos, real_git).await;
-    let root = tempfile::tempdir().unwrap();
-    let repo = root.path().join("repo");
-    std::fs::create_dir(&repo).unwrap();
-    git(&repo, &["init", "-q"]);
-    git(
-        &repo,
-        &[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@example.invalid",
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "x",
-        ],
-    );
-    let wt = root.path().join("wt");
-    git(
-        &repo,
-        &["worktree", "add", "-q", &wt.to_string_lossy(), "-b", "w"],
-    );
-    let plain = root.path().join("plain");
+    let fx = GitFixture::new();
+    let rig = Rig::with(HostOs::Macos, fx.tune()).await;
+    let root = fx.root();
+    let repo = fx.repo("repo");
+    let wt = root.join("wt");
+    fx.worktree_add(&repo, "w", &wt);
+    let plain = root.join("plain");
     std::fs::create_dir(&plain).unwrap();
 
     let id_repo = workspace_of(&rig.sup, &repo).await;
@@ -74,7 +33,7 @@ async fn ids() {
     );
     #[cfg(unix)]
     {
-        let link = root.path().join("link");
+        let link = root.join("link");
         std::os::unix::fs::symlink(&repo, &link).unwrap();
         assert_eq!(
             workspace_of(&rig.sup, &link).await,
@@ -90,20 +49,19 @@ async fn ids() {
 /// (discovery from the cwd alone).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn git_env_ignored() {
-    let root = tempfile::tempdir().unwrap();
-    let repo = root.path().join("repo");
-    std::fs::create_dir(&repo).unwrap();
-    git(&repo, &["init", "-q"]);
-    let plain = root.path().join("plain");
+    let fx = GitFixture::new();
+    let repo = fx.repo("repo");
+    let plain = fx.root().join("plain");
     std::fs::create_dir(&plain).unwrap();
-    let rig = Rig::with(HostOs::Macos, real_git).await;
+    let rig = Rig::with(HostOs::Macos, fx.tune()).await;
     let id_repo = workspace_of(&rig.sup, &repo).await;
     rig.srv.stop().await;
     let git_dir = std::fs::canonicalize(repo.join(".git")).unwrap();
+    let mut env = fx.env();
+    env.push(("GIT_DIR".into(), git_dir.into_os_string()));
+    let tune = fx.tune();
     let rig = Rig::with(HostOs::Macos, move |c| {
-        real_git(c);
-        let mut env: Vec<_> = std::env::vars_os().collect();
-        env.push(("GIT_DIR".into(), git_dir.into_os_string()));
+        tune(c);
         c.git_env = Some(env);
     })
     .await;

@@ -93,7 +93,7 @@ impl Drop for GitLease {
 /// `git` runs without them and discovers from `cwd` by git's defaults.
 /// `GIT_CEILING_DIRECTORIES` stays, since it can only stop discovery, making the canonical
 /// cwd the id.
-const GIT_LOCAL_ENV: [&str; 16] = [
+pub(crate) const GIT_LOCAL_ENV: [&str; 16] = [
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_CONFIG",
     "GIT_CONFIG_PARAMETERS",

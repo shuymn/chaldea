@@ -7,6 +7,20 @@
         "codex"
       ],
       "type": "string"
+    },
+    "WorktreeArgs": {
+      "additionalProperties": false,
+      "description": "`spawn`'s worktree request.",
+      "properties": {
+        "base_ref": {
+          "description": "The commit the worktree's branch starts at (`HEAD` when absent).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -32,6 +46,17 @@
         "string",
         "null"
       ]
+    },
+    "worktree": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WorktreeArgs"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Run the agent in a new git worktree of `cwd`'s repository\n(`docs/design/o1-orchestration.md` D5). Omitted when absent, so a spawn without it\nkeeps its canonical form."
     }
   },
   "required": [

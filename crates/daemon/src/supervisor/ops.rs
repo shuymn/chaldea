@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use chaldea_core::adapter::capabilities;
 use chaldea_core::command::{
-    CommandResult, LaunchOutcome, ResumeResult, SpawnResult, StopOutcome, StopResult,
+    CommandResult, LaunchOutcome, ResumeResult, SpawnResult, StopOutcome, StopResult, WorktreeArgs,
 };
 use chaldea_core::event::TypedEvent;
 use chaldea_core::http::ErrorCode;
@@ -20,7 +20,7 @@ use chaldea_core::launch::{LaunchInput, plan};
 use chaldea_core::payload::{
     EvidenceSource, ExitReason, FailedStart, InputCreated, InputInitialState, InputOrigin,
     LaunchEvidence, LaunchReserved, LaunchStarted, OWNER_ASSERTED, Observed, SourceKind,
-    ThreadRegistered, ThreadRole, Unchecked, WorktreeState,
+    ThreadRegistered, ThreadRole, Unchecked, WorktreeChanged, WorktreeState,
 };
 use chaldea_core::state::{AttentionCause, ProcessState, StateInput, ThreadState};
 use chaldea_pty_runtime::{
@@ -110,6 +110,9 @@ pub(crate) struct LaunchReq {
     /// The launch's `agent` token (o1 D1), persisted only by the reservation job.
     pub agent_token: MintedToken,
     pub caller: Actor,
+    /// The worktree record of a `spawn --worktree` once its reservation set it `active`
+    /// (`docs/design/o1-orchestration.md` D5), for the result; `None` before.
+    pub worktree: Option<WorktreeChanged>,
 }
 
 #[derive(Clone)]
@@ -119,6 +122,7 @@ pub(crate) enum LaunchKind {
         cwd: String,
         task: Option<String>,
         parent: Option<ThreadId>,
+        worktree: Option<WorktreeArgs>,
     },
     Resume {
         expected: LaunchId,
@@ -129,6 +133,8 @@ pub(crate) enum LaunchKind {
 struct Reserved {
     agent: Agent,
     cwd: PathBuf,
+    /// A spawn's worktree record as the job set it `active`.
+    worktree: Option<WorktreeChanged>,
     upgraded: bool,
     args: Vec<String>,
     env: Vec<(OsString, OsString)>,
@@ -139,16 +145,26 @@ struct Reserved {
     clippy::result_large_err,
     reason = "the spawn error carries its cleanup evidence by value, as Session::spawn returns it"
 )]
-pub(crate) async fn launch_op(sup: Arc<Supervisor>, req: LaunchReq) -> EffectOutcome {
+pub(crate) async fn launch_op(sup: Arc<Supervisor>, mut req: LaunchReq) -> EffectOutcome {
     // Step 1: inputs.
     let mut workspace = None;
-    if let LaunchKind::Spawn { cwd, .. } = &req.kind {
+    let mut created = None;
+    if let LaunchKind::Spawn { cwd, worktree, .. } = &req.kind {
         let path = PathBuf::from(cwd);
         // Absolute: the PTY backends start the child in exactly this path.
         if !path.is_absolute() || !std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
             return done_code(ErrorCode::BadArgs);
         }
-        workspace = Some(super::workspace::workspace_of(&sup, &path).await);
+        match worktree {
+            None => workspace = Some(super::workspace::workspace_of(&sup, &path).await),
+            Some(args) => match create_worktree(&sup, &req, &path, args).await {
+                Ok(w) => {
+                    workspace = Some(w.workspace_id.clone());
+                    created = Some(w);
+                }
+                Err(o) => return o,
+            },
+        }
     }
     // The CLI version (C1 D11), before the reservation: a spawn's agent is its request's, a
     // resume's its thread's.
@@ -162,11 +178,25 @@ pub(crate) async fn launch_op(sup: Arc<Supervisor>, req: LaunchReq) -> EffectOut
     };
     // Step 2: the slot, its op lock taken by this op.
     // Step 3: the reservation job (it builds the plan from the thread it reads).
-    let job = reservation_job(&sup, &req, workspace, cli_version);
+    let job = reservation_job(&sup, &req, workspace, created.clone(), cli_version);
     let reserved = match record(&sup, job, false).await {
         Recorded::Done(Ok((r, entry_guard))) => (r, entry_guard),
         Recorded::Done(Err(c)) => {
             return done_code(c);
+        }
+        Recorded::Refused(JobError::Refused(e))
+            if created.is_some() && e.downcast_ref::<ApiError>().is_some() =>
+        {
+            // The worktree guard refused and rolled the job back: the record, left
+            // `creating`, becomes `uncertain` in a job of its own (D7).
+            sup.remove(req.launch);
+            if let Some(w) = &created {
+                set_uncertain(&sup, &w.worktree_id, req.command_id).await;
+            }
+            return EffectOutcome::Done(refused_result(
+                e.downcast_ref::<ApiError>()
+                    .unwrap_or(&code(ErrorCode::WorktreeUnavailable)),
+            ));
         }
         other => {
             sup.remove(req.launch);
@@ -174,6 +204,7 @@ pub(crate) async fn launch_op(sup: Arc<Supervisor>, req: LaunchReq) -> EffectOut
         }
     };
     let (r, (entry, mut guard)) = reserved;
+    req.worktree = r.worktree.clone();
     sup.pauses().at(Pause::AfterReserve).await;
     // Step 4: spawn.
     let program = match sup.program(r.agent) {
@@ -335,6 +366,111 @@ async fn thread_agent(sup: &Arc<Supervisor>, thread: ThreadId) -> Option<Agent> 
         .map(|t| t.agent)
 }
 
+/// D5 steps 1 to 3 for a spawn in `cwd`: the repository and base commit, the `creating`
+/// record, and `git worktree add`. The record, still `creating`, for the reservation; or the
+/// op's end: `worktree_failed` (with the record set `uncertain` after a step-3 failure, D7),
+/// or a job not recorded.
+async fn create_worktree(
+    sup: &Arc<Supervisor>,
+    req: &LaunchReq,
+    cwd: &std::path::Path,
+    args: &WorktreeArgs,
+) -> Result<WorktreeChanged, EffectOutcome> {
+    use super::worktree::{
+        WORKTREE_ADD, WORKTREE_RESOLVE, add, creating_in, new_id, place, resolve,
+    };
+    let failed = |stage: &str, why: &str| {
+        tracing::warn!(
+            launch = %req.launch,
+            stage,
+            reason = %diag_line(why),
+            "spawn --worktree failed"
+        );
+        done_code(ErrorCode::WorktreeFailed)
+    };
+    // Step 1.
+    let base_ref = args.base_ref.clone().unwrap_or_else(|| "HEAD".to_owned());
+    let deadline = sup.now() + WORKTREE_RESOLVE;
+    let (s, dir, b) = (sup.clone(), cwd.to_path_buf(), base_ref.clone());
+    let task = sup
+        .rt
+        .spawn_blocking(move || resolve(&s, &dir, &b, deadline));
+    let wait = deadline + Duration::from_secs(1);
+    let resolved = match settle_before(|| sup.now(), wait, sup.timer(wait), task)
+        .await
+        .in_time()
+    {
+        Some(Ok(Ok(r))) => r,
+        Some(Ok(Err(why))) => return Err(failed("resolve", &why)),
+        _ => return Err(failed("resolve", "the git run did not return")),
+    };
+    let id = new_id();
+    let Some(base) = sup.cfg.worktree_base.as_deref() else {
+        return Err(failed("place", "no worktree base"));
+    };
+    let path = match place(base, &id) {
+        Ok(p) => p.into_os_string().into_string(),
+        Err(why) => return Err(failed("place", &why)),
+    };
+    let Ok(path) = path else {
+        return Err(failed("place", "the worktree path is not UTF-8"));
+    };
+    let record = WorktreeChanged {
+        branch: format!("chaldea/{}", id.0),
+        worktree_id: id,
+        repo: resolved.repo,
+        workspace_id: chaldea_core::launch::workspace_id(&resolved.common_dir),
+        path,
+        base_ref,
+        base_commit: resolved.base_commit,
+        owner_thread_id: None,
+        created_by: req.caller,
+        state: WorktreeState::Creating,
+    };
+    // Step 2.
+    let (r, cid) = (record.clone(), req.command_id);
+    let job: JobOf<bool> = Arc::new(move |tx| creating_in(tx, &r, cid));
+    match outcome_of(record_job(sup, job).await)? {
+        true => {}
+        false => return Err(failed("record", "the worktree id has a record")),
+    }
+    sup.pauses().at(Pause::WorktreeBeforeAdd).await;
+    // Step 3.
+    let deadline = sup.now() + WORKTREE_ADD;
+    let (s, w) = (sup.clone(), record.clone());
+    let task = sup.rt.spawn_blocking(move || add(&s, &w, deadline));
+    let wait = deadline + Duration::from_secs(1);
+    let added = match settle_before(|| sup.now(), wait, sup.timer(wait), task)
+        .await
+        .in_time()
+    {
+        Some(Ok(r)) => r,
+        _ => Err("the git run did not return".to_owned()),
+    };
+    if let Err(why) = added {
+        set_uncertain(sup, &record.worktree_id, req.command_id).await;
+        return Err(failed("add", &why));
+    }
+    sup.pauses().at(Pause::WorktreeAfterAdd).await;
+    Ok(record)
+}
+
+/// A worktree job, recorded.
+async fn record_job<R: Send + 'static>(sup: &Arc<Supervisor>, job: JobOf<R>) -> Recorded<R> {
+    record(sup, job, false).await
+}
+
+/// D7: the record of `w` set `uncertain` in a job of its own, only while it is `creating`;
+/// a job not recorded leaves it to the restart's reconciler.
+async fn set_uncertain(sup: &Arc<Supervisor>, w: &chaldea_core::ids::WorktreeId, cid: CommandId) {
+    let w2 = w.clone();
+    let job: JobOf<bool> =
+        Arc::new(move |tx| super::worktree::uncertain_in(tx, &w2, SourceKind::Command, Some(cid)));
+    if !matches!(record_job(sup, job).await, Recorded::Done(_)) {
+        tracing::warn!(worktree = %w.0, "the worktree's uncertain state was not recorded");
+    }
+}
+
 fn launch_result(req: &LaunchReq, outcome: LaunchOutcome) -> EffectOutcome {
     EffectOutcome::Done(match req.kind {
         LaunchKind::Spawn { .. } => ok(&SpawnResult {
@@ -342,6 +478,7 @@ fn launch_result(req: &LaunchReq, outcome: LaunchOutcome) -> EffectOutcome {
             launch_id: req.launch,
             input_id: req.input_id,
             outcome,
+            worktree: req.worktree.clone(),
         }),
         LaunchKind::Resume { .. } => ok(&ResumeResult {
             launch_id: req.launch,
@@ -358,6 +495,7 @@ fn reservation_job(
     sup: &Arc<Supervisor>,
     req: &LaunchReq,
     workspace: Option<chaldea_core::ids::WorkspaceId>,
+    created: Option<WorktreeChanged>,
     cli_version: Option<String>,
 ) -> JobOf<Result<(Reserved, (Arc<LiveLaunch>, OpGuard)), ErrorCode>> {
     let sup2 = sup.clone();
@@ -379,16 +517,20 @@ fn reservation_job(
     let agent_secret = req.agent_token.secret.expose().to_owned();
     let kind = req.kind.clone();
     Arc::new(move |tx: &mut WriteTx<'_>| {
+        let mut active = None;
         let (agent, cwd, prev, resume_session, mut job) = match &kind {
             LaunchKind::Spawn {
                 agent,
                 cwd,
                 task,
                 parent,
+                ..
             } => {
                 let ws = workspace
                     .clone()
                     .ok_or_else(|| refusal("no workspace id"))?;
+                // Step 4 of D5: the launch runs at the worktree's root.
+                let cwd = created.as_ref().map_or(cwd, |w| &w.path);
                 let mut job = ThreadJob::new(
                     thread,
                     *agent,
@@ -408,6 +550,28 @@ fn reservation_job(
                         task: task.clone(),
                     }),
                 );
+                if let Some(w) = &created {
+                    // This command's `creating` record, set `active` and owned by the thread;
+                    // the guard below runs on this transaction's state.
+                    let row = tx.read().worktree(&w.worktree_id)?;
+                    if !row.is_some_and(|r| super::worktree::created_by(&r.record, caller)) {
+                        return Err(crate::http::refused(code(ErrorCode::WorktreeUnavailable)));
+                    }
+                    let record = WorktreeChanged {
+                        state: WorktreeState::Active,
+                        owner_thread_id: Some(thread),
+                        ..w.clone()
+                    };
+                    job.push_host(
+                        super::worktree::worktree_key(&w.worktree_id, "active"),
+                        TypedEvent::WorktreeChanged(record.clone()),
+                    );
+                    job.flush(tx)?;
+                    if !super::worktree::usable(tx, &w.worktree_id)? {
+                        return Err(crate::http::refused(code(ErrorCode::WorktreeUnavailable)));
+                    }
+                    active = Some(record);
+                }
                 (*agent, cwd.clone(), None, None, job)
             }
             LaunchKind::Resume { expected } => {
@@ -448,11 +612,10 @@ fn reservation_job(
                     }
                     return Ok(Err(ErrorCode::DeathUnconfirmed));
                 }
-                if let Some(w) = &prev.worktree_id {
-                    let state = tx.read().worktree(w)?.map(|row| row.record.state);
-                    if !matches!(state, Some(WorktreeState::Active | WorktreeState::Released)) {
-                        return Ok(Err(ErrorCode::WorktreeUnavailable));
-                    }
+                if let Some(w) = &prev.worktree_id
+                    && !super::worktree::usable(tx, w)?
+                {
+                    return Ok(Err(ErrorCode::WorktreeUnavailable));
                 }
                 let Some(session) = t.session_id.clone() else {
                     return Ok(Err(ErrorCode::NoSession));
@@ -467,9 +630,12 @@ fn reservation_job(
             launch_id: launch,
             resume_session,
             prompt: prompt.clone().filter(|_| agent == Agent::Codex),
-            worktree_id: prev
-                .as_ref()
-                .and_then(|p: &LaunchRow| p.worktree_id.clone()),
+            worktree_id: match &active {
+                Some(w) => Some(w.worktree_id.clone()),
+                None => prev
+                    .as_ref()
+                    .and_then(|p: &LaunchRow| p.worktree_id.clone()),
+            },
             daemon_env: sup2.daemon_env(),
             key_eq: chaldea_pty_runtime::env_key_eq,
             key_has_prefix: chaldea_pty_runtime::env_key_has_prefix,
@@ -555,6 +721,7 @@ fn reservation_job(
             Reserved {
                 agent,
                 cwd: PathBuf::from(cwd),
+                worktree: active.clone(),
                 upgraded: lp.upgraded,
                 args: lp.args,
                 env: lp.env,

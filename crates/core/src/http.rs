@@ -97,6 +97,9 @@ pub enum ErrorCode {
     WorktreeUnavailable,
     /// 409: resume of a thread with no bound session.
     NoSession,
+    /// 409: `spawn --worktree` could not create its worktree; a record git may have
+    /// touched stays, `uncertain`, in `GET /api/worktrees`.
+    WorktreeFailed,
     /// 400: the input encoders' check refused the positional prompt.
     PromptRejected,
     /// 400: the prompt exceeds `MAX_PROMPT_BYTES`.

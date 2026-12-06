@@ -1,13 +1,13 @@
 //! The restart reconcilers (design §2.5), each its own job at startup step 9, before the
-//! listener exists: `supervisor_launches`, then `supervisor_buffers`. Startup signals no
-//! old process and creates none.
+//! listener exists: `supervisor_launches`, `supervisor_worktrees`, then `supervisor_buffers`.
+//! Startup signals no old process and creates none.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use chaldea_core::ids::IdempotencyKey;
 use chaldea_core::input::InputState;
-use chaldea_core::payload::ExitReason;
+use chaldea_core::payload::{ExitReason, SourceKind, WorktreeState};
 
 use crate::lifecycle::Reconciler;
 use crate::store::TokenSelector;
@@ -47,6 +47,31 @@ pub(crate) fn launches(steps: Vec<Arc<dyn ExitStep>>) -> Reconciler {
                 n += 1;
             }
             n += tx.token_revoke(TokenSelector::LaunchScoped)?;
+            Ok(n)
+        }),
+    }
+}
+
+/// `supervisor_worktrees` (`docs/design/o1-orchestration.md` D7): every `creating` record
+/// set `uncertain`, owner unchanged, with no git run and nothing removed. A second restart
+/// writes nothing.
+pub(crate) fn worktrees() -> Reconciler {
+    Reconciler {
+        name: "supervisor_worktrees",
+        job: Box::new(|tx| {
+            let mut n = 0u64;
+            let creating: Vec<_> = tx
+                .read()
+                .worktrees()?
+                .into_iter()
+                .filter(|w| w.record.state == WorktreeState::Creating)
+                .map(|w| w.record.worktree_id)
+                .collect();
+            for w in creating {
+                if super::worktree::uncertain_in(tx, &w, SourceKind::Daemon, None)? {
+                    n += 1;
+                }
+            }
             Ok(n)
         }),
     }

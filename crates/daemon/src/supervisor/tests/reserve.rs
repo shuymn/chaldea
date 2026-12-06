@@ -60,7 +60,7 @@ fn resume_blocked(rig: &Rig, t: ThreadId) -> usize {
 }
 
 /// PR10a1-CL-3: each refusal alone, with nothing written but `death_unconfirmed`'s one
-/// `resume_blocked`; the worktree states; the previous `worktree_id` carried over.
+/// `resume_blocked`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn refusals_and_carry_over() {
     let rig = Rig::new().await;
@@ -78,40 +78,6 @@ async fn refusals_and_carry_over() {
             assert_eq!(rig.kinds(t).len(), before, "{want}: nothing written");
         }
     };
-    // Worktree states.
-    for (n, state, ok) in [
-        (1, WorktreeState::Creating, false),
-        (2, WorktreeState::Removing, false),
-        (3, WorktreeState::Uncertain, false),
-        (4, WorktreeState::Removed, false),
-        (5, WorktreeState::Failed, false),
-        (6, WorktreeState::Active, true),
-        (7, WorktreeState::Released, true),
-    ] {
-        let w = WorktreeId(format!("{n:08x}"));
-        let (t, l) = with_worktree(&rig, &w, state).await;
-        if ok {
-            let r = rig
-                .cmd(
-                    "resume",
-                    &json!({ "thread_id": t, "expected_launch_id": l }),
-                )
-                .await;
-            assert_eq!(
-                r.status,
-                200,
-                "{state:?}: {}",
-                String::from_utf8_lossy(&r.body)
-            );
-            let new: LaunchId = serde_json::from_value(json(&r)["launch_id"].clone()).unwrap();
-            let w2 = w.clone();
-            let using = rig.srv.store.read(move |r| r.launches_using_worktree(&w2));
-            assert!(using.iter().any(|row| row.launch_id == new), "{state:?}");
-            assert_eq!(rig.launch(new).worktree_id, Some(w));
-        } else {
-            refused(t, l, "worktree_unavailable").await;
-        }
-    }
     // The expected launch.
     let (t, l) = rig.stopped_bound().await;
     refused(t, LaunchId(uuid::Uuid::new_v4()), "launch_changed").await;
@@ -170,5 +136,60 @@ async fn refusals_and_carry_over() {
         .unwrap()
         .1;
     assert_eq!(reserved["expected_previous"], json!(sl));
+    rig.srv.stop().await;
+}
+
+/// O1-C6 `reservation_worktree_states` (CL-18): a resume whose death and session
+/// prerequisites are met, its worktree in each state: `active` and `released` reserve, with
+/// the previous `worktree_id` carried over; every other state, `removed` included, answers
+/// `worktree_unavailable` with nothing written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reservation_worktree_states() {
+    let rig = Rig::new().await;
+    for (n, state, ok) in [
+        (1, WorktreeState::Creating, false),
+        (2, WorktreeState::Removing, false),
+        (3, WorktreeState::Uncertain, false),
+        (4, WorktreeState::Removed, false),
+        (5, WorktreeState::Failed, false),
+        (6, WorktreeState::Active, true),
+        (7, WorktreeState::Released, true),
+    ] {
+        let w = WorktreeId(format!("{n:08x}"));
+        let (t, l) = with_worktree(&rig, &w, state).await;
+        if ok {
+            let r = rig
+                .cmd(
+                    "resume",
+                    &json!({ "thread_id": t, "expected_launch_id": l }),
+                )
+                .await;
+            assert_eq!(
+                r.status,
+                200,
+                "{state:?}: {}",
+                String::from_utf8_lossy(&r.body)
+            );
+            let new: LaunchId = serde_json::from_value(json(&r)["launch_id"].clone()).unwrap();
+            let w2 = w.clone();
+            let using = rig.srv.store.read(move |r| r.launches_using_worktree(&w2));
+            assert!(using.iter().any(|row| row.launch_id == new), "{state:?}");
+            assert_eq!(rig.launch(new).worktree_id, Some(w));
+        } else {
+            let before = rig.kinds(t).len();
+            let r = rig
+                .cmd(
+                    "resume",
+                    &json!({ "thread_id": t, "expected_launch_id": l }),
+                )
+                .await;
+            assert_eq!(
+                (r.status, code(&r).as_str()),
+                (409, "worktree_unavailable"),
+                "{state:?}"
+            );
+            assert_eq!(rig.kinds(t).len(), before, "{state:?}: nothing written");
+        }
+    }
     rig.srv.stop().await;
 }

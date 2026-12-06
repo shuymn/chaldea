@@ -46,6 +46,7 @@ fn reconciler_order() {
         [
             "receipts_mark_unknown_after_crash",
             "supervisor_launches",
+            "supervisor_worktrees",
             "supervisor_buffers"
         ]
     );

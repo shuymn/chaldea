@@ -3,6 +3,7 @@ import type { InputId } from "./InputId";
 import type { LaunchId } from "./LaunchId";
 import type { LaunchOutcome } from "./LaunchOutcome";
 import type { ThreadId } from "./ThreadId";
+import type { WorktreeChanged } from "./WorktreeChanged";
 
 /**
  * The success body of `spawn`.
@@ -11,4 +12,9 @@ export type SpawnResult = { thread_id: ThreadId, launch_id: LaunchId,
 /**
  * The first prompt's input; `null` without one.
  */
-input_id: InputId | null, outcome: LaunchOutcome, };
+input_id: InputId | null, outcome: LaunchOutcome,
+/**
+ * The worktree record of `spawn --worktree`, `null` without one. Always sent, but
+ * optional to a reader: a receipt stored before it existed replays without it.
+ */
+worktree?: WorktreeChanged | null, };

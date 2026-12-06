@@ -40,6 +40,9 @@ use crate::poll::poll_until_with;
 /// How long a command is sent again before the CLI gives up: the daemon's own deadline (30 s)
 /// plus its reply grace, with room for a retry.
 const COMMAND_CUTOFF: Duration = Duration::from_secs(60);
+/// `spawn --worktree`'s cutoff (`docs/design/o1-orchestration.md` D5): the daemon's git
+/// bounds (10 s and 120 s) and [`COMMAND_CUTOFF`].
+const WORKTREE_CUTOFF: Duration = Duration::from_secs(10 + 120 + 60);
 /// The pause between attempts and between a wait's polls.
 const PERIOD: Duration = Duration::from_millis(250);
 
@@ -316,8 +319,19 @@ impl Client<'_> {
         name: &str,
         args: &A,
     ) -> Result<T, CommandEnd> {
+        self.command_as(cutoff, CommandId(uuid::Uuid::new_v4()), name, args)
+    }
+
+    /// [`Client::command`] with the given `command_id`, sent again with it on every attempt.
+    fn command_as<A: Serialize, T: serde::de::DeserializeOwned>(
+        &self,
+        cutoff: Instant,
+        id: CommandId,
+        name: &str,
+        args: &A,
+    ) -> Result<T, CommandEnd> {
         let body = serde_json::to_vec(&serde_json::json!({
-            "command_id": CommandId(uuid::Uuid::new_v4()),
+            "command_id": id,
             "args": args,
         }))
         .map_err(|e| End::Fail(format!("the command could not be encoded: {e}")))?;
@@ -582,11 +596,33 @@ impl Client<'_> {
         if !admit_prompt(Some(args.agent), args.prompt.as_deref(), err) {
             return ExitCode::Usage;
         }
-        let cutoff = self.cutoff(COMMAND_CUTOFF);
-        match self.command::<_, SpawnResult>(cutoff, "spawn", args) {
+        if args.worktree.is_none() {
+            let cutoff = self.cutoff(COMMAND_CUTOFF);
+            return match self.command::<_, SpawnResult>(cutoff, "spawn", args) {
+                Ok(v) => {
+                    print(out, &v);
+                    launch_outcome(v.outcome, err)
+                }
+                Err(e) => not_done(e, err),
+            };
+        }
+        let cutoff = self.cutoff(WORKTREE_CUTOFF);
+        let id = CommandId(uuid::Uuid::new_v4());
+        match self.command_as::<_, SpawnResult>(cutoff, id, "spawn", args) {
             Ok(v) => {
                 print(out, &v);
                 launch_outcome(v.outcome, err)
+            }
+            Err(CommandEnd::Ended(End::Timeout)) => {
+                say(
+                    err,
+                    &format!(
+                        "spawn {id} did not finish in time; its outcome is unknown: a thread or a \
+                         worktree may exist. Look for them in `GET /api/threads` and \
+                         `GET /api/worktrees`"
+                    ),
+                );
+                ExitCode::Timeout
             }
             Err(e) => not_done(e, err),
         }
@@ -1162,6 +1198,7 @@ pub(crate) enum Verb {
         cwd: Option<PathBuf>,
         prompt: Option<String>,
         task: Option<String>,
+        worktree: Option<chaldea_core::command::WorktreeArgs>,
     },
     Resume {
         thread: ThreadId,
@@ -1283,6 +1320,7 @@ fn run_verb(
             cwd,
             prompt,
             task,
+            worktree,
         } => {
             let cwd = match cwd.map_or_else(std::env::current_dir, std::path::absolute) {
                 Ok(p) => p,
@@ -1301,6 +1339,7 @@ fn run_verb(
                     cwd,
                     prompt,
                     task,
+                    worktree,
                 },
                 out,
                 err,

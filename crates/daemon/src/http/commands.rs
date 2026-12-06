@@ -153,6 +153,7 @@ fn handler_code(code: ErrorCode) -> Option<HandlerCode> {
         | ErrorCode::LaunchLive
         | ErrorCode::DeathUnconfirmed
         | ErrorCode::WorktreeUnavailable
+        | ErrorCode::WorktreeFailed
         | ErrorCode::NoSession => at(StatusCode::CONFLICT),
         // The send-side commands' refusals (supervisor-send §2.2): nothing was written.
         ErrorCode::NoLiveLaunch

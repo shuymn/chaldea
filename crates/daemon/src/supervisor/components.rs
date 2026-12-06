@@ -59,6 +59,7 @@ impl Components for SupervisorComponents {
         vec![
             receipts_reconciler(),
             restart::launches(steps),
+            restart::worktrees(),
             restart::buffers(),
         ]
     }
@@ -97,6 +98,8 @@ impl Components for SupervisorComponents {
             .join(CLAUDE_SETTINGS_FILE)
             .to_string_lossy()
             .into_owned();
+        let dir = std::fs::canonicalize(&ctx.state_dir).unwrap_or_else(|_| ctx.state_dir.clone());
+        cfg.worktree_base = Some(dir.join(super::worktree::BASE));
         let sup = new_supervisor(
             self.host_os,
             cfg,
@@ -149,6 +152,7 @@ pub(crate) fn new_supervisor(
         live: LiveMap::default(),
         tracker: Arc::new(Tracker::default()),
         git: Arc::new(GitSlot::default()),
+        worktree_git: super::worktree::WorktreeChildren::default(),
         nudge: OnceLock::new(),
         window: OnceLock::new(),
         send,
@@ -323,7 +327,8 @@ async fn git_step(sup: &Arc<Supervisor>, end: Instant) {
             s.pauses().blocking(Pause::GitShutdownReap);
             git.reap_left();
             s.version_left.reap();
-            git.idle() && s.version_left.is_empty()
+            s.worktree_git.reap_left();
+            git.idle() && s.version_left.is_empty() && s.worktree_git.idle()
         });
         // A reap that answers after `end` is not waited for: the step ends with it.
         let Some(reaped) = settle_before(|| sup.now(), end, sup.timer(end), reap)
