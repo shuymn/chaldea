@@ -55,8 +55,9 @@ pub struct LaunchInput {
     /// A Codex positional first prompt; `prepare` refuses a Claude one, and `plan` never
     /// places one in a Claude argv.
     pub prompt: Option<String>,
-    /// Set by PR 16's spawn path when the cwd is a managed worktree, and for a resume to the
-    /// previous launch's.
+    /// The worktree `spawn --worktree` created for this launch
+    /// (`docs/design/o1-orchestration.md` D5), and for a resume the previous launch's. A plain
+    /// spawn sets none, even with its cwd inside a managed worktree.
     pub worktree_id: Option<WorktreeId>,
     /// The daemon's own environment.
     pub daemon_env: Vec<(OsString, OsString)>,

@@ -53,9 +53,7 @@ The CLI waits 190 s for `spawn --worktree`, retrying one `command_id` on `in_pro
 
 ## 4. Canonical-doc changes (with the implementation)
 
-- `docs/mvp-design.md`: §2.4 (D2, D4, D5, `worktree_failed`; `mailbox_send` deferred); §2.5 agent token row, line 285's deferred rows (`mailbox send`); §2.6 (tracked child, not `process-wrap`; short base path deferred with P-24; D7); §4 O1 row, test line, and "Deferred" (mailbox with D2's trigger; short base path); §6.1 `P-4 (M3)` = O1-1 to O1-4, in the checklist; §6.2 CL-21 falsifier.
-- `mailbox` kept as the seam's eventual command, marked deferred: `AGENTS.md` line 19, `docs/architecture.md` lines 6 and 43, `docs/mvp-design.md` line 21, `README.md` line 16; in `README.md` and `architecture.md` the Windows short base override too.
-- `http-surface.md` §2.8 (plain 409 `worktree_failed`) and its PR 16 row, `event-store.md`'s PR 16 row (mailbox removed), `wait-turn.md`; `README.md` status.
+Applied with O1a and O1b: `docs/mvp-design.md` §2.1, §2.4 to §2.6, §4, §6.1 (P-4), §6.2 (CL-21); deferred `mailbox` and short base override in `AGENTS.md`, `docs/architecture.md`, `README.md`; `http-surface.md` §2.8 and PR 16 row; `event-store.md`; `wait-turn.md`.
 
 ## 5. Slices
 
@@ -64,11 +62,14 @@ The CLI waits 190 s for `spawn --worktree`, retrying one `command_id` on `in_pro
 
 ## 6. Risks and limits
 
-- **Codex workers:** Codex may drop `TOKEN` variables or block localhost (**unverified**); D1 then fails clearly. M3 checks Claude only.
+- **Codex workers** may drop `TOKEN` variables or block localhost (**unverified**); D1 then fails clearly. M3 checks Claude only.
 - **Report size:** 4 KiB; longer detail stays in the worktree, unseen by the PWA.
 - **A worker that never reports** is seen only at the timeout or its exit. A terminal `task_state` kept across a resume matches at once.
-- **Not a sandbox:** a same-user worker can read the owner token file.
+- **Not a sandbox:** a same-user process can read the owner token, or swap `<state_dir>/wt` or its leaf before git or the PTY opens it.
 - **Unknown spawn outcome:** after a stall past the cutoff a worker may start; `GET /api/threads` shows it.
-- **Retained records:** `uncertain` worktrees are found with `GET /api/worktrees`; a killed `git worktree add` may leave checkout subprocesses.
+- **Retained records:** `uncertain` worktrees are listed in `GET /api/worktrees`; a 409 may leave one `creating` until restart if the writer stays busy.
+- **Git's own effects:** a killed `git worktree add` may leave subprocesses; git's rollback of a failed add can remove the partial checkout and registration (the branch stays).
+- **Folder trust:** Claude Code asks to trust each new worktree; until answered (`chaldea key`) the session does not bind and `wait --until task` returns early (`session_start_timeout`).
+- **Step 4** accepts a same-actor `creating` row of another command.
 - **Windows paths:** under a long `<state_dir>`, an MSVC build can exceed 260 characters (P-24).
-- Git lock contention or an existing id directory fails a creation.
+- Git lock contention or an existing id directory fails creation.
