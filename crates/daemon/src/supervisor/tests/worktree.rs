@@ -106,7 +106,11 @@ async fn worktree_creating_before_add() {
     assert_eq!(w.owner_thread_id, None);
     assert_eq!(w.created_by, Actor::Human);
     assert!(!Path::new(&w.path).exists(), "git has not run");
-    assert!(!fx.worktree_list(&repo).contains(&w.path));
+    assert_eq!(
+        fx.worktree_paths(&repo),
+        vec![repo.clone()],
+        "only the main checkout"
+    );
     assert!(no_threads(&rig), "no thread yet");
     held.go();
     let r = reply.await.unwrap();
@@ -129,8 +133,7 @@ async fn worktree_creating_before_add() {
     assert_eq!(records(&rig), vec![w.clone()]);
     assert_eq!(fx.rev(&repo, &w.branch), head);
     assert!(path.join("README").exists());
-    let list = fx.worktree_list(&repo);
-    assert!(list.contains(&format!("worktree {}", w.path)), "{list}");
+    assert_eq!(fx.worktree_paths(&repo), vec![repo.clone(), path.clone()]);
     let thread = rig.thread(t);
     assert_eq!(Path::new(&thread.cwd), path);
     let repo_ws = super::super::workspace::workspace_of(&rig.sup, &repo).await;
@@ -242,7 +245,19 @@ async fn worktree_crash_after_add() {
     let (_, store) = rig.srv.into_store(Duration::from_secs(10)).await;
     drop(rig.sup);
     assert!(restart_all(&store) > 0);
+    let durable = |store: &TestStore| {
+        store.read(|r| {
+            let host = r.events_after(chaldea_core::ids::StreamId::Host, 0, 10_000)?;
+            Ok((r.worktrees()?, host.events.len()))
+        })
+    };
+    let first = durable(&store);
     assert_eq!(restart_all(&store), 0, "a second restart writes nothing");
+    assert_eq!(
+        durable(&store),
+        first,
+        "the records and the host stream are unchanged"
+    );
     let rig = rig_on(&fx, store).await;
     let r = rig
         .srv
@@ -258,8 +273,14 @@ async fn worktree_crash_after_add() {
             ..w.clone()
         }]
     );
-    assert!(Path::new(&w.path).join("README").exists());
-    assert!(fx.worktree_list(&repo).contains(&w.path));
+    assert_eq!(
+        std::fs::read(Path::new(&w.path).join("README")).unwrap(),
+        b"fixture\n"
+    );
+    assert_eq!(
+        fx.worktree_paths(&repo),
+        vec![repo.clone(), PathBuf::from(&w.path)]
+    );
     assert_eq!(fx.rev(&repo, &w.branch), w.base_commit);
     assert!(no_threads(&rig));
     rig.srv.stop().await;
@@ -289,7 +310,10 @@ async fn worktree_survives_exit_close_restart() {
             "{stage}"
         );
         assert!(fx.status(&wt).contains("dirty"), "{stage}");
-        assert!(fx.worktree_list(&repo).contains(&w.path), "{stage}");
+        assert!(
+            fx.worktree_paths(&repo).contains(&PathBuf::from(&w.path)),
+            "{stage}"
+        );
         assert_eq!(fx.rev(&repo, &w.branch), commit, "{stage}");
     };
     // Exit.
@@ -431,14 +455,13 @@ async fn close_passes_worktree_owner() {
     rig.srv.stop().await;
 }
 
-/// A `git` that, for `worktree add`, starts a descendant that sleeps far beyond every bound
-/// (as git's own checkout and hook children would run), appends its pid to `pids`, and waits;
-/// it runs the real `git` otherwise (`git -C <dir> <subcommand> …`: the subcommand is the
-/// third argument).
+/// A `git` that, for `worktree add`, appends its own pid to `pids` and becomes a process that
+/// sleeps far beyond every bound; it runs the real `git` otherwise (`git -C <dir> <subcommand>
+/// …`: the subcommand is the third argument).
 #[cfg(unix)]
 fn slow_add_git(pids: &Path) -> Vec<std::ffi::OsString> {
     let script = format!(
-        "if [ \"$3\" = worktree ]; then sleep 600 & echo $! >> '{}'; wait; fi; exec git \"$@\"",
+        "if [ \"$3\" = worktree ]; then echo $$ >> '{}'; exec sleep 600; fi; exec git \"$@\"",
         pids.display()
     );
     ["sh".to_owned(), "-c".to_owned(), script, "git".to_owned()]
@@ -449,7 +472,7 @@ fn slow_add_git(pids: &Path) -> Vec<std::ffi::OsString> {
 
 /// Whether every pid in `pids` is gone within 10 s (`kill -0` fails for each).
 #[cfg(unix)]
-fn descendants_gone(pids: &Path) -> bool {
+fn gone(pids: &Path) -> bool {
     let text = std::fs::read_to_string(pids).unwrap();
     let list: Vec<&str> = text.lines().collect();
     assert!(!list.is_empty());
@@ -477,9 +500,10 @@ fn descendants_gone(pids: &Path) -> bool {
 }
 
 /// Step 3's bound and shutdown (D5, D7): a `git worktree add` past its 120 s ends the spawn
-/// with 409 `worktree_failed` and the record `uncertain`, its child killed and reaped; one
-/// running at shutdown is killed and reaped by the participant, and the record left
-/// `creating` becomes `uncertain` at the restart.
+/// with 409 `worktree_failed` and the record `uncertain`, the git process killed and
+/// reaped; one running at shutdown is killed and reaped by the participant, and the record
+/// left `creating` becomes `uncertain` at the restart. Only the git process is killed: its own
+/// descendants are not contained (`docs/design/o1-orchestration.md` §6).
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn worktree_add_bounded() {
@@ -507,7 +531,7 @@ async fn worktree_add_bounded() {
     rig.until("git worktree add runs", || !rig.sup.worktree_git.idle())
         .await;
     let started = |n: usize| std::fs::read_to_string(&pids).is_ok_and(|t| t.lines().count() >= n);
-    rig.until("the descendant started", || started(1)).await;
+    rig.until("the add started", || started(1)).await;
     rig.clock.advance(Duration::from_secs(125));
     // The request's own deadline has passed too: the client sends the command again with
     // its `command_id` until the outcome is known.
@@ -536,8 +560,8 @@ async fn worktree_add_bounded() {
     }
     assert!(rig.sup.worktree_git.idle(), "the git child reaped");
     assert!(
-        descendants_gone(&pids),
-        "its descendant killed with it: {:?}",
+        gone(&pids),
+        "the git process killed: {:?}",
         std::fs::read_to_string(&pids)
     );
     assert_eq!(rig.sup.tracker.count(), 0);
@@ -556,15 +580,14 @@ async fn worktree_add_bounded() {
         .await;
     rig.until("git worktree add runs", || !rig.sup.worktree_git.idle())
         .await;
-    rig.until("the second descendant started", || started(2))
-        .await;
+    rig.until("the second add started", || started(2)).await;
     rig.clock.resume();
     let end = rig.sup.now() + Duration::from_secs(5);
     let ended = crate::supervisor::components::shutdown(rig.sup.clone(), end).await;
     assert!(rig.sup.worktree_git.idle(), "killed and reaped");
     assert!(
-        descendants_gone(&pids),
-        "its descendants killed with it: {:?}",
+        gone(&pids),
+        "both git processes killed: {:?}",
         std::fs::read_to_string(&pids)
     );
     assert_eq!(rig.sup.tracker.count(), 0);

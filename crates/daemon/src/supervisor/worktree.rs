@@ -1,9 +1,11 @@
 //! `spawn --worktree` (`docs/design/o1-orchestration.md` D5 to D7): the git runs of step 1
 //! (the repository and the base commit) and step 3 (`git worktree add`), and the record's
-//! jobs. Each git run is a [`TrackedChild`] under the spawn lock, in its own process tree
-//! (`host::own_tree`, which also gives `CREATE_NO_WINDOW`), without git's own variables, held
-//! in [`WorktreeChildren`], which the shutdown participant's git step kills and reaps. Nothing
-//! here removes a file, a registration, or a branch.
+//! jobs. Each git run is a [`TrackedChild`] under the spawn lock, as the workspace probe's
+//! (`no_console_window`, without git's own variables), held in [`WorktreeChildren`], not the
+//! probe's `GitSlot`, which the shutdown participant's git step kills and reaps. Only the git
+//! process itself is killed: a descendant it started (a checkout helper, a hook) may outlive
+//! it (`docs/design/o1-orchestration.md` §6). Nothing here removes a file, a registration, or
+//! a branch.
 
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
@@ -16,7 +18,6 @@ use std::time::{Duration, Instant};
 use chaldea_core::event::{Source, TypedEvent};
 use chaldea_core::ids::{Actor, CommandId, IdempotencyKey, Open, StreamId, WorktreeId};
 use chaldea_core::payload::{SourceKind, WorktreeChanged, WorktreeState};
-use chaldea_pty_runtime::host::ProcessTree;
 
 use crate::store::{JobError, NewEvent, WriteTx};
 
@@ -70,19 +71,16 @@ impl WorktreeChildren {
         Held {
             set: self,
             child: None,
-            tree: None,
         }
     }
 }
 
-/// One run's child and tree; its drop, on every path including a panic, kills the tree and
-/// the child when unreaped, moves the child with its token into `left` when it cannot be
-/// reaped at once, and ends the run. Dropping the tree closes a Windows job, which kills
-/// what is left in it.
+/// One run's child; its drop, on every path including a panic, kills the child when
+/// unreaped, moves it with its token into `left` when it cannot be reaped at once, and ends
+/// the run.
 struct Held<'a> {
     set: &'a WorktreeChildren,
     child: Option<TrackedChild>,
-    tree: Option<ProcessTree>,
 }
 
 impl Drop for Held<'_> {
@@ -91,9 +89,6 @@ impl Drop for Held<'_> {
         if let Some(mut c) = self.child.take()
             && !c.reaped()
         {
-            if let Some(t) = &self.tree {
-                t.kill();
-            }
             c.kill();
             if c.try_reap().is_none() {
                 s.left.push(c);
@@ -133,7 +128,7 @@ fn run_git(
     for name in GIT_LOCAL_ENV {
         cmd.env_remove(name);
     }
-    chaldea_pty_runtime::host::own_tree(&mut cmd);
+    chaldea_pty_runtime::host::no_console_window(&mut cmd);
     let real_deadline = sup.real(deadline);
     let mut held = sup.worktree_git.enter();
     let child = match TrackedChild::spawn(&mut cmd, &sup.tracker, real_deadline, sup.pauses()) {
@@ -144,33 +139,19 @@ fn run_git(
     // The command holds the child's handles to the files: drop it, so only the child keeps them.
     drop(cmd);
     let c = held.child.insert(child);
-    // On Windows the child waits suspended until it is in its job; a failure leaves it to
-    // `Held`, which kills it.
-    let tree = match c.adopt_tree() {
-        Some(Ok(t)) => held.tree.insert(t),
-        _ => return Err("git's process tree could not be adopted".to_owned()),
-    };
-    let Some(c) = held.child.as_mut() else {
-        return Err("git's child is gone".to_owned());
-    };
     loop {
         if !sup.tracker.accepting() {
             return Err("the daemon is shutting down".to_owned());
         }
         // The deadline mapped to real time at each reading, as the supervisor's clock reads.
-        match chaldea_pty_runtime::host::observed_before(sup.real(deadline), || c.exited(tree)) {
-            Some(true) => {
-                // Request the tree's kill (a descendant left behind) and reap the child.
-                tree.kill();
-                let Some(status) = c.try_reap() else {
-                    return Err("git could not be reaped".to_owned());
-                };
+        match chaldea_pty_runtime::host::observed_before(sup.real(deadline), || c.try_reap()) {
+            Some(Some(status)) => {
                 if !status.success() {
                     return Err(format!("git exited with {status}: {}", head(&errs)));
                 }
                 return read_all(&out);
             }
-            Some(false) => std::thread::sleep(POLL),
+            Some(None) => std::thread::sleep(POLL),
             None => return Err("git did not exit by its deadline".to_owned()),
         }
     }
@@ -259,17 +240,18 @@ pub(crate) fn resolve(
     )?;
     let [top, common] = <[String; 2]>::try_from(lines(&out)?)
         .map_err(|_| "git printed other than two paths".to_owned())?;
-    let canonical = |p: &str| -> Result<String, String> {
-        std::fs::canonicalize(p)
-            .map_err(|e| format!("{p}: {e}"))?
-            .into_os_string()
+    let utf8 = |p: PathBuf| {
+        p.into_os_string()
             .into_string()
             .map_err(|_| "a path that is not UTF-8".to_owned())
     };
+    let canonical = |p: &str| std::fs::canonicalize(p).map_err(|e| format!("{p}: {e}"));
     // The common directory as the workspace probe canonicalizes it, so both give one id; the
     // top level, which git and the record use, without a verbatim prefix on Windows.
-    let repo = plain(&canonical(&top)?);
-    let common_dir = canonical(&common)?;
+    let repo = chaldea_pty_runtime::host::child_path(&canonical(&top)?)
+        .ok_or_else(|| "the top level has no plain form".to_owned())?;
+    let repo = utf8(repo)?;
+    let common_dir = utf8(canonical(&common)?)?;
     let rev = OsString::from(format!("{base_ref}^{{commit}}"));
     let out = run_git(
         sup,
@@ -339,16 +321,6 @@ pub(crate) fn place(base: &Path, id: &WorktreeId) -> Result<PathBuf, String> {
         Ok(_) => Err(format!("{} exists", path.display())),
         Err(e) => Err(format!("{} cannot be inspected: {e}", path.display())),
     }
-}
-
-/// `path` without the verbatim prefix `std::fs::canonicalize` gives a drive path on Windows
-/// (`\\?\C:\…` → `C:\…`), the form git and the PTY's working directory take; unchanged
-/// elsewhere.
-pub(crate) fn plain(path: &str) -> String {
-    let rest = path.strip_prefix(r"\\?\").filter(|r| {
-        cfg!(windows) && r.as_bytes().get(1) == Some(&b':') && r.as_bytes()[0].is_ascii_alphabetic()
-    });
-    rest.unwrap_or(path).to_owned()
 }
 
 /// A new 8-hex worktree id.

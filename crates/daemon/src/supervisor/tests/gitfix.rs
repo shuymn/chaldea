@@ -16,7 +16,7 @@ use crate::supervisor::SupervisorConfig;
 /// `dir` canonical, without a verbatim prefix on Windows (as the daemon records paths).
 fn plain(dir: &Path) -> PathBuf {
     let c = std::fs::canonicalize(dir).unwrap();
-    PathBuf::from(crate::supervisor::worktree::plain(c.to_str().unwrap()))
+    chaldea_pty_runtime::host::child_path(&c).unwrap()
 }
 
 /// The variables a child git takes from this process; every other one is left out.
@@ -196,17 +196,27 @@ impl GitFixture {
         );
     }
 
-    /// `git worktree list --porcelain` of the repository `dir`.
-    pub(crate) fn worktree_list(&self, dir: &Path) -> String {
+    /// The registered checkouts of the repository `dir`, from the `worktree <path>` records of
+    /// `git worktree list --porcelain -z`, each as a path: canonical in the form the daemon
+    /// records (Git for Windows prints `/`), or as printed when it no longer exists.
+    pub(crate) fn worktree_paths(&self, dir: &Path) -> Vec<PathBuf> {
         self.git_dir_inside(dir);
-        self.run(
+        let out = self.run(
             dir,
             &[
                 OsStr::new("worktree"),
                 OsStr::new("list"),
                 OsStr::new("--porcelain"),
+                OsStr::new("-z"),
             ],
-        )
+        );
+        out.split('\0')
+            .filter_map(|field| field.strip_prefix("worktree "))
+            .map(|p| {
+                let p = PathBuf::from(p);
+                if p.exists() { plain(&p) } else { p }
+            })
+            .collect()
     }
 
     /// The commit `rev` names in `dir`'s repository.
