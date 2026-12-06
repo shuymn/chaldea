@@ -7,11 +7,11 @@
     "enabled": false
   },
   "schedule": [
-    "before 9am on monday"
+    "on monday"
   ],
   "updateNotScheduled": false,
   "automergeSchedule": [
-    "before 9am on monday"
+    "on monday"
   ],
   "platformAutomerge": false,
   "prConcurrentLimit": 5,
@@ -22,7 +22,7 @@
     "enabled": true,
     "automerge": false,
     "schedule": [
-      "before 9am on monday"
+      "on monday"
     ]
   },
   "packageRules": [
@@ -57,11 +57,12 @@
       "groupName": "rust crates non-major"
     },
     {
-      "description": "One weekly PR for GitHub Actions updates.",
+      "description": "One weekly PR for GitHub Actions updates, majors included (CI only).",
       "matchManagers": [
         "github-actions"
       ],
-      "groupName": "github actions"
+      "groupName": "github actions",
+      "separateMajorMinor": false
     },
     {
       "description": "Automerge low-impact npm updates: test tools only (build tools such as Vite change the shipped PWA and wait for review).",
