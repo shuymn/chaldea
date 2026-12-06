@@ -445,10 +445,6 @@ fn built_commands_are_served_and_drained() {
         fn name(&self) -> &'static str {
             "test_lifecycle_effect"
         }
-        // Short, so the request replies (409 `in_progress`) while the effect is still held.
-        fn deadline(&self) -> Option<Duration> {
-            Some(Duration::from_millis(300))
-        }
         fn prepare(&self, args: &RawValue) -> Result<Prepared, ApiError> {
             let v: serde_json::Value = serde_json::from_str(args.get()).unwrap();
             Ok(Prepared {
@@ -506,8 +502,10 @@ fn built_commands_are_served_and_drained() {
     started_rx
         .recv_timeout(WAIT)
         .expect("the registered handler's effect did not start");
-    // The request has ended and its connection left the registry; the held effect's runner
-    // is what remains registered.
+    // The request replies at its reply time (the server's short deadline plus the write
+    // reply grace: the budget its intent write has) with 409 `in_progress`, the effect still
+    // held; its connection then leaves the registry, and the held effect's runner is what
+    // remains registered.
     let (status, reply) = client.join().unwrap().unwrap();
     assert_eq!(status, 409, "{reply}");
     let registry = faults.http_registry.get().unwrap().clone();
