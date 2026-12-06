@@ -73,7 +73,7 @@ tempfile = "=3.27.0"
 # HTTP routing and extractors (mvp §2.5, arch §3); no defaults: no form, no json, no axum tracing, no http2.
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "ws", "query", "matched-path"] }
 # The HTTP/1 connection builder with a timer, header limits, and upgrades; request parsing is hyper's.
-hyper = { version = "=1.12.0", default-features = false, features = ["server", "http1"] }
+hyper = { version = "=1.13.0", default-features = false, features = ["server", "http1"] }
 # TokioIo, TokioTimer, and the tower-to-hyper service adapter for the own accept loop.
 hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio", "server", "http1", "service"] }
 # Layer and Service for the guard.
