@@ -72,7 +72,6 @@ Tested on macOS with Claude Code 2.1.333 (O1b's second real run; the first ran w
 
 ## Check during implementation
 
-- The usable-checkout question is avoided (D7 sets `uncertain`), but confirm a killed `git worktree add` leaves no live checkout subprocess past shutdown on macOS and Windows; if one survives, reuse the helper process-tree containment (`host::ProcessTree`) or record it as a limit.
 - The 10 s and 120 s git bounds, the 190 s CLI cutoff, and the 4 KiB summary cap are proposals; adjust from a real large-repository checkout and real reports.
 - Confirm the restart reconciler's `uncertain` job fits startup step 9's admission deadline and changes nothing on a second start.
 - Confirm Claude Code's shell tool passes `CHALDEA_AGENT_TOKEN`, `CHALDEA_URL`, and `CHALDEA_THREAD_ID` to `chaldea` unchanged (the M3 run shows it).
