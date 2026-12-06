@@ -73,8 +73,9 @@ fn worker(args: &[std::ffi::OsString]) -> ! {
 
 // ---- O1-C11 -----------------------------------------------------------------------------------
 
-/// One request the stub read: its request line and `Authorization` value, and its body.
-type Seen = (String, Option<String>, Value);
+/// One request the stub read: its request line, every `Authorization` value, and its body
+/// (the text of one that is not JSON).
+type Seen = (String, Vec<String>, Value);
 
 /// A daemon stand-in on `127.0.0.1` that answers `POST /api/commands/task_set` with a
 /// `TaskSetResult` of its own arguments, every other request 404, and records each one.
@@ -93,6 +94,10 @@ impl Stub {
             for c in listener.incoming() {
                 let Ok(mut c) = c else { return };
                 let Some(req) = support::read_request(&mut c) else {
+                    // A connection whose request could not be read still counts as sent.
+                    s.lock()
+                        .unwrap()
+                        .push(("(unreadable)".to_owned(), Vec::new(), Value::Null));
                     continue;
                 };
                 let (line, auth, body) = (
@@ -100,6 +105,7 @@ impl Stub {
                     req.authorization,
                     req.body,
                 );
+                let body = body.unwrap_or_else(Value::String);
                 let (status, out) = if line.starts_with("POST /api/commands/task_set ") {
                     let a = &body["args"];
                     (
@@ -212,8 +218,12 @@ fn dispatch_launch_context() {
         assert_eq!(seen.len(), 1, "{seen:?}");
         let (line, auth, body) = &seen[0];
         assert!(line.starts_with("POST /api/commands/task_set "), "{line}");
-        assert_eq!(auth.as_deref(), Some(format!("Bearer {agent}").as_str()));
-        assert_ne!(auth.as_deref(), Some(format!("Bearer {owner}").as_str()));
+        assert_eq!(
+            auth,
+            &vec![format!("Bearer {agent}")],
+            "exactly the agent's bearer"
+        );
+        assert!(!auth.iter().any(|a| a.contains(&owner)), "{auth:?}");
         assert_eq!(
             body["args"],
             json!({ "thread_id": thread, "to": "completed", "summary": "done" })

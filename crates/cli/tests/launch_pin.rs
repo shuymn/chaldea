@@ -419,6 +419,8 @@ impl Stub {
                 else {
                     continue;
                 };
+                // A body that is not JSON is recorded as its text, so no assertion misses it.
+                let body = body.unwrap_or_else(Value::String);
                 let key = format!("{method} {path}");
                 let reply = replies.iter().find(|(k, _)| *k == key);
                 let (status, out) = match reply {

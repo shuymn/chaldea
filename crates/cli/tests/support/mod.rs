@@ -673,13 +673,13 @@ pub fn run_helper(
         .unwrap_or_else(|| panic!("no report from helper {test}\nstdout:\n{out}"))
 }
 
-/// One request a test stub read: method, path, `Authorization` value, and the body as JSON
-/// (`Null` when empty).
+/// One request a test stub read: method, path, every `Authorization` value in order, and the
+/// body as JSON (`Null` when empty), or its text when it is not JSON.
 pub struct StubRequest {
     pub method: String,
     pub path: String,
-    pub authorization: Option<String>,
-    pub body: serde_json::Value,
+    pub authorization: Vec<String>,
+    pub body: Result<serde_json::Value, String>,
 }
 
 /// Reads one request from `c` (head, then a `Content-Length` body), within [`WAIT`].
@@ -690,7 +690,7 @@ pub fn read_request(c: &mut TcpStream) -> Option<StubRequest> {
     r.read_line(&mut line).ok()?;
     let mut parts = line.split_whitespace();
     let (method, path) = (parts.next()?.to_owned(), parts.next()?.to_owned());
-    let (mut len, mut authorization) = (0, None);
+    let (mut len, mut authorization) = (0, Vec::new());
     loop {
         let mut h = String::new();
         r.read_line(&mut h).ok()?;
@@ -702,16 +702,16 @@ pub fn read_request(c: &mut TcpStream) -> Option<StubRequest> {
             if k.eq_ignore_ascii_case("content-length") {
                 len = v.trim().parse().ok()?;
             } else if k.eq_ignore_ascii_case("authorization") {
-                authorization = Some(v.trim().to_owned());
+                authorization.push(v.trim().to_owned());
             }
         }
     }
     let mut body = vec![0; len];
     r.read_exact(&mut body).ok()?;
     let body = if body.is_empty() {
-        serde_json::Value::Null
+        Ok(serde_json::Value::Null)
     } else {
-        serde_json::from_slice(&body).ok()?
+        serde_json::from_slice(&body).map_err(|_| String::from_utf8_lossy(&body).into_owned())
     };
     Some(StubRequest {
         method,
