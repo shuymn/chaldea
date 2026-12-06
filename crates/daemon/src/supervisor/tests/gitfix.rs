@@ -12,6 +12,7 @@ use std::process::{Command, Stdio};
 use tempfile::TempDir;
 
 use crate::supervisor::SupervisorConfig;
+use crate::supervisor::tests::real_git;
 
 /// `dir` canonical, without a verbatim prefix on Windows (as the daemon records paths).
 fn plain(dir: &Path) -> PathBuf {
@@ -27,7 +28,8 @@ const INHERITED: &[&str] = if cfg!(windows) {
 };
 
 pub(crate) struct GitFixture {
-    root: TempDir,
+    /// Kept for the test's lifetime: dropping it removes the fixture.
+    _root: TempDir,
     /// The canonical root, every directory a git call touches inside it.
     canonical: PathBuf,
     env: Vec<(OsString, OsString)>,
@@ -70,7 +72,7 @@ impl GitFixture {
             env.push((OsString::from(k), v));
         }
         GitFixture {
-            root,
+            _root: root,
             canonical,
             env,
         }
@@ -78,7 +80,6 @@ impl GitFixture {
 
     /// The fixture's root (canonical).
     pub(crate) fn root(&self) -> &Path {
-        let _ = self.root.path();
         &self.canonical
     }
 
@@ -91,7 +92,7 @@ impl GitFixture {
     pub(crate) fn tune(&self) -> impl FnOnce(&mut SupervisorConfig) + use<> {
         let env = self.env();
         move |c| {
-            c.git = vec![OsString::from("git")];
+            real_git(c);
             c.git_env = Some(env);
         }
     }

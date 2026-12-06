@@ -59,9 +59,8 @@ async fn git_env_ignored() {
     let git_dir = std::fs::canonicalize(repo.join(".git")).unwrap();
     let mut env = fx.env();
     env.push(("GIT_DIR".into(), git_dir.into_os_string()));
-    let tune = fx.tune();
     let rig = Rig::with(HostOs::Macos, move |c| {
-        tune(c);
+        real_git(c);
         c.git_env = Some(env);
     })
     .await;

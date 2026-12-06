@@ -49,14 +49,6 @@ impl SupervisorComponents {
     }
 }
 
-impl SupervisorComponents {
-    /// The supervisor `build` made (unit tests).
-    #[cfg(test)]
-    pub(crate) fn built(&self) -> Option<&Arc<Supervisor>> {
-        self.sup.as_ref()
-    }
-}
-
 impl Components for SupervisorComponents {
     fn reconcilers(&mut self, _store: &Store) -> Vec<Reconciler> {
         let steps = self
@@ -404,5 +396,48 @@ impl Supervisor {
         }?;
         tracing::info!(program = %path.display(), "resolved the agent program");
         Ok(vec![path.into_os_string()])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use chaldea_core::adapter::HostOs;
+    use chaldea_pty_runtime::fake::FakePty;
+
+    use super::SupervisorComponents;
+    use crate::lifecycle::{BuildCtx, Components};
+    use crate::supervisor::tests::support::TestStore;
+    use crate::supervisor::tests::support::http::{RecordingSink, SkewClock};
+    use crate::supervisor::tests::{Pauser, config};
+
+    /// `build` sets the worktree base: `<canonical state_dir>/wt` when the state directory
+    /// resolves, none when it does not (no fallback to the path as given).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn build_sets_the_worktree_base() {
+        let root = tempfile::tempdir().unwrap();
+        let canonical = std::fs::canonicalize(root.path()).unwrap();
+        let resolved = chaldea_pty_runtime::host::child_path(&canonical).unwrap();
+        let store = TestStore::new();
+        for (dir, want) in [
+            (root.path().to_path_buf(), Some(resolved.join("wt"))),
+            (root.path().join("missing"), None),
+        ] {
+            let pty = Arc::new(FakePty::new());
+            let clock = Arc::new(SkewClock::default());
+            let pauses = Arc::new(Pauser::default());
+            let mut c = SupervisorComponents::new(HostOs::Macos, config(&pty, &clock, &pauses));
+            let _built = c.build(&BuildCtx {
+                store: store.store().clone(),
+                gate: crate::lifecycle::test_gate(),
+                sink: Arc::new(RecordingSink::default()),
+                port: 0,
+                state_dir: dir.clone(),
+                instance: uuid::Uuid::new_v4().to_string(),
+            });
+            let sup = c.sup.as_ref().unwrap();
+            assert_eq!(sup.cfg.worktree_base, want, "{}", dir.display());
+        }
     }
 }
