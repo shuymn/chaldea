@@ -431,19 +431,49 @@ async fn close_passes_worktree_owner() {
     rig.srv.stop().await;
 }
 
-/// A `git` that sleeps far beyond every bound for `worktree add` and runs the real `git`
-/// otherwise (`git -C <dir> <subcommand> …`: the subcommand is the third argument).
+/// A `git` that, for `worktree add`, starts a descendant that sleeps far beyond every bound
+/// (as git's own checkout and hook children would run), appends its pid to `pids`, and waits;
+/// it runs the real `git` otherwise (`git -C <dir> <subcommand> …`: the subcommand is the
+/// third argument).
 #[cfg(unix)]
-fn slow_add_git() -> Vec<std::ffi::OsString> {
-    [
-        "sh",
-        "-c",
-        "if [ \"$3\" = worktree ]; then sleep 600; fi; exec git \"$@\"",
-        "git",
-    ]
-    .into_iter()
-    .map(std::ffi::OsString::from)
-    .collect()
+fn slow_add_git(pids: &Path) -> Vec<std::ffi::OsString> {
+    let script = format!(
+        "if [ \"$3\" = worktree ]; then sleep 600 & echo $! >> '{}'; wait; fi; exec git \"$@\"",
+        pids.display()
+    );
+    ["sh".to_owned(), "-c".to_owned(), script, "git".to_owned()]
+        .into_iter()
+        .map(std::ffi::OsString::from)
+        .collect()
+}
+
+/// Whether every pid in `pids` is gone within 10 s (`kill -0` fails for each).
+#[cfg(unix)]
+fn descendants_gone(pids: &Path) -> bool {
+    let text = std::fs::read_to_string(pids).unwrap();
+    let list: Vec<&str> = text.lines().collect();
+    assert!(!list.is_empty());
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let alive = list.iter().any(|pid| {
+            let mut cmd = std::process::Command::new("kill");
+            cmd.args(["-0", pid])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            crate::lifecycle::spawn_locked(&mut cmd)
+                .unwrap()
+                .wait()
+                .unwrap()
+                .success()
+        });
+        if !alive {
+            return true;
+        }
+        if std::time::Instant::now() > until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 /// Step 3's bound and shutdown (D5, D7): a `git worktree add` past its 120 s ends the spawn
@@ -457,9 +487,11 @@ async fn worktree_add_bounded() {
     let repo = fx.repo("repo");
     let tune = fx.tune();
     let b = base(&fx);
+    let pids = fx.root().join("pids");
+    let git = slow_add_git(&pids);
     let rig = Rig::with(HostOs::Macos, move |c| {
         tune(c);
-        c.git = slow_add_git();
+        c.git = git;
         c.worktree_base = Some(b);
     })
     .await;
@@ -474,6 +506,8 @@ async fn worktree_add_bounded() {
         .await;
     rig.until("git worktree add runs", || !rig.sup.worktree_git.idle())
         .await;
+    let started = |n: usize| std::fs::read_to_string(&pids).is_ok_and(|t| t.lines().count() >= n);
+    rig.until("the descendant started", || started(1)).await;
     rig.clock.advance(Duration::from_secs(125));
     // The request's own deadline has passed too: the client sends the command again with
     // its `command_id` until the outcome is known.
@@ -501,6 +535,11 @@ async fn worktree_add_bounded() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(rig.sup.worktree_git.idle(), "the git child reaped");
+    assert!(
+        descendants_gone(&pids),
+        "its descendant killed with it: {:?}",
+        std::fs::read_to_string(&pids)
+    );
     assert_eq!(rig.sup.tracker.count(), 0);
 
     // Shutdown.
@@ -517,10 +556,17 @@ async fn worktree_add_bounded() {
         .await;
     rig.until("git worktree add runs", || !rig.sup.worktree_git.idle())
         .await;
+    rig.until("the second descendant started", || started(2))
+        .await;
     rig.clock.resume();
     let end = rig.sup.now() + Duration::from_secs(5);
     let ended = crate::supervisor::components::shutdown(rig.sup.clone(), end).await;
     assert!(rig.sup.worktree_git.idle(), "killed and reaped");
+    assert!(
+        descendants_gone(&pids),
+        "its descendants killed with it: {:?}",
+        std::fs::read_to_string(&pids)
+    );
     assert_eq!(rig.sup.tracker.count(), 0);
     assert!(matches!(ended, crate::lifecycle::ParticipantEnd::Clean));
     let _ = reply.await;
