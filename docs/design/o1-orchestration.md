@@ -6,7 +6,7 @@ O1 (`docs/mvp-design.md` §4, PR 16 without `worktree remove`) closes M3: an orc
 
 They replace P-4: one run on macOS with real Claude Code, CLI only, repository `/work/repo`, rows in run order. The base commit's `.claude/settings.json` asks for `touch` and allows the file write and `chaldea task set` (impl notes, "M3 runbook"). The brief carries a unique value V: `touch ask-V`, write V to `o1-check.txt` uncommitted, then `task set completed --summary` with V and the initial cwd. Owner reads: the thread snapshot (`GET /api/events?stream_id=thread:<t>&after_seq=9007199254740991`) and `GET /api/worktrees`. No Windows in M3 (D6).
 
-**Setup step (unscored), only while the source repository is untrusted:** Claude Code keeps folder trust under the main repository's path, so only a repository's first worktree shows the trust dialog, which blocks binding; `wait --until task` returns on `needs-owner`. The operator confirms it (`chaldea inspect <t>`), answers `chaldea key <t> down enter --launch <l>`, and waits for a non-null `snapshot.session` before the scored waits.
+**Setup step (unscored), only while Claude Code has not trusted the source repository:** Claude Code keeps folder trust under the main repository's path, so only a repository's first worktree shows the trust dialog, which blocks binding; `wait --until task` returns on `needs-owner`. Who may answer it (`chaldea key <t> down enter --launch <l>`) follows the impl notes' M3 runbook; then wait for a non-null `snapshot.session`.
 
 | ID | Criterion | Source | Pass / fail | Real check |
 |---|---|---|---|---|
