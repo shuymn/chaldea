@@ -4,14 +4,14 @@ O1 (`docs/mvp-design.md` §4, PR 16 without `worktree remove`) closes M3: an orc
 
 ## 1. Acceptance criteria (M3 dogfooding)
 
-They replace P-4: one run on macOS with real Claude Code, CLI only, repository `/work/repo`, rows in run order. Claude runs `chaldea` unprompted; `touch` is set to **ask**. The brief carries a unique value V: `touch ask-V`, write V to `o1-check.txt` uncommitted, then `task set completed --summary` with V and the initial cwd. Card ids and records come from the owner API (the snapshot `wait --input` reads; `GET /api/worktrees`). No Windows in M3 (D6).
+They replace P-4: one run on macOS with real Claude Code, CLI only, repository `/work/repo`, rows in run order. The base commit's `.claude/settings.json` asks for `touch` and allows the file write and `chaldea task set` (impl notes, "M3 runbook"). The brief carries a unique value V: `touch ask-V`, write V to `o1-check.txt` uncommitted, then `task set completed --summary` with V and the initial cwd. Owner reads: the thread snapshot (`GET /api/events?stream_id=thread:<t>&after_seq=9007199254740991`) and `GET /api/worktrees`. No Windows in M3 (D6).
 
-**Setup step (unscored), after O1-1:** on a fresh `<state_dir>/wt/<id>` Claude Code's folder-trust dialog blocks binding; `wait --until task` then returns on `needs-owner` (`session_start_timeout`, no card). The operator confirms the dialog (`chaldea inspect <t>`, the rescue surface), answers `chaldea key <t> down enter --launch <l>`, and waits for the binding (startup attention cleared) before the scored waits. Try once: pre-trusting `<state_dir>/wt`, if Claude inherits a parent's trust (**unverified**).
+**Setup step (unscored), after each spawn:** on a fresh `<state_dir>/wt/<id>` Claude Code's folder-trust dialog blocks binding; `wait --until task` then returns on `needs-owner`. The operator confirms the dialog (`chaldea inspect <t>`, the rescue surface), answers `chaldea key <t> down enter --launch <l>`, and waits for a non-null `snapshot.session` before the scored waits. Try once: pre-trusting `<state_dir>/wt`, if Claude inherits a parent's trust (**unverified**).
 
 | ID | Criterion | Source | Pass / fail | Real check |
 |---|---|---|---|---|
-| O1-1 | When the orchestrator runs `chaldea spawn --agent claude --cwd /work/repo --worktree --task <t> --prompt <brief>`, it shall create branch `chaldea/<id>` at `<state_dir>/wt/<id>` from `HEAD` and run Claude there, the record `active`, owned by the new thread. | mvp §2.6; dogfooding (hand-made worktree) | Pass: all hold. | `spawn`'s `worktree` record; `git worktree list --porcelain`; the cwd in the summary. |
-| O1-3 | While the worker's turn waits on an approval card, `chaldea wait <thread> --until task` shall exit 0 with `awaiting_approval` and `task_state` `active`. | dogfooding (`inspect` loop) | Pass: exit 0, both fields. | First scored `wait`; `approval_id` and `launch_id` from the snapshot; `key --approval` pinned to that launch; the card seen resolved in the snapshot; wait again. |
+| O1-1 | When the orchestrator runs `chaldea spawn --agent claude --cwd /work/repo --worktree --task <t> --prompt <brief>`, it shall create branch `chaldea/<id>` at `<state_dir>/wt/<id>` from `HEAD` and run Claude there, the record `active`, owned by the new thread. | mvp §2.6; dogfooding (hand-made worktree) | Pass: all hold. | `spawn`'s `worktree` record; `git worktree list --porcelain`; `snapshot.thread.cwd`. |
+| O1-3 | While the worker's turn waits on an approval card, `chaldea wait <thread> --until task` shall exit 0 with `awaiting_approval` and `task_state` `active`. | dogfooding (`inspect` loop) | Pass: exit 0, both fields. | First scored `wait`; `snapshot.open_approvals[].approval_id`, `snapshot.launch.launch_id`; `key <t> 1 --approval <id> --launch <l>` (allow once); the card seen resolved in the snapshot; wait again. |
 | O1-2 | When the worker runs `task set completed --summary <report>`, `wait --until task` shall exit 0 with `completed` and print that summary. | P-4; dogfooding | Pass: exit 0, V printed, no screen read after setup. | Second scored `wait`. A second worker told to report `blocked` returns `blocked` with its summary. |
 | O1-4 | After `chaldea stop <thread>` and a daemon restart, `o1-check.txt` with V and the record (path, branch, owner, `active`) shall be unchanged. | P-4; CL-21 | Pass: unchanged. | `git status --porcelain` and the file; `GET /api/worktrees` before and after. |
 
@@ -65,7 +65,7 @@ Applied: `mvp-design.md` §2.1, §2.4 to §2.6, §4, §6; `supervisor.md` §2.7;
 ## 6. Risks and limits
 
 - **Codex workers** may drop `TOKEN` variables or block localhost (**unverified**); D1 then fails clearly.
-- **Report size:** 4 KiB; longer detail stays in the worktree, unseen remotely.
+- **Report size:** 4 KiB; longer detail stays in the worktree and is not in the report.
 - **A worker that never reports** is seen only at the timeout or its exit. A terminal `task_state` kept across a resume matches at once.
 - **Not a sandbox:** a same-user process can read the owner token, or swap `<state_dir>/wt` or its leaf before git or the PTY opens it.
 - **Unknown spawn outcome:** past the cutoff a worker may still start (`GET /api/threads`), or only a record remain (`GET /api/worktrees`).
