@@ -9,7 +9,7 @@
 mod support;
 
 use std::ffi::OsStr;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, channel};
@@ -413,7 +413,10 @@ impl Stub {
         std::thread::spawn(move || {
             for c in listener.incoming() {
                 let Ok(mut c) = c else { return };
-                let Some((method, path, body)) = read_request(&mut c) else {
+                let Some(support::StubRequest {
+                    method, path, body, ..
+                }) = support::read_request(&mut c)
+                else {
                     continue;
                 };
                 let key = format!("{method} {path}");
@@ -473,38 +476,6 @@ impl Stub {
             })
             .collect()
     }
-}
-
-/// The request line and the JSON body (`Null` when empty) of one request.
-fn read_request(c: &mut std::net::TcpStream) -> Option<(String, String, Value)> {
-    c.set_read_timeout(Some(WAIT)).ok()?;
-    let mut r = BufReader::new(c.try_clone().ok()?);
-    let mut line = String::new();
-    r.read_line(&mut line).ok()?;
-    let mut parts = line.split_whitespace();
-    let (method, path) = (parts.next()?.to_owned(), parts.next()?.to_owned());
-    let mut len = 0;
-    loop {
-        let mut h = String::new();
-        r.read_line(&mut h).ok()?;
-        let h = h.trim_end();
-        if h.is_empty() {
-            break;
-        }
-        if let Some((k, v)) = h.split_once(':')
-            && k.eq_ignore_ascii_case("content-length")
-        {
-            len = v.trim().parse().ok()?;
-        }
-    }
-    let mut body = vec![0; len];
-    r.read_exact(&mut body).ok()?;
-    let body = if body.is_empty() {
-        Value::Null
-    } else {
-        serde_json::from_slice(&body).ok()?
-    };
-    Some((method, path, body))
 }
 
 /// T2 §6.3 `launch_pin_stale`, its `stop` request bodies: `stop --launch X` alone sends a

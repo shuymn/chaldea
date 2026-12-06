@@ -11,9 +11,9 @@
 mod support;
 
 use std::ffi::OsStr;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use chaldea_daemon::lifecycle::names;
@@ -92,9 +92,14 @@ impl Stub {
         std::thread::spawn(move || {
             for c in listener.incoming() {
                 let Ok(mut c) = c else { return };
-                let Some((line, auth, body)) = read_request(&mut c) else {
+                let Some(req) = support::read_request(&mut c) else {
                     continue;
                 };
+                let (line, auth, body) = (
+                    format!("{} {} ", req.method, req.path),
+                    req.authorization,
+                    req.body,
+                );
                 let (status, out) = if line.starts_with("POST /api/commands/task_set ") {
                     let a = &body["args"];
                     (
@@ -118,42 +123,6 @@ impl Stub {
     fn take(&self) -> Vec<Seen> {
         std::mem::take(&mut *self.seen.lock().unwrap())
     }
-}
-
-fn read_request(c: &mut std::net::TcpStream) -> Option<(String, Option<String>, Value)> {
-    c.set_read_timeout(Some(WAIT)).ok()?;
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 4096];
-    let end = loop {
-        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-            break i;
-        }
-        let n = c.read(&mut chunk).ok()?;
-        if n == 0 {
-            return None;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-    };
-    let head = String::from_utf8_lossy(&buf[..end]).into_owned();
-    let line = head.lines().next()?.to_owned();
-    let header = |name: &str| {
-        head.lines().find_map(|l| {
-            let (k, v) = l.split_once(':')?;
-            k.eq_ignore_ascii_case(name).then(|| v.trim().to_owned())
-        })
-    };
-    let len: usize = header("content-length")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    while buf.len() < end + 4 + len {
-        let n = c.read(&mut chunk).ok()?;
-        if n == 0 {
-            return None;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-    }
-    let body = serde_json::from_slice(&buf[end + 4..end + 4 + len]).unwrap_or_default();
-    Some((line, header("authorization"), body))
 }
 
 /// A state directory with an owner token file and no daemon.
@@ -340,20 +309,6 @@ fn dispatch_launch_context() {
 
 // ---- O1-C10 -----------------------------------------------------------------------------------
 
-/// FakeCli, built by `cargo test --workspace` (testkit's binary) next to the test binaries'
-/// `deps/` directory.
-fn fake_cli() -> PathBuf {
-    let exe = std::env::current_exe().unwrap();
-    let dir = exe.parent().unwrap().parent().unwrap();
-    let p = dir.join(format!("chaldea-fake-cli{}", std::env::consts::EXE_SUFFIX));
-    assert!(
-        p.is_file(),
-        "{} is missing: build with cargo test --workspace",
-        p.display()
-    );
-    p
-}
-
 /// `chaldea --state-dir <dir> <args>`: its exit code, stdout as JSON (or `Null`), and stderr.
 fn agent(labels: &Labels, dir: &Path, args: &[&str]) -> (i32, Value, String) {
     let (code, out, err) = run_to_exit(&mut cmd(labels, dir, args, &[]));
@@ -387,7 +342,7 @@ fn wait_until_task_e2e() {
     let d = state();
     let cwd = tempfile::tempdir().unwrap();
     let argv = vec![
-        fake_cli().to_string_lossy().into_owned(),
+        support::fake_cli().to_string_lossy().into_owned(),
         "--mode".to_owned(),
         "banner".to_owned(),
         "--max-life-secs".to_owned(),
@@ -452,7 +407,7 @@ fn wait_until_task_e2e() {
     assert_eq!(out["process_state"], "running", "{out}");
 
     // Later events (one `human_write` per `key`) push it out of the recent events.
-    for _ in 0..60 {
+    for _ in 0..chaldea_core::sync::SNAPSHOT_RECENT_EVENTS {
         let body = json!({
             "command_id": uuid::Uuid::new_v4(),
             "args": { "thread_id": t, "launch_id": l, "keys": [{ "char": "a" }] },

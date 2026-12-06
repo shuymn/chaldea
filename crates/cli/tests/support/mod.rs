@@ -672,3 +672,66 @@ pub fn run_helper(
         .find_map(|l| l.find(MARK).map(|i| l[i + MARK.len()..].to_owned()))
         .unwrap_or_else(|| panic!("no report from helper {test}\nstdout:\n{out}"))
 }
+
+/// One request a test stub read: method, path, `Authorization` value, and the body as JSON
+/// (`Null` when empty).
+pub struct StubRequest {
+    pub method: String,
+    pub path: String,
+    pub authorization: Option<String>,
+    pub body: serde_json::Value,
+}
+
+/// Reads one request from `c` (head, then a `Content-Length` body), within [`WAIT`].
+pub fn read_request(c: &mut TcpStream) -> Option<StubRequest> {
+    c.set_read_timeout(Some(WAIT)).ok()?;
+    let mut r = BufReader::new(c.try_clone().ok()?);
+    let mut line = String::new();
+    r.read_line(&mut line).ok()?;
+    let mut parts = line.split_whitespace();
+    let (method, path) = (parts.next()?.to_owned(), parts.next()?.to_owned());
+    let (mut len, mut authorization) = (0, None);
+    loop {
+        let mut h = String::new();
+        r.read_line(&mut h).ok()?;
+        let h = h.trim_end();
+        if h.is_empty() {
+            break;
+        }
+        if let Some((k, v)) = h.split_once(':') {
+            if k.eq_ignore_ascii_case("content-length") {
+                len = v.trim().parse().ok()?;
+            } else if k.eq_ignore_ascii_case("authorization") {
+                authorization = Some(v.trim().to_owned());
+            }
+        }
+    }
+    let mut body = vec![0; len];
+    r.read_exact(&mut body).ok()?;
+    let body = if body.is_empty() {
+        serde_json::Value::Null
+    } else {
+        serde_json::from_slice(&body).ok()?
+    };
+    Some(StubRequest {
+        method,
+        path,
+        authorization,
+        body,
+    })
+}
+
+/// FakeCli, built by `cargo test --workspace` (testkit's binary) next to the test binaries'
+/// `deps/` directory.
+#[must_use]
+pub fn fake_cli() -> PathBuf {
+    let exe = std::env::current_exe().unwrap();
+    let dir = exe.parent().unwrap().parent().unwrap();
+    let p = dir.join(format!("chaldea-fake-cli{}", std::env::consts::EXE_SUFFIX));
+    assert!(
+        p.is_file(),
+        "{} is missing: build with cargo test --workspace",
+        p.display()
+    );
+    p
+}
