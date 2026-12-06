@@ -178,33 +178,28 @@ pub(crate) async fn launch_op(sup: Arc<Supervisor>, mut req: LaunchReq) -> Effec
     };
     // Step 2: the slot, its op lock taken by this op.
     // Step 3: the reservation job (it builds the plan from the thread it reads).
-    let job = reservation_job(&sup, &req, workspace, created.clone(), cli_version);
+    let created_id = created.as_ref().map(|w| w.worktree_id.clone());
+    let job = reservation_job(&sup, &req, workspace, created, cli_version);
     let reserved = match record(&sup, job, false).await {
         Recorded::Done(Ok((r, entry_guard))) => (r, entry_guard),
         Recorded::Done(Err(c)) => {
             return done_code(c);
         }
-        Recorded::Refused(JobError::Refused(e))
-            if created.is_some() && e.downcast_ref::<ApiError>().is_some() =>
-        {
-            // The worktree guard refused and rolled the job back: the record, left
-            // `creating`, becomes `uncertain` in a job of its own (D7).
-            sup.remove(req.launch);
-            if let Some(w) = &created {
-                set_uncertain(&sup, &w.worktree_id, req.command_id).await;
-            }
-            return EffectOutcome::Done(refused_result(
-                e.downcast_ref::<ApiError>()
-                    .unwrap_or(&code(ErrorCode::WorktreeUnavailable)),
-            ));
-        }
         other => {
             sup.remove(req.launch);
+            if let (Some(w), Recorded::Refused(JobError::Refused(e))) = (&created_id, &other)
+                && let Some(refused) = e.downcast_ref::<ApiError>()
+            {
+                // The worktree guard refused and rolled the job back: the record, left
+                // `creating`, becomes `uncertain` in a job of its own (D7).
+                set_uncertain(&sup, w, req.command_id).await;
+                return EffectOutcome::Done(refused_result(refused));
+            }
             return outcome_of(other).err().unwrap_or(EffectOutcome::Unrecorded);
         }
     };
-    let (r, (entry, mut guard)) = reserved;
-    req.worktree = r.worktree.clone();
+    let (mut r, (entry, mut guard)) = reserved;
+    req.worktree = r.worktree.take();
     sup.pauses().at(Pause::AfterReserve).await;
     // Step 4: spawn.
     let program = match sup.program(r.agent) {
@@ -415,7 +410,7 @@ async fn create_worktree(
     let Ok(path) = path else {
         return Err(failed("place", "the worktree path is not UTF-8"));
     };
-    let record = WorktreeChanged {
+    let creating = WorktreeChanged {
         branch: format!("chaldea/{}", id.0),
         worktree_id: id,
         repo: resolved.repo,
@@ -428,16 +423,16 @@ async fn create_worktree(
         state: WorktreeState::Creating,
     };
     // Step 2.
-    let (r, cid) = (record.clone(), req.command_id);
+    let (r, cid) = (creating.clone(), req.command_id);
     let job: JobOf<bool> = Arc::new(move |tx| creating_in(tx, &r, cid));
-    match outcome_of(record_job(sup, job).await)? {
+    match outcome_of(record(sup, job, false).await)? {
         true => {}
         false => return Err(failed("record", "the worktree id has a record")),
     }
     sup.pauses().at(Pause::WorktreeBeforeAdd).await;
     // Step 3.
     let deadline = sup.now() + WORKTREE_ADD;
-    let (s, w) = (sup.clone(), record.clone());
+    let (s, w) = (sup.clone(), creating.clone());
     let task = sup.rt.spawn_blocking(move || add(&s, &w, deadline));
     let wait = deadline + Duration::from_secs(1);
     let added = match settle_before(|| sup.now(), wait, sup.timer(wait), task)
@@ -448,16 +443,11 @@ async fn create_worktree(
         _ => Err("the git run did not return".to_owned()),
     };
     if let Err(why) = added {
-        set_uncertain(sup, &record.worktree_id, req.command_id).await;
+        set_uncertain(sup, &creating.worktree_id, req.command_id).await;
         return Err(failed("add", &why));
     }
     sup.pauses().at(Pause::WorktreeAfterAdd).await;
-    Ok(record)
-}
-
-/// A worktree job, recorded.
-async fn record_job<R: Send + 'static>(sup: &Arc<Supervisor>, job: JobOf<R>) -> Recorded<R> {
-    record(sup, job, false).await
+    Ok(creating)
 }
 
 /// D7: the record of `w` set `uncertain` in a job of its own, only while it is `creating`;
@@ -466,7 +456,7 @@ async fn set_uncertain(sup: &Arc<Supervisor>, w: &chaldea_core::ids::WorktreeId,
     let w2 = w.clone();
     let job: JobOf<bool> =
         Arc::new(move |tx| super::worktree::uncertain_in(tx, &w2, SourceKind::Command, Some(cid)));
-    if !matches!(record_job(sup, job).await, Recorded::Done(_)) {
+    if !matches!(record(sup, job, false).await, Recorded::Done(_)) {
         tracing::warn!(worktree = %w.0, "the worktree's uncertain state was not recorded");
     }
 }
@@ -721,7 +711,7 @@ fn reservation_job(
             Reserved {
                 agent,
                 cwd: PathBuf::from(cwd),
-                worktree: active.clone(),
+                worktree: active,
                 upgraded: lp.upgraded,
                 args: lp.args,
                 env: lp.env,

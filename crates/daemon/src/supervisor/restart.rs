@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use chaldea_core::ids::IdempotencyKey;
 use chaldea_core::input::InputState;
-use chaldea_core::payload::{ExitReason, SourceKind, WorktreeState};
+use chaldea_core::payload::{ExitReason, SourceKind};
 
 use crate::lifecycle::Reconciler;
 use crate::store::TokenSelector;
@@ -54,21 +54,15 @@ pub(crate) fn launches(steps: Vec<Arc<dyn ExitStep>>) -> Reconciler {
 
 /// `supervisor_worktrees` (`docs/design/o1-orchestration.md` D7): every `creating` record
 /// set `uncertain`, owner unchanged, with no git run and nothing removed. A second restart
-/// writes nothing.
+/// writes nothing. Each event updates only its own row, so the rows read once stay current.
 pub(crate) fn worktrees() -> Reconciler {
     Reconciler {
         name: "supervisor_worktrees",
         job: Box::new(|tx| {
             let mut n = 0u64;
-            let creating: Vec<_> = tx
-                .read()
-                .worktrees()?
-                .into_iter()
-                .filter(|w| w.record.state == WorktreeState::Creating)
-                .map(|w| w.record.worktree_id)
-                .collect();
-            for w in creating {
-                if super::worktree::uncertain_in(tx, &w, SourceKind::Daemon, None)? {
+            let rows = tx.read().worktrees()?;
+            for w in rows {
+                if super::worktree::uncertain_from(tx, w.record, SourceKind::Daemon, None)? {
                     n += 1;
                 }
             }

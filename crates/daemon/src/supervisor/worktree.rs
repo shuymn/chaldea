@@ -11,7 +11,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -22,11 +22,11 @@ use chaldea_core::payload::{SourceKind, WorktreeChanged, WorktreeState};
 use crate::store::{JobError, NewEvent, WriteTx};
 
 use super::tracker::TrackedChild;
-use super::workspace::GIT_LOCAL_ENV;
+use super::workspace::git_command;
 use super::{Supervisor, lock};
 
 /// The base's name in the state directory (D6).
-pub(crate) const BASE: &str = "wt";
+const BASE: &str = "wt";
 /// Step 1's bound: both `rev-parse` runs.
 pub(crate) const WORKTREE_RESOLVE: Duration = Duration::from_secs(10);
 /// Step 3's bound: `git worktree add`.
@@ -106,29 +106,12 @@ fn run_git(
     args: &[&OsStr],
     deadline: Instant,
 ) -> Result<Vec<u8>, String> {
-    let (program, lead) = sup
-        .cfg
-        .git
-        .split_first()
-        .ok_or_else(|| "no git program".to_owned())?;
+    let mut cmd = git_command(sup, dir).ok_or_else(|| "no git program".to_owned())?;
     let out = tempfile::tempfile().map_err(|e| format!("no output file: {e}"))?;
     let errs = tempfile::tempfile().map_err(|e| format!("no output file: {e}"))?;
-    let mut cmd = Command::new(program);
-    cmd.args(lead)
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .stdin(Stdio::null())
+    cmd.args(args)
         .stdout(Stdio::from(out.try_clone().map_err(|e| e.to_string())?))
         .stderr(Stdio::from(errs.try_clone().map_err(|e| e.to_string())?));
-    #[cfg(test)]
-    if let Some(env) = &sup.cfg.git_env {
-        cmd.env_clear().envs(env.iter().cloned());
-    }
-    for name in GIT_LOCAL_ENV {
-        cmd.env_remove(name);
-    }
-    chaldea_pty_runtime::host::no_console_window(&mut cmd);
     let real_deadline = sup.real(deadline);
     let mut held = sup.worktree_git.enter();
     let child = match TrackedChild::spawn(&mut cmd, &sup.tracker, real_deadline, sup.pauses()) {
@@ -210,7 +193,6 @@ fn lines(out: &[u8]) -> Result<Vec<String>, String> {
 }
 
 /// Step 1's result.
-#[derive(Debug, Clone)]
 pub(crate) struct Resolved {
     /// The canonical top level of `cwd`'s working tree.
     pub(crate) repo: String,
@@ -343,7 +325,7 @@ pub(crate) fn worktree_key(w: &WorktreeId, name: &str) -> IdempotencyKey {
 }
 
 /// A `worktree_changed` on the host stream, of no thread.
-pub(crate) fn changed(
+fn changed(
     key: IdempotencyKey,
     record: WorktreeChanged,
     kind: SourceKind,
@@ -395,22 +377,28 @@ pub(crate) fn uncertain_in(
     kind: SourceKind,
     command: Option<CommandId>,
 ) -> Result<bool, JobError> {
-    let Some(row) = tx.read().worktree(w)? else {
-        return Ok(false);
-    };
-    if row.record.state != WorktreeState::Creating {
+    match tx.read().worktree(w)? {
+        Some(row) => uncertain_from(tx, row.record, kind, command),
+        None => Ok(false),
+    }
+}
+
+/// [`uncertain_in`] for a record already read in this transaction.
+pub(crate) fn uncertain_from(
+    tx: &mut WriteTx<'_>,
+    record: WorktreeChanged,
+    kind: SourceKind,
+    command: Option<CommandId>,
+) -> Result<bool, JobError> {
+    if record.state != WorktreeState::Creating {
         return Ok(false);
     }
+    let key = worktree_key(&record.worktree_id, "uncertain");
     let record = WorktreeChanged {
         state: WorktreeState::Uncertain,
-        ..row.record
+        ..record
     };
-    tx.append(vec![changed(
-        worktree_key(w, "uncertain"),
-        record,
-        kind,
-        command,
-    )])?;
+    tx.append(vec![changed(key, record, kind, command)])?;
     Ok(true)
 }
 
