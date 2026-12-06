@@ -419,13 +419,18 @@ impl Stub {
                 else {
                     continue;
                 };
-                // A body that is not JSON is recorded as its text, so no assertion misses it.
-                let body = body.unwrap_or_else(Value::String);
+                // A body that is not JSON is recorded as its text and answered 400, never with
+                // a success fixture.
                 let key = format!("{method} {path}");
                 let reply = replies.iter().find(|(k, _)| *k == key);
-                let (status, out) = match reply {
-                    Some((_, r)) => ("200 OK", r.clone()),
-                    None => ("404 Not Found", br#"{"code":"not_found"}"#.to_vec()),
+                let (status, out, body) = match (body, reply) {
+                    (Err(text), _) => (
+                        "400 Bad Request",
+                        br#"{"code":"bad_request"}"#.to_vec(),
+                        Value::String(text),
+                    ),
+                    (Ok(b), Some((_, r))) => ("200 OK", r.clone(), b),
+                    (Ok(b), None) => ("404 Not Found", br#"{"code":"not_found"}"#.to_vec(), b),
                 };
                 s.lock().unwrap().push((method, path, body));
                 let _ = write!(
