@@ -352,13 +352,15 @@ impl Client<'_> {
     }
 }
 
-/// A connection refused, reset, or closed before the response was complete.
+/// A connection refused, reset, or closed before the response was complete, the request's
+/// write included (`BrokenPipe`).
 fn transient(kind: io::ErrorKind) -> bool {
     matches!(
         kind,
         io::ErrorKind::ConnectionRefused
             | io::ErrorKind::ConnectionReset
             | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::BrokenPipe
             | io::ErrorKind::UnexpectedEof
     )
 }

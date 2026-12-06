@@ -764,14 +764,24 @@ fn spawn_worktree_cutoff() {
         "thread_id": T, "launch_id": L, "input_id": null, "outcome": "started", "worktree": null
     })
     .to_string();
-    // Retried past 60 s, then the result.
+    // Retried to just before 190 s, past a write-side disconnect, then the result.
     let stub = Stub::start(vec![
         Reply::Json(409, error("in_progress")),
-        Reply::Late(70_000, 503, error("outcome_unknown")),
+        Reply::Late(189_000, 503, error("outcome_unknown")),
         Reply::Json(408, error("request_timeout")),
         ok(result.clone()),
     ]);
-    let (code, out, err) = run(&stub, |c, o, e| c.spawn(&args(wt.clone()), o, e));
+    let attempts = AtomicUsize::new(0);
+    let broken = |_: &str| {
+        (attempts.fetch_add(1, Ordering::SeqCst) == 0).then_some(std::io::ErrorKind::BrokenPipe)
+    };
+    let port = stub.port;
+    let (code, out, err) = run_faulty(
+        &stub,
+        &move || Ok(Found::Port(port, RUN.to_owned())),
+        &broken,
+        |c, o, e| c.spawn(&args(wt.clone()), o, e),
+    );
     assert_eq!(code, ExitCode::Ok, "{err}");
     assert!(out.contains("\"outcome\":\"started\""), "{out}");
     let posts = stub.posts();
@@ -788,7 +798,8 @@ fn spawn_worktree_cutoff() {
     // The cutoff: exit 4, the `command_id`, the outcome unknown, where to look.
     let stub = Stub::start(vec![
         Reply::Json(409, error("in_progress")),
-        Reply::Late(200_000, 409, error("in_progress")),
+        Reply::Late(191_000, 409, error("in_progress")),
+        ok(result.clone()),
     ]);
     let (code, out, err) = run(&stub, |c, o, e| c.spawn(&args(wt.clone()), o, e));
     assert_eq!(code, ExitCode::Timeout);
