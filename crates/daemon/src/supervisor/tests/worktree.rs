@@ -146,6 +146,52 @@ async fn worktree_creating_before_add() {
     rig.srv.stop().await;
 }
 
+/// The production base (`base_of`, as `SupervisorComponents::build` sets it): the canonical
+/// state directory's `wt`; without a base, `spawn --worktree` answers 409 `worktree_failed`
+/// with no record and no checkout.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn worktree_base_unavailable() {
+    let fx = GitFixture::new();
+    let repo = fx.repo("repo");
+    let state = fx.root().join("state");
+    std::fs::create_dir(&state).unwrap();
+    assert_eq!(
+        crate::supervisor::worktree::base_of(&state),
+        Some(state.join("wt"))
+    );
+    assert_eq!(
+        crate::supervisor::worktree::base_of(&fx.root().join("missing")),
+        None
+    );
+    let tune = fx.tune();
+    let rig = Rig::with(HostOs::Macos, move |c| {
+        tune(c);
+        c.worktree_base = None;
+    })
+    .await;
+    let r = rig.cmd("spawn", &spawn_args(&repo, None)).await;
+    assert_eq!(
+        (r.status, json(&r)["code"].clone()),
+        (409, json!("worktree_failed"))
+    );
+    assert!(records(&rig).is_empty());
+    assert!(no_threads(&rig));
+    assert_eq!(fx.worktree_paths(&repo), vec![repo.clone()]);
+    rig.srv.stop().await;
+}
+
+/// On Windows a verbatim state directory whose plain form names another directory (a
+/// trailing dot) gives no base.
+#[cfg(windows)]
+#[test]
+fn worktree_base_refused_verbatim() {
+    let fx = GitFixture::new();
+    let verbatim = std::path::PathBuf::from(format!(r"\\?\{}\state.", fx.root().display()));
+    std::fs::create_dir(&verbatim).unwrap();
+    assert_eq!(crate::supervisor::worktree::base_of(&verbatim), None);
+    std::fs::remove_dir(&verbatim).unwrap();
+}
+
 /// `--base`: the branch starts at the named commit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn worktree_base_ref() {

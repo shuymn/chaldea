@@ -98,12 +98,7 @@ impl Components for SupervisorComponents {
             .join(CLAUDE_SETTINGS_FILE)
             .to_string_lossy()
             .into_owned();
-        // Canonical, in the form git and the PTY take (no verbatim prefix on Windows).
-        let dir = std::fs::canonicalize(&ctx.state_dir)
-            .ok()
-            .and_then(|d| chaldea_pty_runtime::host::child_path(&d))
-            .unwrap_or_else(|| ctx.state_dir.clone());
-        cfg.worktree_base = Some(dir.join(super::worktree::BASE));
+        cfg.worktree_base = super::worktree::base_of(&ctx.state_dir);
         let sup = new_supervisor(
             self.host_os,
             cfg,

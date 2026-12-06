@@ -295,6 +295,15 @@ pub(crate) fn add(sup: &Supervisor, w: &WorktreeChanged, deadline: Instant) -> R
     .map(|_| ())
 }
 
+/// `<state_dir>/wt` from the canonical state directory in the form git and the PTY take (no
+/// verbatim prefix on Windows); `None`, so that every `spawn --worktree` fails before its
+/// record, when the directory cannot be canonicalized or that form would name another one.
+pub(crate) fn base_of(state_dir: &Path) -> Option<PathBuf> {
+    let canonical = std::fs::canonicalize(state_dir).ok()?;
+    let dir = chaldea_pty_runtime::host::child_path(&canonical)?;
+    Some(dir.join(BASE))
+}
+
 /// The base directory `<state_dir>/wt`, created on first use (private), never through a
 /// link; then `<base>/<id>`, which must not exist yet.
 pub(crate) fn place(base: &Path, id: &WorktreeId) -> Result<PathBuf, String> {
