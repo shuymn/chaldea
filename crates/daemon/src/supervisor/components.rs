@@ -98,7 +98,13 @@ impl Components for SupervisorComponents {
             .join(CLAUDE_SETTINGS_FILE)
             .to_string_lossy()
             .into_owned();
-        let dir = std::fs::canonicalize(&ctx.state_dir).unwrap_or_else(|_| ctx.state_dir.clone());
+        let dir = std::fs::canonicalize(&ctx.state_dir)
+            .ok()
+            .and_then(|d| d.into_os_string().into_string().ok())
+            .map_or_else(
+                || ctx.state_dir.clone(),
+                |d| std::path::PathBuf::from(super::worktree::plain(&d)),
+            );
         cfg.worktree_base = Some(dir.join(super::worktree::BASE));
         let sup = new_supervisor(
             self.host_os,

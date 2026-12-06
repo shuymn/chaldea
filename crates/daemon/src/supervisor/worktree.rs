@@ -266,7 +266,9 @@ pub(crate) fn resolve(
             .into_string()
             .map_err(|_| "a path that is not UTF-8".to_owned())
     };
-    let repo = canonical(&top)?;
+    // The common directory as the workspace probe canonicalizes it, so both give one id; the
+    // top level, which git and the record use, without a verbatim prefix on Windows.
+    let repo = plain(&canonical(&top)?);
     let common_dir = canonical(&common)?;
     let rev = OsString::from(format!("{base_ref}^{{commit}}"));
     let out = run_git(
@@ -337,6 +339,16 @@ pub(crate) fn place(base: &Path, id: &WorktreeId) -> Result<PathBuf, String> {
         Ok(_) => Err(format!("{} exists", path.display())),
         Err(e) => Err(format!("{} cannot be inspected: {e}", path.display())),
     }
+}
+
+/// `path` without the verbatim prefix `std::fs::canonicalize` gives a drive path on Windows
+/// (`\\?\C:\…` → `C:\…`), the form git and the PTY's working directory take; unchanged
+/// elsewhere.
+pub(crate) fn plain(path: &str) -> String {
+    let rest = path.strip_prefix(r"\\?\").filter(|r| {
+        cfg!(windows) && r.as_bytes().get(1) == Some(&b':') && r.as_bytes()[0].is_ascii_alphabetic()
+    });
+    rest.unwrap_or(path).to_owned()
 }
 
 /// A new 8-hex worktree id.

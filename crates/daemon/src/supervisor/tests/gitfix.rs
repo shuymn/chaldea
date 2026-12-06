@@ -13,6 +13,12 @@ use tempfile::TempDir;
 
 use crate::supervisor::SupervisorConfig;
 
+/// `dir` canonical, without a verbatim prefix on Windows (as the daemon records paths).
+fn plain(dir: &Path) -> PathBuf {
+    let c = std::fs::canonicalize(dir).unwrap();
+    PathBuf::from(crate::supervisor::worktree::plain(c.to_str().unwrap()))
+}
+
 /// The variables a child git takes from this process; every other one is left out.
 const INHERITED: &[&str] = if cfg!(windows) {
     &["PATH", "SYSTEMROOT", "TEMP", "TMP", "PATHEXT"]
@@ -30,7 +36,7 @@ pub(crate) struct GitFixture {
 impl GitFixture {
     pub(crate) fn new() -> GitFixture {
         let root = tempfile::tempdir().unwrap();
-        let canonical = std::fs::canonicalize(root.path()).unwrap();
+        let canonical = plain(root.path());
         let home = canonical.join("home");
         let hooks = canonical.join("no-hooks");
         std::fs::create_dir(&home).unwrap();
@@ -92,7 +98,7 @@ impl GitFixture {
 
     /// Panics unless `dir` is inside the fixture.
     fn inside(&self, dir: &Path) -> PathBuf {
-        let d = std::fs::canonicalize(dir).unwrap();
+        let d = plain(dir);
         assert!(
             d.starts_with(&self.canonical) && d != self.canonical,
             "{} is outside the fixture",
