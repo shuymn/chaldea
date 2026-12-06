@@ -41,7 +41,7 @@ libc = "=0.2.191"
 signal-hook = { version = "=0.4.6", default-features = false }
 # The Windows ConPTY backend (docs/design/pty-windows.md §1): declarations only, already in
 # the lock through winapi-util; each feature adds the declarations its comment names.
-windows-sys = { version = "=0.61.2", features = [
+windows-sys = { version = "=0.101.0", features = [
   "Win32_Foundation",           # HANDLE, FILETIME, DuplicateHandle, error codes, WAIT_*
   "Win32_Security",             # gates CreateProcessW and CreateJobObjectW (SECURITY_ATTRIBUTES pointers)
   "Win32_System_Console",       # CreatePseudoConsole, ResizePseudoConsole, ClosePseudoConsole, COORD, HPCON
