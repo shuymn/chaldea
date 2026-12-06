@@ -598,24 +598,19 @@ impl Client<'_> {
         if !admit_prompt(Some(args.agent), args.prompt.as_deref(), err) {
             return ExitCode::Usage;
         }
-        if args.worktree.is_none() {
-            let cutoff = self.cutoff(COMMAND_CUTOFF);
-            return match self.command::<_, SpawnResult>(cutoff, "spawn", args) {
-                Ok(v) => {
-                    print(out, &v);
-                    launch_outcome(v.outcome, err)
-                }
-                Err(e) => not_done(e, err),
-            };
-        }
-        let cutoff = self.cutoff(WORKTREE_CUTOFF);
+        let worktree = args.worktree.is_some();
+        let cutoff = self.cutoff(if worktree {
+            WORKTREE_CUTOFF
+        } else {
+            COMMAND_CUTOFF
+        });
         let id = CommandId(uuid::Uuid::new_v4());
         match self.command_as::<_, SpawnResult>(cutoff, id, "spawn", args) {
             Ok(v) => {
                 print(out, &v);
                 launch_outcome(v.outcome, err)
             }
-            Err(CommandEnd::Ended(End::Timeout)) => {
+            Err(CommandEnd::Ended(End::Timeout)) if worktree => {
                 say(
                     err,
                     &format!(
