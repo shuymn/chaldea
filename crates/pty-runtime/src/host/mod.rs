@@ -1798,9 +1798,6 @@ mod tests {
         assert!(!crate::spawn::spawn_lock_held());
     }
 
-    /// `with_spawn_lock_before` runs its closure only under the lock acquired before the
-    /// deadline, and runs nothing when the lock stays held past it.
-    #[cfg(any(target_os = "macos", windows))]
     /// A verbatim drive path and a verbatim UNC path lose their prefix; a plain path is kept.
     #[cfg(windows)]
     #[test]
@@ -1820,6 +1817,9 @@ mod tests {
         );
     }
 
+    /// `with_spawn_lock_before` runs its closure only under the lock acquired before the
+    /// deadline, and runs nothing when the lock stays held past it.
+    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn with_spawn_lock_before_runs_only_under_the_lock() {
         const HELPER: &str = "CHALDEA_HOST_WITH_LOCK_BEFORE";
