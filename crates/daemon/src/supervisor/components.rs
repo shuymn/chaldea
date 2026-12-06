@@ -49,6 +49,14 @@ impl SupervisorComponents {
     }
 }
 
+impl SupervisorComponents {
+    /// The supervisor `build` made (unit tests).
+    #[cfg(test)]
+    pub(crate) fn built(&self) -> Option<&Arc<Supervisor>> {
+        self.sup.as_ref()
+    }
+}
+
 impl Components for SupervisorComponents {
     fn reconcilers(&mut self, _store: &Store) -> Vec<Reconciler> {
         let steps = self

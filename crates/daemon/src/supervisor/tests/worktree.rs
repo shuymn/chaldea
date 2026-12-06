@@ -180,6 +180,40 @@ async fn worktree_base_unavailable() {
     rig.srv.stop().await;
 }
 
+/// `SupervisorComponents::build`, the production setup: a state directory whose base
+/// resolves gives `<canonical state_dir>/wt`; one whose resolution fails gives no base (no
+/// fallback to the path as given).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn build_sets_the_worktree_base() {
+    use crate::lifecycle::{BuildCtx, Components};
+    let fx = GitFixture::new();
+    let state = fx.root().join("state");
+    std::fs::create_dir(&state).unwrap();
+    let store = TestStore::new();
+    for (dir, want) in [
+        (state.clone(), Some(state.join("wt"))),
+        (fx.root().join("missing"), None),
+    ] {
+        let pty = std::sync::Arc::new(chaldea_pty_runtime::fake::FakePty::new());
+        let clock = std::sync::Arc::new(super::support::http::SkewClock::default());
+        let pauses = std::sync::Arc::new(super::Pauser::default());
+        let mut c = crate::supervisor::SupervisorComponents::new(
+            HostOs::Macos,
+            super::config(&pty, &clock, &pauses),
+        );
+        let _built = c.build(&BuildCtx {
+            store: store.store().clone(),
+            gate: crate::lifecycle::test_gate(),
+            sink: std::sync::Arc::new(super::support::http::RecordingSink::default()),
+            port: 0,
+            state_dir: dir.clone(),
+            instance: uuid::Uuid::new_v4().to_string(),
+        });
+        let sup = c.built().unwrap();
+        assert_eq!(sup.cfg.worktree_base, want, "{}", dir.display());
+    }
+}
+
 /// On Windows a verbatim state directory whose plain form names another directory (a
 /// trailing dot) gives no base.
 #[cfg(windows)]
