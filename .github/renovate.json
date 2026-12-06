@@ -1,69 +1,128 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>shuymn/github-actions#main"],
+  "extends": [
+    "github>shuymn/github-actions#main"
+  ],
   "mise": {
     "enabled": false
   },
-  "schedule": ["before 9am on monday"],
+  "schedule": [
+    "before 9am on monday"
+  ],
+  "updateNotScheduled": false,
+  "automergeSchedule": [
+    "before 9am on monday"
+  ],
+  "platformAutomerge": false,
   "prConcurrentLimit": 5,
   "prHourlyLimit": 2,
+  "separateMinorPatch": false,
+  "separateMultipleMinor": false,
   "lockFileMaintenance": {
     "enabled": true,
     "automerge": false,
-    "schedule": ["before 9am on monday"]
+    "schedule": [
+      "before 9am on monday"
+    ]
   },
   "packageRules": [
     {
       "description": "No automerge unless a rule below allows it: an update that reaches product code waits for review.",
-      "matchPackageNames": ["*"],
+      "matchPackageNames": [
+        "*"
+      ],
       "automerge": false
     },
     {
       "description": "One weekly PR for non-major npm updates.",
-      "matchManagers": ["npm"],
-      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "matchManagers": [
+        "npm"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
       "groupName": "npm non-major"
     },
     {
       "description": "One weekly PR for non-major Rust crate updates.",
-      "matchManagers": ["cargo"],
-      "matchUpdateTypes": ["minor", "patch"],
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
       "groupName": "rust crates non-major"
     },
     {
       "description": "One weekly PR for GitHub Actions updates.",
-      "matchManagers": ["github-actions"],
+      "matchManagers": [
+        "github-actions"
+      ],
       "groupName": "github actions"
     },
     {
-      "description": "Automerge low-impact npm updates: devDependencies (test and build tools) and type definitions.",
-      "matchManagers": ["npm"],
-      "matchDepTypes": ["devDependencies"],
-      "matchUpdateTypes": ["minor", "patch"],
+      "description": "Automerge low-impact npm updates: test tools only (build tools such as Vite change the shipped PWA and wait for review).",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
       "groupName": "npm dev tooling non-major",
-      "automerge": true
+      "automerge": true,
+      "matchPackageNames": [
+        "vitest",
+        "@vitest/**",
+        "@playwright/test",
+        "playwright",
+        "playwright-core"
+      ]
     },
     {
       "description": "Automerge type definition updates wherever they are declared.",
-      "matchManagers": ["npm"],
-      "matchPackageNames": ["@types/**"],
-      "matchUpdateTypes": ["minor", "patch"],
+      "matchManagers": [
+        "npm"
+      ],
+      "matchPackageNames": [
+        "@types/**"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
       "groupName": "npm dev tooling non-major",
       "automerge": true
     },
     {
       "description": "Automerge low-impact Rust updates: dev-dependencies only.",
-      "matchManagers": ["cargo"],
-      "matchDepTypes": ["dev-dependencies"],
-      "matchUpdateTypes": ["minor", "patch"],
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchDepTypes": [
+        "dev-dependencies"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
       "groupName": "rust dev-dependencies non-major",
       "automerge": true
     },
     {
       "description": "Keep the shared preset's automerge for the shared workflows' digest (CI only), in its own weekly PR.",
-      "matchManagers": ["github-actions"],
-      "matchPackageNames": ["shuymn/github-actions"],
-      "matchUpdateTypes": ["digest"],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "shuymn/github-actions"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
       "groupName": "shared workflows digest",
       "automerge": true
     }
