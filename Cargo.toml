@@ -19,11 +19,11 @@ serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.154", features = ["raw_value", "float_roundtrip"] }
 ts-rs = { version = "=12.0.1", features = ["no-serde-warnings", "serde-json-impl", "uuid-impl"] }
 schemars = { version = "=1.2.3", features = ["raw_value", "uuid1"] }
-uuid = { version = "=1.29.1", features = ["serde"] }
+uuid = { version = "=1.29.3", features = ["serde"] }
 proptest = "=1.12.0"
 # Dev only: checks that the generated JSON Schema agrees with Rust decoding. No default
 # features, so no HTTP or file reference resolution.
-jsonschema = { version = "=0.60.2", default-features = false }
+jsonschema = { version = "=0.64.1", default-features = false }
 # NFC, canonical decomposition, and General_Category=Mark for the `win_keys` composition
 # and Claude's expected form (docs/design/input-encoders.md §2.4).
 unicode-normalization = "=0.1.26"
@@ -41,7 +41,7 @@ libc = "=0.2.191"
 signal-hook = { version = "=0.4.6", default-features = false }
 # The Windows ConPTY backend (docs/design/pty-windows.md §1): declarations only, already in
 # the lock through winapi-util; each feature adds the declarations its comment names.
-windows-sys = { version = "=0.61.2", features = [
+windows-sys = { version = "=0.101.0", features = [
   "Win32_Foundation",           # HANDLE, FILETIME, DuplicateHandle, error codes, WAIT_*
   "Win32_Security",             # gates CreateProcessW and CreateJobObjectW (SECURITY_ATTRIBUTES pointers)
   "Win32_System_Console",       # CreatePseudoConsole, ResizePseudoConsole, ClosePseudoConsole, COORD, HPCON
@@ -61,19 +61,19 @@ windows-sys = { version = "=0.61.2", features = [
 winapi-util = "=0.1.11"
 # The store (docs/design/event-store.md): SQLite compiled from the bundled source, so macOS and
 # Windows run the same SQLite; no default features (prepared-statement cache, wasm FFI).
-rusqlite = { version = "=0.41.1", default-features = false, features = ["bundled"] }
+rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled"] }
 # Blob content addresses (mvp-design §2.1 `Content`).
-sha2 = "=0.11.1"
+sha2 = "=0.11.3"
 # The store writer's reply channel and commit notifications only.
 tokio = { version = "=1.54.1", default-features = false, features = ["sync"] }
 # Inline `Content` with `encoding: base64` (already in the lock through alacritty_terminal).
-base64 = "=0.22.1"
+base64 = "=0.23.1"
 # Test databases in the OS temp directory (already in the lock through proptest).
 tempfile = "=3.27.0"
 # HTTP routing and extractors (mvp §2.5, arch §3); no defaults: no form, no json, no axum tracing, no http2.
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio", "ws", "query", "matched-path"] }
 # The HTTP/1 connection builder with a timer, header limits, and upgrades; request parsing is hyper's.
-hyper = { version = "=1.12.0", default-features = false, features = ["server", "http1"] }
+hyper = { version = "=1.13.0", default-features = false, features = ["server", "http1"] }
 # TokioIo, TokioTimer, and the tower-to-hyper service adapter for the own accept loop.
 hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio", "server", "http1", "service"] }
 # Layer and Service for the guard.
@@ -92,14 +92,14 @@ http-body-util = "=0.1.5"
 futures-util = { version = "=0.3.34", default-features = false, features = ["sink", "std"] }
 # The error type axum's WebSocket wraps, matched by type for the 1009 close (the version
 # axum's `ws` feature locks; no defaults: no handshake code).
-tungstenite = { version = "=0.29.0", default-features = false }
+tungstenite = { version = "=0.30.0", default-features = false }
 # Dev only: the WebSocket test client (the version axum's `ws` feature locks).
-tokio-tungstenite = "=0.29.0"
+tokio-tungstenite = "=0.30.0"
 # The daemon's log subscriber (docs/design/daemon-lifecycle.md §2.13); also the capturing
 # subscriber of the secret-redaction tests.
 tracing-subscriber = { version = "=0.3.23", default-features = false, features = ["fmt", "std"] }
 # The `chaldea` CLI's argument parsing (docs/design/daemon-lifecycle.md §1); no color, no suggestions.
-clap = { version = "=4.6.8", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+clap = { version = "=4.6.10", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
