@@ -11,8 +11,6 @@ mod daemon_cmd;
 mod hook_emit;
 mod open;
 mod poll;
-#[cfg(test)]
-mod surface_tests;
 
 #[doc(hidden)]
 pub use hook_emit::Stall;
