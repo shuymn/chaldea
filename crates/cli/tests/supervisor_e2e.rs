@@ -615,9 +615,9 @@ fn wait_needs_owner_on_card() {
 }
 
 /// R2-C8 `wait_task_after_input` (e2e, `docs/design/r2-role-tag.md` D5): with an earlier
-/// `blocked` report visible, `wait --until task --input` for the answer's input keeps polling
-/// while FakeCli holds that input's turn at its `Stop`, and returns the report made after the
-/// input while the turn is still running.
+/// `blocked` report visible, `wait --until task --input` for the answer's input passes over it
+/// (a bounded wait times out on it) while FakeCli holds that input's turn at its `Stop`, and a
+/// waiting one returns the report made after the input while the turn is still running.
 fn wait_task_after_input() {
     let labels = Labels::new();
     let d = state();
@@ -697,8 +697,29 @@ fn wait_task_after_input() {
         ],
         &[],
     ));
-    // Past several of the wait's 250 ms polls, each showing the earlier `blocked`.
-    std::thread::sleep(Duration::from_secs(1));
+    // A bounded wait for the same input reads the earlier `blocked` and passes over it until
+    // its timeout: the stale report was seen before the fresh one lands.
+    let (code, v, err) = agent(
+        &labels,
+        &d.path,
+        &[
+            "wait",
+            &t,
+            "--until",
+            "task",
+            "--input",
+            &input,
+            "--timeout",
+            "1s",
+        ],
+    );
+    assert_eq!(code, 4, "returned on the stale report: {v} {err}");
+    assert!(
+        err.contains(&format!(
+            "the wait's condition (a task report after input {input}) was not reached within 1s"
+        )),
+        "{err}"
+    );
     assert!(
         wait.running(),
         "returned on the stale report: {}",

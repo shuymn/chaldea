@@ -474,6 +474,8 @@ struct Phase {
     history: Vec<Value>,
     /// How many of the newest events the snapshot lists as recent.
     recent: usize,
+    /// The snapshot lists [`INPUT`] as waiting, `sent` (not acked yet).
+    sent: bool,
 }
 
 fn phase(task: TaskState, history: Vec<Value>) -> Phase {
@@ -484,6 +486,7 @@ fn phase(task: TaskState, history: Vec<Value>) -> Phase {
         attention: Vec::new(),
         history,
         recent: chaldea_core::sync::SNAPSHOT_RECENT_EVENTS,
+        sent: false,
     }
 }
 
@@ -529,6 +532,18 @@ fn answer(p: &Phase, path: &str) -> Reply {
         unreachable!()
     };
     let mut v: Value = serde_json::from_str(&body).unwrap();
+    if p.sent {
+        let listed = chaldea_core::sync::InputInfo {
+            input_id: INPUT,
+            launch_id: Some(L),
+            state: chaldea_core::input::InputState::Sent,
+            text: chaldea_core::payload::Content::text("D-1: alpha"),
+            encoding: chaldea_core::payload::InputEncoding::BracketedPaste,
+            created_by: Actor::Human,
+            sent_after_seq: Some(3),
+        };
+        v["snapshot"]["inputs"] = json!([listed]);
+    }
     if exited {
         v["snapshot"]["thread"]["process_state"] = json!("exited");
         v["snapshot"]["launch"]["exit_reason"] = json!("exit");
@@ -649,8 +664,8 @@ fn wait_task_after_input_same_page() {
     assert!(pages[0].contains("before_seq=6&"), "{pages:?}");
 }
 
-/// R2-C8: a report committed after the input but before its ack matches: the wait does not
-/// require the ack.
+/// R2-C8: a report committed after the input while the input is still listed as `sent`, with
+/// no ack in the history, matches: the wait does not require the ack.
 #[test]
 fn wait_task_after_input_before_ack() {
     let h = vec![
@@ -658,9 +673,10 @@ fn wait_task_after_input_before_ack() {
         task_set(2, TaskState::Blocked, Some("D-1: old")),
         input_created(3, INPUT),
         task_set(4, TaskState::Blocked, Some("D-2: before the ack")),
-        acked(5),
     ];
-    let (stub, _) = daemon_of(vec![phase(TaskState::Blocked, h)]);
+    let mut p = phase(TaskState::Blocked, h);
+    p.sent = true;
+    let (stub, _) = daemon_of(vec![p]);
     let (code, out, err) = run(&stub, wait_after(INPUT, Duration::from_secs(2)));
     assert_eq!(code, ExitCode::Ok, "{err}");
     assert_eq!(
