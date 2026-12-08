@@ -9,7 +9,9 @@
 
 mod support;
 
-use support::runner::{Case, main as run_cases};
+#[cfg(unix)]
+use support::runner::Case;
+use support::runner::main as run_cases;
 
 fn main() {
     run_cases(&[
