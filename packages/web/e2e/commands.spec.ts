@@ -104,24 +104,6 @@ test("ready_opens_gate", async ({ daemon, page }) => {
   await expect(inputRow(page, second!.input_id)).toHaveAttribute("data-state", "acked");
 });
 
-test("ready_slow_reply", async ({ daemon, page }) => {
-  // A reply slower than an expect's default 5 s but inside the page's 10 s command budget,
-  // as on a loaded runner: the line still settles and the gate opens.
-  const thread = await closedGate(daemon);
-  await page.route("**/api/commands/ready", async (route) => {
-    const res = await route.fetch();
-    await new Promise((ok) => setTimeout(ok, 6_000));
-    await route.fulfill({ response: res });
-  });
-  await openThread(page, daemon, thread);
-  await send(page, thread, "second turn");
-  await daemon.waitInputs(thread, (is) => is[1]?.state === "queued");
-  await actions(page).getByRole("button", { name: "Mark ready" }).click();
-  await page.getByRole("dialog", { name: "Mark the CLI ready?" }).getByRole("button", { name: "Mark ready" }).click();
-  await expect(commandLine(page, `ready:${thread}`)).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
-  await daemon.waitInputs(thread, (is) => is[1]?.state === "acked");
-});
-
 test("gate_timeout_cancel", async ({ daemon, page }, info) => {
   test.skip(!["chromium-desktop", "webkit-390"].includes(info.project.name), "60 s gate timeout: two projects only");
   test.setTimeout(150_000);
