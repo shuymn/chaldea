@@ -26,7 +26,7 @@ An intent-time refusal (403, early `name_active`) rolls back with its receipt. A
 
 **D4. Addressing by name is the CLI's.** `send`, `wait`, `inspect`, and `stop` take `@<name>` in place of a thread id; other verbs stay id-only. `ThreadsResponse` gains `live_named`: the ids of live named threads, computed in the list's read transaction under its grant filter. The CLI resolves `@<name>` from that one read to the name's live thread, else its newest registration, prints `@<name>: <thread_id>` on stderr, and runs the command on that id, so the daemon's grant check applies and a later move of the name does not redirect it. A name with no readable thread prints only `chaldea: no thread named <name>` and exits 1, missing or outside the grant alike. No route or query is added.
 
-**D5. `wait --until task --input <id>`** matches only a `task_set` after that input's `input_created`, or `needs-owner` (W4); a stale report polls on. `--input` alone still means `idle`.
+**D5. `wait --until task --input <id>`** matches only a `task_set` after that input's `input_created`, or `needs-owner` (W4); a stale report polls on. `--input` alone means `idle`.
 
 **D6. The role is a skill and a script.** `skills/chaldea-role/SKILL.md`: a role lives in `roles/<name>/`; on "<name>, continue" read `brief.md` and `state.md`; before ending a turn write the state; report a decision with `chaldea task set blocked --summary "<id>: <question>"`, never a question tool, choosing the id's four hex digits yourself, with no command; the owner answers `<id>: <option>`.
 
@@ -42,7 +42,7 @@ An intent-time refusal (403, early `name_active`) rolls back with its receipt. A
 | R2-C4 | A named resume while another thread of the name is live, or racing a named spawn, launches at most one. | D2 | `named_resume_one_live`; `named_spawn_resume_race` |
 | R2-C5 | Each refusal leaves exactly what D2 states. | D2, D3 | `named_refusal_effects` |
 | R2-C6 | Agent tokens cannot name a thread or resume a named one; the owner can. | D3; mvp §2.5 | `named_spawn_owner_only` |
-| R2-C7 | `@name` resolves with one list request to the live or newest readable thread; an unreadable name submits no command. | D4 | `thread_ref_resolution`; `name_addressing_respects_grant` |
+| R2-C7 | `@name` resolves with one successful list read to the live or newest readable thread; an unreadable name submits no command. | D4 | `thread_ref_resolution`; `name_addressing_respects_grant` |
 | R2-C8 | No route, command, flag, or wire field spells "role" beyond `ThreadRole`; a name changes no launch plan. | D3 | `no_role_word_in_surface`; `named_launch_plan_matches` |
 | R2-C9 | `name_active` is a 409 handler code. | http-surface §2.8 | `handler_replies_follow_the_code_table` |
 | R2-C10 | `wait --until task --input` passes over a stale report and returns on a later one. | D5 | `supervisor_e2e::wait_task_after_input` |
