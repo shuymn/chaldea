@@ -8,61 +8,61 @@ One macOS run with real Claude Code, the owner token, a clean state directory, a
 
 | ID | Criterion (EARS) | Source | Pass / fail | Check |
 |---|---|---|---|---|
-| R2-1 | When the owner runs `role-continue orchestrator --agent claude --cwd /work/repo --prompt <instruction>` for an unused name, a thread named `orchestrator` shall start there, and `chaldea wait <t1> --until task --input <i1>` shall return `blocked` naming `D-…`. | arch §1 | Pass: the thread's `name`; the report. | `role_continue_script`; day 1. |
+| R2-1 | When the owner runs `role-continue orchestrator --agent claude --cwd /work/repo --prompt <instruction>` for an unused name, a thread named `orchestrator` shall start there, and `chaldea wait <t1> --until task --input <i1>` shall return `blocked` naming `D-…`. | arch §1 | Pass: `name`; the report. | `role_continue_script`; day 1. |
 | R2-2 | When, after `chaldea stop @orchestrator` confirms death and a daemon restart, the owner runs `role-continue orchestrator` alone, `t2 ≠ t1` shall start with the same agent and path and the prompt `orchestrator, continue`, and `chaldea wait <t2> --until task --input <i2>` shall return `blocked` with the same `D-…`. | arch §1 scenario 1 | Fail: day 2 needs a path, agent, old thread id, or key. | `role_continue_script`; day 2. |
 | R2-3 | While a thread of the name is live (D2), `role-continue` shall start nothing and exit 1 naming that thread. | arch §1 "at most one active" | Pass: no new thread; exit 1. | `role_continue_script`; day 2 rerun. |
 | R2-4 | When the owner runs `chaldea send @orchestrator "D-…: <option>"` and `chaldea wait <t2> --until task --input <i3>`, the wait shall pass over the earlier `blocked` and return `completed`. | D5 | Pass: `completed`; answer in `state.md`. | `supervisor_e2e::wait_task_after_input`; day 2. |
-| R2-5 | The role thread shall report its decision by `task set blocked` and its end by `task set completed`, never a question tool, and pick a decision id without a command. | D6 (a generated id raised a permission card on the real host) | Pass needs a gapless replay with tool activity in the scored turns. Fail: a question tool, an id-making command, no `completed`. | Replay of `t1`, `t2`. |
+| R2-5 | The role thread shall report its decision by `task set blocked` and its end by `task set completed`, never a question tool, and pick a decision id without a command. | D6 | Fail: a question tool, an id-making command, no `completed`. Without tool activity in a gapless replay to the recorded head: inconclusive. | Replay of `t1`, `t2`. |
 
 ## 2. Decisions
 
-**D1. The name is an additive field.** `thread_registered` gains `name?`, omitted when absent (never `null`) as `launch_exited.failed_start` is, so earlier payloads keep their spelling and `schema_version` stays (mvp §2.1); a `null` or invalid name makes a generic event. `spawn`'s `name: null` reads as omitted, like its other optional arguments. The projection keeps `proj_threads.name`, indexed with `registered_seq`, rebuilt by replay; V5 bumps `PROJECTION_VERSION` so an older open writer is fenced. `ThreadInfo` gains `name` (or `null`). Names match `[a-z0-9][a-z0-9_-]{0,63}`: one spelling, never an option, no quoting in a URL, path, or POSIX shell.
+**D1. The name is an additive field.** `thread_registered` gains `name?`, omitted when absent (never `null`) as `launch_exited.failed_start` is, so earlier payloads keep their spelling and `schema_version` stays (mvp §2.1); a `null` or invalid name makes a generic event. `spawn`'s `name: null` reads as omitted. The projection keeps `proj_threads.name`, indexed with `registered_seq`, rebuilt by replay; V5 bumps `PROJECTION_VERSION` so an older open writer is fenced. `ThreadInfo` gains `name` (or `null`). Names match `[a-z0-9][a-z0-9_-]{0,63}`: one spelling, never an option, no quoting in a URL, path, or POSIX shell.
 
-**D2. At most one live thread per name.** A thread is **live** while it is not closed and (it has no launch, or its current launch has not exited, or it exited without confirmed death). `reservation_job`, the single write that makes a thread live, refuses a named `spawn` or a `resume` of a named thread with 409 `name_active` while another thread of the name is live (an older thread may resume when none is), so concurrent launches cannot both pass. One code covers running and exited-unconfirmed blockers; the caller reads the thread to tell them apart.
+**D2. At most one live thread per name.** A thread is **live** while it is not closed and (it has no launch, or its current launch has not exited, or it exited without confirmed death). `reservation_job`, the single write that makes a thread live, refuses a named `spawn` or a `resume` of a named thread with 409 `name_active` while another thread of the name is live (an older thread may resume when none is), so concurrent launches cannot both pass. One code covers running and exited-unconfirmed blockers; the caller reads the thread.
 
-An intent-time refusal (403, early `name_active`) rolls back with its receipt. A late `name_active` completes the receipt with 409 and reserves nothing, though a losing `spawn --worktree` keeps its worktree as `uncertain` (o1 D7); it is 409 with or without a worktree, never unrecorded.
+An intent-time refusal (403, early `name_active`) rolls back with its receipt. A late `name_active` reserves nothing and answers 409, never unrecorded; a losing `spawn --worktree` keeps its worktree as o1 D7 keeps a refused reservation's.
 
-**D3. Naming is a spawn argument, owner only.** `spawn { …, name? }`, omitted when absent so an unnamed spawn keeps its request identity; CLI `chaldea spawn --name <name>`. The spawn intent checks D2 before any worktree is created. Only the owner may name a thread; an agent's spawn with `name` is 403 `forbidden` in the object check, as `--role rescue` is (mvp §2.5): names are host-wide, and an agent could otherwise occupy a role's name. `name_active` joins the launch commands' 409 codes (http-surface §2.8). Nothing in the CLI or API says "role" beyond the existing privilege kind `ThreadRole`.
+**D3. Naming is a spawn argument, owner only.** `spawn { …, name? }`, omitted when absent so an unnamed spawn keeps its request identity; CLI `chaldea spawn --name <name>`. The spawn intent checks D2 before creating any worktree. Only the owner may name a thread; an agent's spawn with `name` is 403 `forbidden` in the object check, as `--role rescue` is (mvp §2.5): names are host-wide, and an agent could otherwise occupy a role's name. An agent's `resume` of a named thread is likewise 403 (after the target check, before any name read), so its in-flight self-resume cannot reclaim the name. `name_active` joins the launch commands' 409 codes (http-surface §2.8). Nothing in the CLI or API says "role" beyond the existing privilege kind `ThreadRole`.
 
-**D4. Addressing by name is the CLI's.** `send`, `wait`, `inspect`, and `stop` take `@<name>` in place of a thread id; other verbs stay id-only. The CLI resolves it once from `GET /api/threads` (up to 16 MiB) to the name's live thread, else its newest registration, printing `@<name>: <thread_id>` on stderr, and runs the command on that id, so the daemon's grant check applies and a later move of the name does not redirect it. A name with no readable thread is `no thread named <name>` (exit 1), missing or outside the grant alike. No route or query is added.
+**D4. Addressing by name is the CLI's.** `send`, `wait`, `inspect`, and `stop` take `@<name>` in place of a thread id; other verbs stay id-only. `ThreadsResponse` gains `live_named`: the ids of live named threads, computed in the list's read transaction under its grant filter. The CLI resolves `@<name>` from that one read (up to 16 MiB) to the name's live thread, else its newest registration, prints `@<name>: <thread_id>` on stderr, and runs the command on that id, so the daemon's grant check applies and a later move of the name does not redirect it. A name with no readable thread prints only `chaldea: no thread named <name>` and exits 1, missing or outside the grant alike. No route or query is added.
 
 **D5. `wait --until task --input <id>`** matches only a `task_set` after that input's `input_created`, or `needs-owner` (W4); a stale report polls on. `--input` alone still means `idle`.
 
 **D6. The role is a skill and a script.** `skills/chaldea-role/SKILL.md`: a role lives in `roles/<name>/`; on "<name>, continue" read `brief.md` and `state.md`; before ending a turn write the state; report a decision with `chaldea task set blocked --summary "<id>: <question>"`, never a question tool, choosing the id's four hex digits yourself, with no command; the owner answers `<id>: <option>`.
 
-`skills/chaldea-role/role-continue <name> [--agent A --cwd P] [--prompt T]` (POSIX `sh`, `chaldea` and `jq` on `PATH`; not a shell builtin's name) reads `chaldea inspect @<name> --json`: an unknown name is a first start needing both flags; another read failure passes through; a live thread exits 1 naming it (for an unconfirmed death, the `stop --assume-dead` preview). Else it spawns `--name <name>` with the flags' or the thread's agent and path and `T` (default `<name>, continue`), printing `chaldea wait <thread_id> --until task --input <input_id>`. Flags become the next default. It spawns, never resumes: the files are the memory, `task_state` starts `none`, no session is involved; `chaldea resume` stays available by hand.
+`skills/chaldea-role/role-continue <name> [--agent A --cwd P] [--prompt T]` (POSIX `sh` with `jq`; not a builtin's name) reads `chaldea inspect @<name> --json`: an unknown name is a first start needing both flags; another read failure passes through; a live thread exits 1 naming it (for an unconfirmed death, the `stop --assume-dead` preview). Else it spawns `--name <name>` with the flags' or the thread's agent and path and `T` (default `<name>, continue`), printing `chaldea wait <thread_id> --until task --input <input_id>`. Flags become the next default. It spawns rather than resumes: the files are the memory and `task_state` starts `none`; `chaldea resume` stays manual.
 
 ## 3. Plan layer
 
 | ID | Claim | Source | Test that fails if it breaks |
 |---|---|---|---|
-| R2-C1 | Unnamed payloads and spawns keep their bytes and identity; the event decoders accept a valid name and make `null` or invalid generic. | D1, D3 | `thread_registered_name_wire`; `schema_agreement`; `spawn_identity_fixture` |
-| R2-C2 | Replay reproduces every name's threads. | D1 | `names_projection_rebuild` |
+| R2-C1 | Unnamed payloads and spawns keep their bytes and identity; a `null` or invalid name decodes as a generic event. | D1, D3 | `thread_registered_name_wire`; `schema_agreement`; `spawn_identity_fixture` |
+| R2-C2 | Replay reproduces names. | D1 | `names_projection_rebuild` |
 | R2-C3 | Two named spawns past the intent check register one thread; the other gets 409, with and without `--worktree`. | D2 | `named_spawn_concurrent` |
 | R2-C4 | A named resume while another thread of the name is live, or racing a named spawn, launches at most one. | D2 | `named_resume_one_live`; `named_spawn_resume_race` |
 | R2-C5 | Each refusal leaves exactly what D2 states. | D2, D3 | `named_refusal_effects` |
-| R2-C6 | Agent tokens cannot name a thread, unused or occupied; the owner can. | D3; mvp §2.5 | `named_spawn_owner_only` |
-| R2-C7 | `@name` resolves through the list route to the live or newest readable thread; an unreadable name submits no command. | D4 | `thread_ref_resolution`; `name_addressing_respects_grant` |
+| R2-C6 | Agent tokens cannot name a thread or resume a named one; the owner can. | D3; mvp §2.5 | `named_spawn_owner_only` |
+| R2-C7 | `@name` resolves with one list request to the live or newest readable thread; an unreadable name submits no command. | D4 | `thread_ref_resolution`; `name_addressing_respects_grant` |
 | R2-C8 | Routes, commands, flags, and wire fields match a baseline with no new "role"; a name changes no launch plan. | D3 | `no_role_word_in_surface`; `named_launch_plan_matches` |
 | R2-C9 | `name_active` is a 409 handler code. | http-surface §2.8 | `handler_replies_follow_the_code_table` |
 | R2-C10 | `wait --until task --input` passes over a stale report and returns on a later one. | D5 | `supervisor_e2e::wait_task_after_input` |
 
 ## 4. Risks and limits
 
-- **No rename, one name per thread:** continuing needs neither.
-- **Shared checkout:** another name or a plain spawn can run in the same path; the core holds names, not paths.
+- **No rename or second name:** continuing needs neither.
+- **Shared checkout:** allowed; the core holds names, not paths.
 - **Windows:** no script port; PowerShell splats `@name`, so quote it (`'@name'`).
 - **Cross-host names:** R4. **Cost:** `@name` reads the whole thread list, failing past 16 MiB.
-- **Worktree:** continuing after `spawn --name --worktree` reuses that path as a plain `cwd`.
-- **R2a stores** (unmerged, another V5) are refused at open; the run starts clean.
+- **Defaults:** with nothing live, the script follows the newest registration; continuing a manually resumed older thread in another checkout needs the flags. After `spawn --name --worktree`, that path is reused as a plain `cwd`.
+- **R2a stores** (another V5) are refused; the run starts clean.
 - **D5** assumes one outstanding owner prompt.
 - **Codex roles:** unverified.
 
 ## 5. Canonical-doc changes (with the implementation)
 
-`architecture.md` §1, §4.3, §4.4; `AGENTS.md` seam 3 and "No role contents in core" (the daemon keeps only a thread name); `mvp-design.md` §2.1, §2.4, §2.5; `supervisor.md` §2.2 (`name_active` and its order); `http-surface.md` §2.8; `event-store.md` §2.4; `wait-turn.md` W1, W4; `README.md`.
+`architecture.md` §1, §4.3, §4.4; `AGENTS.md` seam 3 and "No role contents in core"; `mvp-design.md` §2.1, §2.4, §2.5; `supervisor.md` §2.2 (`name_active` and its order); `http-surface.md` §2.7 (`live_named`), §2.8; `event-store.md` §2.4; `wait-turn.md` W1, W4; `README.md`.
 
 ## 6. Slices
 
 1. **Named threads** (D1–D4). Complete when R2-C1 to R2-C9 pass on macOS and Windows CI and the contracts and §5's docs are updated.
-2. **Role skill and script** (D6), after slice 1 and #177 (D5, merged on its own without the skill). Complete when `role_continue_script` passes and §1 passes on the real host.
+2. **Role skill and script** (D6), after slice 1 and #177 (D5, merged separately). Complete when `role_continue_script` passes and §1 passes on the real host.
