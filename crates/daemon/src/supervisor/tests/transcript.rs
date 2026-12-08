@@ -405,8 +405,10 @@ async fn the_final_read_without_a_stored_exit_ends_after_one_poll() {
     .unwrap();
     rig.sup.tailers.set(Mode::Final);
     poll.go();
-    rig.until("the tailer ended", || rig.sup.tailers.launches().is_empty())
-        .await;
+    support::http::eventually(Duration::from_secs(60), "the tailer ended", || {
+        rig.sup.tailers.launches().is_empty()
+    })
+    .await;
     assert_eq!(texts(&rig, t).len(), 2 * BATCH_LINES);
     rig.srv.stop().await;
 }
