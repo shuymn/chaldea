@@ -53,6 +53,10 @@ fn main() {
             run: wait_needs_owner_on_card,
         },
         Case {
+            name: "wait_task_after_input",
+            run: wait_task_after_input,
+        },
+        Case {
             name: "banner_changes_nothing",
             run: banner_changes_nothing,
         },
@@ -607,6 +611,108 @@ fn wait_needs_owner_on_card() {
     assert_eq!(code, 0, "{err}");
     assert_eq!(v["turn_state"], "awaiting_approval", "{v}");
     assert_eq!(v["attention_count"], 0, "{v}");
+    assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
+}
+
+/// R2-C8 `wait_task_after_input` (e2e, `docs/design/r2-role-tag.md` D5): with an earlier
+/// `blocked` report visible, `wait --until task --input` for the answer's input keeps polling
+/// while FakeCli holds that input's turn at its `Stop`, and returns the report made after the
+/// input while the turn is still running.
+fn wait_task_after_input() {
+    let labels = Labels::new();
+    let d = state();
+    let cwd = tempfile::tempdir().unwrap();
+    let emitter = env!("CARGO_BIN_EXE_chaldea");
+    let gate = SessionGate::new();
+    let [flag, path] = gate.args();
+    let stop = tempfile::tempdir().unwrap();
+    let stop_gate = stop.path().join("stop");
+    let stop_arg = stop_gate.to_string_lossy().into_owned();
+    let (mut daemon, port, rx) = claude_daemon(
+        &labels,
+        &d.path,
+        &[
+            "--mode",
+            "echo",
+            "--emitter",
+            emitter,
+            "--agent",
+            "claude",
+            &flag,
+            &path,
+            "--stop-gate",
+            &stop_arg,
+        ],
+    );
+    let (t, _) = spawn_claude(&labels, &d.path, cwd.path(), None);
+    gate.open();
+    emitted_ok(&rx, "SessionStart");
+    let token = chaldea_daemon::lifecycle::read_owner_token(&d.path).unwrap();
+    events_of(port, &token, &t, "readiness_observed", 1);
+    let report = |summary: &str| {
+        let (code, v, err) = agent(
+            &labels,
+            &d.path,
+            &[
+                "task",
+                "set",
+                "blocked",
+                "--summary",
+                summary,
+                "--thread",
+                &t,
+            ],
+        );
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(v["task_state"], "blocked", "{v}");
+    };
+    report("D-0001: alpha or beta?");
+    let (code, v, err) = agent(&labels, &d.path, &["send", &t, "D-0001: alpha"]);
+    assert_eq!(code, 0, "{err}");
+    let input = v["input_id"].as_str().unwrap().to_owned();
+    assert!(
+        wait_for(|| {
+            of_kind(&envelopes(port, &token, &t), "input_state_changed")
+                .iter()
+                .any(|e| {
+                    e["payload"]["input_id"] == input.as_str() && e["payload"]["to"] == "acked"
+                })
+                && thread_summary(port, &token, &t)["turn_state"] == "running"
+        }),
+        "acked and running: {:?}",
+        envelopes(port, &token, &t)
+    );
+    let mut wait = Proc::spawn(&mut cmd(
+        &labels,
+        &d.path,
+        &[
+            "wait",
+            &t,
+            "--until",
+            "task",
+            "--input",
+            &input,
+            "--timeout",
+            "60s",
+        ],
+        &[],
+    ));
+    // Past several of the wait's 250 ms polls, each showing the earlier `blocked`.
+    std::thread::sleep(Duration::from_secs(1));
+    assert!(
+        wait.running(),
+        "returned on the stale report: {}",
+        wait.stdout()
+    );
+    report("D-0002: gamma or delta?");
+    let status = wait.wait_within(WAIT);
+    assert!(status.success(), "{status:?}: {}", wait.stderr());
+    let out: Value = serde_json::from_str(wait.stdout().trim()).unwrap();
+    assert_eq!(out["task_state"], "blocked", "{out}");
+    assert_eq!(out["task_summary"], "D-0002: gamma or delta?", "{out}");
+    assert_eq!(out["turn_state"], "running", "{out}");
+    std::fs::write(&stop_gate, b"").unwrap();
+    emitted_ok(&rx, "Stop");
     assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
 }
 

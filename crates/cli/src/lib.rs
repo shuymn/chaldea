@@ -168,18 +168,19 @@ fn fork_failed(cli: &Cli, e: &std::io::Error) -> i32 {
 }
 fn parse(args: &[OsString]) -> Result<Cli, clap::Error> {
     let cli = Cli::try_parse_from(args)?;
-    // `--input` waits for its turn's `idle` only (`docs/design/wait-turn.md` W1).
+    // `--input` waits for its turn's `idle` (`docs/design/wait-turn.md` W1) or for a task
+    // report after it (`docs/design/r2-role-tag.md` D5) only.
     if let Command::Wait {
         input: Some(_),
         until: Some(u),
         ..
     } = &cli.command
-        && *u != args::Until::Idle
+        && !matches!(u, args::Until::Idle | args::Until::Task)
     {
         use clap::CommandFactory;
         return Err(Cli::command().error(
             clap::error::ErrorKind::ArgumentConflict,
-            "`--input` waits for `--until idle` only",
+            "`--input` waits for `--until idle` or `--until task` only",
         ));
     }
     Ok(cli)
@@ -390,9 +391,13 @@ fn verb(c: Command) -> Result<agent_cmd::Verb, Command> {
             timeout,
         } => agent_cmd::Verb::Wait {
             thread,
-            // `--input` waits for its turn's `idle` whatever `until` says (parsing refused
-            // any other).
-            until: until.unwrap_or(agent_cmd::Until::Exited),
+            // `--input` alone waits for its turn's `idle`; parsing refused any `until` but
+            // `idle` and `task` with it.
+            until: until.unwrap_or(if input.is_some() {
+                agent_cmd::Until::Idle
+            } else {
+                agent_cmd::Until::Exited
+            }),
             input,
             timeout,
         },

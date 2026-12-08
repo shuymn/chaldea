@@ -432,3 +432,331 @@ fn task_report() {
         );
     }
 }
+
+// ---- R2 D5: `wait --until task --input` -------------------------------------------------------
+
+/// The input the waits below name.
+const INPUT: chaldea_core::ids::InputId = chaldea_core::ids::InputId::from_u128(0x10);
+
+fn input_created(seq: u64, id: chaldea_core::ids::InputId) -> Value {
+    env(
+        seq,
+        "input_created",
+        json!({
+            "input_id": id,
+            "launch_id": L,
+            "initial_state": "queued",
+            "text": "D-1: alpha",
+            "encoding": "bracketed_paste",
+            "origin": "command",
+            "created_by": "human",
+        }),
+    )
+}
+
+/// The input's ack, which commits with its turn's start.
+fn acked(seq: u64) -> Value {
+    env(
+        seq,
+        "input_state_changed",
+        json!({ "input_id": INPUT, "from": "sent", "to": "acked", "reason": "hook" }),
+    )
+}
+
+/// What the daemon shows from one summary poll on: the thread's state and its history.
+#[derive(Clone)]
+struct Phase {
+    process: ProcessState,
+    turn: TurnState,
+    task: TaskState,
+    attention: Vec<AttentionCause>,
+    /// The thread stream, ascending from seq 1; `as_of_seq` is its last seq.
+    history: Vec<Value>,
+    /// How many of the newest events the snapshot lists as recent.
+    recent: usize,
+}
+
+fn phase(task: TaskState, history: Vec<Value>) -> Phase {
+    Phase {
+        process: ProcessState::Running,
+        turn: TurnState::Running,
+        task,
+        attention: Vec::new(),
+        history,
+        recent: chaldea_core::sync::SNAPSHOT_RECENT_EVENTS,
+    }
+}
+
+fn seq_of(e: &Value) -> u64 {
+    e["seq"].as_u64().unwrap()
+}
+
+/// The query parameter `name` of `path`.
+fn param(path: &str, name: &str) -> Option<u64> {
+    path.split(['?', '&'])
+        .find_map(|kv| kv.strip_prefix(&format!("{name}=")))
+        .and_then(|v| v.parse().ok())
+}
+
+/// How `p` answers `path`: the summary, the snapshot, or a backward page of its history
+/// (`before_seq` exclusive, the newest `limit` below it, ascending).
+fn answer(p: &Phase, path: &str) -> Reply {
+    let exited = p.process == ProcessState::Exited;
+    if path == format!("/api/threads/{T}") {
+        let n = u32::try_from(p.attention.len()).unwrap();
+        return summary(p.process, p.turn, p.task, n);
+    }
+    let as_of = p.history.last().map_or(0, seq_of);
+    if let Some(before) = param(path, "before_seq") {
+        let limit = usize::try_from(param(path, "limit").unwrap()).unwrap();
+        let below: Vec<Value> = p
+            .history
+            .iter()
+            .filter(|e| seq_of(e) < before)
+            .cloned()
+            .collect();
+        let from = below.len().saturating_sub(limit);
+        return page(below[from..].to_vec(), EPOCH, from > 0);
+    }
+    let from = p.history.len().saturating_sub(p.recent);
+    let Reply::Json(200, body) = snapshot_with(
+        p.task,
+        p.turn,
+        p.attention.clone(),
+        p.history[from..].to_vec(),
+        as_of,
+    ) else {
+        unreachable!()
+    };
+    let mut v: Value = serde_json::from_str(&body).unwrap();
+    if exited {
+        v["snapshot"]["thread"]["process_state"] = json!("exited");
+        v["snapshot"]["launch"]["exit_reason"] = json!("exit");
+        v["snapshot"]["launch"]["death_confirmed"] = json!(true);
+    }
+    ok(v.to_string())
+}
+
+/// A stub daemon whose state is `phases[i]` from its `i + 1`th summary poll on (the last one
+/// staying), recording when each summary poll arrived.
+fn daemon_of(
+    phases: Vec<Phase>,
+) -> (
+    Stub,
+    std::sync::Arc<std::sync::Mutex<Vec<std::time::Instant>>>,
+) {
+    let polls = std::sync::Arc::new(std::sync::Mutex::new(Vec::<std::time::Instant>::new()));
+    let seen = polls.clone();
+    let stub = Stub::serve(10_000, move |req| {
+        let mut polls = seen.lock().unwrap();
+        if req.path == format!("/api/threads/{T}") {
+            polls.push(std::time::Instant::now());
+        }
+        let i = polls.len().saturating_sub(1).min(phases.len() - 1);
+        answer(&phases[i], &req.path)
+    });
+    (stub, polls)
+}
+
+fn wait_after(
+    id: chaldea_core::ids::InputId,
+    timeout: Duration,
+) -> impl FnOnce(&Client<'_>, &mut Vec<u8>, &mut Vec<u8>) -> ExitCode {
+    move |c, o, e| c.wait(T, super::Until::Task, Some(id), timeout, o, e)
+}
+
+/// [`run`] with the poll interval `period`.
+fn run_every(
+    stub: &Stub,
+    period: Duration,
+    f: impl FnOnce(&Client<'_>, &mut Vec<u8>, &mut Vec<u8>) -> ExitCode,
+) -> (ExitCode, String, String) {
+    let port = stub.port;
+    let discover = move || Ok(super::Found::Port(port, super::RUN.to_owned()));
+    let now = stub.now();
+    let c = Client {
+        discover: &discover,
+        token: "chdo_test".to_owned(),
+        agent: false,
+        now: &now,
+        period,
+        fault: &|_| None,
+    };
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let code = f(&c, &mut out, &mut err);
+    (
+        code,
+        String::from_utf8(out).unwrap(),
+        String::from_utf8(err).unwrap(),
+    )
+}
+
+/// The history up to the input: an earlier `blocked` report, then the input.
+fn stale_history() -> Vec<Value> {
+    vec![
+        pad(1),
+        task_set(2, TaskState::Blocked, Some("D-1: alpha or beta?")),
+        input_created(3, INPUT),
+        acked(4),
+    ]
+}
+
+/// R2-C8 `wait_task_after_input` (unit): the wait passes over a report made before its input
+/// and returns on a later one, whether that later one is `blocked` with another summary or
+/// `completed`.
+#[test]
+fn wait_task_after_input() {
+    for (to, text) in [
+        (TaskState::Blocked, "D-2: gamma or delta?"),
+        (TaskState::Completed, "done"),
+    ] {
+        let mut later = stale_history();
+        later.push(pad(5));
+        later.push(task_set(6, to, Some(text)));
+        let (stub, polls) = daemon_of(vec![
+            phase(TaskState::Blocked, stale_history()),
+            phase(TaskState::Blocked, stale_history()),
+            phase(to, later),
+        ]);
+        let (code, out, err) = run(&stub, wait_after(INPUT, LONG));
+        assert_eq!(code, ExitCode::Ok, "{to:?}: {err}");
+        let v = out_json(&out);
+        assert_eq!(v["task_state"], json!(to), "{out}");
+        assert_eq!(v["task_summary"], text, "{out}");
+        assert_eq!(v["turn_state"], "running", "{out}");
+        assert_eq!(polls.lock().unwrap().len(), 3);
+    }
+}
+
+/// R2-C8: the fresh report exactly at the snapshot's `as_of_seq`, in the same ascending page as
+/// the input, matches at the first read.
+#[test]
+fn wait_task_after_input_same_page() {
+    let mut h = stale_history();
+    h.push(task_set(5, TaskState::Blocked, Some("D-2: fresh")));
+    let (stub, polls) = daemon_of(vec![phase(TaskState::Blocked, h)]);
+    let (code, out, err) = run(&stub, wait_after(INPUT, Duration::from_secs(2)));
+    assert_eq!(code, ExitCode::Ok, "{err}");
+    assert_eq!(out_json(&out)["task_summary"], "D-2: fresh", "{out}");
+    assert_eq!(polls.lock().unwrap().len(), 1);
+    let pages: Vec<String> = stub
+        .seen()
+        .iter()
+        .filter(|s| s.path.contains("before_seq"))
+        .map(|s| s.path.clone())
+        .collect();
+    assert_eq!(pages.len(), 1, "{pages:?}");
+    assert!(pages[0].contains("before_seq=6&"), "{pages:?}");
+}
+
+/// R2-C8: a report committed after the input but before its ack matches: the wait does not
+/// require the ack.
+#[test]
+fn wait_task_after_input_before_ack() {
+    let h = vec![
+        pad(1),
+        task_set(2, TaskState::Blocked, Some("D-1: old")),
+        input_created(3, INPUT),
+        task_set(4, TaskState::Blocked, Some("D-2: before the ack")),
+        acked(5),
+    ];
+    let (stub, _) = daemon_of(vec![phase(TaskState::Blocked, h)]);
+    let (code, out, err) = run(&stub, wait_after(INPUT, Duration::from_secs(2)));
+    assert_eq!(code, ExitCode::Ok, "{err}");
+    assert_eq!(
+        out_json(&out)["task_summary"],
+        "D-2: before the ack",
+        "{out}"
+    );
+}
+
+/// R2-C8: an input below the snapshot's recent events, with a `task_set` inside them, is
+/// paged down to (the report matches); an input the thread never had is exit 1 even with a
+/// `task_set` in the recent events.
+#[test]
+fn wait_task_after_input_paged() {
+    let mut h = vec![input_created(1, INPUT)];
+    h.extend((2..=40).map(pad));
+    h.push(task_set(41, TaskState::Completed, Some("deep input")));
+    let mut p = phase(TaskState::Completed, h);
+    p.recent = 5;
+    let (stub, _) = daemon_of(vec![p.clone()]);
+    let (code, out, err) = run(&stub, wait_after(INPUT, Duration::from_secs(2)));
+    assert_eq!(code, ExitCode::Ok, "{err}");
+    assert_eq!(out_json(&out)["task_summary"], "deep input", "{out}");
+    let pages = stub
+        .seen()
+        .iter()
+        .filter(|s| s.path.contains("before_seq"))
+        .count();
+    assert!(pages >= 3, "{pages}");
+
+    let unknown = chaldea_core::ids::InputId::from_u128(0x99);
+    let (stub, _) = daemon_of(vec![p]);
+    let (code, out, err) = run(&stub, wait_after(unknown, Duration::from_secs(2)));
+    assert_eq!(code, ExitCode::Failed, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        err.contains(&format!("input {unknown} not found on this thread")),
+        "{err}"
+    );
+}
+
+/// R2-C8: with only the stale report, the launch's exit is exit 1; `needs-owner` on the
+/// stale snapshot matches (W4) without a report; a stale report until the timeout is exit 4
+/// naming the input.
+#[test]
+fn wait_task_after_input_stale_ends() {
+    let mut exited = phase(TaskState::Blocked, stale_history());
+    exited.process = ProcessState::Exited;
+    exited.turn = TurnState::Unknown;
+    let (stub, _) = daemon_of(vec![phase(TaskState::Blocked, stale_history()), exited]);
+    let (code, out, err) = run(&stub, wait_after(INPUT, LONG));
+    assert_eq!(code, ExitCode::Failed, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(err.contains("the launch exited"), "{err}");
+
+    let mut card = phase(TaskState::Blocked, stale_history());
+    card.turn = TurnState::AwaitingApproval;
+    let (stub, _) = daemon_of(vec![card]);
+    let (code, out, err) = run(&stub, wait_after(INPUT, LONG));
+    assert_eq!(code, ExitCode::Ok, "{err}");
+    let v = out_json(&out);
+    assert_eq!(v["turn_state"], "awaiting_approval", "{out}");
+    assert!(v.get("task_summary").is_none(), "{out}");
+
+    let (stub, _) = daemon_of(vec![phase(TaskState::Blocked, stale_history())]);
+    let (code, out, err) = run(&stub, wait_after(INPUT, Duration::from_secs(1)));
+    assert_eq!(code, ExitCode::Timeout, "{err}");
+    assert!(out.is_empty(), "{out}");
+    assert!(
+        err.contains(&format!(
+            "the wait's condition (a task report after input {INPUT}) was not reached within 1s"
+        )),
+        "{err}"
+    );
+}
+
+/// R2-C8 (no hot loop): after a stale read the summary is polled again only after the poll
+/// interval.
+#[test]
+fn wait_task_after_input_interval() {
+    let period = Duration::from_millis(200);
+    let mut later = stale_history();
+    later.push(task_set(5, TaskState::Completed, Some("done")));
+    let (stub, polls) = daemon_of(vec![
+        phase(TaskState::Blocked, stale_history()),
+        phase(TaskState::Blocked, stale_history()),
+        phase(TaskState::Blocked, stale_history()),
+        phase(TaskState::Completed, later),
+    ]);
+    let (code, out, err) = run_every(&stub, period, wait_after(INPUT, LONG));
+    assert_eq!(code, ExitCode::Ok, "{err}");
+    assert_eq!(out_json(&out)["task_summary"], "done", "{out}");
+    let polls = polls.lock().unwrap();
+    assert_eq!(polls.len(), 4);
+    for w in polls.windows(2) {
+        let gap = w[1] - w[0];
+        assert!(gap >= period, "{gap:?} between summary polls");
+    }
+}

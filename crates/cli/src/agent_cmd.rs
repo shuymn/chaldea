@@ -920,7 +920,9 @@ impl Client<'_> {
     }
 
     /// `chaldea wait` (SD16, `docs/design/wait-turn.md`): polls the summary until `until`
-    /// holds, or with `input` until that input's turn ended (W1), against one cutoff.
+    /// holds, or with `input` until that input's turn ended (W1), or with `input` and
+    /// `Until::Task` until a task report made after that input (`docs/design/r2-role-tag.md`
+    /// D5), against one cutoff.
     pub(crate) fn wait(
         &self,
         t: ThreadId,
@@ -937,7 +939,7 @@ impl Client<'_> {
         };
         let cond = |s: &ThreadSummary| {
             let exited = s.process_state == ProcessState::Exited;
-            let needs_owner = s.attention_count > 0 || s.turn_state == TurnState::AwaitingApproval;
+            let needs_owner = needs_owner(s);
             let holds = match until {
                 Until::Exited => exited,
                 Until::Idle => {
@@ -960,17 +962,18 @@ impl Client<'_> {
         let seen = Cell::new(None);
         let r = loop {
             let r = match input {
-                Some(id) => self.input_turn(at, t, id, &seen),
-                None => self.summary_until(at, t, false, None, &|s| {
+                Some(id) if until != Until::Task => self.input_turn(at, t, id, &seen),
+                _ => self.summary_until(at, t, false, None, &|s| {
                     used.set(true);
                     cond(s)
                 }),
             };
             // D4: a task-state match counts once its report is read from the snapshot that
-            // decides it; a snapshot whose state no longer matches polls on.
+            // decides it; a snapshot whose state no longer matches polls on. With `input`
+            // (R2 D5), a report made before the input polls on at the normal interval.
             match r {
                 Ok(s) if until == Until::Task && task_outcome(s.task_state) => {
-                    match self.task_report(t) {
+                    match self.task_report(t, input) {
                         task_report::Report::Matched(s, summary) => {
                             print(
                                 out,
@@ -983,6 +986,21 @@ impl Client<'_> {
                         }
                         task_report::Report::NeedsOwner(s) => break Ok(s),
                         task_report::Report::NoLonger => {}
+                        task_report::Report::Stale(s) if needs_owner(&s) => break Ok(s),
+                        task_report::Report::Stale(s) => {
+                            if s.process_state == ProcessState::Exited {
+                                break Err(End::Fail("the launch exited".to_owned()));
+                            }
+                            // The summary keeps showing the stale outcome: read it again
+                            // after the poll interval, never at once.
+                            let left = at.saturating_duration_since((self.now)());
+                            std::thread::sleep(self.period.min(left));
+                        }
+                        task_report::Report::InputNotFound => {
+                            let id = input.map(|i| i.to_string()).unwrap_or_default();
+                            say(err, &format!("input {id} not found on this thread"));
+                            return ExitCode::Failed;
+                        }
                         task_report::Report::Unavailable(why) => {
                             say(err, &format!("state observed, report unavailable: {why}"));
                             return ExitCode::Failed;
@@ -999,6 +1017,9 @@ impl Client<'_> {
             }
             Err(End::Timeout) if used.get() || seen.get().is_some() => {
                 let condition = match (input, seen.get()) {
+                    (Some(id), _) if until == Until::Task => {
+                        format!("a task report after input {id}")
+                    }
                     (Some(id), Some(s)) => {
                         format!("the end of input {id}'s turn (input {})", s.describe())
                     }
@@ -1016,6 +1037,11 @@ impl Client<'_> {
             Err(e) => ended(e, err),
         }
     }
+}
+
+/// `needs-owner` (W2): attention, or an open card.
+fn needs_owner(s: &ThreadSummary) -> bool {
+    s.attention_count > 0 || s.turn_state == TurnState::AwaitingApproval
 }
 
 /// A task state `wait --until task` matches (D4).

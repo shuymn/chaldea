@@ -200,7 +200,7 @@ fn wait_input_cutoff() {
     );
 }
 
-/// `--input` goes with `--until idle` only.
+/// `--input` goes with `--until idle` (its default) or `--until task` only.
 #[test]
 fn wait_input_args() {
     let argv = |extra: &[&str]| -> Vec<std::ffi::OsString> {
@@ -211,12 +211,17 @@ fn wait_input_args() {
     let id = "00000000-0000-0000-0000-000000000010";
     for until in ["exited", "attention", "needs-owner"] {
         let e = crate::check_args(&argv(&["--input", id, "--until", until])).unwrap_err();
-        assert!(e.contains("`--input` waits for `--until idle` only"), "{e}");
+        assert!(
+            e.contains("`--input` waits for `--until idle` or `--until task` only"),
+            "{e}"
+        );
     }
     for extra in [&["--input", id][..], &["--input", id, "--until", "idle"]] {
         let c = crate::check_args(&argv(extra)).unwrap();
         assert!(c.contains("input: Some("), "{c}");
     }
+    let c = crate::check_args(&argv(&["--input", id, "--until", "task"])).unwrap();
+    assert!(c.contains("until: Some(Task)"), "{c}");
     let c = crate::check_args(&argv(&["--until", "needs-owner"])).unwrap();
     assert!(c.contains("until: Some(NeedsOwner)"), "{c}");
 }
