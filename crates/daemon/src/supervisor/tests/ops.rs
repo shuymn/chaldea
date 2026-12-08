@@ -29,6 +29,7 @@ async fn outlive_runner() {
             task: None,
             parent: None,
             worktree: None,
+            name: None,
         },
         prompt: None,
         input_id: None,

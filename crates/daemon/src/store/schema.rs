@@ -12,11 +12,11 @@ pub(crate) const APPLICATION_ID: i32 = 0x4348_4C44;
 /// How `project::apply` interprets events on the current DDL. A change of interpretation
 /// without a DDL change bumps it; `open` then rebuilds the projections, and a process with
 /// another value refuses to write (§2.2 step 4).
-pub(crate) const PROJECTION_VERSION: u32 = 3;
+pub(crate) const PROJECTION_VERSION: u32 = 4;
 
 /// Ordered migration scripts; `MIGRATIONS[i]` brings `user_version` from `i` to `i + 1`.
 /// Any physical DDL change, projection tables included, is a new migration.
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
 
 /// SHA-256 (lowercase hex) of the schema dump of each version (`open::schema_fingerprint`),
 /// in the order of `MIGRATIONS`. `schema_tests::shipped_fingerprints_match_the_migrations`
@@ -26,6 +26,7 @@ pub(crate) const FINGERPRINTS: &[&str] = &[
     "1299d9c3158a9ad1da9751087819a6d97649461cc02437724af82db703bca8a7",
     "3718d8fce2faf13eb827f086c6c412e54c372c0477288b28da95ed1cc8e46706",
     "812afa9db6c910459f2847a71b531792e3a5c13ce95883a8d4fc08e255048920",
+    "d563c7b5e7f935b1f126f62ed47b62493ac2f834c8103e715d92bc9f2b5035b3",
 ];
 
 const V1: &str = r#"
@@ -578,4 +579,12 @@ BEGIN
                       WHERE stream_id = NEW.stream_id AND sha256 IS r.sha AND media_type IS r.media_type)
   );
 END;
+"#;
+
+/// Thread names (`docs/design/r2-role-tag.md` D1): the column, and the index the
+/// one-live-per-name check (D2) reads through.
+const V5: &str = r#"
+ALTER TABLE proj_threads ADD COLUMN name TEXT;
+
+CREATE INDEX proj_threads_name ON proj_threads (name, registered_seq) WHERE name IS NOT NULL;
 "#;

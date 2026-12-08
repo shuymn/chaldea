@@ -1003,6 +1003,17 @@
         "cwd": {
           "type": "string"
         },
+        "name": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`thread_registered.name`; `null` when unnamed."
+        },
         "parent_thread_id": {
           "anyOf": [
             {
@@ -1045,6 +1056,10 @@
         "attention"
       ],
       "type": "object"
+    },
+    "ThreadName": {
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+      "type": "string"
     },
     "ThreadRole": {
       "oneOf": [

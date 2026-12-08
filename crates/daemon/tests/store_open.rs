@@ -88,6 +88,12 @@ fn refuses_foreign_rollback_journal_database() {
     assert!(!PathBuf::from(wal).exists());
 }
 
+/// Undoes schema v5 (thread names: `proj_threads.name` and its index), so a v5 database
+/// without named threads reads as v4. Runs before [`V4_DOWN`].
+const V5_DOWN: &str = "DROP INDEX proj_threads_name; \
+     ALTER TABLE proj_threads DROP COLUMN name; \
+     PRAGMA user_version = 4;";
+
 /// Undoes schema v3 (the two `proj_inputs` columns), so a v3 database reads as v2. Runs
 /// after [`V4_DOWN`].
 const V3_DOWN: &str = "ALTER TABLE proj_inputs DROP COLUMN last_write_before; \
@@ -147,7 +153,7 @@ fn refuses_newer_schema() {
             r,
             Err(OpenError::NewerSchema {
                 found: 99,
-                supported: 4
+                supported: 5
             })
         ),
         "{:?}",
@@ -166,7 +172,7 @@ fn refuses_altered_schema() {
         .execute_batch("DROP TRIGGER events_no_update")
         .unwrap();
     match open(&s.path()) {
-        Err(OpenError::SchemaMismatch { version: 4, names }) => {
+        Err(OpenError::SchemaMismatch { version: 5, names }) => {
             assert!(names.contains(&"events_no_update".to_owned()), "{names:?}");
         }
         other => panic!("{:?}", other.err()),
@@ -218,7 +224,7 @@ fn sqlite_version_is_bundled() {
     )]
     let info = s.read(|r| r.schema_info());
     assert_eq!(info.sqlite_version, "3.54.1");
-    assert_eq!(info.user_version, 4);
+    assert_eq!(info.user_version, 5);
     assert_eq!(info.application_id, 0x4348_4C44);
 }
 
@@ -540,9 +546,23 @@ fn shutdown_closes_commit_notifications_with_a_live_clone() {
     ));
 }
 
-/// [`support::http::dump`] without v4's tables, which a reopened database gains empty.
-fn dump_without_v4(path: &Path) -> Vec<(String, Vec<Vec<rusqlite::types::Value>>)> {
+/// [`support::http::dump`] without v5's `proj_threads.name` (its last column), which a
+/// reopened database without named registrations gains `NULL`.
+fn dump_without_v5(path: &Path) -> Vec<(String, Vec<Vec<rusqlite::types::Value>>)> {
     let mut dump = support::http::dump(path);
+    for (name, rows) in &mut dump {
+        if name == "proj_threads" {
+            for row in rows {
+                assert_eq!(row.pop(), Some(rusqlite::types::Value::Null), "a name");
+            }
+        }
+    }
+    dump
+}
+
+/// [`dump_without_v5`] without v4's tables, which a reopened database gains empty.
+fn dump_without_v4(path: &Path) -> Vec<(String, Vec<Vec<rusqlite::types::Value>>)> {
+    let mut dump = dump_without_v5(path);
     for (name, rows) in &dump {
         if name.starts_with("large_blob") {
             assert!(rows.is_empty(), "{name} gained rows");
@@ -550,6 +570,57 @@ fn dump_without_v4(path: &Path) -> Vec<(String, Vec<Vec<rusqlite::types::Value>>
     }
     dump.retain(|(name, _)| !name.starts_with("large_blob"));
     dump
+}
+
+/// R2 (`docs/design/r2-role-tag.md` D1, event-store §2.4): a v4 database at projection
+/// version 3 opens as v5 at projection version 4, rebuilding the projections from its events.
+/// The epoch, every event, and the unnamed threads survive, with no name.
+#[test]
+fn v4_upgrades_to_v5() {
+    use support::{bound_thread, launch};
+
+    let mut s = TestStore::new();
+    let epoch = s.store().epoch().clone();
+    bound_thread(&s, thread(1), launch(1), None);
+    s.append(vec![registered(thread(2), true)]).unwrap();
+    s.shutdown();
+    Connection::open(s.path())
+        .unwrap()
+        .execute_batch(&format!(
+            "{V5_DOWN} UPDATE meta SET value = '3' WHERE key = 'projection_version'"
+        ))
+        .unwrap();
+    let before = support::http::dump(&s.path());
+
+    s.reopen();
+    #[allow(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method path is not general over the lifetime"
+    )]
+    let info = s.read(|r| r.schema_info());
+    assert_eq!(
+        (info.user_version, info.projection_version.as_str()),
+        (5, "4")
+    );
+    assert_eq!(s.store().epoch(), &epoch);
+    let after = dump_without_v5(&s.path());
+    let not_meta = |t: &&(String, Vec<Vec<rusqlite::types::Value>>)| t.0 != "meta";
+    assert!(
+        after
+            .iter()
+            .filter(not_meta)
+            .eq(before.iter().filter(not_meta)),
+        "a v4 row changed"
+    );
+    #[allow(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method path is not general over the lifetime"
+    )]
+    let threads = s.read(|r| r.threads());
+    assert_eq!(threads.len(), 2);
+    assert!(threads.iter().all(|t| t.name.is_none()));
+    let diff = s.run(|tx| Ok(tx.verify_projections()?)).unwrap();
+    assert!(diff.is_empty(), "{diff:?}");
 }
 
 /// A v3 database with blobs and refs opens as v4 with every row unchanged and every blob
@@ -583,13 +654,13 @@ fn v3_upgrades_to_v4() {
     s.shutdown();
     Connection::open(s.path())
         .unwrap()
-        .execute_batch(V4_DOWN)
+        .execute_batch(&format!("{V5_DOWN} {V4_DOWN}"))
         .unwrap();
     let before = support::http::dump(&s.path());
 
     s.reopen();
     assert_eq!(dump_without_v4(&s.path()), before, "a v3 row changed");
-    assert_eq!(s.read(|r| Ok(r.schema_info()?.user_version)), 4);
+    assert_eq!(s.read(|r| Ok(r.schema_info()?.user_version)), 5);
     for (sha, bytes, media) in blobs {
         let (exists, body) =
             s.read(move |r| Ok((r.blob_ref_exists(stream, &sha)?, r.blob(stream, &sha)?)));
@@ -670,14 +741,15 @@ fn v1_upgrades_to_v2() {
     Connection::open(s.path())
         .unwrap()
         .execute_batch(&format!(
-            "{V4_DOWN} DROP TRIGGER events_session_bound_once; {V3_DOWN} PRAGMA user_version = 1"
+            "{V5_DOWN} {V4_DOWN} DROP TRIGGER events_session_bound_once; {V3_DOWN} \
+             PRAGMA user_version = 1"
         ))
         .unwrap();
     let before = support::http::dump(&s.path());
 
     s.reopen();
     assert_eq!(dump_without_v4(&s.path()), before, "a v1 row changed");
-    assert_eq!(s.read(|r| Ok(r.schema_info()?.user_version)), 4);
+    assert_eq!(s.read(|r| Ok(r.schema_info()?.user_version)), 5);
     let diff = s.run(|tx| Ok(tx.verify_projections()?)).unwrap();
     assert!(diff.is_empty(), "{diff:?}");
     // The v2 trigger is in force: a second binding of l1 is refused.
@@ -783,7 +855,7 @@ fn v2_upgrades_to_v3() {
     Connection::open(s.path())
         .unwrap()
         .execute_batch(&format!(
-            "{V4_DOWN} {V3_DOWN} PRAGMA user_version = 2; \
+            "{V5_DOWN} {V4_DOWN} {V3_DOWN} PRAGMA user_version = 2; \
              UPDATE meta SET value = '1' WHERE key = 'projection_version'; \
              UPDATE proj_launches SET last_write_seq = 999"
         ))
@@ -796,7 +868,7 @@ fn v2_upgrades_to_v3() {
     let info = s.read(|r| r.schema_info());
     assert_eq!(
         (info.user_version, info.projection_version.as_str()),
-        (4, "3")
+        (5, "4")
     );
     let diff = s.run(|tx| Ok(tx.verify_projections()?)).unwrap();
     assert!(diff.is_empty(), "{diff:?}");

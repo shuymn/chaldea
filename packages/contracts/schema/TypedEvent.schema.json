@@ -901,7 +901,7 @@
         },
         "failed_start": {
           "$ref": "#/$defs/FailedStart",
-          "description": "The identity a failed start returned when its cleanup is unresolved (a launch with no\n`launch_started`). Absent otherwise, never `null`: the one exception to this module's\nrule that an `Option` is present as `null`, so every earlier payload keeps its\nspelling."
+          "description": "The identity a failed start returned when its cleanup is unresolved (a launch with no\n`launch_started`). Absent otherwise, never `null` (see the module note), so every\nearlier payload keeps its spelling."
         },
         "launch_id": {
           "$ref": "#/$defs/LaunchId"
@@ -1551,6 +1551,10 @@
       "format": "uuid",
       "type": "string"
     },
+    "ThreadName": {
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+      "type": "string"
+    },
     "ThreadRegistered": {
       "properties": {
         "agent": {
@@ -1558,6 +1562,10 @@
         },
         "cwd": {
           "type": "string"
+        },
+        "name": {
+          "$ref": "#/$defs/ThreadName",
+          "description": "The thread's name (`docs/design/r2-role-tag.md` D1). Absent when unnamed, never\n`null` (see the module note)."
         },
         "parent_thread_id": {
           "anyOf": [

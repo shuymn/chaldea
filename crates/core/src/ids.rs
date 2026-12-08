@@ -273,7 +273,7 @@ impl<T: JsonSchema> JsonSchema for Open<T> {
     }
 }
 
-/// Error for a malformed `StreamId` or `Actor` string.
+/// Error for a malformed `StreamId`, `Actor`, or `ThreadName` string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseIdError(pub &'static str);
 
@@ -391,6 +391,46 @@ macro_rules! string_form {
     };
 }
 
+/// A thread's name (`docs/design/r2-role-tag.md` D1): `[a-z0-9][a-z0-9_-]{0,63}`, one
+/// spelling usable unquoted in a URL, a path, and a POSIX shell. Named apart from
+/// `ThreadRole` (`role`), the privilege kind of a thread.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, TS)]
+#[ts(type = "string")]
+pub struct ThreadName(String);
+
+impl ThreadName {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for ThreadName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl FromStr for ThreadName {
+    type Err = ParseIdError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let b = s.as_bytes();
+        let head = |c: &u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+        let ok = (1..=64).contains(&b.len())
+            && head(&b[0])
+            && b[1..].iter().all(|c| head(c) || *c == b'_' || *c == b'-');
+        if ok {
+            Ok(ThreadName(s.to_owned()))
+        } else {
+            Err(ParseIdError(
+                "thread name must match `[a-z0-9][a-z0-9_-]{0,63}`",
+            ))
+        }
+    }
+}
+
+const THREAD_NAME_PATTERN: &str = "^[a-z0-9][a-z0-9_-]{0,63}$";
+
 string_form!(
     StreamId,
     "StreamId",
@@ -401,6 +441,7 @@ string_form!(
     "Actor",
     format!("^(human|daemon|thread:{UUID_PATTERN})$")
 );
+string_form!(ThreadName, "ThreadName", THREAD_NAME_PATTERN);
 
 #[cfg(test)]
 mod tests {

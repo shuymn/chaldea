@@ -170,6 +170,7 @@
       "parent_thread_id": null,
       "process_state": "running",
       "role": "standard",
+      "name": null,
       "task_state": "active",
       "thread_id": "0193abcd-ef01-7000-8000-000000000001",
       "turn_state": "awaiting_approval",

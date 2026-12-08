@@ -304,3 +304,71 @@ async fn snapshot_worktree(srv: &TestServer, token: &str, t: ThreadId) -> Option
         other => panic!("a thread snapshot: {other:?}"),
     }
 }
+
+/// `docs/design/r2-role-tag.md` D2, D4: `GET /api/threads`' `live_named` holds the named
+/// threads that are live (running, or exited without confirmed death, or with no launch),
+/// not one exited with its death confirmed or closed, nor an unnamed one, and only those the
+/// token can read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn live_named_follows_liveness_and_grant() {
+    use chaldea_core::payload::{ThreadClosed, ThreadRegistered};
+    use support::exited;
+
+    let srv = TestServer::start(Mounts::mvp()).await;
+    let id = |n: u128| ThreadId::from_u128(0xE000 + n);
+    let (parent, me, running, unconfirmed, confirmed, closed, sibling) =
+        (id(1), id(2), id(3), id(4), id(5), id(6), id(7));
+    let named = |t: ThreadId, parent: ThreadId, name: Option<&str>| {
+        let mut e = registered_under(t, Some(parent));
+        if let TypedEvent::ThreadRegistered(ThreadRegistered { name: n, .. }) = &mut e.event {
+            *n = name.map(|s| s.parse().unwrap());
+        }
+        e
+    };
+    srv.append(vec![
+        registered_under(parent, None),
+        named(me, parent, None),
+        named(running, me, Some("running")),
+        named(unconfirmed, me, Some("unconfirmed")),
+        named(confirmed, me, Some("confirmed")),
+        named(closed, me, Some("closed")),
+        named(sibling, parent, Some("sibling")),
+    ])
+    .await;
+    let launch = |n: u128| LaunchId::from_u128(0xF000 + n);
+    let mut unconfirmed_exit = exited(unconfirmed, launch(4));
+    if let TypedEvent::LaunchExited(x) = &mut unconfirmed_exit.event {
+        x.death_confirmed = false;
+    }
+    for (t, n) in [(me, 2), (running, 3), (unconfirmed, 4), (confirmed, 5)] {
+        srv.append(vec![reserved(t, launch(n)), started(t, launch(n))])
+            .await;
+    }
+    srv.append(vec![unconfirmed_exit, exited(confirmed, launch(5))])
+        .await;
+    srv.append(vec![event(
+        StreamId::Host,
+        "close",
+        TypedEvent::ThreadClosed(ThreadClosed {
+            thread_id: closed,
+            by: Actor::Human,
+        }),
+    )])
+    .await;
+    let owner = srv.token(TokenKind::Owner, None, None).await;
+    let agent = srv.token(TokenKind::Agent, Some(me), Some(launch(2))).await;
+    let live = |token: String| {
+        let srv = &srv;
+        async move {
+            let r = srv
+                .send(&srv.req("GET", "/api/threads").bearer(&token))
+                .await;
+            assert_eq!(r.status, 200, "{r:?}");
+            let body: ThreadsResponse = serde_json::from_slice(&r.body).unwrap();
+            body.live_named
+        }
+    };
+    assert_eq!(live(owner).await, vec![running, unconfirmed, sibling]);
+    assert_eq!(live(agent).await, vec![running, unconfirmed]);
+    srv.stop().await;
+}

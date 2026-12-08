@@ -1,15 +1,17 @@
 //! `Content` and the payload of every event kind (`docs/mvp-design.md` §2.1 "Event kinds").
 //!
 //! A field marked `| null` in the design is an `Option` here and is always present on the
-//! wire (as `null`), so a payload has one spelling.
+//! wire (as `null`), so a payload has one spelling. The exceptions are fields added after
+//! events were persisted (`ThreadRegistered::name`, `LaunchExited::failed_start`): absent
+//! when unset, never `null`, so every earlier payload keeps its spelling.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::ids::{
-    Actor, Agent, ApprovalId, InputId, LaunchId, MessageId, SurfaceId, ThreadId, WorkspaceId,
-    WorktreeId,
+    Actor, Agent, ApprovalId, InputId, LaunchId, MessageId, SurfaceId, ThreadId, ThreadName,
+    WorkspaceId, WorktreeId,
 };
 use crate::input::{InputReason, InputState};
 use crate::state::TaskState;
@@ -90,6 +92,16 @@ pub struct ThreadRegistered {
     pub role: ThreadRole,
     /// The task given at spawn; `task_state` starts `active` when present, else `none`.
     pub task: Option<String>,
+    /// The thread's name (`docs/design/r2-role-tag.md` D1). Absent when unnamed, never
+    /// `null` (see the module note).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::wire::present"
+    )]
+    #[ts(optional)]
+    #[schemars(with = "ThreadName")]
+    pub name: Option<ThreadName>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
@@ -144,9 +156,8 @@ pub struct LaunchExited {
     /// False until the whole process tree is proven dead (§2.9 "Daemon restart").
     pub death_confirmed: bool,
     /// The identity a failed start returned when its cleanup is unresolved (a launch with no
-    /// `launch_started`). Absent otherwise, never `null`: the one exception to this module's
-    /// rule that an `Option` is present as `null`, so every earlier payload keeps its
-    /// spelling.
+    /// `launch_started`). Absent otherwise, never `null` (see the module note), so every
+    /// earlier payload keeps its spelling.
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",

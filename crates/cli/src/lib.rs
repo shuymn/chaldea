@@ -11,6 +11,8 @@ mod daemon_cmd;
 mod hook_emit;
 mod open;
 mod poll;
+#[cfg(test)]
+mod surface_tests;
 
 #[doc(hidden)]
 pub use hook_emit::Stall;
@@ -305,12 +307,14 @@ fn verb(c: Command) -> Result<agent_cmd::Verb, Command> {
             task,
             worktree,
             base,
+            name,
         } => agent_cmd::Verb::Spawn {
             agent: agent.into(),
             cwd,
             prompt,
             task,
             worktree: worktree.then_some(chaldea_core::command::WorktreeArgs { base_ref: base }),
+            name,
         },
         Command::Resume {
             thread,

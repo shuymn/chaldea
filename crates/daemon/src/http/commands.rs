@@ -154,7 +154,8 @@ fn handler_code(code: ErrorCode) -> Option<HandlerCode> {
         | ErrorCode::DeathUnconfirmed
         | ErrorCode::WorktreeUnavailable
         | ErrorCode::WorktreeFailed
-        | ErrorCode::NoSession => at(StatusCode::CONFLICT),
+        | ErrorCode::NoSession
+        | ErrorCode::NameActive => at(StatusCode::CONFLICT),
         // The send-side commands' refusals (supervisor-send §2.2): nothing was written.
         ErrorCode::NoLiveLaunch
         | ErrorCode::NotBound

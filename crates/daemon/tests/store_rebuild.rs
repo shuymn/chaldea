@@ -159,3 +159,88 @@ fn event_continuity_restored_by_rebuild() {
     assert_eq!(after.read_offset, 25);
     assert_eq!(after.read_continuity.0, "c25");
 }
+
+/// R2-C2 `names_projection_rebuild` (`docs/design/r2-role-tag.md` D1): two registrations of
+/// name `a` around one of `b` and an unnamed thread; each name's threads in registration
+/// order, and the live named ones, from literal expectations, after live appends and after
+/// clearing the projection rows and replaying `events`.
+#[test]
+fn names_projection_rebuild() {
+    use chaldea_core::ids::{Agent, ThreadId, ThreadName, WorkspaceId};
+    use chaldea_core::payload::{ThreadRegistered, ThreadRole};
+
+    let s = TestStore::new();
+    let register = |t: ThreadId, name: Option<&str>| {
+        event(
+            StreamId::Host,
+            &format!("register:{t}"),
+            TypedEvent::ThreadRegistered(ThreadRegistered {
+                thread_id: t,
+                agent: Agent::Claude,
+                cwd: "/work/repo".to_owned(),
+                workspace_id: WorkspaceId("ws".into()),
+                parent_thread_id: None,
+                role: ThreadRole::Standard,
+                task: None,
+                name: name.map(|n| n.parse().unwrap()),
+            }),
+        )
+    };
+    for (t, name) in [
+        (thread(1), Some("a")),
+        (thread(2), Some("b")),
+        (thread(3), None),
+        (thread(4), Some("a")),
+    ] {
+        s.append(vec![register(t, name)]).unwrap();
+    }
+    s.append(vec![event(
+        StreamId::Host,
+        "close:1",
+        TypedEvent::ThreadClosed(chaldea_core::payload::ThreadClosed {
+            thread_id: thread(1),
+            by: Actor::Human,
+        }),
+    )])
+    .unwrap();
+    let check = |when: &str| {
+        #[allow(
+            clippy::redundant_closure_for_method_calls,
+            reason = "the method path is not general over the lifetime"
+        )]
+        let rows = s.read(|r| r.threads());
+        let of = |n: &str| -> Vec<ThreadId> {
+            let n: ThreadName = n.parse().unwrap();
+            rows.iter()
+                .filter(|t| t.name.as_ref() == Some(&n))
+                .map(|t| t.thread_id)
+                .collect()
+        };
+        assert_eq!(of("a"), vec![thread(1), thread(4)], "{when}");
+        assert_eq!(of("b"), vec![thread(2)], "{when}");
+        assert_eq!(
+            rows.iter().filter(|t| t.name.is_none()).count(),
+            1,
+            "{when}"
+        );
+        #[allow(
+            clippy::redundant_closure_for_method_calls,
+            reason = "the method path is not general over the lifetime"
+        )]
+        let live: Vec<ThreadId> = s
+            .read(|r| r.thread_list())
+            .into_iter()
+            .filter_map(|(t, live)| live.then_some(t.thread_id))
+            .collect();
+        assert_eq!(live, vec![thread(2), thread(4)], "{when}");
+        let a: ThreadName = "a".parse().unwrap();
+        assert_eq!(
+            s.read(move |r| r.name_blocker(&a, None)),
+            Some(thread(4)),
+            "{when}"
+        );
+    };
+    check("live");
+    s.run(|tx| Ok(tx.rebuild_projections()?)).unwrap();
+    check("after the rebuild");
+}

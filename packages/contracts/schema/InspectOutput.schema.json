@@ -568,6 +568,11 @@
           "const": "card_open",
           "description": "409: `ready` while the launch's open cards are not exactly the cards it dismisses\n(none for a plain `ready`).",
           "type": "string"
+        },
+        {
+          "const": "name_active",
+          "description": "409: a named `spawn`, or a `resume` of a named thread, while another thread of the\nname is live (`docs/design/r2-role-tag.md` D2).",
+          "type": "string"
         }
       ]
     },
@@ -1188,6 +1193,17 @@
         "cwd": {
           "type": "string"
         },
+        "name": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ThreadName"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "`thread_registered.name`; `null` when unnamed."
+        },
         "parent_thread_id": {
           "anyOf": [
             {
@@ -1230,6 +1246,10 @@
         "attention"
       ],
       "type": "object"
+    },
+    "ThreadName": {
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+      "type": "string"
     },
     "ThreadRole": {
       "oneOf": [
@@ -1589,6 +1609,17 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "The output of `chaldea inspect <thread> --json`. On success `snapshot` is set and\n`summary` is not; when the snapshot could not be read for its size or in time, `summary`\nis the thread's [`ThreadSummary`] instead (no attention causes, session, inputs, cards,\nor events). `screen` is the live screen of the launch the read showed; each error is the\ndaemon's, or the client's own (`payload_too_large`, `request_timeout`, `internal`).",
   "properties": {
+    "list_entry": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ThreadInfo"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The thread's entry in the `GET /api/threads` read that resolved `inspect @<name>`\n(`docs/design/r2-role-tag.md` D4), so its agent, path, and name are known when only\nthe summary could be read. Absent when the thread was given by id."
+    },
     "screen": {
       "anyOf": [
         {

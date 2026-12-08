@@ -37,6 +37,7 @@ fn snap_with(
             workspace_id: WorkspaceId("ws".into()),
             parent_thread_id: None,
             role: ThreadRole::Standard,
+            name: None,
             closed: false,
             process_state: ProcessState::Running,
             turn_state: turn,

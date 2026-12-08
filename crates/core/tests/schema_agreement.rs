@@ -68,6 +68,17 @@ fn with_failed_start(failed: Value) -> Value {
     v
 }
 
+fn thread_registered(name: Option<Value>) -> Value {
+    let mut v = json!({
+        "thread_id": UUID, "agent": "claude", "cwd": "/work/repo", "workspace_id": "w",
+        "parent_thread_id": null, "role": "standard", "task": null,
+    });
+    if let Some(n) = name {
+        v["name"] = n;
+    }
+    v
+}
+
 fn generation(g: &Value) -> Value {
     json!({ "generation": g, "path": "/work/s.jsonl", "file_id": "1:2" })
 }
@@ -216,6 +227,60 @@ fn payload_verdicts_agree() {
             "failed_start pid overflow",
             "launch_exited",
             with_failed_start(json!({ "pid": 4_294_967_296_u64 })),
+            false,
+        ),
+        (
+            "thread_registered without name",
+            "thread_registered",
+            thread_registered(None),
+            true,
+        ),
+        (
+            "thread_registered with a valid name",
+            "thread_registered",
+            thread_registered(Some(json!("orchestrator"))),
+            true,
+        ),
+        (
+            "name at 64 characters with _ and -",
+            "thread_registered",
+            thread_registered(Some(json!(format!("0a_-{}", "x".repeat(60))))),
+            true,
+        ),
+        (
+            "name null",
+            "thread_registered",
+            thread_registered(Some(json!(null))),
+            false,
+        ),
+        (
+            "name with an uppercase letter",
+            "thread_registered",
+            thread_registered(Some(json!("Orchestrator"))),
+            false,
+        ),
+        (
+            "name empty",
+            "thread_registered",
+            thread_registered(Some(json!(""))),
+            false,
+        ),
+        (
+            "name at 65 characters",
+            "thread_registered",
+            thread_registered(Some(json!("a".repeat(65)))),
+            false,
+        ),
+        (
+            "name starting with -",
+            "thread_registered",
+            thread_registered(Some(json!("-x"))),
+            false,
+        ),
+        (
+            "name with a trailing newline",
+            "thread_registered",
+            thread_registered(Some(json!("a\n"))),
             false,
         ),
         (

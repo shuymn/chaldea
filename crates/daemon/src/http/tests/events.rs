@@ -89,6 +89,7 @@ fn thread_info(m: &Model, t: ThreadId) -> ThreadInfo {
         workspace_id: WorkspaceId("ws".into()),
         parent_thread_id: None,
         role: ThreadRole::Standard,
+        name: None,
         closed: false,
         process_state: state.process,
         turn_state: state.turn,

@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use ts_rs::TS;
 
-use crate::ids::{CommandId, Epoch};
+use crate::ids::{CommandId, Epoch, ThreadId};
 use crate::payload::WorktreeChanged;
 use crate::sync::ThreadInfo;
 
@@ -122,6 +122,9 @@ pub enum ErrorCode {
     /// 409: `ready` while the launch's open cards are not exactly the cards it dismisses
     /// (none for a plain `ready`).
     CardOpen,
+    /// 409: a named `spawn`, or a `resume` of a named thread, while another thread of the
+    /// name is live (`docs/design/r2-role-tag.md` D2).
+    NameActive,
 }
 
 /// The body of every rejection the daemon decides. `retry_after` is whole seconds and
@@ -207,6 +210,9 @@ impl fmt::Debug for PairResponse {
 pub struct ThreadsResponse {
     pub epoch: Epoch,
     pub threads: Vec<ThreadInfo>,
+    /// The ids of the listed threads that have a name and are live
+    /// (`docs/design/r2-role-tag.md` D2, D4), read with `threads` in one observation.
+    pub live_named: Vec<ThreadId>,
 }
 
 /// The body of `GET /api/worktrees`: the worktrees the token can read.

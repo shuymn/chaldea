@@ -9,6 +9,7 @@ mod exit;
 pub(crate) mod gitfix;
 mod launch;
 mod live;
+mod names;
 mod ops;
 mod prober;
 mod race;
