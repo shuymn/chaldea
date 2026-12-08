@@ -969,8 +969,7 @@ impl Client<'_> {
                 }),
             };
             // D4: a task-state match counts once its report is read from the snapshot that
-            // decides it; a snapshot whose state no longer matches polls on. With `input`
-            // (R2 D5), a report made before the input polls on at the normal interval.
+            // decides it; a snapshot whose state no longer matches polls on.
             match r {
                 Ok(s) if until == Until::Task && task_outcome(s.task_state) => {
                     match self.task_report(t, input) {
@@ -991,13 +990,10 @@ impl Client<'_> {
                             if s.process_state == ProcessState::Exited {
                                 break Err(End::Fail("the launch exited".to_owned()));
                             }
-                            // The summary keeps showing the stale outcome: read it again
-                            // after the poll interval, never at once.
                             let left = at.saturating_duration_since((self.now)());
                             std::thread::sleep(self.period.min(left));
                         }
-                        task_report::Report::InputNotFound => {
-                            let id = input.map(|i| i.to_string()).unwrap_or_default();
+                        task_report::Report::InputNotFound(id) => {
                             say(err, &format!("input {id} not found on this thread"));
                             return ExitCode::Failed;
                         }

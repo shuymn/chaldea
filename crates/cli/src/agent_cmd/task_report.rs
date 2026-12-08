@@ -1,22 +1,18 @@
 //! `chaldea wait <thread> --until task`'s report read (`docs/design/o1-orchestration.md` D4):
 //! once a poll shows a task outcome, the thread snapshot decides the match, and the newest
 //! `task_set` at or below its `as_of_seq`, in its epoch, is the report. The read has its own
-//! cutoff, independent of the wait's `--timeout`.
-//!
-//! With `--input <id>` (`docs/design/r2-role-tag.md` D5) the report counts only when it was
-//! made after that input: the pages are read backward from `as_of_seq + 1` down to the input's
-//! `input_created`, and only a `task_set` above it is the report.
+//! cutoff, independent of the wait's `--timeout`. With `--input`, see
+//! `docs/design/r2-role-tag.md` D5.
 
 use std::time::Duration;
 
 use chaldea_core::event::{EventEnvelope, TypedEvent};
 use chaldea_core::ids::{Epoch, InputId, StreamId, ThreadId};
-use chaldea_core::state::TurnState;
 use chaldea_core::sync::{EventsResponse, ThreadSummary};
 
 use super::input_wait::summary_of;
 use super::preview::FIRST_LIMIT;
-use super::{Client, End, task_outcome};
+use super::{Client, End, needs_owner, task_outcome};
 
 /// The report read's cutoff: the snapshot and any backward pages.
 pub(super) const REPORT_CUTOFF: Duration = Duration::from_secs(10);
@@ -35,27 +31,22 @@ pub(super) enum Report {
     /// The snapshot's summary, with its task outcome, whose newest `task_set` was made before
     /// the input (`--input` only).
     Stale(ThreadSummary),
-    /// The thread's history holds no `input_created` of the input (`--input` only).
-    InputNotFound,
+    /// The thread's history holds no `input_created` of this input (`--input` only).
+    InputNotFound(InputId),
     /// The report could not be read: why.
     Unavailable(String),
 }
 
-/// What a page walk's visitor decided.
 enum Step<R> {
-    /// The walk ends with this.
     Done(R),
-    /// Read the next page down.
     Next,
 }
 
-/// A report read past an input: the `task_set` above it, or none.
 enum After {
     Fresh(Option<String>),
     Stale,
 }
 
-/// The payload member an `input_created` is matched on.
 #[derive(serde::Deserialize)]
 struct InputOf {
     input_id: InputId,
@@ -71,8 +62,13 @@ fn newest<'a>(
     else {
         return Ok(None);
     };
+    report_of(e).map(Some)
+}
+
+/// The summary of the `task_set` `e`.
+fn report_of(e: &EventEnvelope) -> Result<Option<String>, String> {
     match TypedEvent::decode(e) {
-        Ok(TypedEvent::TaskSet(t)) => Ok(Some(t.summary)),
+        Ok(TypedEvent::TaskSet(t)) => Ok(t.summary),
         _ => Err(format!("the task_set at seq {} is not readable", e.seq)),
     }
 }
@@ -100,22 +96,21 @@ impl Client<'_> {
             Ok(s) => s,
             Err(e) => return Report::Unavailable(reason(e)),
         };
-        if !task_outcome(snap.snapshot.thread.task_state) {
-            let th = &snap.snapshot.thread;
-            return if !th.attention.is_empty() || th.turn_state == TurnState::AwaitingApproval {
-                Report::NeedsOwner(summary_of(&snap.snapshot))
+        let summary = summary_of(&snap.snapshot);
+        if !task_outcome(summary.task_state) {
+            return if needs_owner(&summary) {
+                Report::NeedsOwner(summary)
             } else {
                 Report::NoLonger
             };
         }
-        let summary = summary_of(&snap.snapshot);
         if let Some(id) = input {
             // Paged even when the recent events hold a `task_set`: the input must be found
             // below it.
             return match self.after(cutoff, t, &snap.epoch, snap.as_of_seq, id) {
                 Ok(Some(After::Fresh(r))) => Report::Matched(summary, r),
                 Ok(Some(After::Stale)) => Report::Stale(summary),
-                Ok(None) => Report::InputNotFound,
+                Ok(None) => Report::InputNotFound(id),
                 Err(m) => Report::Unavailable(m),
             };
         }
@@ -152,12 +147,11 @@ impl Client<'_> {
         // The newest `task_set` met so far, all of them above the pages still to read.
         let mut fresh: Option<Option<String>> = None;
         self.walk(cutoff, t, epoch, as_of_seq, |events| {
-            let mut down: Vec<&EventEnvelope> = events.iter().collect();
-            down.sort_by_key(|e| std::cmp::Reverse(e.seq));
-            for e in down {
+            events.sort_by_key(|e| std::cmp::Reverse(e.seq));
+            for e in events.iter() {
                 match e.kind.as_str() {
                     "task_set" if fresh.is_none() => {
-                        fresh = newest(std::iter::once(e))?;
+                        fresh = Some(report_of(e)?);
                     }
                     "input_created" => {
                         let of: InputOf = serde_json::from_str(e.payload.get()).map_err(|_| {
@@ -182,7 +176,7 @@ impl Client<'_> {
         t: ThreadId,
         epoch: &Epoch,
         as_of_seq: u64,
-        mut visit: impl FnMut(&[EventEnvelope]) -> Result<Step<R>, String>,
+        mut visit: impl FnMut(&mut [EventEnvelope]) -> Result<Step<R>, String>,
     ) -> Result<Option<R>, String> {
         let stream = StreamId::Thread(t);
         let mut before = as_of_seq.saturating_add(1);
@@ -199,7 +193,7 @@ impl Client<'_> {
             let EventsResponse::Replay {
                 stream_id,
                 epoch: page_epoch,
-                events,
+                mut events,
                 has_more_before,
                 ..
             } = resp
@@ -212,7 +206,7 @@ impl Client<'_> {
             if &page_epoch != epoch {
                 return Err("the history was reset (its epoch changed)".to_owned());
             }
-            if let Step::Done(r) = visit(&events)? {
+            if let Step::Done(r) = visit(&mut events)? {
                 return Ok(Some(r));
             }
             match events.iter().map(|e| e.seq).min() {
