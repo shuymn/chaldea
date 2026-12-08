@@ -681,18 +681,20 @@ mod unix {
 
     /// The unknown-name line is matched byte for byte: exit 1, no stdout at all, and stderr
     /// exactly `chaldea: no thread named <name>` and one newline. A near match is a read
-    /// failure, replayed unchanged with its code; only the exact one starts with the flags.
+    /// failure, replayed unchanged with its code, as is another name's exact line; only the
+    /// exact one starts with the flags.
     pub fn role_continue_near_match() {
         let d = state();
         let env = Env::new(&d.path);
         let line = "chaldea: no thread named r1\n";
         let flags = ["r1", "--agent", "claude", "--cwd", "/work/repo"];
         let extra = format!("{line}\n");
-        let near: [Canned<'_>; 4] = [
+        let near: [Canned<'_>; 5] = [
             (1, "\n", line),
             (1, "", &extra),
             (1, "", "chaldea: no thread named r1"),
             (2, "", line),
+            (1, "", "chaldea: no thread named r7\n"),
         ];
         for c in near {
             env.canned(Some(c));

@@ -412,8 +412,8 @@ async fn named_spawn_owner_only() {
 
 /// R2-C6 `named_resume_agent_refused`: an agent token of a named thread submits its own
 /// resume while its launch is live; the owner then stops the launch with death confirmed. The
-/// resume is 403 at the intent and never reaches `BeforeReserve`; nothing is appended. An
-/// agent resuming its unnamed child still succeeds.
+/// resume is 403 at the intent, leaving no receipt, and never reaches `BeforeReserve`;
+/// nothing is appended. An agent resuming its unnamed child still succeeds.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn named_resume_agent_refused() {
     let rig = Rig::new().await;
@@ -422,12 +422,13 @@ async fn named_resume_agent_refused() {
     let agent = rig.srv.token(TokenKind::Agent, Some(t), Some(l)).await;
     let reserves = rig.pauses.count(Pause::BeforeReserve);
     let held = rig.pauses.arm(Pause::BeforeReserve);
+    let id = cid();
     let resume = spawn_send(
         &rig.srv,
         &rig.srv.command(
             "resume",
             &agent,
-            cid(),
+            id,
             &json!({ "thread_id": t, "expected_launch_id": l }).to_string(),
         ),
     );
@@ -447,6 +448,7 @@ async fn named_resume_agent_refused() {
         "{}",
         what(&r)
     );
+    assert!(rig.srv.receipt(id).is_none(), "a receipt");
     assert_eq!(heads(&rig, &[t]), before);
     // An unnamed child of an agent's thread: its parent's agent resumes it.
     let (p, pl) = rig.spawn_codex(None).await;
