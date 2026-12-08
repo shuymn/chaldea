@@ -614,55 +614,9 @@ fn wait_needs_owner_on_card() {
     assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
 }
 
-/// A loopback proxy to the daemon on `upstream` that records each request's path, in order.
-/// It rewrites `Host` to the daemon's, so a CLI given the proxy's URL passes the daemon's check.
-fn recording_proxy(upstream: u16) -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let paths = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-    let log = paths.clone();
-    std::thread::spawn(move || {
-        for conn in listener.incoming() {
-            let Ok(mut client) = conn else { return };
-            let log = log.clone();
-            std::thread::spawn(move || {
-                use std::io::{Read, Write};
-                let mut head = Vec::new();
-                let mut byte = [0u8; 1];
-                while !head.ends_with(b"\r\n\r\n") {
-                    match client.read(&mut byte) {
-                        Ok(1) => head.push(byte[0]),
-                        _ => return,
-                    }
-                }
-                let head = String::from_utf8_lossy(&head).into_owned();
-                let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
-                log.lock().unwrap().push(path);
-                let head: String = head
-                    .split_inclusive("\r\n")
-                    .map(|l| {
-                        if l.to_ascii_lowercase().starts_with("host:") {
-                            format!("Host: 127.0.0.1:{upstream}\r\n")
-                        } else {
-                            l.to_owned()
-                        }
-                    })
-                    .collect();
-                let Ok(mut daemon) = std::net::TcpStream::connect(("127.0.0.1", upstream)) else {
-                    return;
-                };
-                if daemon.write_all(head.as_bytes()).is_ok() {
-                    let _ = std::io::copy(&mut daemon, &mut client);
-                }
-            });
-        }
-    });
-    (port, paths)
-}
-
 /// R2-C8 `wait_task_after_input` (e2e, `docs/design/r2-role-tag.md` D5): with an earlier
 /// `blocked` report visible, `wait --until task --input` for the answer's input reads that
-/// history and polls again (seen through a recording proxy) while FakeCli holds the input's
+/// history and polls again (seen in the daemon's request log) while FakeCli holds the input's
 /// turn at its `Stop`; then it returns the report made after the input while the turn is still
 /// running.
 fn wait_task_after_input() {
@@ -729,10 +683,8 @@ fn wait_task_after_input() {
         "acked and running: {:?}",
         envelopes(port, &token, &t)
     );
-    // The waiter reaches the daemon through the proxy, as a launch-context CLI (the owner's
-    // token in the agent token's place), so each of its requests is seen.
-    let (proxy, paths) = recording_proxy(port);
-    let url = format!("http://127.0.0.1:{proxy}");
+    // The daemon logs each request's route as it finishes; only the waiter reads from here on.
+    let logged = daemon.stderr().len();
     let mut wait = Proc::spawn(&mut cmd(
         &labels,
         &d.path,
@@ -746,26 +698,32 @@ fn wait_task_after_input() {
             "--timeout",
             "60s",
         ],
-        &[
-            ("CHALDEA_URL", OsStr::new(&url)),
-            ("CHALDEA_AGENT_TOKEN", OsStr::new(&token)),
-            ("CHALDEA_THREAD_ID", OsStr::new(&t)),
-        ],
+        &[],
     ));
-    // A history page read (the stale report), then a later summary poll: the waiter passed
-    // over the stale report and polls on.
-    let summary_path = format!("/api/threads/{t}");
+    // Summary, snapshot, history pages (the stale report), then a summary again: the waiter
+    // passed over the stale report and polls on.
+    let reads = || -> String {
+        daemon.stderr()[logged..]
+            .lines()
+            .filter(|l| l.contains("request finished") && l.contains("method=\"GET\""))
+            .filter_map(|l| {
+                if l.contains("route=/api/threads/{thread_id} ") {
+                    Some('S')
+                } else if l.contains("route=/api/events ") {
+                    Some('E')
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
     assert!(
         wait_for(|| {
-            let paths = paths.lock().unwrap();
-            paths
-                .iter()
-                .position(|p| p.contains("before_seq="))
-                .is_some_and(|i| paths[i..].contains(&summary_path))
-                || !wait.running()
+            let r = reads();
+            r.find("SEE").is_some_and(|i| r[i + 3..].contains('S')) || !wait.running()
         }),
-        "no re-poll after the history read: {:?}",
-        paths.lock().unwrap()
+        "no re-poll after the history read: {}",
+        reads()
     );
     assert!(
         wait.running(),
