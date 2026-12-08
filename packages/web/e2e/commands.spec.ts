@@ -27,6 +27,7 @@ import {
   openGate,
   openLink,
   openThread,
+  REPLY_MS,
   SILENCE_MS,
   selectThread,
   sendButton,
@@ -52,7 +53,7 @@ const inputRow = (page: Page, id: string) => page.locator(`section[aria-labelled
 async function send(page: Page, thread: string, text: string): Promise<void> {
   await composer(page).fill(text);
   await sendButton(page).click();
-  await expect(commandLine(page, `send:${thread}`)).toHaveAttribute("data-phase", "settled");
+  await expect(commandLine(page, `send:${thread}`)).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
 }
 
 /** Holds every request to `path` until the test answers it. */
@@ -93,7 +94,7 @@ test("ready_opens_gate", async ({ daemon, page }) => {
 
   await actions(page).getByRole("button", { name: "Mark ready" }).click();
   await dialog.getByRole("button", { name: "Mark ready" }).click();
-  await expect(commandLine(page, `ready:${thread}`)).toHaveAttribute("data-phase", "settled");
+  await expect(commandLine(page, `ready:${thread}`)).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
   expect(readies).toHaveLength(1);
   const es = await daemon.waitEvents(thread, (xs) =>
     xs.some((e) => e.kind === "readiness_observed" && e.payload.evidence === "owner_asserted"),
@@ -101,6 +102,24 @@ test("ready_opens_gate", async ({ daemon, page }) => {
   expect(es.some((e) => e.kind === "readiness_observed" && e.payload.by === "human")).toBe(true);
   await daemon.waitInputs(thread, (is) => is[1]?.state === "acked");
   await expect(inputRow(page, second!.input_id)).toHaveAttribute("data-state", "acked");
+});
+
+test("ready_slow_reply", async ({ daemon, page }) => {
+  // A reply slower than an expect's default 5 s but inside the page's 10 s command budget,
+  // as on a loaded runner: the line still settles and the gate opens.
+  const thread = await closedGate(daemon);
+  await page.route("**/api/commands/ready", async (route) => {
+    const res = await route.fetch();
+    await new Promise((ok) => setTimeout(ok, 6_000));
+    await route.fulfill({ response: res });
+  });
+  await openThread(page, daemon, thread);
+  await send(page, thread, "second turn");
+  await daemon.waitInputs(thread, (is) => is[1]?.state === "queued");
+  await actions(page).getByRole("button", { name: "Mark ready" }).click();
+  await page.getByRole("dialog", { name: "Mark the CLI ready?" }).getByRole("button", { name: "Mark ready" }).click();
+  await expect(commandLine(page, `ready:${thread}`)).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
+  await daemon.waitInputs(thread, (is) => is[1]?.state === "acked");
 });
 
 test("gate_timeout_cancel", async ({ daemon, page }, info) => {
@@ -194,7 +213,7 @@ test("send_not_done_retry", async ({ daemon, page }) => {
   const retry = line.getByRole("button", { name: "Retry" });
   await expect(retry).toBeVisible({ timeout: 5_000 });
   await retry.click();
-  await expect(line).toHaveAttribute("data-phase", "settled");
+  await expect(line).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
   expect(posts).toHaveLength(2);
   expect(posts[1] === posts[0], "the Retry's body differs from the first attempt's").toBe(true);
   expect(JSON.parse(posts[1]!).command_id).toBe(JSON.parse(posts[0]!).command_id);
@@ -211,7 +230,7 @@ test("double_submit", async ({ daemon, page }) => {
 
   await composer(page).fill("once");
   await sendButton(page).dblclick();
-  await expect(commandLine(page, `send:${thread}`)).toHaveAttribute("data-phase", "settled");
+  await expect(commandLine(page, `send:${thread}`)).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
   expect(sends).toHaveLength(1);
   expect(await daemon.inputs(thread)).toHaveLength(1);
   // The thread's stream settles (the input acked) before the Retry part needs a current copy.
@@ -245,7 +264,7 @@ test("double_submit", async ({ daemon, page }) => {
   const retry = commandLine(page, `send:${thread}`).getByRole("button", { name: "Retry" });
   await expect(retry).toBeVisible({ timeout: 5_000 });
   await retry.dblclick();
-  await expect(commandLine(page, `send:${thread}`)).toHaveAttribute("data-phase", "settled");
+  await expect(commandLine(page, `send:${thread}`)).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
   expect(sends).toHaveLength(3);
   expect(await daemon.inputs(thread)).toHaveLength(2);
   await page.unroute("**/api/commands/send");
@@ -447,7 +466,7 @@ test("single_flight_held", async ({ daemon, page }) => {
   expect(await submits()).toBe(3);
   expect(sends).toHaveLength(1);
   await first.continue();
-  await expect(commandLine(page, `send:${thread}`)).toHaveAttribute("data-phase", "settled");
+  await expect(commandLine(page, `send:${thread}`)).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
   expect(sends).toHaveLength(1);
   expect(await daemon.inputs(thread)).toHaveLength(1);
 
@@ -611,7 +630,7 @@ test("retry_session", async ({ daemon, page }) => {
   await expect(page.locator("[data-last-command]")).toContainText("Send: not sent — the previous one is still pending.");
   expect(posts).toHaveLength(3);
   await c.fulfill({ response: res });
-  await expect(line).toHaveAttribute("data-phase", "settled");
+  await expect(line).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
   await expect(line).toContainText("queued");
   await expect(composer(page)).toHaveValue("c: late queued");
   await expect(sendButton(page)).toBeEnabled();

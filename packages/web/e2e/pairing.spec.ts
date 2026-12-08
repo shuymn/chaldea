@@ -15,6 +15,7 @@ import {
   inputsOf,
   linesHooked,
   openLink,
+  REPLY_MS,
   selectThread,
   statusOf,
   test,
@@ -93,7 +94,7 @@ test("request_policy", async ({ daemon, page }) => {
   const sendText = async (text: string) => {
     await page.getByLabel("Message", { exact: true }).fill(text);
     await page.getByRole("form", { name: "Composer" }).getByRole("button", { name: "Send", exact: true }).click();
-    await expect(line(`send:${thread}`)).toHaveAttribute("data-phase", "settled");
+    await expect(line(`send:${thread}`)).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
   };
   const row = (id: string) => page.locator(`section[aria-labelledby="inputs-heading"] li[data-input="${id}"]`);
   await daemon.waitInputs(thread, (is) => is[0]?.state === "acked");
@@ -107,7 +108,7 @@ test("request_policy", async ({ daemon, page }) => {
   // ready, stop, resume.
   await actions.getByRole("button", { name: "Mark ready" }).click();
   await page.getByRole("dialog", { name: "Mark the CLI ready?" }).getByRole("button", { name: "Mark ready" }).click();
-  await expect(line(`ready:${thread}`)).toHaveAttribute("data-phase", "settled");
+  await expect(line(`ready:${thread}`)).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
   await actions.getByRole("button", { name: "Stop" }).click();
   await page.getByRole("dialog", { name: "Stop this launch?" }).getByRole("button", { name: "Stop" }).click();
   await expect(line(`launch:${thread}`)).toContainText("stopped", { timeout: 45_000 });
