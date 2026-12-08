@@ -66,7 +66,7 @@ Applied: `mvp-design.md` §2.1, §2.4 to §2.6, §4, §6; `supervisor.md` §2.7;
 
 - **Codex workers** may drop `TOKEN` variables or block localhost (**unverified**); D1 then fails clearly.
 - **Report size:** 4 KiB; longer detail stays in the worktree and is not in the report.
-- **A worker that never reports** is seen only at the timeout or its exit. A terminal `task_state` kept across a resume matches at once.
+- **A worker that never reports** is seen only at the timeout or its exit. A terminal `task_state` kept across a resume matches at once; `wait --until task --input <id>` passes over a report made before that input (`r2-role-tag.md` D5).
 - **Not a sandbox:** a same-user process can read the owner token, or swap `<state_dir>/wt` or its leaf before git or the PTY opens it.
 - **Unknown spawn outcome:** past the cutoff a worker may still start (`GET /api/threads`), or only a record remain (`GET /api/worktrees`).
 - **Retained records:** `uncertain` worktrees are listed in `GET /api/worktrees`; a refusal whose `uncertain` write is not recorded leaves one `creating` until restart.
