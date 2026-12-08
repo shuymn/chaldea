@@ -392,17 +392,23 @@ async fn the_final_read_without_a_stored_exit_ends_after_one_poll() {
             Some(&path.to_string_lossy()),
         )])
         .await;
-    rig.until("a poll ran", || rig.pauses.passed(Pause::TailerPoll))
-        .await;
+    rig.until("the empty file's generation is stored", || {
+        rig.srv
+            .store
+            .read(move |r| r.transcript_cursor(t))
+            .is_some()
+    })
+    .await;
     let poll = rig.pauses.arm(Pause::TailerPoll);
-    // The held poll read `Run`; the next one reads `Final`.
-    std::fs::write(&path, LINE.repeat(2 * BATCH_LINES + 10)).unwrap();
     let poll = tokio::task::spawn_blocking(move || {
         poll.wait();
         poll
     })
     .await
     .unwrap();
+    // The held poll read `Run`; the next one reads `Final`.
+    std::fs::write(&path, LINE.repeat(2 * BATCH_LINES + 10)).unwrap();
+    let before = polls(&rig);
     rig.sup.tailers.set(Mode::Final);
     poll.go();
     support::http::eventually(Duration::from_secs(60), "the tailer ended", || {
@@ -410,6 +416,7 @@ async fn the_final_read_without_a_stored_exit_ends_after_one_poll() {
     })
     .await;
     assert_eq!(texts(&rig, t).len(), 2 * BATCH_LINES);
+    assert_eq!(polls(&rig) - before, 2);
     rig.srv.stop().await;
 }
 
