@@ -1,6 +1,6 @@
 # Chaldea
 
-PTY-launched AI coding agent client and multi-host control plane for macOS / native Windows hosts, with Android remote access in Phase 2.
+Roles the owner keeps delegating to, from any host or device: a PTY-launched AI coding agent client and multi-host control plane for macOS / native Windows hosts, with Android remote access in Phase 2.
 
 Canonical design reference: `docs/architecture.md`.
 
@@ -12,6 +12,9 @@ Canonical design reference: `docs/architecture.md`.
 2. **Negative Space (Do NOT put in core)**:
    - The one terminal emulator outside the daemon is the web terminal view in `packages/web`: prebuilt libghostty-vt WASM (ghostty-web first), no `xterm.js`, no Zig in the Rust build. It renders the PTY and forwards human input over the attach WebSocket; it is never a state source (invariant 1). A native `chaldea attach` CLI is deferred (`docs/mvp-design.md` §4 "Deferred").
    - No hardcoded orchestration strategy (judgment lives in agent skills/instructions, not daemon code).
+   - No role contents in core: a role's brief, memory, and handoff are files the agent reads and writes; the daemon will keep only the role's name tag (id, host, working path, current thread), separate from the existing `ThreadRole` privilege kind.
+   - No all-in-one workspace: task boards, editors, PR review, and browsers stay in existing tools.
+   - No host-first addressing: the owner addresses a role from whichever client they use, and the owning host stays the source of truth and checks the caller's grant.
    - No per-thread long-lived external adapter processes (the extension model is one-shot JSON hooks + authenticated local HTTP push, deferred past the MVP).
 3. **5 Seams & Boundaries**:
    - **Sync Seam**: Local SQLite is the sole source of truth. Sync via `stream_id + after_seq` (snapshot fallback) and idempotent `command_id`. Phase 2 Cloudflare Workers DO is strictly a relay/gateway/read-cache.
