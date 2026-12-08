@@ -178,14 +178,16 @@ pub enum Command {
     ///
     /// `--until task` prints the summary with `task_summary`, the report of the last
     /// `chaldea task set`, when the task reached an outcome; it exits 1 when the state was
-    /// seen but its report could not be read.
+    /// seen but its report could not be read. With `--input`, it passes over a report made
+    /// before that input and waits for a later one.
     Wait {
         #[arg(value_parser = crate::agent_cmd::thread_id)]
         thread: ThreadId,
-        /// The condition (default `exited`; `idle` with `--input`, the only one it takes).
+        /// The condition (default `exited`; with `--input`, `idle` by default, or `task`).
         #[arg(long, value_enum)]
         until: Option<Until>,
-        /// The input `chaldea send` printed: wait until it is acknowledged and its turn ended.
+        /// The input `chaldea send` printed: wait until it is acknowledged and its turn ended,
+        /// or with `--until task`, for a task report made after it.
         #[arg(long, value_parser = crate::agent_cmd::input_id)]
         input: Option<InputId>,
         /// How long to wait, such as 30s, 10m, or 500ms.

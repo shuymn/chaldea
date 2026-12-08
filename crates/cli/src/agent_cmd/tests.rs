@@ -229,13 +229,24 @@ fn run_faulty(
     fault: &dyn Fn(&str) -> Option<std::io::ErrorKind>,
     f: impl FnOnce(&Client<'_>, &mut Vec<u8>, &mut Vec<u8>) -> ExitCode,
 ) -> (ExitCode, String, String) {
+    run_client(stub, discover, fault, Duration::from_millis(1), f)
+}
+
+/// [`run_faulty`] with the poll interval `period`.
+fn run_client(
+    stub: &Stub,
+    discover: &dyn Fn() -> Result<Found, String>,
+    fault: &dyn Fn(&str) -> Option<std::io::ErrorKind>,
+    period: Duration,
+    f: impl FnOnce(&Client<'_>, &mut Vec<u8>, &mut Vec<u8>) -> ExitCode,
+) -> (ExitCode, String, String) {
     let now = stub.now();
     let c = Client {
         discover,
         token: "chdo_test".to_owned(),
         agent: false,
         now: &now,
-        period: Duration::from_millis(1),
+        period,
         fault,
     };
     let (mut out, mut err) = (Vec::new(), Vec::new());
@@ -251,8 +262,18 @@ fn run(
     stub: &Stub,
     f: impl FnOnce(&Client<'_>, &mut Vec<u8>, &mut Vec<u8>) -> ExitCode,
 ) -> (ExitCode, String, String) {
+    run_every(stub, Duration::from_millis(1), f)
+}
+
+/// [`run`] with the poll interval `period`.
+fn run_every(
+    stub: &Stub,
+    period: Duration,
+    f: impl FnOnce(&Client<'_>, &mut Vec<u8>, &mut Vec<u8>) -> ExitCode,
+) -> (ExitCode, String, String) {
     let port = stub.port;
-    run_with(stub, &move || Ok(Found::Port(port, RUN.to_owned())), f)
+    let discover = move || Ok(Found::Port(port, RUN.to_owned()));
+    run_client(stub, &discover, &|_| None, period, f)
 }
 
 fn summary(
