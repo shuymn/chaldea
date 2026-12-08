@@ -1,0 +1,129 @@
+#!/bin/sh
+# role-continue <name> [--agent <agent> --cwd <path>] [--prompt <text>]
+#
+# Starts the next thread of the role <name> (docs/design/r2-role-tag.md D6): refuses while a
+# thread of the name is live, else runs `chaldea spawn --name <name>` with the flags' agent and
+# path, or the last thread's, and the prompt (default "<name>, continue"). Prints the spawn's
+# JSON on stdout and the follow-up `chaldea wait` on stderr.
+
+set -eu
+
+me=role-continue
+
+usage() {
+    printf '%s: %s\nusage: %s <name> [--agent <agent> --cwd <path>] [--prompt <text>]\n' \
+        "$me" "$1" "$me" >&2
+    exit 2
+}
+
+fail() {
+    printf '%s: %s\n' "$me" "$1" >&2
+    exit 1
+}
+
+name='' agent='' cwd='' prompt='' has_agent='' has_cwd='' has_prompt=''
+while [ $# -gt 0 ]; do
+    case $1 in
+        --agent | --cwd | --prompt)
+            [ $# -ge 2 ] || usage "$1 needs a value"
+            opt=${1#--} val=$2
+            shift 2
+            ;;
+        --agent=* | --cwd=* | --prompt=*)
+            opt=${1%%=*} opt=${opt#--} val=${1#*=}
+            shift
+            ;;
+        -*)
+            usage "unknown option or a name starting with '-': $1"
+            ;;
+        *)
+            [ -z "$name" ] || usage "more than one name: $name, $1"
+            [ -n "$1" ] || usage "the name is empty"
+            name=$1
+            shift
+            continue
+            ;;
+    esac
+    case $opt in
+        agent | cwd)
+            case $val in -*) usage "--$opt takes a value, not an option: $val" ;; esac
+            ;;
+    esac
+    case $opt in
+        agent) agent=$val has_agent=1 ;;
+        cwd) cwd=$val has_cwd=1 ;;
+        prompt) prompt=$val has_prompt=1 ;;
+    esac
+done
+[ -n "$name" ] || usage "no name"
+[ "$has_agent" = "$has_cwd" ] || usage "--agent and --cwd go together"
+[ -n "$has_prompt" ] || prompt="$name, continue"
+ask_flags="the agent and path of $name are unknown: pass --agent and --cwd"
+
+for tool in chaldea jq; do
+    command -v "$tool" >/dev/null 2>&1 || fail "$tool is not on PATH"
+done
+
+# Each command's streams go to files, compared and replayed byte for byte (a command
+# substitution would drop trailing newlines).
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+out=$tmp/out err=$tmp/err
+
+# Read the name's thread: the live one, else the newest registration.
+code=0
+chaldea inspect "@$name" --json >"$out" 2>"$err" || code=$?
+if [ "$code" -ne 0 ]; then
+    if [ "$code" -eq 1 ] && [ ! -s "$out" ] &&
+        printf 'chaldea: no thread named %s\n' "$name" | cmp -s - "$err"; then
+        # A first start.
+        [ -n "$has_agent" ] || fail "$ask_flags"
+    else
+        cat "$err" >&2
+        exit "$code"
+    fi
+else
+    # The snapshot's state, else the summary's; `closed` is read from the chosen object only,
+    # so a `false` is never replaced by a fallback.
+    state=$(jq -r '
+        (if .snapshot != null
+         then {closed: .snapshot.thread.closed, launch: .snapshot.launch}
+         else {closed: .summary.closed, launch: .summary.launch} end) as $s
+        | if ($s.closed | type) != "boolean" then "unreadable"
+          elif $s.closed then "ended"
+          elif $s.launch == null or $s.launch.exit_reason == null then "running"
+          elif $s.launch.death_confirmed != true then "unconfirmed"
+          else "ended" end' "$out") || fail "could not read the state of @$name"
+    t=$(jq -r '.thread_id // empty' "$out")
+    case $state in
+        running)
+            fail "$name is running as $t; send it a prompt with: chaldea send $t <text>"
+            ;;
+        unconfirmed)
+            fail "$t exited and its end is unconfirmed: \`chaldea stop $t --assume-dead\` shows the evidence, then confirm with \`--launch <id>\`"
+            ;;
+        ended) ;;
+        *)
+            fail "the state of $name ($t) is unreadable: no boolean \`closed\`"
+            ;;
+    esac
+    if [ -z "$has_agent" ]; then
+        # The snapshot's thread, else the list entry `@<name>` resolved to.
+        thread='if .snapshot != null then .snapshot.thread else .list_entry end'
+        agent=$(jq -r "$thread | .agent // empty" "$out")
+        cwd=$(jq -r "$thread | .cwd // empty" "$out")
+        [ -n "$agent" ] && [ -n "$cwd" ] || fail "$ask_flags"
+    fi
+fi
+
+code=0
+chaldea spawn --name "$name" --agent="$agent" --cwd="$cwd" --prompt="$prompt" >"$out" 2>"$err" ||
+    code=$?
+cat "$out"
+cat "$err" >&2
+[ "$code" -eq 0 ] || exit "$code"
+t=$(jq -r '.thread_id' "$out")
+i=$(jq -r '.input_id' "$out")
+printf 'chaldea wait %s --until task --input %s\n' "$t" "$i" >&2
