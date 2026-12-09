@@ -349,7 +349,7 @@ mod tests {
             match e {
                 Emit::Text(b) => text.extend_from_slice(&b),
                 Emit::Aside(b) => aside.get_or_insert_default().extend_from_slice(&b),
-                Emit::KeepAside => text.extend_from_slice(&aside.take().unwrap()),
+                Emit::KeepAside => text.extend(aside.take().unwrap_or_default()),
                 Emit::DropAside => aside = None,
             }
         }
@@ -394,6 +394,7 @@ mod tests {
                 r#"{"type":"PLANNER_RESPONSE","thinking":"x","tool_calls":[{"name":"run","args":{}}]}"#,
                 "skip",
             ),
+            (r#"{"content":"","type":"PLANNER_RESPONSE"}"#, "text:"),
             (r#"{"type":"USER_INPUT","content":"hi"}"#, "skip"),
             (r#"{"content":"hi","type":"GENERIC"}"#, "skip"),
             (r#"{"type":"SYSTEM_MESSAGE","content":""}"#, "skip"),
