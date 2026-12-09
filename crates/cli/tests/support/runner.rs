@@ -59,6 +59,7 @@ pub fn main(cases: &[Case]) {
         println!("test {} ... started", c.name);
         let t = Instant::now();
         let r = catch_unwind(AssertUnwindSafe(c.run)).map_err(|_| ());
+        println!("test {} ... returned", c.name);
         (r, t.elapsed())
     };
     let results: Vec<(&str, Result<(), ()>, Duration)> = if serial {

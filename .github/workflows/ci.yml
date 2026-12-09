@@ -100,8 +100,8 @@ jobs:
 
       # Includes the contract drift check (crates/core/tests/contracts_export.rs). With
       # --no-fail-fast, one failing test binary does not keep the others from running.
-      # A job that hit its own 45-minute timeout here kept no log (BlobNotFound), so the step
-      # stops first and the job still uploads it.
+      # A job that hit its own 45-minute timeout here kept no log (BlobNotFound); stopping the
+      # step first lets the job end normally and upload its log (best effort).
       - name: Run tests
         if: runner.os != 'Windows'
         timeout-minutes: 30
