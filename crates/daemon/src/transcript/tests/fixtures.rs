@@ -1,4 +1,4 @@
-//! The committed transcript excerpts (`fixtures/claude/<cli-version>/<case>/transcript.jsonl`)
+//! The committed transcript excerpts (`fixtures/<agent>/<cli-version>/<case>/transcript.jsonl`)
 //! each decode to the events their `transcript.meta.json` records, and nothing else.
 
 use std::path::Path;
@@ -6,12 +6,12 @@ use std::path::Path;
 use super::{Fx, inline};
 use crate::transcript::read::Step;
 
-const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/claude");
+const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
 
-#[test]
-fn every_transcript_fixture_decodes_to_its_events() {
+/// Checks every excerpt under `fixtures/<agent>/` with `fx`; the number checked.
+fn check_all(agent: &str, fx: fn() -> Fx) -> usize {
     let mut seen = 0;
-    for version in std::fs::read_dir(FIXTURES).unwrap() {
+    for version in std::fs::read_dir(Path::new(FIXTURES).join(agent)).unwrap() {
         let version = version.unwrap().path();
         if !version.is_dir() {
             continue;
@@ -19,15 +19,27 @@ fn every_transcript_fixture_decodes_to_its_events() {
         for case in std::fs::read_dir(&version).unwrap() {
             let case = case.unwrap().path();
             if case.join("transcript.jsonl").exists() {
-                check(&case);
+                check(&case, &fx());
                 seen += 1;
             }
         }
     }
+    seen
+}
+
+#[test]
+fn every_claude_transcript_fixture_decodes_to_its_events() {
+    let seen = check_all("claude", Fx::new);
     assert!(seen >= 4, "{seen} transcript fixtures");
 }
 
-fn check(case: &Path) {
+#[test]
+fn every_agy_transcript_fixture_decodes_to_its_events() {
+    let seen = check_all("agy", Fx::agy);
+    assert!(seen >= 4, "{seen} transcript fixtures");
+}
+
+fn check(case: &Path, fx: &Fx) {
     let bytes = std::fs::read(case.join("transcript.jsonl")).unwrap();
     let meta: serde_json::Value =
         serde_json::from_slice(&std::fs::read(case.join("transcript.meta.json")).unwrap()).unwrap();
@@ -37,7 +49,6 @@ fn check(case: &Path) {
         "{}",
         case.display()
     );
-    let fx = Fx::new();
     fx.write(&bytes);
     let mut tail = fx.tail();
     assert_eq!(fx.settle(&mut tail), Step::Wait, "{}", case.display());
