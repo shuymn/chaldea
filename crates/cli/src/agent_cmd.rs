@@ -8,7 +8,7 @@
 //! `GET /api/events`, its summary only when the snapshot cannot be read, then
 //! `GET /api/threads/{thread_id}/screen`.
 //!
-//! `send`, `wait`, `inspect`, and `stop` take `@<name>` for a thread id
+//! `send`, `ready`, `wait`, `inspect`, and `stop` take `@<name>` for a thread id
 //! (`docs/design/r2-role-tag.md` D4), resolved before the command's first request.
 //!
 //! `task set` is `task_set` (`docs/design/o1-orchestration.md` D2). Inside a launched agent
@@ -1246,7 +1246,7 @@ pub(crate) enum Verb {
         text: String,
     },
     Ready {
-        thread: ThreadId,
+        thread: ThreadRef,
         launch: Option<LaunchId>,
         /// The cards to dismiss (`--dismiss-card`), which requires `launch`.
         dismiss: Vec<ApprovalId>,
@@ -1396,7 +1396,10 @@ fn run_verb(
             thread,
             launch,
             dismiss,
-        } => c.ready(thread, launch, dismiss, out, err),
+        } => match c.resolve(thread, err) {
+            Ok(t) => c.ready(t, launch, dismiss, out, err),
+            Err(code) => code,
+        },
         Verb::Key {
             thread,
             keys,
