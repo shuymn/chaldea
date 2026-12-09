@@ -210,18 +210,27 @@ pub(crate) fn no_query(req: &Request<Body>) -> Result<(), ApiError> {
 pub(crate) async fn threads(ctx: ReadCtx, req: Request<Body>) -> Result<Response<Body>, ApiError> {
     no_query(&req)?;
     let epoch = ctx.epoch().clone();
-    let threads = ctx
+    let (threads, live_named) = ctx
         .read(|tx, auth| {
             let scope = ReadScope::of(tx, auth, Action::ReadThreadList).map_err(store)?;
-            Ok(tx
-                .thread_infos()
-                .map_err(store)?
-                .into_iter()
-                .filter(|t| scope.thread(t.thread_id))
-                .collect())
+            let mut threads = Vec::new();
+            let mut live_named = Vec::new();
+            for (t, live) in tx.thread_list().map_err(store)? {
+                if scope.thread(t.thread_id) {
+                    if live {
+                        live_named.push(t.thread_id);
+                    }
+                    threads.push(t);
+                }
+            }
+            Ok((threads, live_named))
         })
         .await?;
-    json(&ThreadsResponse { epoch, threads })
+    json(&ThreadsResponse {
+        epoch,
+        threads,
+        live_named,
+    })
 }
 
 /// `GET /api/threads/{thread_id}`: the thread's [`ThreadSummary`](chaldea_core::sync::ThreadSummary),

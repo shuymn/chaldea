@@ -10,7 +10,7 @@ use chaldea_core::command::{CommandReceipt, ReceiptStatus};
 use chaldea_core::event::{EventEnvelope, TypedEvent};
 use chaldea_core::ids::{
     Actor, ApprovalId, CommandId, IdempotencyKey, InputId, LaunchId, Open, StreamId, SurfaceId,
-    ThreadId, Timestamp, TokenId, WorkspaceId, WorktreeId,
+    ThreadId, ThreadName, Timestamp, TokenId, WorkspaceId, WorktreeId,
 };
 use chaldea_core::input::{InputState, ReadinessMark};
 use chaldea_core::payload::{ApprovalRequested, SurfaceUpdate, VtSnapshotTaken, WorktreeChanged};
@@ -223,6 +223,12 @@ pub struct ReadTx<'a> {
     /// The enclosing `WriteTx`'s poison slot: a read error inside a job poisons it too.
     poison: Option<&'a RefCell<Option<StoreError>>>,
 }
+
+/// A launch `l` that has not exited, or whose death is not confirmed. Through [`LIVE_JOIN`],
+/// a thread `t` without a launch matches too, so `t.closed = 0 AND {OPEN_LAUNCH}` is a live
+/// thread (`docs/design/r2-role-tag.md` D2).
+const OPEN_LAUNCH: &str = "(l.exit_reason IS NULL OR l.death_confirmed = 0)";
+const LIVE_JOIN: &str = "LEFT JOIN proj_launches l ON l.launch_id = t.current_launch_id";
 
 /// Every input state; the exhaustive match below stops compiling when a state is added.
 const ALL_INPUT_STATES: [InputState; 8] = [
@@ -709,7 +715,21 @@ impl<'a> ReadTx<'a> {
     }
 
     fn thread_rows(&self, tail: &str, params: impl Params) -> Result<Vec<ThreadRow>, StoreError> {
-        type Raw = (
+        Ok(self
+            .thread_rows_and::<bool>("0", tail, params)?
+            .into_iter()
+            .map(|(t, _)| t)
+            .collect())
+    }
+
+    /// The rows of `proj_threads t {tail}`, each with the value of the expression `extra`.
+    fn thread_rows_and<T: rusqlite::types::FromSql>(
+        &self,
+        extra: &str,
+        tail: &str,
+        params: impl Params,
+    ) -> Result<Vec<(ThreadRow, T)>, StoreError> {
+        type Raw<T> = (
             String,
             String,
             String,
@@ -725,24 +745,28 @@ impl<'a> ReadTx<'a> {
             Option<String>,
             Option<String>,
             i64,
+            Option<String>,
+            T,
         );
-        let raws: Vec<Raw> = self.rows(
+        let raws: Vec<Raw<T>> = self.rows(
             &format!(
-                "SELECT thread_id, agent, cwd, workspace_id, parent_thread_id, role, closed, process_state,
-                   turn_state, task_state, attention, current_launch_id, session_id, transcript_path,
-                   registered_seq FROM proj_threads {tail}"
+                "SELECT t.thread_id, t.agent, t.cwd, t.workspace_id, t.parent_thread_id, t.role, t.closed,
+                   t.process_state, t.turn_state, t.task_state, t.attention, t.current_launch_id,
+                   t.session_id, t.transcript_path, t.registered_seq, t.name, {extra}
+                 FROM proj_threads t {tail}"
             ),
             params,
             |r| {
                 Ok((
                     r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?,
                     r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?, r.get(12)?, r.get(13)?, r.get(14)?,
+                    r.get(15)?, r.get(16)?,
                 ))
             },
         )?;
         raws.into_iter()
             .map(|r| {
-                Ok(ThreadRow {
+                let row = ThreadRow {
                     thread_id: ThreadId(parse_uuid(&r.0)?),
                     agent: parse_enum(&r.1)?,
                     cwd: r.2,
@@ -760,7 +784,12 @@ impl<'a> ReadTx<'a> {
                     session_id: r.12,
                     transcript_path: r.13,
                     registered_seq: to_u64(r.14)?,
-                })
+                    name: r
+                        .15
+                        .map(|n| ThreadName::from_str(&n).map_err(StoreError::decode))
+                        .transpose()?,
+                };
+                Ok((row, r.16))
             })
             .collect()
     }
@@ -785,6 +814,55 @@ impl<'a> ReadTx<'a> {
     /// A store error.
     pub fn threads(&self) -> Result<Vec<ThreadRow>, StoreError> {
         self.guard(|| self.thread_rows("ORDER BY registered_seq", []))
+    }
+
+    /// A live thread named `name` other than `except`, if any (`docs/design/r2-role-tag.md`
+    /// D2): not closed, and with no launch, a launch that has not exited, or an exit without
+    /// confirmed death. Reads through `proj_threads_name`, never the name's whole history.
+    ///
+    /// # Errors
+    ///
+    /// A store error.
+    pub fn name_blocker(
+        &self,
+        name: &ThreadName,
+        except: Option<ThreadId>,
+    ) -> Result<Option<ThreadId>, StoreError> {
+        self.guard(|| {
+            let t: Option<String> = sql(self
+                .conn
+                .query_row(
+                    &format!(
+                        "SELECT t.thread_id FROM proj_threads t {LIVE_JOIN}
+                         WHERE t.name = ?1 AND t.thread_id IS NOT ?2 AND t.closed = 0
+                           AND {OPEN_LAUNCH} LIMIT 1"
+                    ),
+                    rusqlite::params![name.as_str(), except.map(|t| t.to_string())],
+                    |r| r.get(0),
+                )
+                .optional())?;
+            t.map(|t| Ok(ThreadId(parse_uuid(&t)?))).transpose()
+        })
+    }
+
+    /// [`Self::thread_infos`], each with whether it is a live named thread (D2's predicate,
+    /// as [`Self::name_blocker`]).
+    ///
+    /// # Errors
+    ///
+    /// A store error.
+    pub fn thread_list(&self) -> Result<Vec<(ThreadInfo, bool)>, StoreError> {
+        self.guard(|| {
+            Ok(self
+                .thread_rows_and::<bool>(
+                    &format!("t.name IS NOT NULL AND t.closed = 0 AND {OPEN_LAUNCH}"),
+                    &format!("{LIVE_JOIN} ORDER BY t.registered_seq"),
+                    [],
+                )?
+                .iter()
+                .map(|(t, live)| (thread_info(t), *live))
+                .collect())
+        })
     }
 
     /// Every thread as the thread list and the host snapshot carry it, in registration order.
@@ -843,7 +921,7 @@ impl<'a> ReadTx<'a> {
     pub fn open_launches(&self) -> Result<Vec<LaunchRow>, StoreError> {
         self.guard(|| {
             self.launch_rows(
-                "WHERE exit_reason IS NULL OR death_confirmed = 0 ORDER BY thread_id, reserved_seq",
+                &format!("l WHERE {OPEN_LAUNCH} ORDER BY thread_id, reserved_seq"),
                 [],
             )
         })
@@ -1620,6 +1698,7 @@ fn thread_info(t: &ThreadRow) -> ThreadInfo {
         workspace_id: t.workspace_id.clone(),
         parent_thread_id: t.parent_thread_id,
         role: t.role,
+        name: t.name.clone(),
         closed: t.closed,
         process_state: t.state.process,
         turn_state: t.state.turn,

@@ -56,6 +56,14 @@ name = "orchestration"
 path = "tests/orchestration.rs"
 harness = false
 
+# `role_continue_script` (docs/design/r2-role-tag.md D6): `skills/chaldea-role/role-continue`
+# through zsh against the real `chaldea` and a foreground daemon of this binary whose agent
+# program is FakeCli.
+[[test]]
+name = "role_continue"
+path = "tests/role_continue.rs"
+harness = false
+
 [[test]]
 name = "daemon_macos"
 path = "tests/daemon_macos.rs"

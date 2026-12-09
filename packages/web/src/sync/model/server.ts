@@ -358,6 +358,7 @@ export class ModelServer {
       workspace_id: "ws-model",
       parent_thread_id: null,
       role: "standard",
+      name: null,
       closed: t.closed,
       process_state: t.axes.process,
       turn_state: t.axes.turn,

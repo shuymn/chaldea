@@ -230,23 +230,26 @@ fn approval() -> ApprovalRequested {
     }
 }
 
+/// The unnamed registration sample: its payload is the encoding from before names.
+fn registered() -> ThreadRegistered {
+    ThreadRegistered {
+        thread_id: THREAD,
+        agent: Agent::Claude,
+        cwd: "/work/chaldea".to_owned(),
+        workspace_id: WorkspaceId::from("ws-5f2c"),
+        parent_thread_id: None,
+        role: ThreadRole::Standard,
+        task: Some("Implement PR 1".to_owned()),
+        name: None,
+    }
+}
+
 /// One sample per kind, in `TypedEvent::KINDS` order.
 fn samples() -> Vec<(StreamId, TypedEvent)> {
     let host = StreamId::Host;
     let thread = StreamId::Thread(THREAD);
     vec![
-        (
-            host,
-            TypedEvent::ThreadRegistered(ThreadRegistered {
-                thread_id: THREAD,
-                agent: Agent::Claude,
-                cwd: "/work/chaldea".to_owned(),
-                workspace_id: WorkspaceId::from("ws-5f2c"),
-                parent_thread_id: None,
-                role: ThreadRole::Standard,
-                task: Some("Implement PR 1".to_owned()),
-            }),
-        ),
+        (host, TypedEvent::ThreadRegistered(registered())),
         (
             host,
             TypedEvent::ThreadClosed(ThreadClosed {
@@ -546,6 +549,7 @@ fn thread_info() -> ThreadInfo {
         workspace_id: WorkspaceId::from("ws-5f2c"),
         parent_thread_id: None,
         role: ThreadRole::Standard,
+        name: None,
         closed: false,
         process_state: ProcessState::Running,
         turn_state: TurnState::AwaitingApproval,
@@ -1029,6 +1033,52 @@ fn decode_cases_match_typed_event_decode() {
         assert!(names.contains(want), "golden/decode/{want} is missing");
     }
     assert_eq!(whys.len(), 4, "every outcome has a case: {whys:?}");
+}
+
+/// R2-C1 (`docs/design/r2-role-tag.md` D1): an unnamed registration keeps the encoding from
+/// before names byte for byte (also the committed `events/thread_registered.json`, checked by
+/// `golden_round_trip_for_every_kind`); a named one carries `name` and round-trips; `null`
+/// and an invalid name fail the payload, so the event is generic.
+#[test]
+fn thread_registered_name_wire() {
+    let unnamed = registered();
+    let before = r#"{"thread_id":"0193abcd-ef01-7000-8000-000000000001","agent":"claude","cwd":"/work/chaldea","workspace_id":"ws-5f2c","parent_thread_id":null,"role":"standard","task":"Implement PR 1"}"#;
+    let event = TypedEvent::ThreadRegistered(unnamed.clone());
+    assert_eq!(event.to_payload().unwrap().get(), before);
+
+    let named = ThreadRegistered {
+        name: Some("orchestrator".parse().unwrap()),
+        ..unnamed
+    };
+    let event = TypedEvent::ThreadRegistered(named);
+    let payload = event.to_payload().unwrap();
+    assert_eq!(
+        payload.get(),
+        format!(
+            "{},\"name\":\"orchestrator\"}}",
+            &before[..before.len() - 1]
+        )
+    );
+    let env = envelope(1, StreamId::Host, &event);
+    let text = serde_json::to_string(&env).unwrap();
+    let back: EventEnvelope = serde_json::from_str(&text).unwrap();
+    assert_eq!(TypedEvent::decode(&back), Ok(event));
+
+    let long = "a".repeat(65);
+    for bad in [
+        Value::Null,
+        Value::from("Orchestrator"),
+        Value::from(""),
+        Value::from(long.as_str()),
+        Value::from("-x"),
+    ] {
+        let mut p: Value = serde_json::from_str(before).unwrap();
+        p["name"] = bad.clone();
+        let mut env = env.clone();
+        env.payload = serde_json::value::to_raw_value(&p).unwrap();
+        let why = TypedEvent::decode(&env).map(|_| ()).map_err(|g| g.why);
+        assert_eq!(why, Err(GenericReason::PayloadInvalid), "{bad}");
+    }
 }
 
 #[test]

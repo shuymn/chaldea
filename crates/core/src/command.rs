@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use ts_rs::TS;
 
 use crate::canonical::CanonicalJson;
-use crate::ids::{Agent, ApprovalId, CommandId, InputId, LaunchId, ThreadId, TokenId};
+use crate::ids::{Agent, ApprovalId, CommandId, InputId, LaunchId, ThreadId, ThreadName, TokenId};
 use crate::input::key::KeyToken;
 use crate::input::{InputState, RejectReason};
 use crate::payload::{InputOrigin, WorktreeChanged};
@@ -120,6 +120,11 @@ pub struct SpawnArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub worktree: Option<WorktreeArgs>,
+    /// The thread's name (`docs/design/r2-role-tag.md` D3), owner only. Omitted when absent,
+    /// and an explicit `null` reads as omitted, so an unnamed spawn keeps its canonical form.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub name: Option<ThreadName>,
 }
 
 /// `spawn`'s worktree request.
@@ -427,5 +432,26 @@ mod tests {
             request_identity("stop", &CanonicalJson::of(&plain).unwrap()),
             request_identity("stop", &CanonicalJson::of(&asserted).unwrap())
         );
+    }
+    /// R2-C1 (`docs/design/r2-role-tag.md` D3): a spawn without `name`, and one with
+    /// `name: null`, hash to the identity stored before the field existed; a named spawn is
+    /// a request of its own.
+    #[test]
+    fn spawn_identity_fixture() {
+        // `request_identity("spawn", …)` of these arguments before `name` existed.
+        const BEFORE: &str = "8958d7bd8f90672683fd9000568973e6d3d22d31e8f5cfc71d83981216fca208";
+        let hex = |id: [u8; 32]| id.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let identity = |v: serde_json::Value| {
+            let a: SpawnArgs = serde_json::from_value(v).unwrap();
+            hex(request_identity("spawn", &CanonicalJson::of(&a).unwrap()))
+        };
+        let base = serde_json::json!({ "agent": "claude", "cwd": "/work/repo", "prompt": "hi" });
+        assert_eq!(identity(base.clone()), BEFORE);
+        let mut null = base.clone();
+        null["name"] = serde_json::Value::Null;
+        assert_eq!(identity(null), BEFORE);
+        let mut named = base;
+        named["name"] = serde_json::json!("orchestrator");
+        assert_ne!(identity(named), BEFORE);
     }
 }

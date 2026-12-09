@@ -329,6 +329,7 @@ pub fn registered(t: ThreadId, task: bool) -> NewEvent {
             parent_thread_id: None,
             role: ThreadRole::Standard,
             task: task.then(|| "the task".to_owned()),
+            name: None,
         }),
     )
 }

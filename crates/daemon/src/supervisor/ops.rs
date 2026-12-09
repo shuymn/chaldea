@@ -14,7 +14,9 @@ use chaldea_core::command::{
 };
 use chaldea_core::event::TypedEvent;
 use chaldea_core::http::ErrorCode;
-use chaldea_core::ids::{Actor, Agent, CommandId, IdempotencyKey, InputId, LaunchId, ThreadId};
+use chaldea_core::ids::{
+    Actor, Agent, CommandId, IdempotencyKey, InputId, LaunchId, ThreadId, ThreadName,
+};
 use chaldea_core::input::{InputInput, InputState, RejectReason};
 use chaldea_core::launch::{LaunchInput, plan};
 use chaldea_core::payload::{
@@ -123,6 +125,9 @@ pub(crate) enum LaunchKind {
         task: Option<String>,
         parent: Option<ThreadId>,
         worktree: Option<WorktreeArgs>,
+        /// The thread's name (`docs/design/r2-role-tag.md` D3), checked again in the
+        /// reservation job (D2). Never part of the launch plan.
+        name: Option<ThreadName>,
     },
     Resume {
         expected: LaunchId,
@@ -176,6 +181,7 @@ pub(crate) async fn launch_op(sup: Arc<Supervisor>, mut req: LaunchReq) -> Effec
         Some(a) => sup.cli_version(a).await,
         None => None,
     };
+    sup.pauses().at(Pause::BeforeReserve).await;
     // Step 2: the slot, its op lock taken by this op.
     // Step 3: the reservation job (it builds the plan from the thread it reads).
     let created_id = created.as_ref().map(|w| w.worktree_id.clone());
@@ -187,12 +193,15 @@ pub(crate) async fn launch_op(sup: Arc<Supervisor>, mut req: LaunchReq) -> Effec
         }
         other => {
             sup.remove(req.launch);
-            if let (Some(w), Recorded::Refused(JobError::Refused(e))) = (&created_id, &other)
+            if let Recorded::Refused(JobError::Refused(e)) = &other
                 && let Some(refused) = e.downcast_ref::<ApiError>()
             {
-                // The worktree guard refused and rolled the job back: the record, left
-                // `creating`, becomes `uncertain` in a job of its own (D7).
-                set_uncertain(&sup, w, req.command_id).await;
+                // A guard refused and rolled the job back (the worktree's, or the name's of
+                // `docs/design/r2-role-tag.md` D2): nothing is reserved. A record this
+                // command left `creating` becomes `uncertain` in a job of its own (D7).
+                if let Some(w) = &created_id {
+                    set_uncertain(&sup, w, req.command_id).await;
+                }
                 return EffectOutcome::Done(refused_result(refused));
             }
             return outcome_of(other).err().unwrap_or(EffectOutcome::Unrecorded);
@@ -514,8 +523,14 @@ fn reservation_job(
                 cwd,
                 task,
                 parent,
+                name,
                 ..
             } => {
+                if let Some(n) = name
+                    && tx.read().name_blocker(n, None)?.is_some()
+                {
+                    return Err(crate::http::refused(code(ErrorCode::NameActive)));
+                }
                 let ws = workspace
                     .clone()
                     .ok_or_else(|| refusal("no workspace id"))?;
@@ -538,6 +553,7 @@ fn reservation_job(
                         parent_thread_id: *parent,
                         role: ThreadRole::Standard,
                         task: task.clone(),
+                        name: name.clone(),
                     }),
                 );
                 if let Some(w) = &created {
@@ -581,6 +597,13 @@ fn reservation_job(
                 };
                 if prev.exit_reason.is_none() {
                     return Ok(Err(ErrorCode::LaunchLive));
+                }
+                // D2, before `death_unconfirmed` so a name conflict raises no
+                // `resume_blocked` (supervisor §2.2).
+                if let Some(n) = &t.name
+                    && r.name_blocker(n, Some(thread))?.is_some()
+                {
+                    return Err(crate::http::refused(code(ErrorCode::NameActive)));
                 }
                 let mut job = ThreadJob::new(
                     thread,

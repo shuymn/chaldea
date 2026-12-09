@@ -44,6 +44,7 @@ fn snapshot_with_cwd(cwd: &str) -> String {
             workspace_id: WorkspaceId("ws".into()),
             parent_thread_id: None,
             role: ThreadRole::Standard,
+            name: None,
             closed: false,
             process_state: ProcessState::Running,
             turn_state: TurnState::Idle,
@@ -390,7 +391,7 @@ fn last_failure_at_the_cutoff() {
     let slow = || Reply::Late(2_000, 503, r#"{"code":"busy","retry_after":1}"#.to_owned());
     let s = stub(slow, slow);
     let (code, out, err) = run(&s, |c, o, e| {
-        c.inspect_within(T, true, Duration::from_secs(5), o, e)
+        c.inspect_within(T, None, true, Duration::from_secs(5), o, e)
     });
     assert_eq!(code, ExitCode::Ok, "{err}");
     let v = checked(&out);
@@ -523,4 +524,71 @@ fn timeout_keeps_the_earlier_failure() {
     assert_eq!(checked(&out)["snapshot_error"]["code"], "internal");
     assert_eq!(attempts.get(), 2);
     assert!(paths(&s).is_empty());
+}
+
+/// `inspect @<name> --json` (`docs/design/r2-role-tag.md` D4) prints, as `list_entry`, the
+/// whole row of the list read that resolved the name, whether the snapshot is read or falls
+/// back to the summary; given by id, the output has no `list_entry`.
+#[test]
+fn named_inspect_carries_list_entry() {
+    use chaldea_core::http::ThreadsResponse;
+
+    use super::super::ThreadRef;
+
+    let entry = ThreadInfo {
+        thread_id: T,
+        agent: Open::Known(Agent::Codex),
+        cwd: "/work/named".into(),
+        workspace_id: WorkspaceId("ws".into()),
+        parent_thread_id: None,
+        role: ThreadRole::Standard,
+        name: Some("n".parse().unwrap()),
+        closed: false,
+        process_state: ProcessState::Exited,
+        turn_state: TurnState::Unknown,
+        task_state: TaskState::None,
+        attention: Vec::new(),
+    };
+    let list = serde_json::to_string(&ThreadsResponse {
+        epoch: Epoch("e".into()),
+        threads: vec![entry.clone()],
+        live_named: Vec::new(),
+    })
+    .unwrap();
+    let row = serde_json::to_value(&entry).unwrap();
+    for read in [true, false] {
+        let list = list.clone();
+        let s = Stub::serve(20, move |s: &Seen| match s.path.as_str() {
+            "/api/threads" => ok(list.clone()),
+            SNAPSHOT_PATH if read => ok(snapshot()),
+            SNAPSHOT_PATH => Reply::Json(408, error("request_timeout")),
+            SUMMARY_PATH => ok(running()),
+            SCREEN_PATH => ok(screen(L)),
+            p => Reply::Json(500, format!("unexpected {p}")),
+        });
+        let (code, out, err) = run(&s, |c, o, e| {
+            c.inspect(ThreadRef::Name("n".parse().unwrap()), true, o, e)
+        });
+        assert_eq!(code, ExitCode::Ok, "{err}");
+        let v = checked(&out);
+        if read {
+            assert_eq!(paths(&s), ["/api/threads", SNAPSHOT_PATH, SCREEN_PATH]);
+            assert_eq!(v["snapshot"]["thread"]["thread_id"], T.to_string());
+        } else {
+            assert_eq!(
+                paths(&s),
+                ["/api/threads", SNAPSHOT_PATH, SUMMARY_PATH, SCREEN_PATH]
+            );
+            assert_eq!(v["snapshot"], Value::Null);
+            assert_eq!(v["summary"]["thread_id"], T.to_string());
+        }
+        assert_eq!(v["list_entry"], row, "snapshot read: {read}");
+    }
+
+    let s = stub(
+        || Reply::Json(408, error("request_timeout")),
+        || ok(screen(L)),
+    );
+    let (_, out, _) = run(&s, inspect(true));
+    assert!(checked(&out).get("list_entry").is_none(), "{out}");
 }

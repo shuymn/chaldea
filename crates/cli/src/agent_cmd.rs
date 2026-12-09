@@ -8,6 +8,9 @@
 //! `GET /api/events`, its summary only when the snapshot cannot be read, then
 //! `GET /api/threads/{thread_id}/screen`.
 //!
+//! `send`, `wait`, `inspect`, and `stop` take `@<name>` for a thread id
+//! (`docs/design/r2-role-tag.md` D4), resolved before the command's first request.
+//!
 //! `task set` is `task_set` (`docs/design/o1-orchestration.md` D2). Inside a launched agent
 //! (D1) every command uses the launch's agent token and URL from its environment, never the
 //! state directory or the owner token file.
@@ -24,7 +27,7 @@ use chaldea_core::command::{
     StopResult, TaskSetArgs, TaskSetResult,
 };
 use chaldea_core::http::{ErrorBody, ErrorCode};
-use chaldea_core::ids::{Agent, ApprovalId, CommandId, InputId, LaunchId, ThreadId};
+use chaldea_core::ids::{Agent, ApprovalId, CommandId, InputId, LaunchId, ThreadId, ThreadName};
 use chaldea_core::input::encode::{Purpose, check};
 use chaldea_core::input::key::KeyToken;
 use chaldea_core::input::{MAX_PROMPT_BYTES, RejectReason};
@@ -36,6 +39,9 @@ use serde::Serialize;
 
 use crate::client::{self, Discovery, Response};
 use crate::poll::poll_until_with;
+
+pub use names::ThreadRef;
+pub(crate) use names::thread_ref;
 
 /// How long a command is sent again before the CLI gives up: the daemon's own deadline (30 s)
 /// plus its reply grace, with room for a retry.
@@ -610,6 +616,9 @@ impl Client<'_> {
                 print(out, &v);
                 launch_outcome(v.outcome, err)
             }
+            Err(CommandEnd::Refused(_, Some(ErrorCode::NameActive))) => {
+                self.name_active(args.name.as_ref(), None, err)
+            }
             Err(CommandEnd::Ended(End::Timeout)) if worktree => {
                 say(
                     err,
@@ -683,6 +692,9 @@ impl Client<'_> {
             }
             Err(CommandEnd::Refused(_, Some(ErrorCode::DeathUnconfirmed))) => {
                 self.pinned_unconfirmed(cutoff, t, l, err)
+            }
+            Err(CommandEnd::Refused(_, Some(ErrorCode::NameActive))) => {
+                self.name_active(None, Some(t), err)
             }
             Err(e @ CommandEnd::Refused(_, Some(ErrorCode::PromptRejected))) => {
                 let code = not_done(e, err);
@@ -925,7 +937,7 @@ impl Client<'_> {
     /// D5), against one cutoff.
     pub(crate) fn wait(
         &self,
-        t: ThreadId,
+        t: impl Into<ThreadRef>,
         until: Until,
         input: Option<InputId>,
         timeout: Duration,
@@ -936,6 +948,10 @@ impl Client<'_> {
         let Some(at) = (self.now)().checked_add(timeout) else {
             say(err, "the timeout is too long");
             return ExitCode::Usage;
+        };
+        let t = match self.resolve_until(t.into(), at, false, err) {
+            Ok(t) => t,
+            Err(code) => return code,
         };
         let cond = |s: &ThreadSummary| {
             let exited = s.process_state == ProcessState::Exited;
@@ -1218,6 +1234,7 @@ pub(crate) enum Verb {
         prompt: Option<String>,
         task: Option<String>,
         worktree: Option<chaldea_core::command::WorktreeArgs>,
+        name: Option<ThreadName>,
     },
     Resume {
         thread: ThreadId,
@@ -1225,7 +1242,7 @@ pub(crate) enum Verb {
         launch: Option<LaunchId>,
     },
     Send {
-        thread: ThreadId,
+        thread: ThreadRef,
         text: String,
     },
     Ready {
@@ -1250,7 +1267,7 @@ pub(crate) enum Verb {
     /// `stop`, of launch `launch` only when given; with `assume_dead`, the assertion for it,
     /// or the preview without one.
     Stop {
-        thread: ThreadId,
+        thread: ThreadRef,
         launch: Option<LaunchId>,
         assume_dead: bool,
     },
@@ -1260,13 +1277,13 @@ pub(crate) enum Verb {
         launch: Option<LaunchId>,
     },
     Wait {
-        thread: ThreadId,
+        thread: ThreadRef,
         until: Until,
         input: Option<InputId>,
         timeout: Duration,
     },
     Inspect {
-        thread: ThreadId,
+        thread: ThreadRef,
         json: bool,
     },
     /// `task set`; without `thread`, the launch's own thread (an agent token only).
@@ -1340,6 +1357,7 @@ fn run_verb(
             prompt,
             task,
             worktree,
+            name,
         } => {
             let cwd = match cwd.map_or_else(std::env::current_dir, std::path::absolute) {
                 Ok(p) => p,
@@ -1359,6 +1377,7 @@ fn run_verb(
                     prompt,
                     task,
                     worktree,
+                    name,
                 },
                 out,
                 err,
@@ -1369,7 +1388,10 @@ fn run_verb(
             prompt,
             launch,
         } => c.resume(thread, prompt, launch, out, err),
-        Verb::Send { thread, text } => c.send(thread, text, out, err),
+        Verb::Send { thread, text } => match c.resolve(thread, err) {
+            Ok(t) => c.send(t, text, out, err),
+            Err(code) => code,
+        },
         Verb::Ready {
             thread,
             launch,
@@ -1400,14 +1422,13 @@ fn run_verb(
         // pages and POSTs nothing.
         Verb::Stop {
             thread,
-            launch: None,
-            assume_dead: true,
-        } => c.preview(thread, out, err),
-        Verb::Stop {
-            thread,
             launch,
             assume_dead,
-        } => c.stop(thread, launch, assume_dead, out, err),
+        } => match (c.resolve(thread, err), launch, assume_dead) {
+            (Err(code), ..) => code,
+            (Ok(t), None, true) => c.preview(t, out, err),
+            (Ok(t), launch, assume_dead) => c.stop(t, launch, assume_dead, out, err),
+        },
         Verb::Close {
             thread,
             stop,
@@ -1459,6 +1480,7 @@ fn run_verb(
 
 mod input_wait;
 mod inspect;
+mod names;
 mod preview;
 mod task_report;
 

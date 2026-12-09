@@ -743,6 +743,7 @@ fn prompt_checked_first() {
             prompt: Some(prompt.to_owned()),
             task: None,
             worktree: None,
+            name: None,
         };
         let looked = AtomicUsize::new(0);
         let discover = || {
@@ -768,6 +769,7 @@ fn spawn_worktree_cutoff() {
         prompt: None,
         task: None,
         worktree,
+        name: None,
     };
     let wt = Some(chaldea_core::command::WorktreeArgs {
         base_ref: Some("main".to_owned()),
@@ -935,6 +937,7 @@ fn send_prints_the_input() {
 }
 
 mod inspect;
+mod names;
 mod preview;
 mod wait_input;
 mod wait_task;

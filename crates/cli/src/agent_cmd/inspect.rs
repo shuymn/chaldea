@@ -12,11 +12,11 @@ use chaldea_core::http::{ErrorBody, ErrorCode};
 use chaldea_core::ids::{Epoch, LaunchId, StreamId, ThreadId};
 use chaldea_core::state::AttentionCause;
 use chaldea_core::sync::{
-    EventsResponse, InspectOutput, ScreenResponse, StreamSnapshot, ThreadSnapshot,
+    EventsResponse, InspectOutput, ScreenResponse, StreamSnapshot, ThreadInfo, ThreadSnapshot,
 };
 use chaldea_daemon::lifecycle::ExitCode;
 
-use super::{Client, End, Req, code_name, print, say, wire};
+use super::{COMMAND_CUTOFF, Client, End, Req, ThreadRef, code_name, print, say, wire};
 
 /// The cutoff of each of the three reads, above the daemon's 5 s read deadline so that its
 /// own 408 arrives first.
@@ -266,18 +266,22 @@ impl Client<'_> {
     /// 4 when the summary read ran out of time.
     pub(crate) fn inspect(
         &self,
-        t: ThreadId,
+        t: impl Into<ThreadRef>,
         json: bool,
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> ExitCode {
-        self.inspect_within(t, json, READ_CUTOFF, out, err)
+        match self.resolve_listed(t.into(), self.cutoff(COMMAND_CUTOFF), true, err) {
+            Ok((t, list_entry)) => self.inspect_within(t, list_entry, json, READ_CUTOFF, out, err),
+            Err(code) => code,
+        }
     }
 
     /// [`Client::inspect`] with `within` as each read's cutoff.
     pub(crate) fn inspect_within(
         &self,
         t: ThreadId,
+        list_entry: Option<ThreadInfo>,
         json: bool,
         within: Duration,
         out: &mut dyn Write,
@@ -290,6 +294,7 @@ impl Client<'_> {
             screen: None,
             snapshot_error: None,
             screen_error: None,
+            list_entry,
         };
         let launch: Option<LaunchId> = match self.snapshot_read(t, within) {
             SnapshotRead::Read(s) => {

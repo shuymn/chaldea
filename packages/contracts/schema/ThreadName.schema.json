@@ -1,0 +1,6 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+  "title": "ThreadName",
+  "type": "string"
+}

@@ -7,6 +7,9 @@
 //!
 //! O1-C10 `wait_until_task_e2e`: a foreground daemon of this binary whose agent program is
 //! FakeCli, driven through `chaldea task set` and `chaldea wait --until task`.
+//!
+//! R2-C7 `name_addressing_respects_grant` (`docs/design/r2-role-tag.md` D4): `@<name>`
+//! through the real list route, for the owner and for a launched agent's token.
 
 mod support;
 
@@ -25,11 +28,17 @@ use support::{Proc, WAIT, marked_dir, request_complete, run_to_exit, state};
 /// The first argument that makes this binary the worker a daemon launches
 /// ([`worker_reports_from_launch_env`]).
 const WORKER: &str = "--o1-worker";
+/// The first argument that makes this binary a launched agent that saves its launch
+/// environment ([`name_addressing_respects_grant`]).
+const ENV_SAVER: &str = "--r2-env-saver";
 
 fn main() {
     let args: Vec<std::ffi::OsString> = std::env::args_os().collect();
     if args.get(1).is_some_and(|a| a == WORKER) {
         worker(&args[2..]);
+    }
+    if args.get(1).is_some_and(|a| a == ENV_SAVER) {
+        env_saver(&args[2..]);
     }
     run_cases(&[
         Case {
@@ -43,6 +52,10 @@ fn main() {
         Case {
             name: "worker_reports_from_launch_env",
             run: worker_reports_from_launch_env,
+        },
+        Case {
+            name: "name_addressing_respects_grant",
+            run: name_addressing_respects_grant,
         },
     ]);
 }
@@ -527,5 +540,167 @@ fn worker_reports_from_launch_env() {
     assert_eq!(set[0]["payload"]["by"], format!("thread:{t}"));
     let (code, _, err) = agent(&labels, &d.path, &["stop", &t]);
     assert_eq!(code, 0, "{err}");
+    assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
+}
+
+// ---- R2-C7 ------------------------------------------------------------------------------------
+
+/// The launched agent of [`name_addressing_respects_grant`]: writes its agent token to
+/// `<dir>/<CHALDEA_THREAD_ID>`, then stays alive for up to 60 s so its launch stays current.
+fn env_saver(args: &[std::ffi::OsString]) -> ! {
+    let (Some(dir), Ok(t), Ok(token)) = (
+        args.first(),
+        std::env::var("CHALDEA_THREAD_ID"),
+        std::env::var("CHALDEA_AGENT_TOKEN"),
+    ) else {
+        std::process::exit(2);
+    };
+    let path = Path::new(dir).join(t);
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, token).unwrap();
+    std::fs::rename(&tmp, &path).unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(60));
+    std::process::exit(0);
+}
+
+/// A recording stand-in on `127.0.0.1` for the daemon at `daemon`: forwards
+/// `GET /api/threads` with the request's bearer, answers anything else 500, and records the
+/// request line of each.
+struct Recorder {
+    port: u16,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl Recorder {
+    fn start(daemon: u16) -> Recorder {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let s = seen.clone();
+        std::thread::spawn(move || {
+            for c in listener.incoming() {
+                let Ok(mut c) = c else { return };
+                let Some(req) = support::read_request(&mut c) else {
+                    s.lock().unwrap().push("(unreadable)".to_owned());
+                    continue;
+                };
+                let line = format!("{} {}", req.method, req.path);
+                s.lock().unwrap().push(line.clone());
+                let token = req
+                    .authorization
+                    .first()
+                    .and_then(|a| a.strip_prefix("Bearer "))
+                    .unwrap_or_default()
+                    .to_owned();
+                let (status, out) = if line == "GET /api/threads" {
+                    request_complete(daemon, "GET", "/api/threads", &token, None)
+                } else {
+                    (500, r#"{"code":"internal"}"#.to_owned())
+                };
+                let _ = write!(
+                    c,
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
+                    out.len()
+                );
+            }
+        });
+        Recorder { port, seen }
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut *self.seen.lock().unwrap())
+    }
+}
+
+/// R2-C7 `name_addressing_respects_grant`: through the real list route, the owner's
+/// `inspect @<name> --json` prints the named thread after an `@<name>: <id>` line; a name with
+/// no thread prints exactly `chaldea: no thread named <name>` and nothing else, exit 1; a
+/// launched agent's `send @<name>` for a named thread outside its grant prints the same line,
+/// and only the list read reaches the daemon.
+fn name_addressing_respects_grant() {
+    let labels = Labels::new();
+    let d = state();
+    let cwd = tempfile::tempdir().unwrap();
+    let saved = tempfile::tempdir().unwrap();
+    let argv = vec![
+        std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
+        ENV_SAVER.to_owned(),
+        saved.path().to_string_lossy().into_owned(),
+    ];
+    let json = serde_json::to_string(&argv).unwrap();
+    let mut daemon = Proc::spawn(&mut cmd(
+        &labels,
+        &d.path,
+        &["daemon", "run"],
+        &[(AGENT_PROGRAM, OsStr::new(&json))],
+    ));
+    let port = daemon.serving();
+    let spawn = |name: Option<&str>| {
+        let mut args = vec!["spawn", "--agent", "codex", "--cwd"];
+        let path = cwd.path().to_string_lossy().into_owned();
+        args.push(&path);
+        if let Some(n) = name {
+            args.extend(["--name", n]);
+        }
+        let (code, v, err) = agent(&labels, &d.path, &args);
+        assert_eq!(code, 0, "{err}");
+        v["thread_id"].as_str().unwrap().to_owned()
+    };
+    let named = spawn(Some("target"));
+    let other = spawn(None);
+
+    let (code, out, err) = run_to_exit(&mut cmd(
+        &labels,
+        &d.path,
+        &["inspect", "@target", "--json"],
+        &[],
+    ));
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(err, format!("@target: {named}\n"));
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["thread_id"], named.as_str(), "{v}");
+    assert_eq!(v["snapshot"]["thread"]["name"], "target", "{v}");
+
+    let (code, out, err) = run_to_exit(&mut cmd(
+        &labels,
+        &d.path,
+        &["inspect", "@nosuch", "--json"],
+        &[],
+    ));
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (1, "", "chaldea: no thread named nosuch\n")
+    );
+
+    // The other thread's agent: `target` is outside its grant.
+    let token_file = saved.path().join(&other);
+    let start = std::time::Instant::now();
+    while !token_file.exists() {
+        assert!(start.elapsed() < WAIT, "the launched agent saved no token");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let token = std::fs::read_to_string(&token_file).unwrap();
+    let recorder = Recorder::start(port);
+    let url = format!("http://127.0.0.1:{}", recorder.port);
+    let mut c = chaldea(
+        &labels,
+        &[OsStr::new("send"), OsStr::new("@target"), OsStr::new("hi")],
+    );
+    c.env("CHALDEA_AGENT_TOKEN", &token)
+        .env("CHALDEA_URL", &url)
+        .env("CHALDEA_THREAD_ID", &other);
+    let (code, out, err) = run_to_exit(&mut c);
+    assert_eq!(
+        (code, out.as_str(), err.as_str()),
+        (1, "", "chaldea: no thread named target\n")
+    );
+    assert_eq!(recorder.take(), vec!["GET /api/threads".to_owned()]);
+    for t in [&named, &other] {
+        let (code, _, err) = agent(&labels, &d.path, &["stop", t]);
+        assert_eq!(code, 0, "{err}");
+    }
     assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
 }

@@ -197,6 +197,11 @@
           "const": "card_open",
           "description": "409: `ready` while the launch's open cards are not exactly the cards it dismisses\n(none for a plain `ready`).",
           "type": "string"
+        },
+        {
+          "const": "name_active",
+          "description": "409: a named `spawn`, or a `resume` of a named thread, while another thread of the\nname is live (`docs/design/r2-role-tag.md` D2).",
+          "type": "string"
         }
       ]
     }

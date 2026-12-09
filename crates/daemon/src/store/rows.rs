@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use chaldea_core::command::CommandResult;
 use chaldea_core::ids::{
-    Actor, Agent, ApprovalId, InputId, LaunchId, StreamId, ThreadId, Timestamp, TokenId,
-    WorkspaceId, WorktreeId,
+    Actor, Agent, ApprovalId, InputId, LaunchId, StreamId, ThreadId, ThreadName, Timestamp,
+    TokenId, WorkspaceId, WorktreeId,
 };
 use chaldea_core::input::{InputState, ReadinessMark};
 use chaldea_core::payload::{
@@ -37,6 +37,8 @@ pub struct ThreadRow {
     pub transcript_path: Option<String>,
     /// The host-stream `seq` of `thread_registered`.
     pub registered_seq: u64,
+    /// `thread_registered.name`.
+    pub name: Option<ThreadName>,
 }
 
 /// A launch's projection row, with its gate evidence.

@@ -948,6 +948,7 @@ function applyEvent(copy: Copy, e: EventEnvelope): Copy {
             workspace_id: p.workspace_id,
             parent_thread_id: p.parent_thread_id,
             role: p.role,
+            name: p.name ?? null,
             closed: false,
             process_state: "exited",
             turn_state: "unknown",

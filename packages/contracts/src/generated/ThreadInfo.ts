@@ -4,11 +4,16 @@ import type { AttentionCause } from "./AttentionCause";
 import type { ProcessState } from "./ProcessState";
 import type { TaskState } from "./TaskState";
 import type { ThreadId } from "./ThreadId";
+import type { ThreadName } from "./ThreadName";
 import type { ThreadRole } from "./ThreadRole";
 import type { TurnState } from "./TurnState";
 import type { WorkspaceId } from "./WorkspaceId";
 
-export type ThreadInfo = { thread_id: ThreadId, agent: Agent | string, cwd: string, workspace_id: WorkspaceId, parent_thread_id: ThreadId | null, role: ThreadRole, closed: boolean, process_state: ProcessState, turn_state: TurnState, task_state: TaskState,
+export type ThreadInfo = { thread_id: ThreadId, agent: Agent | string, cwd: string, workspace_id: WorkspaceId, parent_thread_id: ThreadId | null, role: ThreadRole,
+/**
+ * `thread_registered.name`; `null` when unnamed.
+ */
+name: ThreadName | null, closed: boolean, process_state: ProcessState, turn_state: TurnState, task_state: TaskState,
 /**
  * Sorted.
  */

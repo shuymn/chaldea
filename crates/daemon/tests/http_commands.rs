@@ -857,7 +857,7 @@ async fn reserved_handler_replies_are_500() {
 }
 
 /// Every `ErrorCode` with the status it is sent with, written out from §2.9.
-const CODES: [(&str, u16); 22] = [
+const CODES: [(&str, u16); 23] = [
     ("misdirected_request", 421),
     ("origin_rejected", 403),
     ("unauthorized", 401),
@@ -880,17 +880,19 @@ const CODES: [(&str, u16); 22] = [
     ("store_failed", 503),
     ("outcome_unknown", 503),
     ("internal", 500),
+    ("name_active", 409),
 ];
 
 /// The codes a handler may reply with (§2.8 "Handler replies"); every other code belongs to
 /// the runner, the guard, or the store.
-const HANDLER_CODES: [&str; 6] = [
+const HANDLER_CODES: [&str; 7] = [
     "bad_args",
     "forbidden",
     "not_found",
     "busy",
     "shutting_down",
     "internal",
+    "name_active",
 ];
 
 /// The handler codes whose reply carries `retry_after` (every other one omits it).
@@ -917,6 +919,9 @@ async fn handler_replies_follow_the_code_table() {
         ("busy", 503, Some(1)),
         ("shutting_down", 503, Some(1)),
         ("forbidden", 403, Some(1)),
+        // `name_active` with a retry time, and at another status.
+        ("name_active", 409, Some(1)),
+        ("name_active", 400, None),
     ]);
     for (code, status, retry_after) in cases {
         let usable = HANDLER_CODES.contains(&code)

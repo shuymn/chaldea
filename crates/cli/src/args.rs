@@ -4,11 +4,11 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use chaldea_core::ids::{Agent, InputId, LaunchId, ThreadId};
+use chaldea_core::ids::{Agent, InputId, LaunchId, ThreadId, ThreadName};
 use chaldea_core::state::TaskState;
 use clap::{Parser, Subcommand};
 
-pub use crate::agent_cmd::Until;
+pub use crate::agent_cmd::{ThreadRef, Until};
 
 /// Chaldea: a PTY-launched AI coding agent client and control plane.
 #[derive(Debug, Parser)]
@@ -59,6 +59,11 @@ pub enum Command {
         /// The commit the worktree's branch starts at (else `HEAD`).
         #[arg(long, value_name = "REF", requires = "worktree")]
         base: Option<String>,
+        /// Name the thread ([a-z0-9][a-z0-9_-]{0,63}; owner only). Refused while another
+        /// thread of the name is live; `send`, `wait`, `inspect`, and `stop` then take
+        /// `@<name>` for its id.
+        #[arg(long)]
+        name: Option<ThreadName>,
     },
     /// Start a thread's agent CLI again on its session.
     Resume {
@@ -79,8 +84,8 @@ pub enum Command {
     /// Prints the input and its state. A prompt written and not confirmed by the CLI is shown
     /// `unconfirmed` and never sent again.
     Send {
-        #[arg(value_parser = crate::agent_cmd::thread_id)]
-        thread: ThreadId,
+        #[arg(value_parser = crate::agent_cmd::thread_ref)]
+        thread: ThreadRef,
         /// The prompt.
         text: String,
     },
@@ -135,8 +140,8 @@ pub enum Command {
     /// 1 when the history could not be read completely); with `--launch`, confirm as the
     /// owner that its processes ended (exit 0).
     Stop {
-        #[arg(value_parser = crate::agent_cmd::thread_id)]
-        thread: ThreadId,
+        #[arg(value_parser = crate::agent_cmd::thread_ref)]
+        thread: ThreadRef,
         /// Review, or with `--launch` confirm, the end of the current launch's processes.
         #[arg(long)]
         assume_dead: bool,
@@ -162,8 +167,8 @@ pub enum Command {
     /// Exits 0 when the thread's state was read (a missing screen included), 1 when it could
     /// not be read, and 4 when its summary read did not finish in time.
     Inspect {
-        #[arg(value_parser = crate::agent_cmd::thread_id)]
-        thread: ThreadId,
+        #[arg(value_parser = crate::agent_cmd::thread_ref)]
+        thread: ThreadRef,
         /// Print one JSON object (`InspectOutput`).
         #[arg(long)]
         json: bool,
@@ -181,8 +186,8 @@ pub enum Command {
     /// seen but its report could not be read. With `--input`, it passes over a report made
     /// before that input and waits for a later one.
     Wait {
-        #[arg(value_parser = crate::agent_cmd::thread_id)]
-        thread: ThreadId,
+        #[arg(value_parser = crate::agent_cmd::thread_ref)]
+        thread: ThreadRef,
         /// The condition (default `exited`; with `--input`, `idle` by default, or `task`).
         #[arg(long, value_enum)]
         until: Option<Until>,

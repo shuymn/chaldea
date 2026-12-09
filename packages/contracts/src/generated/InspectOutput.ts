@@ -2,6 +2,7 @@
 import type { ErrorBody } from "./ErrorBody";
 import type { ScreenResponse } from "./ScreenResponse";
 import type { ThreadId } from "./ThreadId";
+import type { ThreadInfo } from "./ThreadInfo";
 import type { ThreadSnapshot } from "./ThreadSnapshot";
 import type { ThreadSummary } from "./ThreadSummary";
 
@@ -16,4 +17,10 @@ export type InspectOutput = { thread_id: ThreadId, snapshot: ThreadSnapshot | nu
 /**
  * `launch_changed` when the screen is of another launch than the one read.
  */
-screen_error: ErrorBody | null, };
+screen_error: ErrorBody | null,
+/**
+ * The thread's entry in the `GET /api/threads` read that resolved `inspect @<name>`
+ * (`docs/design/r2-role-tag.md` D4), so its agent, path, and name are known when only
+ * the summary could be read. Absent when the thread was given by id.
+ */
+list_entry?: ThreadInfo | null, };

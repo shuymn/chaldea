@@ -11,7 +11,8 @@ use crate::adapter::HostOs;
 use crate::event::EventEnvelope;
 use crate::http::ErrorBody;
 use crate::ids::{
-    Actor, Agent, Epoch, InputId, LaunchId, Open, StreamId, ThreadId, Timestamp, WorkspaceId,
+    Actor, Agent, Epoch, InputId, LaunchId, Open, StreamId, ThreadId, ThreadName, Timestamp,
+    WorkspaceId,
 };
 use crate::input::InputState;
 use crate::payload::{
@@ -143,6 +144,8 @@ pub struct ThreadInfo {
     pub workspace_id: WorkspaceId,
     pub parent_thread_id: Option<ThreadId>,
     pub role: ThreadRole,
+    /// `thread_registered.name`; `null` when unnamed.
+    pub name: Option<ThreadName>,
     pub closed: bool,
     pub process_state: ProcessState,
     pub turn_state: TurnState,
@@ -559,6 +562,12 @@ pub struct InspectOutput {
     pub snapshot_error: Option<ErrorBody>,
     /// `launch_changed` when the screen is of another launch than the one read.
     pub screen_error: Option<ErrorBody>,
+    /// The thread's entry in the `GET /api/threads` read that resolved `inspect @<name>`
+    /// (`docs/design/r2-role-tag.md` D4), so its agent, path, and name are known when only
+    /// the summary could be read. Absent when the thread was given by id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub list_entry: Option<ThreadInfo>,
 }
 
 #[cfg(test)]

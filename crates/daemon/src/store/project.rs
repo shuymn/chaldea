@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chaldea_core::event::TypedEvent;
 use chaldea_core::ids::Open;
-use chaldea_core::ids::{StreamId, ThreadId};
+use chaldea_core::ids::{StreamId, ThreadId, ThreadName};
 use chaldea_core::input::InputState;
 use chaldea_core::payload::{HumanWriteOrigin, InputInitialState, SourceKind, SurfaceScope};
 use chaldea_core::state::{AttentionCause, StatusChanged, ThreadState};
@@ -107,8 +107,8 @@ pub(crate) fn apply(p: &mut ProjectionTx<'_>, e: &StoredEvent) -> Result<(), Sto
             let state = ThreadState::registered(r.task.is_some());
             p.exec(
                 "INSERT INTO proj_threads (thread_id, agent, cwd, workspace_id, parent_thread_id, role, closed,
-                   process_state, turn_state, task_state, attention, registered_seq)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9, '[]', ?10)",
+                   process_state, turn_state, task_state, attention, registered_seq, name)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9, '[]', ?10, ?11)",
                 rusqlite::params![
                     r.thread_id.to_string(),
                     enum_text(&r.agent),
@@ -120,6 +120,7 @@ pub(crate) fn apply(p: &mut ProjectionTx<'_>, e: &StoredEvent) -> Result<(), Sto
                     enum_text(&state.turn),
                     enum_text(&state.task),
                     seq,
+                    r.name.as_ref().map(ThreadName::as_str),
                 ],
             )?;
         }

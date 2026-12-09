@@ -228,6 +228,7 @@ fn reserve(d: &Daemon, agent: Agent) -> Launch {
             parent_thread_id: None,
             role: ThreadRole::Standard,
             task: None,
+            name: None,
         }),
         t,
         None,

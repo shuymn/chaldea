@@ -1,0 +1,36 @@
+---
+name: chaldea-role
+description: Work as a named role whose memory lives in `roles/<name>/`. Use when a prompt is "<name>, continue", or an instruction names a role to start or work as.
+---
+
+# Chaldea Role
+
+A role is a job the owner keeps delegating to, across threads and days. Its memory is the files in `roles/<name>/` at the repository root; the daemon keeps only the thread's name. You may be a fresh thread with no recollection: the files are the whole handoff.
+
+## Start of every turn
+
+1. Read `roles/<name>/brief.md` (what the role is for, its limits) and `roles/<name>/state.md` (where the work stands, pending decisions). On a first start, create `state.md` from the prompt's instruction.
+2. If the prompt is an answer `<id>: <option>`, match it to the pending decision `<id>` in `state.md`, record the answer there, and carry on from it.
+3. If the prompt is "<name>, continue" and `state.md` lists a pending decision, report that decision again (below) with the same id, question, and every option from `state.md`, and end the turn: the owner has not answered it yet.
+
+## End of every turn
+
+1. Write `state.md` with your file tools, so a new thread can pick up from it alone: what is done, what is next, and each pending decision with its id, question, and options.
+2. Report exactly one of these, as a standalone `chaldea task set …` shell call (one command on its own, so the owner's allow rule covers it and no permission card opens):
+   - **A pending owner decision:** `chaldea task set blocked --summary "<id>: <question> Options: <option>, <option>."`, then end the turn. The summary carries the question and every option, so the owner can answer from it alone. The id is `D-` and four hex digits you choose yourself, written directly with no command, and unused in `state.md`. The owner answers with a prompt `<id>: <option>`. This report is your only channel to the owner: a question tool (such as `AskUserQuestion`) blocks the terminal where the owner never sees it.
+   - **The asked work ended:** `chaldea task set completed --summary "<one line>"`.
+   - **The asked work cannot end:** `chaldea task set failed --summary "<why>"`.
+
+The summary is at most 4 KiB; longer detail stays in `state.md` and the repository.
+
+## Owner's setup (once per repository)
+
+- Copy this directory to `.claude/skills/chaldea-role/` in the repository (or `~/.claude/skills/chaldea-role/` for every repository), and add one line to the repository's `CLAUDE.md`: "Roles live in `roles/<name>/`; follow the `chaldea-role` skill."
+- In the repository's `.claude/settings.json`, allow `chaldea task set` and writes under `roles/`, so the role reports and records without a permission card.
+- Put `skills/chaldea-role/` on `PATH` for `role-continue` (POSIX `sh`; needs `chaldea` and `jq`).
+- Write `roles/<name>/brief.md`. Start the role with `role-continue <name> --agent <agent> --cwd <repository> --prompt "<name>, start: <instruction>"`; afterwards `role-continue <name>` alone starts a new thread with the last thread's agent and path and the prompt "<name>, continue". It refuses while a thread of the name is live, naming it (for an exit whose end is unconfirmed, with the `chaldea stop <thread> --assume-dead` preview).
+- After each prompt, run the `chaldea wait <thread> --until task --input <input>` that `role-continue` printed (after `chaldea send @<name> "<id>: <option>"`, use the thread `send` printed for `@<name>` and its `input_id`). Keep one prompt outstanding:
+  - Exit 0 with `task_summary`: the role's report.
+  - Exit 0 without it: the thread needs you (an open card or attention). Look with `chaldea inspect <thread>`, resolve it, then wait again on the same input.
+  - Exit 4: a timeout. Wait again on the same input before the next prompt.
+  - Exit 1: the wait could not read the thread's state, or the launch exited.

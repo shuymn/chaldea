@@ -53,6 +53,7 @@ pub fn register(t: ThreadId, agent: Agent) -> NewEvent {
             parent_thread_id: None,
             role: ThreadRole::Standard,
             task: None,
+            name: None,
         }),
     )
 }

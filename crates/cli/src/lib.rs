@@ -253,7 +253,7 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
         Ok(d) => d,
         Err(e) => return fail(&format!("the state directory cannot be resolved: {e}")),
     };
-    match verb(cli.command) {
+    match verb(cli.command).map_err(|c| *c) {
         Ok(v) => agent_cmd::run(
             &agent_cmd::Conn::Owner {
                 dir: state_dir,
@@ -295,9 +295,9 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
 }
 
 /// The agent command `c` is, or `c` itself for `daemon` and `open`.
-fn verb(c: Command) -> Result<agent_cmd::Verb, Command> {
+fn verb(c: Command) -> Result<agent_cmd::Verb, Box<Command>> {
     Ok(match c {
-        c @ (Command::Daemon { .. } | Command::Open { .. }) => return Err(c),
+        c @ (Command::Daemon { .. } | Command::Open { .. }) => return Err(Box::new(c)),
         Command::Spawn {
             agent,
             cwd,
@@ -305,12 +305,14 @@ fn verb(c: Command) -> Result<agent_cmd::Verb, Command> {
             task,
             worktree,
             base,
+            name,
         } => agent_cmd::Verb::Spawn {
             agent: agent.into(),
             cwd,
             prompt,
             task,
             worktree: worktree.then_some(chaldea_core::command::WorktreeArgs { base_ref: base }),
+            name,
         },
         Command::Resume {
             thread,

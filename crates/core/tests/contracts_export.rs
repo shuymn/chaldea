@@ -35,6 +35,7 @@ use chaldea_core::http::{
     CommandRequest, ErrorBody, PairCodeResponse, PairRequest, PairResponse, ThreadsResponse,
     WorktreesResponse, WsTicketRequest, WsTicketResponse,
 };
+use chaldea_core::ids::ThreadName;
 use chaldea_core::sync::{
     EventsResponse, InspectOutput, ScreenResponse, WsClientMessage, WsServerMessage,
 };
@@ -138,6 +139,7 @@ fn generate(out: &Path) -> (PathBuf, PathBuf) {
     export_ts::<SpawnResult>(&cfg);
     export_ts::<ResumeArgs>(&cfg);
     export_ts::<ResumeResult>(&cfg);
+    export_ts::<ThreadName>(&cfg);
     export_ts::<StopArgs>(&cfg);
     export_ts::<StopResult>(&cfg);
     export_ts::<CloseResult>(&cfg);
@@ -185,6 +187,7 @@ fn generate(out: &Path) -> (PathBuf, PathBuf) {
     export_schema::<SpawnResult>(&schema);
     export_schema::<ResumeArgs>(&schema);
     export_schema::<ResumeResult>(&schema);
+    export_schema::<ThreadName>(&schema);
     export_schema::<StopArgs>(&schema);
     export_schema::<StopResult>(&schema);
     export_schema::<CloseResult>(&schema);
