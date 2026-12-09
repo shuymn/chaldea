@@ -1122,7 +1122,10 @@ fn run_line(
 ) -> (ExitCode, String, String) {
     let verb = parsed_verb(args).unwrap();
     run_faulty(stub, discover, fault, |c, o, e| {
-        super::run_verb(c, None, verb, o, e)
+        match verb.read_prompt_file(e) {
+            Ok(v) => super::run_verb(c, None, v, o, e),
+            Err(code) => code,
+        }
     })
 }
 

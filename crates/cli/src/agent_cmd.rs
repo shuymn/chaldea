@@ -1299,9 +1299,7 @@ impl Prompt {
 }
 
 impl Verb {
-    /// `self` with its prompt file read ([`Prompt::text`]), before any credential is loaded or
-    /// any daemon reached; an inline prompt stays as given.
-    fn read_prompt_file(self, err: &mut dyn Write) -> Result<Verb, ExitCode> {
+    pub(crate) fn read_prompt_file(self, err: &mut dyn Write) -> Result<Verb, ExitCode> {
         let read = |p: Prompt, too_long, err: &mut dyn Write| match p {
             Prompt::File(_) => p.text(too_long, err).map(Prompt::Text),
             Prompt::Text(_) => Ok(p),
@@ -1430,10 +1428,6 @@ pub(crate) enum Verb {
 pub(crate) fn run(conn: &Conn<'_>, verb: Verb) -> ExitCode {
     let (out, err) = (&mut io::stdout(), &mut io::stderr());
     let now = Instant::now;
-    let verb = match verb.read_prompt_file(err) {
-        Ok(v) => v,
-        Err(code) => return code,
-    };
     match conn {
         Conn::Owner { dir, on_credential } => {
             let discover = || found(client::discover(dir));

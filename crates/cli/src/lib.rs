@@ -223,13 +223,20 @@ fn fail_with(code: ExitCode, msg: &str) -> ExitCode {
 }
 
 fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
+    let parsed = match verb(cli.command) {
+        Ok(v) => match v.read_prompt_file(&mut std::io::stderr()) {
+            Ok(v) => Ok(v),
+            Err(code) => return code,
+        },
+        Err(c) => Err(c),
+    };
     // Before the state directory, whose resolution can fail on its own (design §2.10 step 1).
     if !cfg!(target_os = "macos")
         && matches!(
-            cli.command,
-            Command::Daemon {
+            parsed.as_ref().map_err(|c| &**c),
+            Err(Command::Daemon {
                 command: DaemonCommand::Start { launchd: true, .. }
-            }
+            })
         )
     {
         return fail_with(ExitCode::Usage, "--launchd is available on macOS only");
@@ -241,7 +248,7 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
         Err(m) => return fail(&m),
     };
     if let Some(creds) = launch {
-        return match verb(cli.command) {
+        return match parsed {
             Ok(v) => agent_cmd::run(&agent_cmd::Conn::Agent(creds), v),
             Err(_) => fail(
                 "`chaldea daemon` and `chaldea open` are not available inside a launched agent \
@@ -256,7 +263,7 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
         Ok(d) => d,
         Err(e) => return fail(&format!("the state directory cannot be resolved: {e}")),
     };
-    match verb(cli.command).map_err(|c| *c) {
+    match parsed.map_err(|c| *c) {
         Ok(v) => agent_cmd::run(
             &agent_cmd::Conn::Owner {
                 dir: state_dir,
