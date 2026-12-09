@@ -1244,33 +1244,35 @@ fn prompt_file() {
         "a".repeat(chaldea_core::input::MAX_PROMPT_BYTES + 1)
             .as_bytes(),
     );
-    let at_limit = file(
-        "limit.txt",
-        "a".repeat(chaldea_core::input::MAX_PROMPT_BYTES).as_bytes(),
+    let limit_text = format!(
+        " \n\t{}",
+        "a".repeat(chaldea_core::input::MAX_PROMPT_BYTES - 3)
     );
+    let at_limit = file("limit.txt", limit_text.as_bytes());
     let missing = dir.path().join("missing.txt").to_str().unwrap().to_owned();
     let t = T.to_string();
 
     // Exact bytes, for every verb.
-    let cases: [(&str, Vec<&str>, Vec<Reply>, &str); 3] = [
+    type VerbCase<'a> = (&'a str, Vec<&'a str>, fn() -> Vec<Reply>, &'a str);
+    let cases: [VerbCase<'_>; 3] = [
         (
             "spawn",
             vec!["spawn", "--agent", "claude", "--cwd", "/work/repo"],
-            vec![ok(spawn_ok())],
+            || vec![ok(spawn_ok())],
             "prompt",
         ),
         (
             "resume",
             vec!["resume", &t],
-            vec![ok(exited_l()), ok(resume_ok())],
+            || vec![ok(exited_l()), ok(resume_ok())],
             "prompt",
         ),
-        ("send", vec!["send", &t], vec![ok(send_ok())], "text"),
+        ("send", vec!["send", &t], || vec![ok(send_ok())], "text"),
     ];
     for (verb, line, replies, field) in cases {
         let mut l = line.clone();
         l.extend(["--prompt-file", &good]);
-        let stub = Stub::start(replies);
+        let stub = Stub::start(replies());
         let (code, _, err) = run_line(&stub, &discover_of(&stub), &|_| None, &l);
         assert_eq!(code, ExitCode::Ok, "{verb}: {err}");
         let posts = stub.posts();
@@ -1318,6 +1320,18 @@ fn prompt_file() {
             }
         }
 
+        // Exactly `MAX_PROMPT_BYTES`, leading whitespace included, is sent as is.
+        let mut l = line.clone();
+        l.extend(["--prompt-file", &at_limit]);
+        let stub = Stub::start(replies());
+        let (code, _, err) = run_line(&stub, &discover_of(&stub), &|_| None, &l);
+        assert_eq!(code, ExitCode::Ok, "{verb}: {err}");
+        assert_eq!(
+            stub.posts()[0].body["args"][field],
+            limit_text.as_str(),
+            "{verb}: the text at the limit"
+        );
+
         // With the inline prompt: a usage error.
         let mut both = line.clone();
         if verb == "send" {
@@ -1331,17 +1345,4 @@ fn prompt_file() {
     }
     // `send` needs its text or a file.
     assert_eq!(parsed_verb(&["send", &t]).err().unwrap().exit_code(), 2);
-    // Exactly `MAX_PROMPT_BYTES` is sent.
-    let stub = Stub::start(vec![ok(send_ok())]);
-    let (code, _, err) = run_line(
-        &stub,
-        &discover_of(&stub),
-        &|_| None,
-        &["send", &t, "--prompt-file", &at_limit],
-    );
-    assert_eq!(code, ExitCode::Ok, "{err}");
-    assert_eq!(
-        stub.posts()[0].body["args"]["text"].as_str().unwrap().len(),
-        chaldea_core::input::MAX_PROMPT_BYTES
-    );
 }
