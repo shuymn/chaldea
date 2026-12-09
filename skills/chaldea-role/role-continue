@@ -68,8 +68,13 @@ fi
 
 # Each command's streams go to files, compared and replayed byte for byte (a command
 # substitution would drop trailing newlines).
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/chaldea-role.XXXXXX")
+if [ -n "$dest" ]; then
+    remote_tmp
+else
+    tmp=$(mktemp -d)
+fi
 trap 'rm -rf "$tmp"' EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 out=$tmp/out err=$tmp/err
@@ -93,6 +98,10 @@ if [ "$code" -ne 0 ]; then
         exit "$code"
     fi
 else
+    if [ -n "$dest" ] && ! one_object; then
+        cat "$out" >&2
+        fail "$dest: inspect printed no single JSON object; nothing sent"
+    fi
     # The snapshot's state, else the summary's; `closed` is read from the chosen object only,
     # so a `false` is never replaced by a fallback.
     state=$(jq -r '
@@ -105,12 +114,20 @@ else
           elif $s.launch.death_confirmed != true then "unconfirmed"
           else "ended" end' "$out") || fail "could not read the state of @$name"
     t=$(jq -r '.thread_id // empty' "$out")
+    if [ -n "$dest" ]; then
+        is_uuid "$t" || fail "$dest: inspect named no thread id for @$name; nothing sent"
+        send="role-send $name <text>"
+        remote_cmd "chaldea stop $t --assume-dead"
+        stop=$(ssh_line)
+    else
+        send="chaldea send $t <text>" stop="chaldea stop $t --assume-dead"
+    fi
     case $state in
         running)
-            fail "$name is running as $t; send it a prompt with: chaldea send $t <text>"
+            fail "$name is running as $t; send it a prompt with: $send"
             ;;
         unconfirmed)
-            fail "$t exited and its end is unconfirmed: \`chaldea stop $t --assume-dead\` shows the evidence, then confirm with \`--launch <id>\`"
+            fail "$t exited and its end is unconfirmed: \`$stop\` shows the evidence, then confirm with \`--launch <id>\`"
             ;;
         ended) ;;
         *)
@@ -130,7 +147,6 @@ if [ -n "$dest" ]; then
     remote_args "$agent" "$cwd"
     remote_stage "$prompt"
     remote_write "chaldea spawn --name $name --agent $agent --cwd '$cwd'" ''
-    exit 0
 fi
 
 code=0

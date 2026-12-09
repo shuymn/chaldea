@@ -89,7 +89,7 @@ mod unix {
                      [ $# -eq 1 ] || {{ echo \"ssh shim: $# command arguments\" >&2; exit 98; }}\n\
                      cmd=$1 guard={guard}\n\
                      if [ -n \"$diag\" ]; then echo 'ssh shim: a diagnostic' >> \"$diag\"; else echo 'ssh shim: a diagnostic' >&2; fi\n\
-                     case $dest in\n\
+                     case ${{dest#*@}} in\n\
                      ps-host) case $cmd in *\"$guard\") cmd=${{cmd%\"$guard\"}} ;; *) echo 'ssh shim: no guard' >&2; exit 98 ;; esac ;;\n\
                      sh-host) case $cmd in *LASTEXITCODE*) echo 'ssh shim: a guard on sh' >&2; exit 98 ;; esac ;;\n\
                      *) echo \"ssh: Could not resolve hostname $dest\" >&2; exit 255 ;;\n\
@@ -99,6 +99,7 @@ mod unix {
                      if [ \"$fault\" = refuse ]; then echo 'ssh: connect to host port 22: Connection refused' >&2; exit 255; fi\n\
                      cd {home} || exit 98\n\
                      export PATH={rbin}:\"$PATH\"\n\
+                     if [ \"$fault\" = garble ]; then sh -c \"$cmd\"; c=$?; printf '\\n{{\\n'; exit $c; fi\n\
                      if [ \"$fault\" = lose ]; then sh -c \"$cmd\" > {hidden} 2> {hidden}.err; echo 'Connection reset' >&2; exit 255; fi\n\
                      exec sh -c \"$cmd\"\n",
                     log = log("ssh"),
@@ -114,11 +115,11 @@ mod unix {
                      -b) batch=$2; shift 2 ;; -o) shift 2 ;;\n\
                      -*) echo \"sftp shim: unexpected $1\" >&2; exit 98 ;; *) break ;; esac; done\n\
                      [ $# -eq 1 ] && [ -n \"$batch\" ] || exit 98\n\
-                     case $1 in sh-host | ps-host) ;; *) echo 'Connection closed' >&2; exit 255 ;; esac\n\
+                     case ${{1#*@}} in sh-host | ps-host) ;; *) echo 'Connection closed' >&2; exit 255 ;; esac\n\
                      while read -r op f; do\n\
                      case $f in */*) echo 'sftp shim: a path' >&2; exit 98 ;; esac\n\
                      case $op in\n\
-                     put) if [ -f {faults}/put ]; then rm {faults}/put; head -c 3 \"$f\" > {home}/\"$f\"; echo 'Connection closed' >&2; exit 1; fi\n\
+                     put) if [ -f {faults}/put ]; then rm {faults}/put; head -c 3 \"$f\" > {home}/\"$f\"; echo \"remote write \\\"/work/home/$f\\\": Failure\" >&2; exit 1; fi\n\
                      cp \"$f\" {home}/\"$f\" || exit 1 ;;\n\
                      rm) rm {home}/\"$f\" || exit 1 ;;\n\
                      *) exit 98 ;;\n\
@@ -157,7 +158,8 @@ mod unix {
             }
         }
 
-        /// Makes the next `verb` (`inspect`, `spawn`, `send`, `put`) fail as `how`.
+        /// Makes the next `verb` (`inspect`, `spawn`, `send`, `put`) fail as `how`: `refuse`
+        /// (no connection), `lose` (run, reply lost), `garble` (run, `{` appended), `fail`.
         fn fault(&self, verb: &str, how: &str) {
             std::fs::write(self.p("faults").join(verb), how).unwrap();
         }
@@ -165,6 +167,11 @@ mod unix {
         /// `sh -c <line>` as the caller: exit code, stdout, stderr. No staging directory is
         /// left in the caller's `TMPDIR`.
         fn sh(&self, line: &str) -> (i32, String, String) {
+            self.sh_with(line, |_| {})
+        }
+
+        /// [`Env::sh`] with `f` applied to the command.
+        fn sh_with(&self, line: &str, f: impl FnOnce(&mut Command)) -> (i32, String, String) {
             let path = std::env::join_paths([skill_dir(), self.p("bin")].into_iter().chain(
                 std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
             ))
@@ -181,6 +188,7 @@ mod unix {
                 .env_remove("CHALDEA_HOOK_URL")
                 .env_remove("CHALDEA_HOOK_TOKEN")
                 .stdin(std::process::Stdio::null());
+            f(&mut c);
             let r = exact(&mut c);
             let left: Vec<_> = std::fs::read_dir(self.p("tmp")).unwrap().collect();
             assert!(left.is_empty(), "{line}: left in TMPDIR: {left:?}");
@@ -332,6 +340,12 @@ mod unix {
             "v1 sh-host sh extra\n".into(),
             "v1 sh-host sh\r\n".into(),
             "v1 sh-host sh\nw1 x\n".into(),
+            "v1 @sh-host sh\n".into(),
+            "v1 me@ sh\n".into(),
+            "v1 .sh-host sh\n".into(),
+            "v1 a@b@sh-host sh\n".into(),
+            "v1 -u@sh-host sh\n".into(),
+            "v1 u@-sh-host sh\n".into(),
         ];
         let runs: [(&str, &[&str]); 4] = [
             (
@@ -367,10 +381,13 @@ mod unix {
 
         // A valid map with a blank and a comment line: the mapped name reads over `ssh` (and
         // finds no daemon), the unmapped one runs the local `chaldea`.
-        env.hosts(Some("\n# roles\nv1 sh-host sh\nv2 ps-host powershell\n"));
+        env.hosts(Some("\n# roles\nv1 me@sh-host sh\nv2 ps-host powershell\n"));
         let (code, _, err) = env.run("role-send", &["v1", "hi"]);
         assert_eq!(code, 1, "{err}");
-        assert!(err.ends_with("role-send: sh-host: nothing sent\n"), "{err}");
+        assert!(
+            err.ends_with("role-send: me@sh-host: nothing sent\n"),
+            "{err}"
+        );
         assert_eq!(env.steps(), ["ssh inspect", "remote inspect"]);
         let (code, _, err) = env.run("role-send", &["w9", "hi"]);
         assert_ne!(code, 0, "{err}");
@@ -382,6 +399,12 @@ mod unix {
                 .collect::<Vec<_>>()]
         );
         let (_, _, err) = env.run("role-continue", &["w9"]);
+        assert_eq!(env.steps(), ["local inspect"], "{err}");
+
+        // Neither `XDG_CONFIG_HOME` nor `HOME`: no map, so even v1 runs locally.
+        let (_, _, err) = env.sh_with("role-continue v1", |c| {
+            c.env_remove("XDG_CONFIG_HOME").env_remove("HOME");
+        });
         assert_eq!(env.steps(), ["local inspect"], "{err}");
     }
 
@@ -538,6 +561,10 @@ mod unix {
             "{err}"
         );
         assert!(!err.contains("chaldea-prompt-"), "{err}");
+        assert!(
+            err.contains("remote write \"/work/home/<the prompt file>\": Failure"),
+            "{err}"
+        );
         assert_eq!(env.steps(), ["ssh inspect", "remote inspect", "sftp put"]);
         assert_eq!(view.threads(), 0);
         env.clear_staged();
@@ -549,6 +576,8 @@ mod unix {
             "/work/a\"b",
             "/work/it’s",
             "/work/“q”",
+            "/work/a\nb",
+            "/work/a\rb",
         ] {
             let (code, out, err) =
                 env.run("role-continue", &["v3", "--agent", "claude", "--cwd", bad]);
@@ -593,6 +622,11 @@ mod unix {
             )
         );
         assert_eq!(env.staged(), [format!("chaldea-prompt-{u}.txt")]);
+        let mode = std::fs::metadata(env.p("home").join(format!("chaldea-prompt-{u}.txt")))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "the staged prompt is the owner's only");
         let hidden = json(&std::fs::read_to_string(env.p("hidden")).unwrap());
         assert_eq!(view.threads(), 1);
         let (code, out, err) = env.sh(&rerun);
@@ -610,6 +644,34 @@ mod unix {
             &format!("chaldea wait {t1} --until task --input {i1}"),
         );
         view.report_and_wait(&env, &t1, &i1, &wait);
+
+        // Mapped and live: refused, pointing at role-send.
+        let (code, out, err) = env.run("role-continue", &["v1"]);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert_eq!(
+            err,
+            format!(
+                "role-continue: v1 is running as {t1}; send it a prompt with: role-send v1 <text>\n"
+            )
+        );
+        assert_eq!(env.steps(), ["ssh inspect", "remote inspect"]);
+
+        // A malformed inspect reply (one object, then `{`): nothing sent, for both scripts.
+        for (script, args) in [
+            ("role-continue", &["v1"][..]),
+            ("role-send", &["v1", "hi"][..]),
+        ] {
+            env.fault("inspect", "garble");
+            let (code, out, err) = env.run(script, args);
+            assert_eq!((code, out.as_str()), (1, ""), "{err}");
+            assert!(
+                err.ends_with(&format!(
+                    "{script}: sh-host: inspect printed no single JSON object; nothing sent\n"
+                )),
+                "{err}"
+            );
+            assert_eq!(env.steps(), ["ssh inspect", "remote inspect"], "{script}");
+        }
 
         // role-send's success: read, put, write, remove; the exact text arrives once.
         let text = "D-1a2b: alpha 😀 \"q\" 'a' $(id)";
@@ -673,6 +735,48 @@ mod unix {
         assert_eq!(inputs[2], (s(&hidden, "input_id"), beta.to_owned()));
         env.clear_staged();
         env.calls();
+
+        // A malformed write reply: exit 4 with the rerun, which replays one input.
+        env.fault("send", "garble");
+        let (code, out, err) = env.run("role-send", &["v1", "D-1a2b: gamma"]);
+        assert_eq!((code, out.as_str()), (4, ""), "{err}");
+        let write = Env::command(&env.calls()[3]).to_owned();
+        let u = command_id_of(&write);
+        let rerun = line_after(&err, "rerun exactly:");
+        assert_eq!(rerun, printed("sh-host", &write));
+        assert_eq!(env.staged(), [format!("chaldea-prompt-{u}.txt")]);
+        let (code, out, err) = env.sh(&rerun);
+        assert_eq!(code, 0, "{err}");
+        let gamma = s(&json(&out), "input_id");
+        let inputs = view.inputs(&t1);
+        assert_eq!(inputs.len(), 4, "one effect");
+        assert_eq!(inputs[3], (gamma, "D-1a2b: gamma".to_owned()));
+        env.clear_staged();
+        env.calls();
+
+        // A rejected send is a known outcome: its JSON on stdout, the CLI's exit 1, the
+        // staged file removed, and neither a rerun nor a wait.
+        let (code, out, err) = env.run("role-send", &["v1", ""]);
+        assert_eq!(code, 1, "{err}");
+        let v = json(&out);
+        assert_eq!(v["state"], "rejected", "{v}");
+        assert_eq!(v["reject_reason"], "empty_prompt", "{v}");
+        assert!(
+            !err.contains("rerun") && !err.contains("chaldea wait"),
+            "{err}"
+        );
+        assert_eq!(
+            env.steps(),
+            [
+                "ssh inspect",
+                "remote inspect",
+                "sftp put",
+                "ssh send",
+                "remote send",
+                "sftp rm"
+            ]
+        );
+        assert_eq!(env.staged(), Vec::<String>::new());
 
         // role-continue's success after the thread ended: the remote agent and path, the
         // default prompt, and the staged file removed.

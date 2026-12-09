@@ -31,15 +31,20 @@ if [ -z "$dest" ]; then
 fi
 need ssh sftp jq uuidgen
 
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/chaldea-role.XXXXXX")
+remote_tmp
 trap 'rm -rf "$tmp"' EXIT
+trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 out=$tmp/out err=$tmp/err
 
 remote_read
 [ "$code" -eq 0 ] || nothing_sent
-t=$(jq -r '.thread_id // empty' "$out" 2>/dev/null || :)
+if ! one_object; then
+    cat "$out" >&2
+    fail "$dest: inspect printed no single JSON object; nothing sent"
+fi
+t=$(field thread_id)
 is_uuid "$t" || fail "$dest: inspect named no thread id for @$name; nothing sent"
 remote_stage "$text"
 remote_write "chaldea send $t" "$t"

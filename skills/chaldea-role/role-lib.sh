@@ -8,6 +8,9 @@ digits=0123456789
 hex='[0123456789abcdef]'
 h4=$hex$hex$hex$hex
 uuid_shape=$h4$h4-$h4-$h4-$h4-$h4$h4$h4
+nl='
+'
+cr=$(printf '\r')
 # shellcheck disable=SC2016
 ps_guard='; if ($LASTEXITCODE -is [int]) { exit $LASTEXITCODE } else { exit 1 }'
 
@@ -31,12 +34,17 @@ is_uuid() {
 # unreadable, malformed, or duplicate line fails here, before any `ssh` or `chaldea`.
 hosts_lookup() {
     role=$1 dest='' shell=''
-    hosts=${XDG_CONFIG_HOME:-$HOME/.config}/chaldea-role/hosts
+    base=${XDG_CONFIG_HOME:-}
+    if [ -z "$base" ]; then
+        [ -n "${HOME:-}" ] || return 0
+        base=$HOME/.config
+    fi
+    hosts=$base/chaldea-role/hosts
     [ -e "$hosts" ] || [ -L "$hosts" ] || return 0
     [ -f "$hosts" ] && [ -r "$hosts" ] || fail "$hosts is unreadable; nothing sent"
     lines=$(cat -- "$hosts" && echo .) || fail "$hosts is unreadable; nothing sent"
     lines=${lines%.}
-    seen=' ' n=0 found=''
+    seen=' ' n=0
     while IFS= read -r line || [ -n "$line" ]; do
         n=$((n + 1))
         bad="$hosts:$n: malformed line (want: <name> <ssh-destination> <sh|powershell>); nothing sent"
@@ -53,18 +61,37 @@ hosts_lookup() {
         case $1 in *[!$lower${digits}_-]*) fail "$bad" ;; esac
         [ ${#1} -le 64 ] || fail "$bad"
         case $2 in
-            -* | *[!$lower$upper${digits}._@-]*) fail "$bad" ;;
+            *@*) user=${2%@*} host=${2#*@} ;;
+            *) user=x host=$2 ;;
         esac
+        case $user in '' | -* | *[!$lower$upper${digits}._-]*) fail "$bad" ;; esac
+        case $host in '' | -* | .* | *[!$lower$upper${digits}._-]*) fail "$bad" ;; esac
         case $3 in sh | powershell) ;; *) fail "$bad" ;; esac
         case $seen in *" $1 "*) fail "$hosts:$n: a second line for $1; nothing sent" ;; esac
         seen="$seen$1 "
         if [ "$1" = "$role" ]; then
-            found=1 dest=$2 shell=$3
+            dest=$2 shell=$3
         fi
     done <<EOF
 $lines
 EOF
-    [ -n "$found" ] || { dest='' shell=''; }
+}
+
+# Makes `tmp`, the remote steps' directory, under an absolute `TMPDIR`.
+remote_tmp() {
+    base=${TMPDIR:-/tmp}
+    case $base in /*) ;; *) base=$(pwd)/$base ;; esac
+    tmp=$(mktemp -d "$base/chaldea-role.XXXXXX")
+}
+
+# `out` holds exactly one JSON object.
+one_object() {
+    jq -e -s 'length == 1 and (.[0] | type) == "object"' "$out" >/dev/null 2>&1
+}
+
+# The string field `$1` of the object in `out`, empty when absent or not a string.
+field() {
+    jq -r --arg k "$1" '.[$k] | strings' "$out"
 }
 
 need() {
@@ -120,8 +147,9 @@ remote_args() {
     case $1 in '' | *[!$lower${digits}_-]*) fail "unusable agent name: $1; nothing sent" ;; esac
     # shellcheck disable=SC1111,SC1112
     case $2 in
-        '' | *\'* | *\"* | *\\ | *'‘'* | *'’'* | *'‚'* | *'‛'* | *'“'* | *'”'* | *'„'*)
-            fail "unusable path for a remote command (quotes or a trailing backslash): $2; nothing sent"
+        '' | *\'* | *\"* | *\\ | *'‘'* | *'’'* | *'‚'* | *'‛'* | *'“'* | *'”'* | *'„'* | \
+            *"$nl"* | *"$cr"*)
+            fail "unusable path for a remote command (a quote, a line break, or a trailing backslash): $2; nothing sent"
             ;;
     esac
 }
@@ -132,22 +160,35 @@ remote_stage() {
     is_uuid "$uuid" || fail "uuidgen printed no UUID: $uuid; nothing sent"
     staged=chaldea-prompt-$uuid.txt
     mkdir "$tmp/stage"
-    printf '%s' "$1" >"$tmp/stage/$staged"
+    (umask 077 && printf '%s' "$1" >"$tmp/stage/$staged")
     : >"$tmp/ssh.log"
     sftp_step "put $staged" "$tmp/stage"
     rm -rf "$tmp/stage"
-    [ "$code" -eq 0 ] || nothing_sent
+    if [ "$code" -ne 0 ]; then
+        sed "s/chaldea-prompt-$uuid\.txt/<the prompt file>/g" "$err" >"$err.shown"
+        mv "$err.shown" "$err"
+        nothing_sent
+    fi
 }
 
 # Runs the write `$1` (its staged prompt and command id appended); `$2` the thread id the
-# printed wait names (empty for a spawn). Exits 4 unless the write printed its result JSON.
+# printed wait names (empty for a spawn). One complete result for the verb (a spawn's
+# `thread_id`, a send's `input_id` and `state`) under the remote CLI's status 0 or 1 is a known
+# outcome, reported with that status; anything else exits 4 with the exact rerun.
 remote_write() {
     remote_cmd "$1 --prompt-file $staged --command-id $uuid"
     write=$(ssh_line)
     ssh_step
-    t=${2:-$(jq -r '.thread_id // empty' "$out" 2>/dev/null || :)}
-    i=$(jq -r '.input_id // empty' "$out" 2>/dev/null || :)
-    if [ "$code" -ne 0 ] || ! is_uuid "$t" || ! is_uuid "$i"; then
+    t='' i='' known=''
+    if [ "$code" -le 1 ] && one_object; then
+        t=${2:-$(field thread_id)} i=$(field input_id)
+        if [ -n "$2" ]; then
+            [ -z "$(field state)" ] || ! is_uuid "$i" || known=1
+        else
+            ! is_uuid "$t" || { [ -n "$i" ] && ! is_uuid "$i"; } || known=1
+        fi
+    fi
+    if [ -z "$known" ]; then
         cat "$out" "$err" >&2
         [ ! -s "$tmp/ssh.log" ] || cat "$tmp/ssh.log" >&2
         remote_cmd "chaldea wait ${2:-<thread_id>} --until task --input <input_id>"
@@ -156,11 +197,15 @@ remote_write() {
         ssh_line >&2
         exit 4
     fi
+    status=$code
     cat "$out"
     cat "$err" >&2
     : >"$tmp/ssh.log"
     sftp_step "rm $staged" "$tmp"
     [ "$code" -eq 0 ] || printf '%s: could not remove %s on %s\n' "$me" "$staged" "$dest" >&2
-    remote_cmd "chaldea wait $t --until task --input $i"
-    ssh_line >&2
+    if [ "$status" -eq 0 ] && is_uuid "$i"; then
+        remote_cmd "chaldea wait $t --until task --input $i"
+        ssh_line >&2
+    fi
+    exit "$status"
 }
