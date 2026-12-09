@@ -9,6 +9,8 @@ import { join } from "node:path";
 
 import { test as base, expect, type Page, type WebSocketRoute } from "@playwright/test";
 
+import { READ_TIMEOUT_MS } from "../src/http";
+
 import { Daemon, freePort, ROOT } from "./daemon";
 import { pathShape, probe } from "./probe";
 import { redact } from "./proc";
@@ -292,6 +294,12 @@ export async function shownAtLeast(page: Page, seq: number): Promise<void> {
  * synchronously from the gesture is reported to the test well within this.
  */
 export const SILENCE_MS = 500;
+
+/**
+ * How long a check waits for a command line to settle: the page's own budget for a command
+ * reply (src/http.ts), plus a margin. The daemon's reply time follows the runner's load.
+ */
+export const REPLY_MS = READ_TIMEOUT_MS + 5_000;
 
 /** Counts the composer form's `submit` events in the page (`window.__submits`). */
 export async function countSubmits(page: Page): Promise<() => Promise<number>> {

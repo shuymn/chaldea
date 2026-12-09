@@ -9,7 +9,7 @@
 import type { Page } from "@playwright/test";
 
 import type { Daemon } from "./daemon";
-import { commandLine, commandPosts, expect, openThread, SILENCE_MS, test } from "./harness";
+import { commandLine, commandPosts, expect, openThread, REPLY_MS, SILENCE_MS, test } from "./harness";
 import { drawn, openTerminal, operating } from "./terminal";
 
 const actions = (page: Page) => page.getByRole("region", { name: "Thread actions" });
@@ -46,7 +46,7 @@ test("dismiss_confirm", async ({ daemon, reports, page }) => {
   await expect.poll(() => echo.events.some((e) => e.event === "dialog_answered"), { message: "the dialog never closed" }).toBe(true);
   await askReady(page, card);
   await dialog(page).getByRole("button", { name: "Mark ready" }).click();
-  await expect(commandLine(page, `ready:${thread}`)).toHaveAttribute("data-phase", "settled");
+  await expect(commandLine(page, `ready:${thread}`)).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
   expect(readies).toHaveLength(1);
   const args = (JSON.parse(readies[0]!) as { args: Record<string, unknown> }).args;
   expect(args.dismiss_approval_ids).toEqual([card]);

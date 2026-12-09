@@ -18,6 +18,7 @@ import {
   openGate,
   openLink,
   openThread,
+  REPLY_MS,
   SILENCE_MS,
   selectThread,
   sendButton,
@@ -37,7 +38,7 @@ test("send_intact", async ({ daemon, page }) => {
   await composer(page).fill(text);
   expect(await composer(page).inputValue()).toBe(text);
   await sendButton(page).click();
-  await expect(commandLine(page, sendSlot(thread))).toHaveAttribute("data-phase", "settled");
+  await expect(commandLine(page, sendSlot(thread))).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
   // The draft cleared on `queued`; the stored text is the value, byte for byte.
   await expect(composer(page)).toHaveValue("");
   const [first] = await daemon.waitInputs(thread, (is) => is[0]?.state === "acked");
@@ -67,7 +68,7 @@ test("send_decomposed", async ({ daemon, page }) => {
   await composer(page).fill(text);
   await expect(composer(page)).toHaveValue(text);
   await sendButton(page).click();
-  await expect(commandLine(page, sendSlot(thread))).toHaveAttribute("data-phase", "settled");
+  await expect(commandLine(page, sendSlot(thread))).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
   expect(posts).toHaveLength(1);
   const hex = (s: string) => Buffer.from(s, "utf8").toString("hex");
   expect(hex(JSON.parse(posts[0]!).args.text)).toBe(hex(text));
@@ -82,7 +83,7 @@ test("send_rejected_keeps_draft", async ({ daemon, page }) => {
   await composer(page).fill("!ls");
   await sendButton(page).click();
   const line = commandLine(page, sendSlot(thread));
-  await expect(line).toHaveAttribute("data-phase", "settled");
+  await expect(line).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
   await expect(line).toContainText("rejected: the CLI would not receive it as written");
   await expect(composer(page)).toHaveValue("!ls");
   const [i] = await daemon.waitInputs(thread, (is) => is[0]?.state === "rejected");
@@ -128,7 +129,7 @@ test("draft_edit_during_send", async ({ daemon, page }) => {
   await expect(page.locator(`[data-input="${i!.input_id}"]`).first()).toHaveAttribute("data-state", "acked");
   release();
   const line = commandLine(page, sendSlot(thread));
-  await expect(line).toHaveAttribute("data-phase", "settled");
+  await expect(line).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
   await expect(line).toContainText("queued");
   await expect(composer(page)).toHaveValue(draft);
   // The late `queued` changes no streamed state.
@@ -349,7 +350,7 @@ test("ime_sequences", async ({ daemon, page, browserName, browser }) => {
     await expect.poll(() => posts.length, { message: `${name}: the fresh Enter made no POST` }).toBe(sent);
     expect(await submits()).toBe(sent);
     expect(JSON.parse(posts[sent - 1]!).args.text).toBe(text);
-    await expect(commandLine(page, sendSlot(thread))).toHaveAttribute("data-phase", "settled");
+    await expect(commandLine(page, sendSlot(thread))).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
     const [input] = await daemon.waitInputs(thread, (is) => is[0]?.state === "acked");
     expect(input!.text === text, `${name}: the stored text differs`).toBe(true);
   };
