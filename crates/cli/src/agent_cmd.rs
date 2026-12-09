@@ -608,6 +608,7 @@ impl Client<'_> {
     pub(crate) fn spawn(
         &self,
         args: &SpawnArgs,
+        id: Option<CommandId>,
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> ExitCode {
@@ -620,7 +621,7 @@ impl Client<'_> {
         } else {
             COMMAND_CUTOFF
         });
-        let id = CommandId(uuid::Uuid::new_v4());
+        let id = id.unwrap_or_else(|| CommandId(uuid::Uuid::new_v4()));
         match self.command_as::<_, SpawnResult>(cutoff, id, "spawn", args) {
             Ok(v) => {
                 print(out, &v);
@@ -782,6 +783,7 @@ impl Client<'_> {
         &self,
         t: ThreadId,
         text: String,
+        id: Option<CommandId>,
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> ExitCode {
@@ -798,7 +800,11 @@ impl Client<'_> {
             text,
             origin: None,
         };
-        match self.command::<_, SendResult>(cutoff, "send", &args) {
+        let sent = match id {
+            Some(id) => self.command_as::<_, SendResult>(cutoff, id, "send", &args),
+            None => self.command::<_, SendResult>(cutoff, "send", &args),
+        };
+        match sent {
             Ok(v) => {
                 print(out, &v);
                 if let Some(r) = v.reject_reason {
@@ -1157,6 +1163,12 @@ pub(crate) fn launch_id(s: &str) -> Result<LaunchId, String> {
         .map_err(|_| format!("`{s}` is not a launch id"))
 }
 
+pub(crate) fn command_id(s: &str) -> Result<CommandId, String> {
+    uuid::Uuid::parse_str(s)
+        .map(CommandId)
+        .map_err(|_| format!("`{s}` is not a command id"))
+}
+
 pub(crate) fn thread_id(s: &str) -> Result<ThreadId, String> {
     uuid::Uuid::parse_str(s)
         .map(ThreadId)
@@ -1236,6 +1248,69 @@ pub(crate) enum Conn<'a> {
     Agent(AgentCreds),
 }
 
+pub(crate) fn read_prompt_file(
+    c: &mut crate::args::Command,
+    err: &mut dyn Write,
+) -> Result<(), ExitCode> {
+    use crate::args::Command;
+    let (text, file, too_long) = match c {
+        Command::Spawn {
+            prompt,
+            prompt_file,
+            ..
+        }
+        | Command::Resume {
+            prompt,
+            prompt_file,
+            ..
+        } => (prompt, prompt_file, ExitCode::Usage),
+        Command::Send {
+            text, prompt_file, ..
+        } => (text, prompt_file, ExitCode::Failed),
+        _ => return Ok(()),
+    };
+    if let Some(path) = file.take() {
+        *text = Some(read_prompt(&path, too_long, err)?);
+    }
+    Ok(())
+}
+
+fn read_prompt(
+    path: &std::path::Path,
+    too_long: ExitCode,
+    err: &mut dyn Write,
+) -> Result<String, ExitCode> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(path)
+        .and_then(|f| f.take(MAX_PROMPT_BYTES as u64 + 1).read_to_end(&mut bytes));
+    if let Err(e) = read {
+        say(
+            err,
+            &format!("the prompt file {} cannot be read: {e}", path.display()),
+        );
+        return Err(ExitCode::Usage);
+    }
+    if bytes.len() > MAX_PROMPT_BYTES {
+        say(
+            err,
+            &format!("the prompt is longer than {MAX_PROMPT_BYTES} bytes"),
+        );
+        return Err(too_long);
+    }
+    String::from_utf8(bytes).map_err(|e| {
+        say(
+            err,
+            &format!(
+                "the prompt file {} is not UTF-8: {}",
+                path.display(),
+                e.utf8_error()
+            ),
+        );
+        ExitCode::Usage
+    })
+}
+
 /// What the command line asked for.
 pub(crate) enum Verb {
     Spawn {
@@ -1245,6 +1320,7 @@ pub(crate) enum Verb {
         task: Option<String>,
         worktree: Option<chaldea_core::command::WorktreeArgs>,
         name: Option<ThreadName>,
+        command_id: Option<CommandId>,
     },
     Resume {
         thread: ThreadId,
@@ -1254,6 +1330,7 @@ pub(crate) enum Verb {
     Send {
         thread: ThreadRef,
         text: String,
+        command_id: Option<CommandId>,
     },
     Ready {
         thread: ThreadRef,
@@ -1368,6 +1445,7 @@ fn run_verb(
             task,
             worktree,
             name,
+            command_id,
         } => {
             let cwd = match cwd.map_or_else(std::env::current_dir, std::path::absolute) {
                 Ok(p) => p,
@@ -1389,6 +1467,7 @@ fn run_verb(
                     worktree,
                     name,
                 },
+                command_id,
                 out,
                 err,
             )
@@ -1398,8 +1477,12 @@ fn run_verb(
             prompt,
             launch,
         } => c.resume(thread, prompt, launch, out, err),
-        Verb::Send { thread, text } => match c.resolve(thread, err) {
-            Ok(t) => c.send(t, text, out, err),
+        Verb::Send {
+            thread,
+            text,
+            command_id,
+        } => match c.resolve(thread, err) {
+            Ok(t) => c.send(t, text, command_id, out, err),
             Err(code) => code,
         },
         Verb::Ready {
