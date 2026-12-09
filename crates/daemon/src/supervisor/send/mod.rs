@@ -223,8 +223,9 @@ impl TurnLog {
         if s > latest || mark != (TurnMark::End { settle: true }) {
             return None;
         }
-        let mut above = self.0.range(s + 1..).map(|(o, _)| *o);
-        if !(s + 1..=latest).all(|want| above.next() == Some(want)) || above.next().is_some() {
+        let next = s.checked_add(1)?;
+        let mut above = self.0.range(next..).map(|(o, _)| *o);
+        if !(next..=latest).all(|want| above.next() == Some(want)) || above.next().is_some() {
             return None;
         }
         let mut below = self

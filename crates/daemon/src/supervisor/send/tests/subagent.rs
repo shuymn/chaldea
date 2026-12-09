@@ -71,10 +71,12 @@ fn turn(rig: &SRig, live: &Live) -> TurnState {
 async fn settles_past_subagent_tool_hooks() {
     let (rig, live) = settle_rig().await;
     main_turn(&rig, &live).await;
+    let stop_ordinal = rig.next_ordinal(&live) - 1;
     advance(&rig, &live, STEP).await;
     hook(&rig, &live, "background-subagent", "PreToolUse-2").await;
     advance(&rig, &live, STEP).await;
     hook(&rig, &live, "background-subagent", "PostToolUse-2").await;
+    assert_eq!(rig.next_ordinal(&live) - 1, stop_ordinal + 2);
     let log = rig.sl(&live).state().log.clone();
     let tail: Vec<_> = log.0.values().rev().take(3).collect();
     assert_eq!(tail[0].0, TurnMark::Aside);
@@ -87,6 +89,18 @@ async fn settles_past_subagent_tool_hooks() {
     advance(&rig, &live, Duration::from_millis(1)).await;
     assert_eq!(count(&rig, &live, "stop_settled"), 1);
     assert_eq!(turn(&rig, &live), TurnState::Idle);
+    // The settle is the `Stop`'s: keyed by its ordinal, not the latest intake's.
+    let key = format!("settle:{}:{stop_ordinal}", live.l);
+    let t = live.t;
+    let keyed = rig.srv.store.read(move |r| {
+        Ok(
+            r.events_after(chaldea_core::ids::StreamId::Thread(t), 0, 10_000)?
+                .events
+                .iter()
+                .any(|e| e.idempotency_key.0 == key),
+        )
+    });
+    assert!(keyed, "no settle keyed by the Stop's ordinal");
     let id = rig.send(&live, "pong").await;
     rig.until_input(id, InputState::Sent).await;
     assert_eq!(
@@ -140,10 +154,10 @@ async fn unfinished_intake_and_gap_block_settle() {
     rig.stop().await;
 }
 
-/// C1 D19 eligibility: a subagent `PreToolUse` that does not decode (`schema_mismatch`), an
-/// unregistered hook with an `agent_id`, and tool hooks whose `agent_id` is null, empty, or
-/// not a string each keep the settle from completing; a `Stop` with an `agent_id` ends no
-/// turn.
+/// C1 D19 eligibility: a subagent `PreToolUse` or `PostToolUse` that does not decode
+/// (`schema_mismatch`), an unregistered hook with an `agent_id`, tool hooks whose `agent_id`
+/// is null, empty, or not a string, and a `Stop` with an `agent_id` each keep the settle from
+/// completing; a `Stop` with an `agent_id` also ends no turn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ineligible_hooks_block_settle() {
     fn no_input(j: &mut Value) {
@@ -161,9 +175,14 @@ async fn ineligible_hooks_block_settle() {
     fn number_id(j: &mut Value) {
         j["agent_id"] = json!(7);
     }
+    fn subagent_id(j: &mut Value) {
+        j["agent_id"] = json!("a73c738cf67016889");
+    }
     type Edit = fn(&mut Value);
-    let edits: [(&str, Edit); 5] = [
+    let edits: [(&str, Edit); 7] = [
         ("PreToolUse-2", no_input),
+        ("PostToolUse-2", no_input),
+        ("Stop-1", subagent_id),
         ("PreToolUse-2", unregistered),
         ("PreToolUse-2", null_id),
         ("PostToolUse-2", empty_id),
@@ -224,6 +243,17 @@ async fn subagent_card_blocks_send() {
         super::human::outcome(&rig, ApprovalId(card.emit)),
         Some(chaldea_core::payload::ApprovalOutcome::Ran)
     );
+    {
+        let sl = rig.sl(&live);
+        let st = sl.state();
+        assert_eq!(
+            st.log.0.values().next_back().unwrap().0,
+            TurnMark::Resolved {
+                approval_id: ApprovalId(card.emit)
+            }
+        );
+        assert!(st.cards.is_empty(), "{:?}", st.cards);
+    }
     assert_eq!(turn(&rig, &live), TurnState::Running);
     advance(&rig, &live, SETTLE).await;
     assert_eq!(count(&rig, &live, "stop_settled"), 0);
