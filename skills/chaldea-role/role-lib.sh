@@ -30,8 +30,9 @@ is_uuid() {
     return 1
 }
 
-# Sets `dest` and `shell` from the hosts line of the role `$1`, both empty without one. Any
-# unreadable, malformed, or duplicate line fails here, before any `ssh` or `chaldea`.
+# Sets `dest` and `shell` from the hosts line of the role `$1`, both empty without one. An
+# existing config directory that cannot be searched, an unreadable file, a NUL byte, or a
+# malformed or duplicate line fails here, before any `ssh` or `chaldea`.
 hosts_lookup() {
     role=$1 dest='' shell=''
     base=${XDG_CONFIG_HOME:-}
@@ -39,9 +40,17 @@ hosts_lookup() {
         [ -n "${HOME:-}" ] || return 0
         base=$HOME/.config
     fi
+    for dir in "$base" "$base/chaldea-role"; do
+        if [ -d "$dir" ] && [ ! -x "$dir" ]; then
+            fail "$dir cannot be searched for the hosts file; nothing sent"
+        fi
+    done
     hosts=$base/chaldea-role/hosts
     [ -e "$hosts" ] || [ -L "$hosts" ] || return 0
     [ -f "$hosts" ] && [ -r "$hosts" ] || fail "$hosts is unreadable; nothing sent"
+    # shellcheck disable=SC2094
+    tr -d '\000' <"$hosts" | cmp -s - "$hosts" ||
+        fail "$hosts is unreadable or holds a NUL byte; nothing sent"
     lines=$(cat -- "$hosts" && echo .) || fail "$hosts is unreadable; nothing sent"
     lines=${lines%.}
     seen=' ' n=0
@@ -171,23 +180,41 @@ remote_stage() {
     fi
 }
 
+# Prints `<thread_id> <input_id>` when `out` and `code` are a result the CLI prints for the verb
+# `$1` (`spawn`: started on 0, spawn_failed on 1; `send`: a queued-family state on 0, rejected
+# with a reason on 1); exits non-zero otherwise.
+result() {
+    jq -e -r -s --arg verb "$1" --argjson code "$code" '
+        def uuid: type == "string"
+            and test("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+        select(length == 1 and (.[0] | type) == "object") | .[0]
+        | if $verb == "spawn" then
+            select((.thread_id | uuid) and (.launch_id | uuid)
+                and (.input_id == null or (.input_id | uuid))
+                and (($code == 0 and .outcome == "started")
+                    or ($code == 1 and .outcome == "spawn_failed")))
+            | "\(.thread_id) \(.input_id // "")"
+          else
+            select((.input_id | uuid)
+                and (($code == 0 and .reject_reason == null
+                        and (.state | IN("queued", "sending", "sent", "acked", "unconfirmed")))
+                    or ($code == 1 and .state == "rejected"
+                        and (.reject_reason | type) == "string" and .reject_reason != "")))
+            | "- \(.input_id)"
+          end' "$out" 2>/dev/null
+}
+
 # Runs the write `$1` (its staged prompt and command id appended); `$2` the thread id the
-# printed wait names (empty for a spawn). One complete result for the verb (a spawn's
-# `thread_id`, a send's `input_id` and `state`) under the remote CLI's status 0 or 1 is a known
-# outcome, reported with that status; anything else exits 4 with the exact rerun.
+# printed wait names (empty for a spawn). A result the CLI prints for the verb is a known
+# outcome, reported with the remote status; anything else exits 4 with the exact rerun.
 remote_write() {
     remote_cmd "$1 --prompt-file $staged --command-id $uuid"
     write=$(ssh_line)
     ssh_step
-    t='' i='' known=''
-    if [ "$code" -le 1 ] && one_object; then
-        t=${2:-$(field thread_id)} i=$(field input_id)
-        if [ -n "$2" ]; then
-            [ -z "$(field state)" ] || ! is_uuid "$i" || known=1
-        else
-            ! is_uuid "$t" || { [ -n "$i" ] && ! is_uuid "$i"; } || known=1
-        fi
-    fi
+    verb=${1#chaldea }
+    verb=${verb%% *}
+    known=$(result "$verb") || known=''
+    t=${2:-${known%% *}} i=${known#* }
     if [ -z "$known" ]; then
         cat "$out" "$err" >&2
         [ ! -s "$tmp/ssh.log" ] || cat "$tmp/ssh.log" >&2

@@ -137,6 +137,10 @@ else
     if [ -z "$has_agent" ]; then
         # The snapshot's thread, else the list entry `@<name>` resolved to.
         thread='if .snapshot != null then .snapshot.thread else .list_entry end'
+        if [ -n "$dest" ] && jq -e "$thread | [.agent, .cwd] | map(strings)
+            | any(contains(\"\n\") or contains(\"\r\"))" "$out" >/dev/null; then
+            fail "$dest: the agent or path of $name holds a line break; nothing sent"
+        fi
         agent=$(jq -r "$thread | .agent // empty" "$out")
         cwd=$(jq -r "$thread | .cwd // empty" "$out")
         [ -n "$agent" ] && [ -n "$cwd" ] || fail "$ask_flags"

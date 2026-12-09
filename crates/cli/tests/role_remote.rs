@@ -99,6 +99,8 @@ mod unix {
                      if [ \"$fault\" = refuse ]; then echo 'ssh: connect to host port 22: Connection refused' >&2; exit 255; fi\n\
                      cd {home} || exit 98\n\
                      export PATH={rbin}:\"$PATH\"\n\
+                     if [ \"$fault\" = fake ]; then cat {faults}/fake.out; exit \"$(cat {faults}/fake.code)\"; fi\n\
+                     if [ \"$fault\" = cwdlf ]; then sh -c \"$cmd\" | {jq} -c 'if .snapshot != null then .snapshot.thread.cwd += \"\\n\" else .list_entry.cwd += \"\\n\" end'; exit 0; fi\n\
                      if [ \"$fault\" = garble ]; then sh -c \"$cmd\"; c=$?; printf '\\n{{\\n'; exit $c; fi\n\
                      if [ \"$fault\" = lose ]; then sh -c \"$cmd\" > {hidden} 2> {hidden}.err; echo 'Connection reset' >&2; exit 255; fi\n\
                      exec sh -c \"$cmd\"\n",
@@ -159,9 +161,17 @@ mod unix {
         }
 
         /// Makes the next `verb` (`inspect`, `spawn`, `send`, `put`) fail as `how`: `refuse`
-        /// (no connection), `lose` (run, reply lost), `garble` (run, `{` appended), `fail`.
+        /// (no connection), `lose` (run, reply lost), `garble` (run, `{` appended), `cwdlf`
+        /// (run, an LF appended to the thread's `cwd`), `fail`.
         fn fault(&self, verb: &str, how: &str) {
             std::fs::write(self.p("faults").join(verb), how).unwrap();
+        }
+
+        /// Makes the next `verb` answer `out` with status `code` without running it.
+        fn fake(&self, verb: &str, out: &str, code: i32) {
+            std::fs::write(self.p("faults/fake.out"), out).unwrap();
+            std::fs::write(self.p("faults/fake.code"), code.to_string()).unwrap();
+            self.fault(verb, "fake");
         }
 
         /// `sh -c <line>` as the caller: exit code, stdout, stderr. No staging directory is
@@ -197,11 +207,7 @@ mod unix {
 
         /// `<script> <args>` through `sh -c`.
         fn run(&self, script: &str, args: &[&str]) -> (i32, String, String) {
-            let line = std::iter::once(script.to_owned())
-                .chain(args.iter().map(|a| quote(a)))
-                .collect::<Vec<_>>()
-                .join(" ");
-            self.sh(&line)
+            self.sh(&line(script, args))
         }
 
         /// The dispatches since the last read.
@@ -287,6 +293,14 @@ mod unix {
         );
         assert_eq!(c.len(), 12, "{c:?}");
         assert_eq!(c[10], dest, "{c:?}");
+    }
+
+    /// `<script> <args>` as one shell line.
+    fn line(script: &str, args: &[&str]) -> String {
+        std::iter::once(script.to_owned())
+            .chain(args.iter().map(|a| quote(a)))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     /// `ssh … <dest> '<command>'` as printed.
@@ -378,6 +392,16 @@ mod unix {
         env.hosts(None);
         std::fs::create_dir(env.p("cfg/chaldea-role/hosts")).unwrap();
         check("a directory");
+
+        // A config directory that exists but cannot be searched, and a NUL byte (which a shell
+        // would drop, turning this line into a valid one): refused, never read as no file.
+        env.hosts(Some("v1 sh-host sh\n"));
+        let dir = env.p("cfg/chaldea-role");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        check("an unsearchable chaldea-role directory");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        env.hosts(Some("v1 sh-ho\0st sh\n"));
+        check("a NUL byte");
 
         // A valid map with a blank and a comment line: the mapped name reads over `ssh` (and
         // finds no daemon), the unmapped one runs the local `chaldea`.
@@ -586,10 +610,30 @@ mod unix {
             assert_eq!(env.steps(), ["ssh inspect", "remote inspect"], "{bad}");
         }
 
+        // A spawn reply that is not one the CLI prints (no outcome, status 1): unknown, exit 4,
+        // the staged file kept.
+        env.fake(
+            "spawn",
+            r#"{"thread_id":"00000000-0000-4000-8000-000000000001"}"#,
+            1,
+        );
+        let (code, out, err) = env.run(
+            "role-continue",
+            &["v3", "--agent", "claude", "--cwd", "/work/repo"],
+        );
+        assert_eq!((code, out.as_str()), (4, ""), "{err}");
+        assert!(err.contains("rerun exactly:"), "{err}");
+        assert_eq!(env.staged().len(), 1, "the staged file kept");
+        assert_eq!(
+            env.steps(),
+            ["ssh inspect", "remote inspect", "sftp put", "ssh spawn"]
+        );
+        env.clear_staged();
+
         // A spawn whose reply is lost: exit 4, the staged file kept, and the printed rerun
         // replays the hidden result with one thread.
         env.fault("spawn", "lose");
-        let (code, out, err) = env.run("role-continue", &start);
+        let (code, out, err) = env.sh(&format!("umask 022; {}", line("role-continue", &start)));
         assert_eq!((code, out.as_str()), (4, ""), "{err}");
         let calls = env.calls();
         let tools: Vec<&str> = calls.iter().map(|c| c[0].as_str()).collect();
@@ -778,10 +822,40 @@ mod unix {
         );
         assert_eq!(env.staged(), Vec::<String>::new());
 
+        // Send replies that are not ones the CLI prints: an unknown state on status 0, and an
+        // object without `input_id`. Both unknown, exit 4, the staged file kept.
+        for reply in [
+            r#"{"input_id":"00000000-0000-0000-0000-000000000009","state":"bogus","reject_reason":null}"#,
+            r#"{"state":"queued","reject_reason":null}"#,
+        ] {
+            env.fake("send", reply, 0);
+            let (code, out, err) = env.run("role-send", &["v1", "D-1a2b: delta"]);
+            assert_eq!((code, out.as_str()), (4, ""), "{reply}: {err}");
+            assert!(err.contains("rerun exactly:"), "{reply}: {err}");
+            assert_eq!(env.staged().len(), 1, "{reply}: the staged file kept");
+            assert_eq!(
+                env.steps(),
+                ["ssh inspect", "remote inspect", "sftp put", "ssh send"],
+                "{reply}"
+            );
+            env.clear_staged();
+        }
+
         // role-continue's success after the thread ended: the remote agent and path, the
         // default prompt, and the staged file removed.
         let (code, _, err) = chaldea(&d.path, &["stop", &t1]);
         assert_eq!(code, 0, "{err}");
+
+        // An ended thread whose stored path ends in LF: refused before the put, where a
+        // captured value would have lost the LF.
+        env.fault("inspect", "cwdlf");
+        let (code, out, err) = env.run("role-continue", &["v1"]);
+        assert_eq!((code, out.as_str()), (1, ""), "{err}");
+        assert_eq!(
+            err,
+            "role-continue: sh-host: the agent or path of v1 holds a line break; nothing sent\n"
+        );
+        assert_eq!(env.steps(), ["ssh inspect", "remote inspect"]);
         let (code, out, err) = env.run("role-continue", &["v1"]);
         assert_eq!(code, 0, "{err}");
         let v = json(&out);
