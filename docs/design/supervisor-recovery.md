@@ -2,7 +2,7 @@
 
 Status: implemented (#52) in `crates/daemon/src/supervisor` (`prober.rs`, `tracker.rs`), `crates/pty-runtime/src/orphan.rs`, and `crates/cli/src/agent_cmd/preview.rs`. Scope is the crash-recovery part of the PR 10 row of `docs/mvp-design.md` §4 (cited as "mvp §N"), which `docs/design/supervisor.md` (cited as "sup §N") hands over in its §2.12: the restart prober, `launch_evidence`, `chaldea stop --assume-dead` and its preview, the A29 evidence for PR 21's finder (the finder is deferred, mvp §4 "Deferred"), the confirmation of every launch 10a1 leaves unconfirmed, and mvp P-18's survivor policy. It builds on 10a1 and 10b as merged; `docs/design/supervisor-send.md` (cited as "send §N") changes nothing here, since its exit step already runs at restart (send §2.3 "After exit").
 
-**Death after a crash is confirmed by the owner.** After a daemon crash, a check that covers only a launch's recorded identities does not unlock resume, close, or worktree release: processes without a recorded identity are outside any check. A launch's death is confirmed only by the owner, with `chaldea stop <thread> --assume-dead --launch <id>` after reading the launch's evidence.
+**Death after a crash is confirmed by the owner.** After a daemon crash, a check that covers only a launch's recorded identities does not unlock resume, close, or worktree release: the restart probe checks only recorded identities. A launch's death is confirmed only by the owner, with `chaldea stop <thread> --assume-dead --launch <id>` after reading the launch's evidence.
 
 **P-18 after a crash: option (b)** (RD9). After a crash, processes of the old launch for which no usable `(pid, start_time)` was ever recorded are P-18's stated exception, reported as unchecked scope; a recorded identity still alive after the restart is not.
 
@@ -272,7 +272,7 @@ A recorded identity still alive after the restart is not in the exception: P-18 
 | A28 | mvp §4 PR 10; pty-windows:412 | §2.2 Windows, §2.4 `unrecorded_job_and_outside_job`; PR10a2-CL-2, PR10a2-CL-4 |
 | A29 | mvp §4 PR 10; pty-windows:129 | §2.6; RD8; PR10a2-CL-10 |
 | F1 | pty-unix:409 | §2.2 macOS; PR10a2-CL-1 |
-| sup L-1, L-2 | sup §5.3 | §2.5 replaces L-1's "until PR 10a2"; RD9 decides L-2 |
+| sup L-1, L-2 | sup §5.3 | §2.5 for the owner's assertion (L-1); RD9 for the exception (L-2) |
 
 ## 5. Purpose Layer and Plan Layer
 
@@ -318,7 +318,7 @@ Tests named `supervisor::…` are daemon unit tests with `FakePty`, the in-proce
 | L-6 | A recorded identity left `alive` (the last observation before the deadline showed it) or not observed is probed again only at the next start; a probe abandoned at process exit may have sent HUP or TERM without KILL. | RD2; sup L-8 | the evidence reports it, and P-18 counts it as a failure (RD9); every start probes again. |
 | L-7 | `stopped`, `exit`, and `spawn_failed` launches left unconfirmed are not probed after a restart, except a failed start's child whose `failed_start` names a start time (RD1), and those a 10a1 daemon recorded carry no report. | §2.3 | a 10a2 daemon records their kill's survivors as evidence; for older ones the preview says no report was recorded and prints `failed_start`. |
 | L-8 | A launch the prober probes (RD1) that the owner does not confirm gains one `probe` event per start that reaches its probe. | RD1 | each records an observation; the owner's assertion ends it. |
-| L-9 | The daemon accepts the owner's assertion without any evidence. | §2.1 rule 1 | whether the launch ended is the owner's call; the preview shows what exists, including that none does. |
+| L-9 | The daemon accepts the owner's assertion without any evidence. | §2.5 | the owner decides whether to assert death; the preview shows what exists, including that none does. |
 | L-10 | A shutdown while a probe runs ends the daemon with the instance lock held (`LeftRunning`), so `daemon run` exits 1 with `lock_held_at_exit` (sup L-8). | RD3 | it keeps a next daemon from probing while this one can still signal; a probe ends within its 5 s plus one native call in flight at the deadline (§2.2), unless the OS holds that call. |
 
 ## 6. Tests
