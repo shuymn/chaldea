@@ -10,8 +10,7 @@ Observed from the Mac to the Windows host over the LAN (2026-12-09):
 
 - Daemons bind `127.0.0.1` only (`lifecycle/startup.rs` `bind`); `Host` must be `127.0.0.1:<port>` or `localhost:<port>` with the daemon's own port (`http/guard.rs` `is_own_authority`). The owner CLI finds port and token through its local state directory (lock, `daemon.json`, live pid), so it cannot reach another host's daemon.
 - The Mac reaches the Windows host by SSH key; its sshd allows TCP forwarding (a forward to the remote loopback answered). No inbound firewall rule exists for Chaldea; no overlay network (Tailscale, ZeroTier, WireGuard) is installed on either host.
-- The Windows SSH default shell is Windows PowerShell 5.1. It passes UTF-8 argv (Japanese, astral, combining marks, newlines) to a native program intact but **drops embedded `"`**, and returns 1 for any failing native program unless the command ends `; exit $LASTEXITCODE`. Stdin reaches a native program byte for byte.
-- One SSH command costs about 0.7 s.
+- The Windows SSH default shell is Windows PowerShell 5.1. Native argv keeps UTF-8 but **drops embedded `"`**; a failing native exit becomes 1 unless the command ends `; exit $LASTEXITCODE`; stdin arrives byte for byte.
 
 ## 2. Decisions
 
@@ -19,12 +18,12 @@ Observed from the Mac to the Windows host over the LAN (2026-12-09):
 
 | Option | Gains | Gives up | Reversible | Cost |
 |---|---|---|---|---|
-| **(d) SSH exec of the remote CLI** (chosen) | No new listener; the owner token never leaves its host; `Host` and Bearer unchanged; the owning host resolves names | sshd and `chaldea` on `PATH` on each target; remote-shell quirks (§1); ~0.7 s per command | Fully (a script and two flags) | Low |
+| **(d) SSH exec of the remote CLI** (chosen) | No new listener; the owner token stays on its host; `Host` and Bearer unchanged | sshd and `chaldea` on `PATH` on each target; remote-shell quirks (§1); ~0.7 s per command | Fully (a script and two flags) | Low |
 | (a) SSH `-L` forward, Mac CLI as client | Mac CLI does everything; loopback on both ends | The remote owner token is copied to the Mac; a new "remote endpoint" CLI mode bypassing discovery; the forward's local port must equal the remote port (the CLI derives `Host` from it) and avoid the Mac daemon's range; tunnel lifecycle | Yes | Medium |
 | (b) LAN listener with a per-host token | No SSH dependency | `Host` accepts LAN names (weaker DNS-rebinding defence); Bearer in plaintext on the LAN unless TLS is added; a Windows firewall rule; every LAN device reaches the API; changes arch §2's irreversible auth boundary | Hard | High |
 | (c) Overlay network | Stable names across networks | None installed; it still needs (a), (b), or (d) on top | — | — |
 
-**D2. Role → host is a skill convention.** `${XDG_CONFIG_HOME:-$HOME/.config}/chaldea-role/hosts` on the caller holds lines `<name> <ssh-destination>` (an SSH config alias, so addresses stay in the SSH config). No line means local, as in R2. A mapped role is never run locally when its host fails. Rejected: a daemon registry (host-first routing in the core, one daemon vouching for another); `roles/<name>/host` (the caller would have to stand in the checkout, which R2 removed).
+**D2. Role → host is a skill convention.** `${XDG_CONFIG_HOME:-$HOME/.config}/chaldea-role/hosts` on the caller holds lines `<name> <ssh-destination>` (an SSH config alias). No line means local, as in R2. A mapped role is never run locally when its host fails. Rejected: a daemon registry (host-first routing in the core, one daemon vouching for another); `roles/<name>/host` (the caller would have to stand in the checkout, which R2 removed).
 
 **D3. Cross-host dispatch is owner-only** (security boundary; owner decides). `role-run` refuses a mapped role in a launch context (any of `CHALDEA_AGENT_TOKEN`, `CHALDEA_URL`, `CHALDEA_THREAD_ID` set), exit 1, before any SSH; otherwise a Mac agent becomes owner on the remote host. A guard, not a wall: agent processes hold the owner's SSH key today. No grant crosses hosts; each host checks only its own tokens.
 
@@ -37,7 +36,7 @@ Rejected: base64 arguments (no shell-neutral decoder on the remote).
 **D5. `skills/chaldea-role/role-run <name> <verb> <args…>`** (POSIX `sh`, on the caller) runs `chaldea <verb> <args…>` on the role's host: locally when unmapped, else over SSH with `BatchMode=yes`. It:
 - moves `spawn --prompt <text>` and `send <ref> <text>` to `--stdin`;
 - adds `--command-id` (from `uuidgen`) to `spawn` and `send` unless given;
-- single-quotes every remaining argument and sends `chaldea '<a>' …; exit $LASTEXITCODE`, which POSIX `sh` and PowerShell read the same way; an argument with `'`, `"`, or a control character is refused locally, exit 2;
+- single-quotes every remaining argument and sends `chaldea '<a>' …; exit $LASTEXITCODE`, read alike by `sh` and PowerShell; an argument with `'`, `"`, or a control character is refused, exit 2;
 - passes the remote exit code through; SSH's 255 or a signal on `spawn`/`send` exits 4 printing `outcome unknown: role-run <name> <verb> --command-id <id> …` (rerun on that host only); on other verbs, 255 exits 1 naming the host unreachable.
 
 `role-continue` calls `role-run` for `inspect` and `spawn`; its `inspect @<name> --json` is the reachability check, failing before any command is sent. It prints the follow-up as `role-run <name> wait …`.
