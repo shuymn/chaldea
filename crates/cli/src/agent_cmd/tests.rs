@@ -1104,28 +1104,25 @@ fn ready_dismisses_cards() {
     );
 }
 
-/// The agent command `args` (after the program name) parse as through the public parser, or
-/// clap's error.
-fn parsed_verb(args: &[&str]) -> Result<super::Verb, clap::Error> {
+fn parsed_command(args: &[&str]) -> Result<crate::args::Command, clap::Error> {
     let mut v: Vec<std::ffi::OsString> = vec!["chaldea".into()];
     v.extend(args.iter().map(std::ffi::OsString::from));
-    let cli = crate::parse(&v)?;
-    Ok(crate::verb(cli.command).unwrap_or_else(|_| panic!("{args:?} is an agent command")))
+    Ok(crate::parse(&v)?.command)
 }
 
-/// Runs the command line `args` against `stub` as the binary would.
 fn run_line(
     stub: &Stub,
     discover: &dyn Fn() -> Result<Found, String>,
     fault: &dyn Fn(&str) -> Option<std::io::ErrorKind>,
     args: &[&str],
 ) -> (ExitCode, String, String) {
-    let verb = parsed_verb(args).unwrap();
+    let mut command = parsed_command(args).unwrap();
     run_faulty(stub, discover, fault, |c, o, e| {
-        match verb.read_prompt_file(e) {
-            Ok(v) => super::run_verb(c, None, v, o, e),
-            Err(code) => code,
+        if let Err(code) = super::read_prompt_file(&mut command, e) {
+            return code;
         }
+        let verb = crate::verb(command).unwrap_or_else(|_| panic!("{args:?} is an agent command"));
+        super::run_verb(c, None, verb, o, e)
     })
 }
 
@@ -1145,10 +1142,7 @@ fn send_ok() -> String {
     .unwrap()
 }
 
-/// R4-C1 (`docs/design/r4-cross-host.md` D1): through the parser, `spawn` and `send` post the
-/// given `--command-id` on every attempt, forced retries (a write-side disconnect, EOF, 503,
-/// 408, `in_progress`) included; without it two runs post two ids; an id that is not a UUID,
-/// or the flag on `resume`, is a usage error before anything runs.
+/// R4-C1 (`docs/design/r4-cross-host.md` D1).
 #[test]
 fn command_id_flag() {
     const U: &str = "0b5d6a3e-8f1c-4c2a-9e7d-1a2b3c4d5e6f";
@@ -1190,7 +1184,6 @@ fn command_id_flag() {
             assert_eq!(p.body["command_id"], U, "{verb}: the given id");
         }
 
-        // Without the flag: one new id per run.
         let stub = Stub::start(vec![ok(result.clone()), ok(result.clone())]);
         for _ in 0..2 {
             let (code, _, err) = run_line(&stub, &discover_of(&stub), &|_| None, line);
@@ -1205,16 +1198,15 @@ fn command_id_flag() {
         assert_ne!(ids[0], ids[1], "{verb}: two runs, two ids");
         assert!(ids.iter().all(|i| uuid::Uuid::parse_str(i).is_ok()));
 
-        // Not a UUID: a usage error, nothing run.
         for bad in ["nope", "", "0b5d6a3e-8f1c-4c2a-9e7d"] {
             let mut bad_line = line.clone();
             bad_line.extend(["--command-id", bad]);
-            let e = parsed_verb(&bad_line).err().unwrap();
+            let e = parsed_command(&bad_line).err().unwrap();
             assert_eq!(e.exit_code(), 2, "{verb} {bad:?}");
             assert!(e.to_string().contains("--command-id"), "{e}");
         }
     }
-    let e = parsed_verb(&["resume", &t, "--command-id", U])
+    let e = parsed_command(&["resume", &t, "--command-id", U])
         .err()
         .unwrap();
     assert_eq!(e.exit_code(), 2);
@@ -1225,12 +1217,7 @@ fn discover_of(stub: &Stub) -> impl Fn() -> Result<Found, String> + use<> {
     move || Ok(Found::Port(port, RUN.to_owned()))
 }
 
-/// R4-C3 (`docs/design/r4-cross-host.md` D2): `--prompt-file` posts the file's exact bytes
-/// as `spawn`'s and `resume`'s `prompt` and `send`'s `text` (CRLF, a composable sequence, an
-/// emoji, and quotes kept); an unreadable file, one not UTF-8, or one over
-/// `MAX_PROMPT_BYTES` (exit 1 for `send`, 2 otherwise) is refused before any request, `@name`
-/// resolution and `resume`'s launch lookup included; with `--prompt` or `send`'s text it is a
-/// usage error.
+/// R4-C3 (`docs/design/r4-cross-host.md` D2).
 #[test]
 fn prompt_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -1255,7 +1242,6 @@ fn prompt_file() {
     let missing = dir.path().join("missing.txt").to_str().unwrap().to_owned();
     let t = T.to_string();
 
-    // Exact bytes, for every verb.
     type VerbCase<'a> = (&'a str, Vec<&'a str>, fn() -> Vec<Reply>, &'a str);
     let cases: [VerbCase<'_>; 3] = [
         (
@@ -1283,7 +1269,6 @@ fn prompt_file() {
         assert_eq!(posts[0].path, format!("/api/commands/{verb}"));
         assert_eq!(posts[0].body["args"][field], text, "{verb}: the exact text");
 
-        // Each refusal: its exit code, no daemon looked up.
         let send_by_name = verb == "send";
         for (path, want, says) in [
             (missing.as_str(), ExitCode::Usage, "cannot be read"),
@@ -1323,7 +1308,6 @@ fn prompt_file() {
             }
         }
 
-        // Exactly `MAX_PROMPT_BYTES`, leading whitespace included, is sent as is.
         let mut l = line.clone();
         l.extend(["--prompt-file", &at_limit]);
         let stub = Stub::start(replies());
@@ -1335,7 +1319,6 @@ fn prompt_file() {
             "{verb}: the text at the limit"
         );
 
-        // With the inline prompt: a usage error.
         let mut both = line.clone();
         if verb == "send" {
             both.push("hi");
@@ -1343,9 +1326,8 @@ fn prompt_file() {
             both.extend(["--prompt", "hi"]);
         }
         both.extend(["--prompt-file", &good]);
-        let e = parsed_verb(&both).err().unwrap();
+        let e = parsed_command(&both).err().unwrap();
         assert_eq!(e.exit_code(), 2, "{verb}");
     }
-    // `send` needs its text or a file.
-    assert_eq!(parsed_verb(&["send", &t]).err().unwrap().exit_code(), 2);
+    assert_eq!(parsed_command(&["send", &t]).err().unwrap().exit_code(), 2);
 }

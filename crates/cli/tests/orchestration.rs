@@ -8,10 +8,6 @@
 //! O1-C10 `wait_until_task_e2e`: a foreground daemon of this binary whose agent program is
 //! FakeCli, driven through `chaldea task set` and `chaldea wait --until task`.
 //!
-//! R4-C3 `prompt_file_first` (`docs/design/r4-cross-host.md` D2): an unreadable
-//! `--prompt-file` exits 2 before the launch context, the state directory, or the owner token
-//! file is looked up.
-//!
 //! R2-C7 `name_addressing_respects_grant` (`docs/design/r2-role-tag.md` D4): `@<name>`
 //! through the real list route, for the owner and for a launched agent's token.
 
@@ -715,10 +711,7 @@ fn name_addressing_respects_grant() {
 
 // ---- R4-C3 ------------------------------------------------------------------------------------
 
-/// R4-C3: `spawn`, `send`, and `resume` given a missing `--prompt-file` exit 2 naming the
-/// file before anything else: with a state directory that has no owner token file, with no
-/// state directory given and `HOME` unset, and with an incomplete launch context. Neither
-/// credential seam runs.
+/// R4-C3 (`docs/design/r4-cross-host.md` D2).
 fn prompt_file_first() {
     let labels = Labels::new();
     let d = state();
