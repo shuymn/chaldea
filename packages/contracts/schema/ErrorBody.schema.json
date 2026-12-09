@@ -202,6 +202,11 @@
           "const": "name_active",
           "description": "409: a named `spawn`, or a `resume` of a named thread, while another thread of the\nname is live (`docs/design/r2-role-tag.md` D2).",
           "type": "string"
+        },
+        {
+          "const": "agent_unsupported",
+          "description": "400: `spawn` or `resume` of an agent this host does not run\n(`docs/design/a1-agy-adapter.md` D10).",
+          "type": "string"
         }
       ]
     }

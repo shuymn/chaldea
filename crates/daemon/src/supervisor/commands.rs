@@ -50,22 +50,19 @@ pub(crate) fn parse<T: serde::de::DeserializeOwned + Serialize>(
     Ok((a, n))
 }
 
-/// Prompt admission (design §2.2, C1; send §2.2) for `agent` on `os`: the size, then `check`
-/// in the row's first-prompt encoding (Codex's positional argument, Claude's queued input).
+/// Prompt admission (design §2.2, C1; send §2.2) for `agent` on `os`: an agent the host does
+/// not run (`agent_unsupported`, A1 D10), the size, then `check` in the row's first-prompt
+/// encoding (Codex's and agy's positional argument, Claude's queued input).
 fn admit_prompt(agent: Agent, os: HostOs, prompt: Option<&str>) -> Result<(), ApiError> {
+    let row = capabilities(agent, os).ok_or_else(|| code(ErrorCode::AgentUnsupported))?;
     let Some(text) = prompt else {
         return Ok(());
     };
     if text.len() > MAX_PROMPT_BYTES {
         return Err(code(ErrorCode::PromptTooLarge));
     }
-    check(
-        agent,
-        capabilities(agent, os).first_prompt(),
-        Purpose::Send,
-        text,
-    )
-    .map_err(|_| code(ErrorCode::PromptRejected))
+    check(agent, row.first_prompt(), Purpose::Send, text)
+        .map_err(|_| code(ErrorCode::PromptRejected))
 }
 
 pub(crate) fn caller(auth: &Authorized) -> Actor {
@@ -126,6 +123,10 @@ impl CommandHandler for SpawnHandler {
     fn prepare(&self, args: &RawValue) -> Result<Prepared, ApiError> {
         let (a, normalized) = parse::<SpawnArgs>(args)?;
         admit_prompt(a.agent, self.0.host_os, a.prompt.as_deref())?;
+        // Nothing binds a fresh agy launch before its first prompt (A1 D3).
+        if a.agent == Agent::Agy && a.prompt.is_none() {
+            return Err(ApiError::bad_args());
+        }
         let thread = ThreadId(Uuid::new_v4());
         let launch = LaunchId(Uuid::new_v4());
         let input_id = a.prompt.as_ref().map(|_| InputId(Uuid::new_v4()));

@@ -2,6 +2,7 @@
 //! `cfg(test)` pause points.
 
 mod adapters;
+mod agy;
 mod close;
 mod commands;
 mod evidence;

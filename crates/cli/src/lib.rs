@@ -1,8 +1,8 @@
 //! The `chaldea` binary's library (docs/design/daemon-lifecycle.md §2.2): [`dispatch`] is its
-//! single entry. It decides `hook-emit` first, before any process setup (hook-ingest §1,
-//! §2.13), and runs the emitter there; every other command gets process setup once, argument
-//! parsing whose errors go through the redacting `diag`, the daemon's process entry, and an
-//! exit through `std::process::exit` on every path.
+//! single entry. It decides `hook-emit` and `hook-emit-agy` first, before any process setup
+//! (hook-ingest §1, §2.13), and runs the emitter there; every other command gets process setup
+//! once, argument parsing whose errors go through the redacting `diag`, the daemon's process
+//! entry, and an exit through `std::process::exit` on every path.
 
 mod agent_cmd;
 mod args;
@@ -86,9 +86,9 @@ pub enum Credential {
 /// The `chaldea` process from its arguments (`argv[0]` first) to its exit; `main` is this one
 /// call, with [`Stall::Off`].
 ///
-/// `hook-emit` is decided first, before process setup, the runtime, or any configuration
-/// (hook-ingest §2.13, mvp §3 "Single binary"): the emitter runs there, exits 0, and prints
-/// nothing. `stall` is the emitter's test seam; only the test binary `hook_emit_stall`
+/// `hook-emit` and `hook-emit-agy` are decided first, before process setup, the runtime, or
+/// any configuration (hook-ingest §2.13, mvp §3 "Single binary"): the emitter runs there,
+/// exits 0, and prints nothing. `stall` is the emitter's test seam; only the test binary `hook_emit_stall`
 /// passes anything but [`Stall::Off`].
 pub fn dispatch(args: &[OsString], stall: Stall) -> ! {
     dispatch_with(args, stall, Seams::default())
@@ -99,6 +99,9 @@ pub fn dispatch(args: &[OsString], stall: Stall) -> ! {
 pub fn dispatch_with(args: &[OsString], stall: Stall, mut seams: Seams) -> ! {
     if args.get(1).is_some_and(|a| a == "hook-emit") {
         hook_emit::main(args, stall);
+    }
+    if args.get(1).is_some_and(|a| a == "hook-emit-agy") {
+        hook_emit::main_agy(stall);
     }
     // The launchd job's process forks the daemon while it has one thread (design §2.2), and
     // only for a usable invocation: an invalid one exits 2 from this process, and one in a

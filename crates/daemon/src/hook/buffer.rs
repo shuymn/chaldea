@@ -18,7 +18,8 @@ use crate::store::{BufferedDelivery, BufferedSummary, Promotion, StoreError, Wri
 pub(crate) struct Meta {
     pub(crate) v: u32,
     pub(crate) thread_header: Option<ThreadId>,
-    pub(crate) agent_header: String,
+    /// `X-Chaldea-Agent` as sent; `None` when absent.
+    pub(crate) agent_header: Option<String>,
     pub(crate) emitter_version: String,
     pub(crate) attempt: Option<u8>,
     pub(crate) chain: Vec<Link>,
@@ -156,7 +157,7 @@ mod tests {
         let mut original = Meta {
             v: Meta::VERSION,
             thread_header: None,
-            agent_header: "codex".into(),
+            agent_header: Some("codex".into()),
             emitter_version: "test".into(),
             attempt: Some(1),
             chain: vec![],
@@ -168,5 +169,8 @@ mod tests {
         original.intake = None;
         let stored = serde_json::to_string(&original).unwrap();
         assert_eq!(Meta::parse(&stored).unwrap().intake, None);
+        original.agent_header = None;
+        let stored = serde_json::to_string(&original).unwrap();
+        assert_eq!(Meta::parse(&stored).unwrap().agent_header, None);
     }
 }

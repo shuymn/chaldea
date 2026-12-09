@@ -20,9 +20,9 @@ use chaldea_core::ids::{
 use chaldea_core::input::{InputInput, InputState, RejectReason};
 use chaldea_core::launch::{LaunchInput, plan};
 use chaldea_core::payload::{
-    EvidenceSource, ExitReason, FailedStart, InputCreated, InputInitialState, InputOrigin,
-    LaunchEvidence, LaunchReserved, LaunchStarted, OWNER_ASSERTED, Observed, SourceKind,
-    ThreadRegistered, ThreadRole, Unchecked, WorktreeChanged, WorktreeState,
+    EvidenceSource, ExitReason, FailedStart, InputCreated, InputEncoding, InputInitialState,
+    InputOrigin, LaunchEvidence, LaunchReserved, LaunchStarted, OWNER_ASSERTED, Observed,
+    SourceKind, ThreadRegistered, ThreadRole, Unchecked, WorktreeChanged, WorktreeState,
 };
 use chaldea_core::state::{AttentionCause, ProcessState, StateInput, ThreadState};
 use chaldea_pty_runtime::{
@@ -71,9 +71,10 @@ pub(crate) fn refused_result(e: &ApiError) -> CommandResult {
 pub(crate) fn code(c: ErrorCode) -> ApiError {
     use axum::http::StatusCode;
     let status = match c {
-        ErrorCode::BadArgs | ErrorCode::PromptRejected | ErrorCode::PromptTooLarge => {
-            StatusCode::BAD_REQUEST
-        }
+        ErrorCode::BadArgs
+        | ErrorCode::PromptRejected
+        | ErrorCode::PromptTooLarge
+        | ErrorCode::AgentUnsupported => StatusCode::BAD_REQUEST,
         ErrorCode::LaunchBusy => StatusCode::GATEWAY_TIMEOUT,
         ErrorCode::NotFound => StatusCode::NOT_FOUND,
         ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
@@ -636,13 +637,17 @@ fn reservation_job(
                 (t.agent, t.cwd.clone(), Some(prev), Some(session), job)
             }
         };
+        let Some(caps) = capabilities(agent, sup2.host_os) else {
+            return Err(crate::http::refused(code(ErrorCode::AgentUnsupported)));
+        };
+        let positional_first = caps.first_prompt() == InputEncoding::Positional;
         let lp = plan(&LaunchInput {
             agent,
             host_os: sup2.host_os,
             thread_id: thread,
             launch_id: launch,
             resume_session,
-            prompt: prompt.clone().filter(|_| agent == Agent::Codex),
+            prompt: prompt.clone().filter(|_| positional_first),
             worktree_id: match &active {
                 Some(w) => Some(w.worktree_id.clone()),
                 None => prev
@@ -657,6 +662,7 @@ fn reservation_job(
             agent_token: agent_secret.clone(),
             claude_settings: sup2.cfg.claude_settings.clone(),
             emitter: sup2.cfg.emitter.clone(),
+            daemon_identity: sup2.identity.clone(),
         });
         let rkey = launch_key(launch, "reserved");
         let lid = Some(launch);
@@ -680,9 +686,7 @@ fn reservation_job(
             },
             lid,
         )?;
-        // Codex's prompt is its positional argument, `sending` until the start job; Claude's
-        // is a queued input the send side writes once the gate opens (send §2.9 D3).
-        let positional = input_id.filter(|_| agent == Agent::Codex);
+        let positional = input_id.filter(|_| positional_first);
         if let (Some(text), Some(id)) = (&prompt, input_id) {
             let prepared = crate::store::prepare_content(
                 text.as_bytes().to_vec(),
@@ -700,7 +704,7 @@ fn reservation_job(
                         InputInitialState::Queued
                     },
                     text: prepared.content,
-                    encoding: capabilities(agent, sup2.host_os).first_prompt(),
+                    encoding: caps.first_prompt(),
                     origin: InputOrigin::Cli,
                     created_by: caller,
                 }),
@@ -712,14 +716,7 @@ fn reservation_job(
         tx.token_insert(token.clone())?;
         tx.token_insert(agent_row.clone())?;
         // The slot, its op lock taken, exists before this job's commit is visible.
-        let mut entry = LiveLaunch::new(
-            thread,
-            launch,
-            agent,
-            capabilities(agent, sup2.host_os),
-            lp.manual,
-            positional,
-        );
+        let mut entry = LiveLaunch::new(thread, launch, agent, caps, lp.manual, positional);
         entry.cli_version = cli_version.clone().filter(|_| agent == Agent::Claude);
         let entry = Arc::new(entry);
         let guard = entry

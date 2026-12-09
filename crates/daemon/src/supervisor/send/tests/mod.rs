@@ -2,6 +2,7 @@
 //! `FakeDecoder` behind the real `/hook` route, and the send side's test points.
 
 mod ack;
+mod agy;
 mod claude;
 mod codex;
 mod evidence;
@@ -39,6 +40,14 @@ use crate::supervisor::tests::support::hook::{Chains, Hook, Launch, chain};
 use crate::supervisor::tests::support::http::Reply;
 use crate::supervisor::tests::{Rig, cid, json as body};
 
+/// The key of a hook body's session id in `agent`'s dialect.
+pub(crate) fn session_key(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Claude | Agent::Codex => "session_id",
+        Agent::Agy => "conversationId",
+    }
+}
+
 /// DECSET 2004 on.
 pub(crate) const PASTE_ON: &[u8] = b"\x1b[?2004h";
 /// DECSET 2004 off.
@@ -68,6 +77,15 @@ impl std::ops::Deref for SRig {
     fn deref(&self) -> &Rig {
         &self.rig
     }
+}
+
+/// A rig with the daemon's decoders (its clock starts stopped).
+async fn mvp_rig() -> SRig {
+    SRig::with(|c| c.decoders = super::Decoders::mvp()).await
+}
+
+fn input_of(v: &Value) -> InputId {
+    serde_json::from_value(v["input_id"].clone()).unwrap()
 }
 
 /// An intake wait no test bound outlasts ([`SRig::with_intake_wait`]).
@@ -192,18 +210,29 @@ impl SRig {
             },
             child,
             pid,
-            // Claude's session id is its launch id (`--session-id`); Codex picks its own.
+            // Claude's session id is its launch id (`--session-id`); Codex and agy pick their
+            // own.
             session: match agent {
                 Agent::Claude => l.to_string(),
-                Agent::Codex => format!("session-{l}"),
+                Agent::Codex | Agent::Agy => format!("session-{l}"),
             },
         }
     }
 
-    /// A hook of `live` named `event` with `extra` fields merged into its body.
+    /// A hook of `live` named `event` with `extra` fields merged into its body, in its
+    /// agent's dialect: agy's camelCase fields with an absolute `transcriptPath`.
     pub(crate) fn hook_of(&self, live: &Live, event: &str, extra: &Value) -> Hook {
-        let mut v = json!({ "hook_event_name": event, "session_id": live.session });
-        if event == "SessionStart" {
+        let mut v = match live.hook.agent {
+            Agent::Claude | Agent::Codex => {
+                json!({ "hook_event_name": event, "session_id": live.session })
+            }
+            Agent::Agy => json!({
+                "hookEventName": event,
+                "conversationId": live.session,
+                "transcriptPath": format!("/work/profile/brain/{}/transcript_full.jsonl", live.session),
+            }),
+        };
+        if event == "SessionStart" && live.hook.agent != Agent::Agy {
             v["transcript_path"] = Value::Null;
         }
         if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
@@ -355,20 +384,20 @@ impl SRig {
         live
     }
 
-    /// A launch of `agent` with its evidence: Claude bound by its `SessionStart`, Codex bound
-    /// and asserted ready.
+    /// A launch of `agent` with its evidence: Claude bound by its `SessionStart`, Codex and
+    /// agy (spawned with a prompt, which agy requires) bound and asserted ready.
     pub(crate) async fn bound(&self, agent: Agent) -> Live {
-        match agent {
-            Agent::Claude => self.claude().await,
-            Agent::Codex => {
-                let (live, _) = self.spawn(Agent::Codex, None).await;
-                self.paste(&live, true).await;
-                self.hook(&live, "SessionStart", &json!({})).await;
-                self.cmd_ok("ready", &json!({ "thread_id": live.t }), 200)
-                    .await;
-                live
-            }
-        }
+        let prompt = match agent {
+            Agent::Claude => return self.claude().await,
+            Agent::Codex => None,
+            Agent::Agy => Some("p"),
+        };
+        let (live, _) = self.spawn(agent, prompt).await;
+        self.paste(&live, true).await;
+        self.hook(&live, "SessionStart", &json!({})).await;
+        self.cmd_ok("ready", &json!({ "thread_id": live.t }), 200)
+            .await;
+        live
     }
 
     /// `send` as the owner; returns the reply.
