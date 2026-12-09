@@ -1,9 +1,4 @@
 #!/bin/sh
-# role-send <name> <text>
-#
-# Sends <text> to the live thread of the role <name>: `chaldea send @<name> -- <text>`, or with
-# a hosts line for <name>, over SSH on that host (docs/design/r4-cross-host.md D3 to D5),
-# printing the input's JSON on stdout and the follow-up `chaldea wait` on stderr.
 
 set -eu
 
@@ -32,19 +27,10 @@ fi
 need ssh sftp jq uuidgen
 
 remote_tmp
-trap 'rm -rf "$tmp"' EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-out=$tmp/out err=$tmp/err
+use_tmp
 
 remote_read
 [ "$code" -eq 0 ] || nothing_sent
-if ! one_object; then
-    cat "$out" >&2
-    fail "$dest: inspect printed no single JSON object; nothing sent"
-fi
-t=$(field thread_id)
-is_uuid "$t" || fail "$dest: inspect named no thread id for @$name; nothing sent"
+remote_thread
 remote_stage "$text"
 remote_write "chaldea send $t" "$t"

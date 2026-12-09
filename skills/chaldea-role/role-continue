@@ -1,11 +1,4 @@
 #!/bin/sh
-# role-continue <name> [--agent <agent> --cwd <path>] [--prompt <text>]
-#
-# Starts the next thread of the role <name> (docs/design/r2-role-tag.md D6): refuses while a
-# thread of the name is live, else runs `chaldea spawn --name <name>` with the flags' agent and
-# path, or the last thread's, and the prompt (default "<name>, continue"). Prints the spawn's
-# JSON on stdout and the follow-up `chaldea wait` on stderr. With a hosts line for <name>, every
-# `chaldea` runs over SSH on that host (docs/design/r4-cross-host.md D3 to D5).
 
 set -eu
 
@@ -73,13 +66,8 @@ if [ -n "$dest" ]; then
 else
     tmp=$(mktemp -d)
 fi
-trap 'rm -rf "$tmp"' EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-out=$tmp/out err=$tmp/err
+use_tmp
 
-# Read the name's thread: the live one, else the newest registration.
 code=0
 if [ -n "$dest" ]; then
     remote_read
@@ -89,7 +77,6 @@ fi
 if [ "$code" -ne 0 ]; then
     if [ "$code" -eq 1 ] && [ ! -s "$out" ] &&
         printf 'chaldea: no thread named %s\n' "$name" | cmp -s - "$err"; then
-        # A first start.
         [ -n "$has_agent" ] || fail "$ask_flags"
     elif [ -n "$dest" ]; then
         nothing_sent
@@ -98,10 +85,6 @@ if [ "$code" -ne 0 ]; then
         exit "$code"
     fi
 else
-    if [ -n "$dest" ] && ! one_object; then
-        cat "$out" >&2
-        fail "$dest: inspect printed no single JSON object; nothing sent"
-    fi
     # The snapshot's state, else the summary's; `closed` is read from the chosen object only,
     # so a `false` is never replaced by a fallback.
     state=$(jq -r '
@@ -113,20 +96,23 @@ else
           elif $s.launch == null or $s.launch.exit_reason == null then "running"
           elif $s.launch.death_confirmed != true then "unconfirmed"
           else "ended" end' "$out") || fail "could not read the state of @$name"
-    t=$(jq -r '.thread_id // empty' "$out")
     if [ -n "$dest" ]; then
-        is_uuid "$t" || fail "$dest: inspect named no thread id for @$name; nothing sent"
-        send="role-send $name <text>"
-        remote_cmd "chaldea stop $t --assume-dead"
-        stop=$(ssh_line)
+        remote_thread
     else
-        send="chaldea send $t <text>" stop="chaldea stop $t --assume-dead"
+        t=$(jq -r '.thread_id // empty' "$out")
     fi
     case $state in
         running)
-            fail "$name is running as $t; send it a prompt with: $send"
+            hint="chaldea send $t <text>"
+            [ -z "$dest" ] || hint="role-send $name <text>"
+            fail "$name is running as $t; send it a prompt with: $hint"
             ;;
         unconfirmed)
+            stop="chaldea stop $t --assume-dead"
+            if [ -n "$dest" ]; then
+                remote_cmd "$stop"
+                stop=$(ssh_line)
+            fi
             fail "$t exited and its end is unconfirmed: \`$stop\` shows the evidence, then confirm with \`--launch <id>\`"
             ;;
         ended) ;;
@@ -135,8 +121,8 @@ else
             ;;
     esac
     if [ -z "$has_agent" ]; then
-        # The snapshot's thread, else the list entry `@<name>` resolved to.
         thread='if .snapshot != null then .snapshot.thread else .list_entry end'
+        # A captured value would lose a trailing line break: refuse on the raw JSON.
         if [ -n "$dest" ] && jq -e "$thread | [.agent, .cwd] | map(strings)
             | any(contains(\"\n\") or contains(\"\r\"))" "$out" >/dev/null; then
             fail "$dest: the agent or path of $name holds a line break; nothing sent"
