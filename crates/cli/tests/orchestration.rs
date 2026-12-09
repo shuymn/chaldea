@@ -8,6 +8,9 @@
 //! O1-C10 `wait_until_task_e2e`: a foreground daemon of this binary whose agent program is
 //! FakeCli, driven through `chaldea task set` and `chaldea wait --until task`.
 //!
+//! R4-C3 `prompt_file_before_owner_token` (`docs/design/r4-cross-host.md` D2): an
+//! unreadable `--prompt-file` exits 2 before the owner token file is read.
+//!
 //! R2-C7 `name_addressing_respects_grant` (`docs/design/r2-role-tag.md` D4): `@<name>`
 //! through the real list route, for the owner and for a launched agent's token.
 
@@ -56,6 +59,10 @@ fn main() {
         Case {
             name: "name_addressing_respects_grant",
             run: name_addressing_respects_grant,
+        },
+        Case {
+            name: "prompt_file_before_owner_token",
+            run: prompt_file_before_owner_token,
         },
     ]);
 }
@@ -703,4 +710,36 @@ fn name_addressing_respects_grant() {
         assert_eq!(code, 0, "{err}");
     }
     assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
+}
+
+// ---- R4-C3 ------------------------------------------------------------------------------------
+
+/// R4-C3: with a state directory that has no owner token file, `spawn`, `send`, and `resume`
+/// given a missing `--prompt-file` exit 2 naming the file, and never read the owner token.
+fn prompt_file_before_owner_token() {
+    let labels = Labels::new();
+    let d = state();
+    let logs = tempfile::tempdir().unwrap();
+    let log = logs.path().join("credentials");
+    let missing = logs.path().join("missing.txt");
+    let missing = missing.to_str().unwrap();
+    let t = "0198c0de-0000-7000-8000-00000000000a";
+    for line in [
+        vec!["spawn", "--agent", "claude", "--cwd", "/work/repo"],
+        vec!["send", "@verifier"],
+        vec!["send", t],
+        vec!["resume", t],
+    ] {
+        let mut args = line.clone();
+        args.extend(["--prompt-file", missing]);
+        let (code, out, err) = run_logged(&labels, &d.path, &log, &args, &[]);
+        assert_eq!(code, 2, "{args:?}: {err}");
+        assert!(out.is_empty(), "{args:?}: {out}");
+        assert!(
+            err.contains("prompt file") && err.contains("cannot be read"),
+            "{args:?}: {err}"
+        );
+        assert_eq!(log_of(&log), "state_dir\n", "{args:?}: no owner token read");
+        std::fs::remove_file(&log).unwrap();
+    }
 }

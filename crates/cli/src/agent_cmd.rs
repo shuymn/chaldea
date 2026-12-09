@@ -1298,6 +1298,55 @@ impl Prompt {
     }
 }
 
+impl Verb {
+    /// `self` with its prompt file read ([`Prompt::text`]), before any credential is loaded or
+    /// any daemon reached; an inline prompt stays as given.
+    fn read_prompt_file(self, err: &mut dyn Write) -> Result<Verb, ExitCode> {
+        let read = |p: Prompt, too_long, err: &mut dyn Write| match p {
+            Prompt::File(_) => p.text(too_long, err).map(Prompt::Text),
+            Prompt::Text(_) => Ok(p),
+        };
+        Ok(match self {
+            Verb::Spawn {
+                agent,
+                cwd,
+                prompt,
+                task,
+                worktree,
+                name,
+                command_id,
+            } => Verb::Spawn {
+                agent,
+                cwd,
+                prompt: prompt.map(|p| read(p, ExitCode::Usage, err)).transpose()?,
+                task,
+                worktree,
+                name,
+                command_id,
+            },
+            Verb::Resume {
+                thread,
+                prompt,
+                launch,
+            } => Verb::Resume {
+                thread,
+                prompt: prompt.map(|p| read(p, ExitCode::Usage, err)).transpose()?,
+                launch,
+            },
+            Verb::Send {
+                thread,
+                text,
+                command_id,
+            } => Verb::Send {
+                thread,
+                text: read(text, ExitCode::Failed, err)?,
+                command_id,
+            },
+            v => v,
+        })
+    }
+}
+
 /// The text of `p`, when given ([`Prompt::text`]).
 fn prompt_text(
     p: Option<Prompt>,
@@ -1381,6 +1430,10 @@ pub(crate) enum Verb {
 pub(crate) fn run(conn: &Conn<'_>, verb: Verb) -> ExitCode {
     let (out, err) = (&mut io::stdout(), &mut io::stderr());
     let now = Instant::now;
+    let verb = match verb.read_prompt_file(err) {
+        Ok(v) => v,
+        Err(code) => return code,
+    };
     match conn {
         Conn::Owner { dir, on_credential } => {
             let discover = || found(client::discover(dir));
