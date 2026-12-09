@@ -14,8 +14,10 @@ use super::Body;
 /// Whether the hook comes from an agy launch of the daemon named by `gate`
 /// (`CHALDEA_AGY_GATE`, `<pid>:<start time>`): the parent D of `me`'s grandparent (emitter →
 /// hook shell S → agy A → D) is the gate's process, pid and start time. No image name is
-/// read: the chain's positions decide. Exactly four lookups; a link that is gone, unreadable,
-/// at the root, or newer than its child, and an unset or malformed gate, fail.
+/// read: the chain's positions decide. After the walk S and A are read again, and either
+/// one's parent having changed between the reads fails (six lookups in all); a link that is
+/// gone, unreadable, at the root, or newer than its child, and an unset or malformed gate,
+/// fail.
 pub(crate) fn origin_ok(
     gate: Option<&OsStr>,
     me: u32,
@@ -33,7 +35,19 @@ pub(crate) fn origin_ok(
     let Some(agy) = parent(&shell, lookup) else {
         return false;
     };
-    parent(&agy, lookup).is_some_and(|d| d.identity.pid == pid && d.identity.start_time == start)
+    let Some(daemon) = parent(&agy, lookup) else {
+        return false;
+    };
+    daemon.identity.pid == pid
+        && daemon.identity.start_time == start
+        && unchanged(&shell, lookup)
+        && unchanged(&agy, lookup)
+}
+
+/// Whether `entry`'s process, read again, is the same process with the same parent.
+fn unchanged(entry: &ProcessEntry, lookup: &mut dyn FnMut(u32) -> Lookup) -> bool {
+    matches!(lookup(entry.identity.pid), Lookup::Live(now)
+        if now.identity.start_time == entry.identity.start_time && now.ppid == entry.ppid)
 }
 
 /// The live parent of `child`, when it is not newer than `child`.
@@ -125,10 +139,31 @@ mod tests {
         (ok, n)
     }
 
-    /// A launch-shaped chain passes in four lookups.
+    /// A launch-shaped chain passes in six lookups: the walk, then S and A again.
     #[test]
     fn launch_chain_passes() {
-        assert_eq!(check(Some(GATE), &launch()), (true, 4));
+        assert_eq!(check(Some(GATE), &launch()), (true, 6));
+    }
+
+    /// S or A reparented between its first read and the re-read after the walk: the walk's
+    /// samples alone would pass, the re-read fails.
+    #[test]
+    fn reparented_between_reads() {
+        for (pid, start, name) in [(300, "3000", "sh"), (200, "2000", "agy")] {
+            let table = launch();
+            let mut seen = 0;
+            let ok = origin_ok(Some(OsStr::new(GATE)), 400, &mut |p| {
+                if p == pid {
+                    seen += 1;
+                    if seen > 1 {
+                        return live(pid, start, 1, name).1;
+                    }
+                }
+                table.get(&p).cloned().unwrap_or(Lookup::Gone)
+            });
+            assert!(!ok, "{name} reparented");
+            assert_eq!(seen, 2, "{name} read twice");
+        }
     }
 
     /// An unset or malformed gate, a nested agy (its D is the outer agy, not the daemon), a
