@@ -68,7 +68,7 @@ fi
 
 # Each command's streams go to files, compared and replayed byte for byte (a command
 # substitution would drop trailing newlines).
-tmp=$(mktemp -d)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/chaldea-role.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM

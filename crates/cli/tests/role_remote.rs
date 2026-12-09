@@ -500,6 +500,10 @@ mod unix {
         );
         let calls = env.calls();
         ssh_argv(&calls[0], "sh-host");
+        assert!(
+            Path::new(&calls[0][9]).starts_with(env.p("tmp")),
+            "the script's files live in the caller's TMPDIR: {calls:?}"
+        );
         assert_eq!(Env::command(&calls[0]), "chaldea inspect '@v1' --json");
         assert_eq!(calls.len(), 2, "{calls:?}");
         assert_eq!(calls[1][..2], ["remote", "inspect"]);

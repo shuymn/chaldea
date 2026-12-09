@@ -31,7 +31,7 @@ if [ -z "$dest" ]; then
 fi
 need ssh sftp jq uuidgen
 
-tmp=$(mktemp -d)
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/chaldea-role.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
