@@ -17,11 +17,12 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use chaldea_core::ids::{Agent, LaunchId, StreamId, ThreadId};
+use chaldea_core::ids::{LaunchId, StreamId, ThreadId};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 use super::acc::SpoolDir;
+use super::line::Dialect;
 use super::read::{Backend, Binding, Commit, Step, Tail, View};
 use super::tailer::{binding_view, commit};
 use crate::store::tests::support::{self, TestStore};
@@ -75,9 +76,10 @@ impl Backend for TestBackend<'_> {
     }
 }
 
-/// A store with one Claude thread bound to session `s1` and a transcript path in a temp
-/// directory.
+/// A store with one thread bound to session `s1` and a transcript path in a temp directory,
+/// read in `dialect` (Claude unless set).
 pub(crate) struct Fx {
+    pub(crate) dialect: Dialect,
     pub(crate) store: TestStore,
     pub(crate) files: TempDir,
     pub(crate) path: PathBuf,
@@ -90,6 +92,14 @@ impl Fx {
         Fx::at(|dir| dir.join("session.jsonl"))
     }
 
+    /// A fixture read in agy's dialect.
+    pub(crate) fn agy() -> Fx {
+        Fx {
+            dialect: Dialect::Agy,
+            ..Fx::new()
+        }
+    }
+
     /// A fixture whose bound path is `path(files)`.
     pub(crate) fn at(path: impl FnOnce(&Path) -> PathBuf) -> Fx {
         let store = TestStore::new();
@@ -98,6 +108,7 @@ impl Fx {
         let (t, l) = (support::thread(1), support::launch(1));
         support::bound_thread(&store, t, l, Some(&path.to_string_lossy()));
         Fx {
+            dialect: Dialect::Claude,
             store,
             files,
             path,
@@ -112,7 +123,7 @@ impl Fx {
             launch_id: l,
             session_id: "s1".into(),
             path: self.path.to_string_lossy().into_owned(),
-            agent: Agent::Claude,
+            dialect: self.dialect,
             cli_version: Some("1.0.0".into()),
         }
     }
@@ -198,6 +209,7 @@ pub(crate) struct Ev {
     pub(crate) generation: Option<u64>,
     pub(crate) offset_end: Option<u64>,
     pub(crate) occurred_at: String,
+    pub(crate) launch: Option<LaunchId>,
 }
 
 impl Ev {
@@ -239,6 +251,7 @@ pub(crate) fn events(store: &TestStore, t: ThreadId) -> Vec<Ev> {
                 generation: e.source.transcript.as_ref().map(|p| p.generation),
                 offset_end: e.source.transcript.as_ref().map(|p| p.offset_end),
                 occurred_at: e.occurred_at.0.clone(),
+                launch: e.launch_id,
             })
             .collect())
     })

@@ -100,3 +100,41 @@ fn the_prompt_id_is_the_turn_ref() {
     assert_eq!(evs[1].payload["turn_ref"], "p1");
     assert!(evs[2].payload["turn_ref"].is_null());
 }
+
+#[test]
+fn agy_lines_in_the_agy_dialect() {
+    let fx = Fx::agy();
+    let claude = assistant("claude");
+    let lines = [
+        "{\"type\":\"USER_INPUT\",\"content\":\"hi\"}\n",
+        "{\"type\":\"PLANNER_RESPONSE\",\"created_at\":\"2026-12-09T04:27:08Z\",\"content\":\"ぽん\"}\n",
+        "{\"type\":\"PLANNER_RESPONSE\",\"tool_calls\":[]}\n",
+        "{\"type\":\"GENERIC\",\"content\":\"out\"}\n",
+        "{\"type\":\"SYSTEM_MESSAGE\",\"content\":\"note\"}\n",
+        "{\"type\":\"CHECKPOINT\",\"content\":\"x\"}\n",
+        "{\"type\":\"PLANNER_RESPONSE\",\"content\":7}\n",
+        "{\"type\":\"PLANNER_RESPONSE\"\n",
+        claude.as_str(),
+    ];
+    fx.write(lines.concat().as_bytes());
+    let mut tail = fx.tail();
+    assert_eq!(fx.settle(&mut tail), Step::Wait);
+    let evs = fx.events();
+    let raw = |l: &str| l.trim_end().to_owned();
+    assert_eq!(
+        shorts(&evs),
+        [
+            "generation:1".to_owned(),
+            "text:ぽん".to_owned(),
+            format!("raw:unknown_event:{}", raw(lines[5])),
+            format!("raw:schema_mismatch:{}", raw(lines[6])),
+            format!("raw:unparseable:{}", raw(lines[7])),
+            format!("raw:unknown_event:{}", raw(lines[8])),
+        ]
+    );
+    assert_eq!(evs[1].occurred_at, "2026-12-09T04:27:08.000Z");
+    assert!(evs[1].payload["turn_ref"].is_null());
+    for e in &evs[2..] {
+        assert_eq!(e.payload["agent"], "agy");
+    }
+}

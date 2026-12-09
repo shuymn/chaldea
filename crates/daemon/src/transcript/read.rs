@@ -26,13 +26,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chaldea_core::event::TypedEvent;
-use chaldea_core::ids::{Agent, LaunchId, ThreadId, Timestamp};
+use chaldea_core::ids::{LaunchId, ThreadId, Timestamp};
 use chaldea_core::payload::{AssistantMessage, RawUnknown, RawUnknownReason, SourceKind};
 use chaldea_pty_runtime::file::{OpenError, RegularFile, open_regular};
 use sha2::{Digest, Sha256};
 
 use super::acc::{ByteAcc, Meter, SpoolDir};
-use super::claude::{Emit, LineParser, Outcome};
+use super::line::{Dialect, Emit, LineParser, Outcome};
 use crate::store::{
     BlobInput, Continuity, CursorPos, NewGeneration, ReadPos, TranscriptBatch, TranscriptCursor,
     TranscriptLine,
@@ -61,7 +61,7 @@ pub(crate) struct Binding {
     pub(crate) launch_id: LaunchId,
     pub(crate) session_id: String,
     pub(crate) path: String,
-    pub(crate) agent: Agent,
+    pub(crate) dialect: Dialect,
     pub(crate) cli_version: Option<String>,
 }
 
@@ -636,7 +636,7 @@ impl Tail {
             launch_id: self.b.launch_id,
             session_id: self.b.session_id.clone(),
             path: self.b.path.clone(),
-            agent: self.b.agent,
+            agent: self.b.dialect.agent(),
             cli_version: self.b.cli_version.clone(),
             expect,
             new_generation,
@@ -925,7 +925,7 @@ fn next_line(
     let mut text = ByteAcc::new(dir, &meter);
     let mut aside: Option<ByteAcc> = None;
     // `None` once the parser panicked.
-    let mut parser = Some(LineParser::default());
+    let mut parser = Some(LineParser::new(b.dialect));
     let mut emits = Vec::new();
     let (mut len, mut newline) = (0u64, false);
     let mut tail = Recent::default();
@@ -1156,7 +1156,7 @@ fn raw_event(b: &Binding, reason: RawUnknownReason, raw: ByteAcc<'_>) -> io::Res
         TypedEvent::RawUnknown(RawUnknown {
             source: SourceKind::Transcript,
             reason,
-            agent: Some(b.agent),
+            agent: Some(b.dialect.agent()),
             cli_version: b.cli_version.clone(),
             content_type: content_type.to_owned(),
             raw: p.content,
