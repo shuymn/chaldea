@@ -242,6 +242,30 @@ async fn plain_turn(rig: &SRig) -> Live {
     live
 }
 
+/// An `X-Chaldea-Agent` other than `codex` is metadata for a Codex launch (A1 D4 refuses a
+/// conflict only for agy): an eligible `SessionStart` sent with `unknown` binds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn agent_header_is_metadata() {
+    let rig = mvp_rig().await;
+    let prompt = fixture("plain-turn", "UserPromptSubmit-1").meta["sent"].clone();
+    let (live, v) = rig.spawn(Agent::Codex, prompt.as_str()).await;
+    rig.paste(&live, true).await;
+    rig.until_input(input_of(&v), InputState::Sent).await;
+    let mut h = hook_with(
+        &rig,
+        &live,
+        &fixture("plain-turn", "SessionStart-1"),
+        &live.session,
+    );
+    h.agent = Some("unknown".into());
+    assert_eq!(rig.post_for(&live, &h).await.status, 200);
+    assert_eq!(
+        rig.launch(live.l).session_id.as_deref(),
+        Some(live.session.as_str())
+    );
+    rig.stop().await;
+}
+
 /// X1-1, X1-3, X1-4: with `Decoders::mvp()`, the `plain-turn` hooks bind a spawned launch, ack
 /// its positional prompt, and give readiness after the settle and the assistant text; a
 /// `send` after it is written and the `send-ja` hooks ack it; the permission case opens a card

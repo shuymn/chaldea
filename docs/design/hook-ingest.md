@@ -136,7 +136,7 @@ X-Chaldea-Emit-Id: <uuid>               (public, mvp §2.1; required)
 X-Chaldea-Attempt: <1|2|3>              (internal; the emitter's attempt number)
 X-Chaldea-Emitter-Pid: <decimal pid>    (internal; the walk's starting pid)
 X-Chaldea-Thread-Id: <uuid>             (internal; CHALDEA_THREAD_ID, when it is a hyphenated UUID)
-X-Chaldea-Agent: <agent>                (internal; the emitter's agent when it is non-empty visible ASCII; a conflict is refused, §2.7 row 2)
+X-Chaldea-Agent: <agent>                (internal; the emitter's agent when it is non-empty visible ASCII; on an agy launch a conflict is refused, §2.7 row 2)
 X-Chaldea-Emitter-Version: <version>    (internal; recorded only)
 X-Chaldea-Body-Truncated: 1             (internal; present only when stdin exceeded 4 MiB)
 ```
@@ -145,7 +145,7 @@ No `Origin` (403 otherwise, guard step 3). Header parsing (`request.rs`) runs af
 
 - `X-Chaldea-Emit-Id` must occur once and parse as a hyphenated UUID, else 400 `bad_request`.
 - Each other header of the list above may occur at most once; a second occurrence is 400 `bad_request`.
-- Values outside their form are treated as absent: a pid that is not a decimal `u32` in `1..` (the chain is then empty), an attempt outside `1..=3` (then `None`, treated as a retry, §2.6), an empty agent (absent) or version (recorded as `unknown`). The version is otherwise kept as sent, within the guard's 8 KiB head, and decides nothing. The agent decides only a conflict: a value other than the authenticated launch's agent is row 2; an absent one passes (A1 D4). The header never chooses the payload dialect.
+- Values outside their form are treated as absent: a pid that is not a decimal `u32` in `1..` (the chain is then empty), an attempt outside `1..=3` (then `None`, treated as a retry, §2.6), an empty agent (absent) or version (recorded as `unknown`). The version is otherwise kept as sent, within the guard's 8 KiB head, and decides nothing. The agent decides only a conflict on an agy launch: there a value other than `agy` is row 2, and an absent one passes (A1 D4); for Claude and Codex it is metadata, kept as sent. The header never chooses the payload dialect.
 - `X-Chaldea-*` headers not in the list are ignored, repeated or not (a newer emitter against an older daemon).
 
 The internal headers are a protocol between two copies of the same binary (§8 D6). Their values are trusted only as far as the trust boundary allows: they steer which chain is walked and are never authority over another launch.
@@ -344,7 +344,7 @@ pub trait ProcessProbe: Send + Sync + 'static { fn chain(&self, emitter_pid: u32
 | # | Condition | Routing |
 |---|---|---|
 | 1 | `X-Chaldea-Body-Truncated` present, or `D` is not JSON (invalid JSON or invalid UTF-8), or its expansion failed (step 4) | `raw_unknown` `unparseable` (truncated: with `EventAnnex::Hook { truncated: true }`, §8 D5) |
-| 2 | `D` is JSON but not an object with a non-empty string event name and a non-empty string session id in the launch's dialect, or another field of the dialect is malformed (§2.3 "Dialect"); or `X-Chaldea-Agent` is present and names another agent than `L`'s | `raw_unknown` `schema_mismatch` |
+| 2 | `D` is JSON but not an object with a non-empty string event name and a non-empty string session id in the launch's dialect, or another field of the dialect is malformed (§2.3 "Dialect"); or `L` is an agy launch and `X-Chaldea-Agent` is present and not `agy` | `raw_unknown` `schema_mismatch` |
 | 3 | `L` is not `T.current_launch_id` | `raw_unknown` `unbound` |
 | 4 | `X-Chaldea-Thread-Id` absent or not the token's thread | `raw_unknown` `foreign_session` |
 | 5 | `L` has exited (`exit_reason` set), bound or not | `raw_unknown` `unbound` |
@@ -362,7 +362,7 @@ pub trait ProcessProbe: Send + Sync + 'static { fn chain(&self, emitter_pid: u32
 | Condition | Promotion |
 |---|---|
 | `B.body` does not expand into a `Value`, or `B.meta` does not parse (only a bug or a direct store write can cause either, since step 4 refuses to buffer them) | `RawUnknown` `unparseable` (body) / `schema_mismatch` (meta), this delivery alone; the binding and the other promotions go on |
-| `B`'s stored agent header names another agent than `L`'s (row 2) | `RawUnknown` `schema_mismatch` |
+| `L` is an agy launch and `B`'s stored agent header is present and not `agy` (row 2) | `RawUnknown` `schema_mismatch` |
 | `B.session_id ≠ S` (in `L`'s dialect), or its thread header is not the token's thread, or (rule `Ancestry`) its stored chain is not eligible for `L` — the ancestry evaluated at receipt, checked again against `L` here (mvp §2.9) | `RawUnknown` `foreign_session` |
 | otherwise | `interpret` with `promoted: true`, `binding_ordinal` = this binding's ordinal, and `B`'s stored intake facts and attempt → `Appended(events)` or `RawUnknown(reason)` |
 

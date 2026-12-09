@@ -66,10 +66,10 @@ pub(crate) fn resumed<'a>(l: &LaunchRow, t: &'a ThreadRow) -> Option<&'a str> {
     l.expected_previous.and(t.session_id.as_deref())
 }
 
-/// An `X-Chaldea-Agent` naming another agent than the launch's (A1 D4): an absent one
-/// passes.
+/// An `X-Chaldea-Agent` naming another agent than an agy launch's (A1 D4): an absent one
+/// passes, and Claude and Codex launches keep the header as metadata only.
 fn agent_conflicts(header: Option<&str>, l: &LaunchRow) -> bool {
-    header.is_some_and(|a| a != agent_name(l.agent))
+    l.agent == Agent::Agy && header.is_some_and(|a| a != agent_name(l.agent))
 }
 
 /// A hook event's envelope: the thread's stream, the launch, a hook source.

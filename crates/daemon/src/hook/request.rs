@@ -28,7 +28,7 @@ pub(crate) struct HookHeaders {
     pub(crate) emitter_pid: Option<u32>,
     /// A hyphenated UUID; `None` otherwise (row 4 treats both alike).
     pub(crate) thread: Option<ThreadId>,
-    /// As sent; `None` when absent or empty. Only a value other than the launch's agent
+    /// As sent; `None` when absent or empty. Only a value other than `agy` on an agy launch
     /// decides anything (§2.7 row 2).
     pub(crate) agent: Option<String>,
     /// As sent, or `unknown`; recorded only.
