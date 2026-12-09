@@ -101,9 +101,6 @@ fn the_prompt_id_is_the_turn_ref() {
     assert!(evs[2].payload["turn_ref"].is_null());
 }
 
-/// `docs/design/a1-agy-adapter.md` D5 through the tailer: a `PLANNER_RESPONSE` with text is
-/// `assistant_message` (no `turn_ref`), the skip forms store nothing, and every other line,
-/// a Claude line included, is kept verbatim as agy's `raw_unknown`.
 #[test]
 fn agy_lines_in_the_agy_dialect() {
     let fx = Fx::agy();

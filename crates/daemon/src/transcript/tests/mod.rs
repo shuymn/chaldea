@@ -22,7 +22,8 @@ use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 use super::acc::SpoolDir;
-use super::read::{Backend, Binding, Commit, Dialect, Step, Tail, View};
+use super::line::Dialect;
+use super::read::{Backend, Binding, Commit, Step, Tail, View};
 use super::tailer::{binding_view, commit};
 use crate::store::tests::support::{self, TestStore};
 use crate::store::{NewEvent, TranscriptBatch, TranscriptCursor};

@@ -26,14 +26,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use chaldea_core::event::TypedEvent;
-use chaldea_core::ids::{Agent, LaunchId, ThreadId, Timestamp};
+use chaldea_core::ids::{LaunchId, ThreadId, Timestamp};
 use chaldea_core::payload::{AssistantMessage, RawUnknown, RawUnknownReason, SourceKind};
 use chaldea_pty_runtime::file::{OpenError, RegularFile, open_regular};
 use sha2::{Digest, Sha256};
 
 use super::acc::{ByteAcc, Meter, SpoolDir};
-use super::claude::{Emit, Outcome};
-use super::{agy, claude};
+use super::line::{Dialect, Emit, LineParser, Outcome};
 use crate::store::{
     BlobInput, Continuity, CursorPos, NewGeneration, ReadPos, TranscriptBatch, TranscriptCursor,
     TranscriptLine,
@@ -64,60 +63,6 @@ pub(crate) struct Binding {
     pub(crate) path: String,
     pub(crate) dialect: Dialect,
     pub(crate) cli_version: Option<String>,
-}
-
-/// The transcript format of an agent that has one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Dialect {
-    Claude,
-    Agy,
-}
-
-impl Dialect {
-    pub(crate) fn of(agent: Agent) -> Option<Dialect> {
-        match agent {
-            Agent::Claude => Some(Dialect::Claude),
-            Agent::Agy => Some(Dialect::Agy),
-            Agent::Codex => None,
-        }
-    }
-
-    pub(crate) fn agent(self) -> Agent {
-        match self {
-            Dialect::Claude => Agent::Claude,
-            Dialect::Agy => Agent::Agy,
-        }
-    }
-}
-
-/// One line's parser in its dialect.
-#[derive(Debug)]
-enum LineParser {
-    Claude(claude::LineParser),
-    Agy(agy::LineParser),
-}
-
-impl LineParser {
-    fn new(d: Dialect) -> LineParser {
-        match d {
-            Dialect::Claude => LineParser::Claude(claude::LineParser::default()),
-            Dialect::Agy => LineParser::Agy(agy::LineParser::default()),
-        }
-    }
-
-    fn feed(&mut self, bytes: &[u8], out: &mut Vec<Emit>) {
-        match self {
-            LineParser::Claude(p) => p.feed(bytes, out),
-            LineParser::Agy(p) => p.feed(bytes, out),
-        }
-    }
-
-    fn finish(self) -> Outcome {
-        match self {
-            LineParser::Claude(p) => p.finish(),
-            LineParser::Agy(p) => p.finish(),
-        }
-    }
 }
 
 /// What a poll reads from the store first, in one snapshot.

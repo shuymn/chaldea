@@ -33,8 +33,6 @@ fn every_claude_transcript_fixture_decodes_to_its_events() {
     assert!(seen >= 4, "{seen} transcript fixtures");
 }
 
-/// `docs/design/a1-agy-adapter.md` D5: every line of the agy excerpts is an assistant line
-/// or a skip form, each assistant line's time its `created_at` with `.000`.
 #[test]
 fn every_agy_transcript_fixture_decodes_to_its_events() {
     let seen = check_all("agy", Fx::agy);

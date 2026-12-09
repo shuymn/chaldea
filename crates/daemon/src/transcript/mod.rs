@@ -9,6 +9,7 @@ mod acc;
 mod agy;
 mod claude;
 mod json;
+mod line;
 mod read;
 mod tailer;
 

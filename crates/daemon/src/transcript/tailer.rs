@@ -1,5 +1,5 @@
-//! The tailer's lifecycle: started for a Claude or agy launch at its reservation, it waits
-//! for the binding, then polls every [`TAIL_POLL`] until the launch exits (one final read), the
+//! The tailer's lifecycle: started at a Claude or agy launch's reservation, it waits for the
+//! binding, then polls every [`TAIL_POLL`] until the launch exits (one final read), the
 //! binding moves on (`StaleBinding`), or the supervisor's shutdown participant ends it. At
 //! shutdown no poll starts once admission closes ([`Mode::Hold`]); after the participant has
 //! recorded the launches' exits each tailer reads its binding again if it had none and makes
@@ -21,7 +21,8 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use super::acc::SpoolDir;
-use super::read::{Backend, Binding, Commit, Dialect, FINAL_TRIES, Step, Tail, View};
+use super::line::Dialect;
+use super::read::{Backend, Binding, Commit, FINAL_TRIES, Step, Tail, View};
 use crate::store::{JobError, ReadTx, Store, StoreError, TranscriptBatch, WriteError};
 use crate::supervisor::Supervisor;
 
@@ -273,8 +274,7 @@ fn bound(r: &ReadTx<'_>, thread: ThreadId, launch: LaunchId) -> Result<Bound, St
 }
 
 impl Supervisor {
-    /// Starts the tailer of a launch whose agent writes a transcript (from its reservation
-    /// job; never blocks).
+    /// Starts a launch's tailer (from its reservation job; never blocks).
     pub(crate) fn tail_launch(self: &Arc<Self>, thread: ThreadId, launch: LaunchId, agent: Agent) {
         if Dialect::of(agent).is_none() {
             return;

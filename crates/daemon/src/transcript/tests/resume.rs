@@ -310,11 +310,6 @@ fn a_line_growing_through_the_final_read_ends_it_unread() {
     assert_eq!(tail.stats.unread, 1);
 }
 
-/// `docs/design/a1-agy-adapter.md` D5: agy appends a resumed conversation to the same file.
-/// The first launch commits the prefix (two turns); after the stop the resumed launch binds
-/// the same session and path, agy appends two more turns, and the resumed launch's tailer
-/// continues generation 1 from the cursor: the old replies stay once, under the first
-/// launch, the new ones are stored under the resumed launch, and the cursor reaches the end.
 #[test]
 fn an_agy_resume_appends_after_the_committed_prefix() {
     let case = |c: &str| {

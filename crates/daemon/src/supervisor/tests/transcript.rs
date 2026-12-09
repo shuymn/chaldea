@@ -32,10 +32,13 @@ async fn rig() -> Rig {
 }
 
 async fn spawn_claude(rig: &Rig) -> (ThreadId, LaunchId) {
-    let cwd = rig.cwd.path().to_string_lossy().into_owned();
-    let r = rig
-        .cmd("spawn", &json!({ "agent": "claude", "cwd": cwd }))
-        .await;
+    spawn(rig, json!({ "agent": "claude" })).await
+}
+
+/// Spawns with `args` and the rig's working directory.
+async fn spawn(rig: &Rig, mut args: serde_json::Value) -> (ThreadId, LaunchId) {
+    args["cwd"] = rig.cwd.path().to_string_lossy().into();
+    let r = rig.cmd("spawn", &args).await;
     assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
     let v = json(&r);
     (
@@ -120,22 +123,10 @@ async fn the_final_read_follows_the_exit() {
     rig.srv.stop().await;
 }
 
-/// An agy launch gets a tailer at its reservation too (`docs/design/a1-agy-adapter.md` D5),
-/// which reads its bound transcript in agy's dialect and makes the final read after the exit.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_agy_launch_is_tailed_in_its_dialect() {
     let rig = rig().await;
-    let cwd = rig.cwd.path().to_string_lossy().into_owned();
-    let r = rig
-        .cmd(
-            "spawn",
-            &json!({ "agent": "agy", "cwd": cwd, "prompt": "hi" }),
-        )
-        .await;
-    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
-    let v = json(&r);
-    let t: ThreadId = serde_json::from_value(v["thread_id"].clone()).unwrap();
-    let l: LaunchId = serde_json::from_value(v["launch_id"].clone()).unwrap();
+    let (t, l) = spawn(&rig, json!({ "agent": "agy", "prompt": "hi" })).await;
     assert_eq!(rig.sup.tailers.launches(), [l]);
     let _files = bind(
         &rig,

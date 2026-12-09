@@ -1,36 +1,25 @@
-//! The agy transcript line parser (`docs/design/a1-agy-adapter.md` D5): pure parsing, fed one
-//! line's bytes in pieces like the Claude parser, reading only the top-level `type`,
-//! `created_at`, `content`, and `tool_calls` and skipping every other value at any depth.
-//!
-//! A line is one JSON object with a string `type`. A `PLANNER_RESPONSE` with a string
-//! `content` is assistant text. Skipped: `USER_INPUT`, `GENERIC`, and `SYSTEM_MESSAGE` with a
-//! string `content`, and a `PLANNER_RESPONSE` without `content` with a `tool_calls` array.
-//! Every other line is kept as `raw_unknown`.
+//! The agy transcript line parser (`docs/design/a1-agy-adapter.md` D5).
 
 use chaldea_core::ids::{Timestamp, stamp_millis};
 use chaldea_core::payload::RawUnknownReason;
 
-use super::claude::{Capped, Emit, Outcome};
+use super::claude::Capped;
 use super::json::{Sink, Tok, Tokenizer};
+use super::line::{Emit, Outcome};
 
 const PLANNER_RESPONSE: &str = "PLANNER_RESPONSE";
-/// The types skipped when their `content` is a string (`fixtures/agy/1.5.27/`).
 const TEXT_TYPES: &[&str] = &["USER_INPUT", "GENERIC", "SYSTEM_MESSAGE"];
 
-/// The longest key or `type` / `created_at` value compared; a longer one matches nothing.
 const KEY_BYTES: usize = 32;
 const VALUE_BYTES: usize = 64;
 
-/// A top-level member as read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Field<T> {
     Absent,
-    /// Of another kind, or repeated.
     Bad,
     Got(T),
 }
 
-/// What the next value is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Slot {
     Root,
@@ -41,7 +30,6 @@ enum Slot {
     Ignore,
 }
 
-/// Where a string's pieces go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StrTo {
     Key,
@@ -51,24 +39,18 @@ enum StrTo {
     Discard,
 }
 
-/// The parse state of one line.
 #[derive(Debug)]
 struct Walk {
-    /// Inside the line's object.
     top: bool,
-    /// The depth inside a skipped container (0: not skipping).
     skip: usize,
     slot: Slot,
     str_to: StrTo,
     key: Capped,
     value: Capped,
-    not_object: bool,
-    /// The `type`; `None` inside when longer than `VALUE_BYTES` (no known type is).
     ty: Field<Option<String>>,
     stamp: Option<String>,
     content: Field<()>,
     tool_calls: Field<()>,
-    /// `content` was read before `type`: its bytes are held aside.
     aside: bool,
 }
 
@@ -84,21 +66,12 @@ struct Feed<'a> {
 }
 
 impl Feed<'_> {
-    fn emit_bytes(&mut self, aside: bool, b: &[u8]) {
-        match (self.out.last_mut(), aside) {
-            (Some(Emit::Text(v)), false) | (Some(Emit::Aside(v)), true) => v.extend_from_slice(b),
-            (_, false) => self.out.push(Emit::Text(b.to_vec())),
-            (_, true) => self.out.push(Emit::Aside(b.to_vec())),
-        }
-    }
-
     fn slot(&self) -> Slot {
         if self.w.top { self.w.slot } else { Slot::Root }
     }
 
-    /// The slot of the value after the key just read; a repeated member is `Bad`.
     fn key_slot(&mut self) -> Slot {
-        let w = &mut *self.w;
+        let w = &*self.w;
         let (slot, seen) = match w.key.text() {
             Some("type") => (Slot::Type, !matches!(w.ty, Field::Absent)),
             Some("created_at") => (Slot::Stamp, false),
@@ -109,24 +82,18 @@ impl Feed<'_> {
         if !seen {
             return slot;
         }
-        match slot {
-            Slot::Type => w.ty = Field::Bad,
-            Slot::Content => w.content = Field::Bad,
-            _ => w.tool_calls = Field::Bad,
-        }
+        self.mismatch(slot);
         Slot::Ignore
     }
 
-    /// A value of the wrong kind in `slot`.
     fn mismatch(&mut self, slot: Slot) {
         let w = &mut *self.w;
         match slot {
-            Slot::Root => w.not_object = true,
             Slot::Type => w.ty = Field::Bad,
             Slot::Content => w.content = Field::Bad,
             Slot::ToolCalls => w.tool_calls = Field::Bad,
             Slot::Stamp => w.stamp = None,
-            Slot::Ignore => {}
+            Slot::Root | Slot::Ignore => {}
         }
     }
 
@@ -211,8 +178,8 @@ impl Sink for Feed<'_> {
             Tok::Chunk(b) => match self.w.str_to {
                 StrTo::Key => self.w.key.push(b),
                 StrTo::Capped(_) => self.w.value.push(b),
-                StrTo::Text => self.emit_bytes(false, b),
-                StrTo::Aside => self.emit_bytes(true, b),
+                StrTo::Text => Emit::push(self.out, false, b),
+                StrTo::Aside => Emit::push(self.out, true, b),
                 StrTo::Discard => {}
             },
             Tok::StrEnd => {
@@ -233,23 +200,18 @@ impl Sink for Feed<'_> {
     }
 }
 
-/// `created_at` as a store stamp: `YYYY-MM-DDTHH:MM:SSZ` gains `.000`, a valid
-/// `YYYY-MM-DDTHH:MM:SS.mmmZ` is kept, anything else gives none.
-fn occurred_at(stamp: &str) -> Option<Timestamp> {
-    let s = match stamp.strip_suffix('Z') {
-        Some(head) if head.len() == 19 => format!("{head}.000Z"),
-        _ => stamp.to_owned(),
-    };
-    stamp_millis(&s).map(|_| Timestamp(s))
+fn occurred_at(mut stamp: String) -> Option<Timestamp> {
+    if stamp.len() == 20 && stamp.ends_with('Z') {
+        stamp.truncate(19);
+        stamp.push_str(".000Z");
+    }
+    stamp_millis(&stamp).map(|_| Timestamp(stamp))
 }
 
-/// One line's parser: [`feed`](Self::feed) its bytes (without the newline) in pieces, then
-/// [`finish`](Self::finish).
 #[derive(Debug)]
 pub(crate) struct LineParser {
     tok: Tokenizer,
     walk: Walk,
-    syntax: bool,
 }
 
 impl Default for LineParser {
@@ -263,45 +225,35 @@ impl Default for LineParser {
                 str_to: StrTo::Discard,
                 key: Capped::new(KEY_BYTES),
                 value: Capped::new(VALUE_BYTES),
-                not_object: false,
                 ty: Field::Absent,
                 stamp: None,
                 content: Field::Absent,
                 tool_calls: Field::Absent,
                 aside: false,
             },
-            syntax: false,
         }
     }
 }
 
 impl LineParser {
-    /// Feeds the next piece of the line; text found is appended to `out`.
     pub(crate) fn feed(&mut self, bytes: &[u8], out: &mut Vec<Emit>) {
-        if self.syntax {
-            return;
-        }
         let mut f = Feed {
             w: &mut self.walk,
             out,
         };
-        self.syntax = self.tok.feed(bytes, &mut f).is_err();
+        let _ = self.tok.feed(bytes, &mut f);
     }
 
-    /// Classifies the line once all its bytes were fed.
     pub(crate) fn finish(mut self) -> Outcome {
         let mut out = Vec::new();
         let mut f = Feed {
             w: &mut self.walk,
             out: &mut out,
         };
-        if self.syntax || self.tok.finish(&mut f).is_err() {
+        if self.tok.finish(&mut f).is_err() {
             return Outcome::Raw(RawUnknownReason::Unparseable);
         }
         let w = self.walk;
-        if w.not_object {
-            return Outcome::Raw(RawUnknownReason::SchemaMismatch);
-        }
         let ty = match w.ty {
             Field::Absent | Field::Bad => return Outcome::Raw(RawUnknownReason::SchemaMismatch),
             Field::Got(None) => return Outcome::Raw(RawUnknownReason::UnknownEvent),
@@ -311,7 +263,7 @@ impl LineParser {
         if ty == PLANNER_RESPONSE {
             if text {
                 return Outcome::Assistant {
-                    occurred_at: w.stamp.as_deref().and_then(occurred_at),
+                    occurred_at: w.stamp.and_then(occurred_at),
                     turn_ref: None,
                 };
             }
@@ -335,28 +287,12 @@ impl LineParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transcript::line::Dialect;
 
-    /// Parses `line` fed in pieces of `piece` bytes and applies the emits.
     fn parse(line: &[u8], piece: usize) -> (Outcome, Vec<u8>) {
-        let mut p = LineParser::default();
-        let mut out = Vec::new();
-        for c in line.chunks(piece.max(1)) {
-            p.feed(c, &mut out);
-        }
-        let mut text = Vec::new();
-        let mut aside: Option<Vec<u8>> = None;
-        for e in out {
-            match e {
-                Emit::Text(b) => text.extend_from_slice(&b),
-                Emit::Aside(b) => aside.get_or_insert_default().extend_from_slice(&b),
-                Emit::KeepAside => text.extend(aside.take().unwrap_or_default()),
-                Emit::DropAside => aside = None,
-            }
-        }
-        (p.finish(), text)
+        crate::transcript::line::tests::parse(Dialect::Agy, line, piece)
     }
 
-    /// The text, `skip`, or the `raw_unknown` reason of `line`, the same in every piece size.
     fn class(line: &str) -> String {
         let mut got = None;
         for piece in [1, 3, line.len()] {
@@ -374,7 +310,6 @@ mod tests {
         got.unwrap()
     }
 
-    /// D5's assistant and skip forms; every other line is `raw_unknown` with its reason.
     #[test]
     fn classifies_lines() {
         let cases = [
@@ -456,8 +391,6 @@ mod tests {
         assert_eq!(class(&line), "text:ok");
     }
 
-    /// `created_at` with seconds gains `.000`; a valid millisecond stamp is kept; anything
-    /// else (another form, an impossible date) gives none.
     #[test]
     fn normalises_created_at() {
         let at = |stamp: &str| {
