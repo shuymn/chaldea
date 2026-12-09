@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "「了解」とだけ返して\tタブ\r\nが CRLF後"
+    }
+  },
+  "events": [],
+  "sent": "「了解」とだけ返して\tタブ\r\nが CRLF後",
+  "expected_prompt": "「了解」とだけ返して\tタブ\r\nが CRLF後",
+  "route": "interpret"
+}

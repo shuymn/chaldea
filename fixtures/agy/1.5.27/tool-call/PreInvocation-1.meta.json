@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "Use your directory listing tool on the current directory, then reply with just the number of entries."
+    }
+  },
+  "events": [],
+  "sent": "Use your directory listing tool on the current directory, then reply with just the number of entries.",
+  "expected_prompt": "Use your directory listing tool on the current directory, then reply with just the number of entries.",
+  "route": "interpret"
+}
