@@ -102,7 +102,7 @@ mod unix {
                      if [ \"$fault\" = fake ]; then cat {faults}/fake.out; exit \"$(cat {faults}/fake.code)\"; fi\n\
                      if [ \"$fault\" = cwdlf ]; then sh -c \"$cmd\" | {jq} -c 'if .snapshot != null then .snapshot.thread.cwd += \"\\n\" else .list_entry.cwd += \"\\n\" end'; exit 0; fi\n\
                      if [ \"$fault\" = garble ]; then sh -c \"$cmd\"; c=$?; printf '\\n{{\\n'; exit $c; fi\n\
-                     if [ \"$fault\" = lose ]; then sh -c \"$cmd\" > {hidden} 2> {hidden}.err; echo 'Connection reset' >&2; exit 255; fi\n\
+                     if [ \"$fault\" = lose ]; then sh -c \"$cmd\" > {hidden} 2>/dev/null; echo 'Connection reset' >&2; exit 255; fi\n\
                      exec sh -c \"$cmd\"\n",
                     log = log("ssh"),
                     guard = quote(GUARD),
@@ -225,10 +225,7 @@ mod unix {
             self.calls()
                 .iter()
                 .map(|c| match c[0].as_str() {
-                    "ssh" => format!(
-                        "ssh {}",
-                        c.last().unwrap().split_whitespace().nth(1).unwrap()
-                    ),
+                    "ssh" => format!("ssh {}", Env::command(c).split_whitespace().nth(1).unwrap()),
                     _ => format!("{} {}", c[0], c[1]),
                 })
                 .collect()
@@ -494,8 +491,7 @@ mod unix {
             assert_eq!(code, 0, "{err}");
             let (code, out, err) = env.sh(wait);
             assert_eq!(code, 0, "{wait}: {err}");
-            let v: Value =
-                serde_json::from_str(out.trim()).unwrap_or_else(|e| panic!("{e}: {out}"));
+            let v = json(&out);
             assert_eq!(v["thread_id"], t, "{v}");
             assert_eq!(v["task_state"], "blocked", "{v}");
             assert_eq!(v["task_summary"], summary.as_str(), "{v}");
@@ -503,7 +499,7 @@ mod unix {
         }
     }
 
-    /// The JSON on `out` and its `ids`.
+    /// The JSON on `out`.
     fn json(out: &str) -> Value {
         serde_json::from_str(out.trim()).unwrap_or_else(|e| panic!("{e}: {out}"))
     }
@@ -555,7 +551,7 @@ mod unix {
         assert_eq!(calls.len(), 2, "{calls:?}");
         assert_eq!(calls[1][..2], ["remote", "inspect"]);
 
-        // A failed read (ssh 255): nothing sent, for both scripts.
+        // A failed read (ssh 255).
         for (script, args) in [
             ("role-continue", &start[..]),
             ("role-send", &["v1", "hi"][..]),
@@ -570,13 +566,12 @@ mod unix {
             );
             assert_eq!(env.steps(), ["ssh inspect"], "{script}");
         }
-        // role-send's read of a name with no thread fails too.
         let (code, _, err) = env.run("role-send", &["v1", "hi"]);
         assert_eq!(code, 1, "{err}");
         assert!(err.ends_with("role-send: sh-host: nothing sent\n"), "{err}");
         assert_eq!(env.steps(), ["ssh inspect", "remote inspect"]);
 
-        // A failed put: nothing sent, the partial file not named.
+        // A failed put.
         env.fault("put", "fail");
         let (code, out, err) = env.run("role-continue", &start);
         assert_eq!((code, out.as_str()), (1, ""), "{err}");
@@ -610,8 +605,7 @@ mod unix {
             assert_eq!(env.steps(), ["ssh inspect", "remote inspect"], "{bad}");
         }
 
-        // A spawn reply that is not one the CLI prints (no outcome, status 1): unknown, exit 4,
-        // the staged file kept.
+        // A spawn reply that is not one the CLI prints.
         env.fake(
             "spawn",
             r#"{"thread_id":"00000000-0000-4000-8000-000000000001"}"#,
@@ -689,7 +683,6 @@ mod unix {
         );
         view.report_and_wait(&env, &t1, &i1, &wait);
 
-        // Mapped and live: refused, pointing at role-send.
         let (code, out, err) = env.run("role-continue", &["v1"]);
         assert_eq!((code, out.as_str()), (1, ""), "{err}");
         assert_eq!(
@@ -700,7 +693,7 @@ mod unix {
         );
         assert_eq!(env.steps(), ["ssh inspect", "remote inspect"]);
 
-        // A malformed inspect reply (one object, then `{`): nothing sent, for both scripts.
+        // A malformed inspect reply (one object, then `{`).
         for (script, args) in [
             ("role-continue", &["v1"][..]),
             ("role-send", &["v1", "hi"][..]),
@@ -717,7 +710,7 @@ mod unix {
             assert_eq!(env.steps(), ["ssh inspect", "remote inspect"], "{script}");
         }
 
-        // role-send's success: read, put, write, remove; the exact text arrives once.
+        // role-send's success.
         let text = "D-1a2b: alpha 😀 \"q\" 'a' $(id)";
         let (code, out, err) = env.run("role-send", &["v1", text]);
         assert_eq!(code, 0, "{err}");
@@ -780,7 +773,7 @@ mod unix {
         env.clear_staged();
         env.calls();
 
-        // A malformed write reply: exit 4 with the rerun, which replays one input.
+        // A malformed write reply.
         env.fault("send", "garble");
         let (code, out, err) = env.run("role-send", &["v1", "D-1a2b: gamma"]);
         assert_eq!((code, out.as_str()), (4, ""), "{err}");
@@ -798,8 +791,7 @@ mod unix {
         env.clear_staged();
         env.calls();
 
-        // A rejected send is a known outcome: its JSON on stdout, the CLI's exit 1, the
-        // staged file removed, and neither a rerun nor a wait.
+        // A rejected send is a known outcome.
         let (code, out, err) = env.run("role-send", &["v1", ""]);
         assert_eq!(code, 1, "{err}");
         let v = json(&out);
@@ -822,8 +814,7 @@ mod unix {
         );
         assert_eq!(env.staged(), Vec::<String>::new());
 
-        // Send replies that are not ones the CLI prints: an unknown state on status 0, and an
-        // object without `input_id`. Both unknown, exit 4, the staged file kept.
+        // Send replies that are not ones the CLI prints.
         for reply in [
             r#"{"input_id":"00000000-0000-0000-0000-000000000009","state":"bogus","reject_reason":null}"#,
             r#"{"state":"queued","reject_reason":null}"#,
@@ -951,7 +942,6 @@ mod unix {
         env.clear_staged();
         env.calls();
 
-        // The PowerShell success path: the printed wait is guarded.
         let (code, out, err) = env.run("role-send", &["v2", "D-0c0d: beta"]);
         assert_eq!(code, 0, "{err}");
         let i = s(&json(&out), "input_id");
