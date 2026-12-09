@@ -1,6 +1,6 @@
 //! Thread names in the CLI (`docs/design/r2-role-tag.md` D4): `@<name>` in place of a thread
-//! id for `send`, `wait`, `inspect`, and `stop`, resolved from one `GET /api/threads`; and the
-//! diagnostic lines of a `name_active` refusal of `spawn` or `resume`.
+//! id for `send`, `ready`, `wait`, `inspect`, and `stop`, resolved from one `GET /api/threads`;
+//! and the diagnostic lines of a `name_active` refusal of `spawn` or `resume`.
 
 use std::io::Write;
 use std::time::Instant;
@@ -14,7 +14,8 @@ use chaldea_daemon::lifecycle::ExitCode;
 use super::inspect::SNAPSHOT_MAX_BODY;
 use super::{COMMAND_CUTOFF, Client, End, Req, code_name, ended, say, thread_id, wire};
 
-/// A thread argument of `send`, `wait`, `inspect`, or `stop`: a thread id, or `@<name>`.
+/// A thread argument of `send`, `ready`, `wait`, `inspect`, or `stop`: a thread id, or
+/// `@<name>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ThreadRef {
     Id(ThreadId),

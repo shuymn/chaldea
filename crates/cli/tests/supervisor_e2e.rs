@@ -488,9 +488,7 @@ fn claude_hooks_bind() {
     assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
 }
 
-/// R4-C2 (`docs/design/r4-cross-host.md` D1): a rerun of `spawn` or `send` with the same
-/// `--command-id` and arguments prints the first run's result and makes no second thread or
-/// input; the same id with other valid arguments is refused with `conflict` (exit 1).
+/// R4-C2 (`docs/design/r4-cross-host.md` D1).
 fn command_id_rerun_replays() {
     let labels = Labels::new();
     let d = state();

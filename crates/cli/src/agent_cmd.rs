@@ -8,7 +8,7 @@
 //! `GET /api/events`, its summary only when the snapshot cannot be read, then
 //! `GET /api/threads/{thread_id}/screen`.
 //!
-//! `send`, `wait`, `inspect`, and `stop` take `@<name>` for a thread id
+//! `send`, `ready`, `wait`, `inspect`, and `stop` take `@<name>` for a thread id
 //! (`docs/design/r2-role-tag.md` D4), resolved before the command's first request.
 //!
 //! `task set` is `task_set` (`docs/design/o1-orchestration.md` D2). Inside a launched agent
@@ -605,7 +605,6 @@ impl Client<'_> {
         (self.now)() + d
     }
 
-    /// `chaldea spawn`, as command `id` when given, else as a new one.
     pub(crate) fn spawn(
         &self,
         args: &SpawnArgs,
@@ -779,8 +778,7 @@ impl Client<'_> {
         }
     }
 
-    /// `chaldea send`, as command `id` when given, else as a new one: the input and its state;
-    /// a rejected text exits 1 with its reason.
+    /// `chaldea send`: the input and its state; a rejected text exits 1 with its reason.
     pub(crate) fn send(
         &self,
         t: ThreadId,
@@ -802,8 +800,11 @@ impl Client<'_> {
             text,
             origin: None,
         };
-        let id = id.unwrap_or_else(|| CommandId(uuid::Uuid::new_v4()));
-        match self.command_as::<_, SendResult>(cutoff, id, "send", &args) {
+        let sent = match id {
+            Some(id) => self.command_as::<_, SendResult>(cutoff, id, "send", &args),
+            None => self.command::<_, SendResult>(cutoff, "send", &args),
+        };
+        match sent {
             Ok(v) => {
                 print(out, &v);
                 if let Some(r) = v.reject_reason {
@@ -1247,113 +1248,67 @@ pub(crate) enum Conn<'a> {
     Agent(AgentCreds),
 }
 
-/// A prompt as the command line gave it: inline, or a file's exact bytes (R4 D2).
-pub(crate) enum Prompt {
-    Text(String),
-    File(PathBuf),
-}
-
-impl Prompt {
-    /// `text`, else the file at `file` (the parser allows at most one).
-    pub(crate) fn of(text: Option<String>, file: Option<PathBuf>) -> Option<Prompt> {
-        text.map(Prompt::Text).or_else(|| file.map(Prompt::File))
-    }
-
-    /// The prompt's text, a file read whole: unreadable or not UTF-8 exits 2, and longer than
-    /// [`MAX_PROMPT_BYTES`] exits `too_long`, before any request.
-    fn text(self, too_long: ExitCode, err: &mut dyn Write) -> Result<String, ExitCode> {
-        use std::io::Read;
-        let path = match self {
-            Prompt::Text(t) => return Ok(t),
-            Prompt::File(p) => p,
-        };
-        let mut bytes = Vec::new();
-        let read = std::fs::File::open(&path)
-            .and_then(|f| f.take(MAX_PROMPT_BYTES as u64 + 1).read_to_end(&mut bytes));
-        if let Err(e) = read {
-            say(
-                err,
-                &format!("the prompt file {} cannot be read: {e}", path.display()),
-            );
-            return Err(ExitCode::Usage);
+pub(crate) fn read_prompt_file(
+    c: &mut crate::args::Command,
+    err: &mut dyn Write,
+) -> Result<(), ExitCode> {
+    use crate::args::Command;
+    let (text, file, too_long) = match c {
+        Command::Spawn {
+            prompt,
+            prompt_file,
+            ..
         }
-        if bytes.len() > MAX_PROMPT_BYTES {
-            say(
-                err,
-                &format!("the prompt is longer than {MAX_PROMPT_BYTES} bytes"),
-            );
-            return Err(too_long);
-        }
-        String::from_utf8(bytes).map_err(|e| {
-            say(
-                err,
-                &format!(
-                    "the prompt file {} is not UTF-8: {}",
-                    path.display(),
-                    e.utf8_error()
-                ),
-            );
-            ExitCode::Usage
-        })
+        | Command::Resume {
+            prompt,
+            prompt_file,
+            ..
+        } => (prompt, prompt_file, ExitCode::Usage),
+        Command::Send {
+            text, prompt_file, ..
+        } => (text, prompt_file, ExitCode::Failed),
+        _ => return Ok(()),
+    };
+    if let Some(path) = file.take() {
+        *text = Some(read_prompt(&path, too_long, err)?);
     }
+    Ok(())
 }
 
-impl Verb {
-    /// `self` with its prompt file read ([`Prompt::text`]), before any credential is loaded or
-    /// any daemon reached; an inline prompt stays as given.
-    fn read_prompt_file(self, err: &mut dyn Write) -> Result<Verb, ExitCode> {
-        let read = |p: Prompt, too_long, err: &mut dyn Write| match p {
-            Prompt::File(_) => p.text(too_long, err).map(Prompt::Text),
-            Prompt::Text(_) => Ok(p),
-        };
-        Ok(match self {
-            Verb::Spawn {
-                agent,
-                cwd,
-                prompt,
-                task,
-                worktree,
-                name,
-                command_id,
-            } => Verb::Spawn {
-                agent,
-                cwd,
-                prompt: prompt.map(|p| read(p, ExitCode::Usage, err)).transpose()?,
-                task,
-                worktree,
-                name,
-                command_id,
-            },
-            Verb::Resume {
-                thread,
-                prompt,
-                launch,
-            } => Verb::Resume {
-                thread,
-                prompt: prompt.map(|p| read(p, ExitCode::Usage, err)).transpose()?,
-                launch,
-            },
-            Verb::Send {
-                thread,
-                text,
-                command_id,
-            } => Verb::Send {
-                thread,
-                text: read(text, ExitCode::Failed, err)?,
-                command_id,
-            },
-            v => v,
-        })
-    }
-}
-
-/// The text of `p`, when given ([`Prompt::text`]).
-fn prompt_text(
-    p: Option<Prompt>,
+fn read_prompt(
+    path: &std::path::Path,
     too_long: ExitCode,
     err: &mut dyn Write,
-) -> Result<Option<String>, ExitCode> {
-    p.map(|p| p.text(too_long, err)).transpose()
+) -> Result<String, ExitCode> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(path)
+        .and_then(|f| f.take(MAX_PROMPT_BYTES as u64 + 1).read_to_end(&mut bytes));
+    if let Err(e) = read {
+        say(
+            err,
+            &format!("the prompt file {} cannot be read: {e}", path.display()),
+        );
+        return Err(ExitCode::Usage);
+    }
+    if bytes.len() > MAX_PROMPT_BYTES {
+        say(
+            err,
+            &format!("the prompt is longer than {MAX_PROMPT_BYTES} bytes"),
+        );
+        return Err(too_long);
+    }
+    String::from_utf8(bytes).map_err(|e| {
+        say(
+            err,
+            &format!(
+                "the prompt file {} is not UTF-8: {}",
+                path.display(),
+                e.utf8_error()
+            ),
+        );
+        ExitCode::Usage
+    })
 }
 
 /// What the command line asked for.
@@ -1361,7 +1316,7 @@ pub(crate) enum Verb {
     Spawn {
         agent: Agent,
         cwd: Option<PathBuf>,
-        prompt: Option<Prompt>,
+        prompt: Option<String>,
         task: Option<String>,
         worktree: Option<chaldea_core::command::WorktreeArgs>,
         name: Option<ThreadName>,
@@ -1369,16 +1324,16 @@ pub(crate) enum Verb {
     },
     Resume {
         thread: ThreadId,
-        prompt: Option<Prompt>,
+        prompt: Option<String>,
         launch: Option<LaunchId>,
     },
     Send {
         thread: ThreadRef,
-        text: Prompt,
+        text: String,
         command_id: Option<CommandId>,
     },
     Ready {
-        thread: ThreadId,
+        thread: ThreadRef,
         launch: Option<LaunchId>,
         /// The cards to dismiss (`--dismiss-card`), which requires `launch`.
         dismiss: Vec<ApprovalId>,
@@ -1430,10 +1385,6 @@ pub(crate) enum Verb {
 pub(crate) fn run(conn: &Conn<'_>, verb: Verb) -> ExitCode {
     let (out, err) = (&mut io::stdout(), &mut io::stderr());
     let now = Instant::now;
-    let verb = match verb.read_prompt_file(err) {
-        Ok(v) => v,
-        Err(code) => return code,
-    };
     match conn {
         Conn::Owner { dir, on_credential } => {
             let discover = || found(client::discover(dir));
@@ -1496,10 +1447,6 @@ fn run_verb(
             name,
             command_id,
         } => {
-            let prompt = match prompt_text(prompt, ExitCode::Usage, err) {
-                Ok(p) => p,
-                Err(code) => return code,
-            };
             let cwd = match cwd.map_or_else(std::env::current_dir, std::path::absolute) {
                 Ok(p) => p,
                 Err(e) => {
@@ -1529,29 +1476,23 @@ fn run_verb(
             thread,
             prompt,
             launch,
-        } => match prompt_text(prompt, ExitCode::Usage, err) {
-            Ok(prompt) => c.resume(thread, prompt, launch, out, err),
-            Err(code) => code,
-        },
+        } => c.resume(thread, prompt, launch, out, err),
         Verb::Send {
             thread,
             text,
             command_id,
-        } => {
-            let text = match text.text(ExitCode::Failed, err) {
-                Ok(t) => t,
-                Err(code) => return code,
-            };
-            match c.resolve(thread, err) {
-                Ok(t) => c.send(t, text, command_id, out, err),
-                Err(code) => code,
-            }
-        }
+        } => match c.resolve(thread, err) {
+            Ok(t) => c.send(t, text, command_id, out, err),
+            Err(code) => code,
+        },
         Verb::Ready {
             thread,
             launch,
             dismiss,
-        } => c.ready(thread, launch, dismiss, out, err),
+        } => match c.resolve(thread, err) {
+            Ok(t) => c.ready(t, launch, dismiss, out, err),
+            Err(code) => code,
+        },
         Verb::Key {
             thread,
             keys,

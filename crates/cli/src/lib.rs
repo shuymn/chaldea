@@ -222,7 +222,10 @@ fn fail_with(code: ExitCode, msg: &str) -> ExitCode {
     code
 }
 
-fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
+fn command(mut cli: Cli, seams: &mut Seams) -> ExitCode {
+    if let Err(code) = agent_cmd::read_prompt_file(&mut cli.command, &mut std::io::stderr()) {
+        return code;
+    }
     // Before the state directory, whose resolution can fail on its own (design §2.10 step 1).
     if !cfg!(target_os = "macos")
         && matches!(
@@ -234,8 +237,6 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
     {
         return fail_with(ExitCode::Usage, "--launchd is available on macOS only");
     }
-    // The launch context first (`docs/design/o1-orchestration.md` D1): its commands never
-    // resolve the state directory or read the owner token file.
     let launch = match agent_cmd::launch_context() {
         Ok(l) => l,
         Err(m) => return fail(&m),
@@ -305,7 +306,7 @@ fn verb(c: Command) -> Result<agent_cmd::Verb, Box<Command>> {
             agent,
             cwd,
             prompt,
-            prompt_file,
+            prompt_file: _,
             task,
             worktree,
             base,
@@ -314,7 +315,7 @@ fn verb(c: Command) -> Result<agent_cmd::Verb, Box<Command>> {
         } => agent_cmd::Verb::Spawn {
             agent: agent.into(),
             cwd,
-            prompt: agent_cmd::Prompt::of(prompt, prompt_file),
+            prompt,
             task,
             worktree: worktree.then_some(chaldea_core::command::WorktreeArgs { base_ref: base }),
             name,
@@ -323,22 +324,21 @@ fn verb(c: Command) -> Result<agent_cmd::Verb, Box<Command>> {
         Command::Resume {
             thread,
             prompt,
-            prompt_file,
+            prompt_file: _,
             launch,
         } => agent_cmd::Verb::Resume {
             thread,
-            prompt: agent_cmd::Prompt::of(prompt, prompt_file),
+            prompt,
             launch,
         },
         Command::Send {
             thread,
             text,
-            prompt_file,
+            prompt_file: _,
             command_id,
         } => agent_cmd::Verb::Send {
             thread,
-            text: agent_cmd::Prompt::of(text, prompt_file)
-                .unwrap_or(agent_cmd::Prompt::Text(String::new())),
+            text: text.unwrap_or_default(),
             command_id,
         },
         Command::Ready {

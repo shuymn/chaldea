@@ -313,3 +313,108 @@ fn named_wait_shares_the_timeout() {
         "{parsed:?}"
     );
 }
+
+/// `ready @<name>` resolves as `send @<name>` does: after the `@<name>: <id>` line it sends
+/// the same summary read and the same command arguments as `ready <id>`; a name with no
+/// thread fails exactly as `send @<name>` does, with only the list read sent. `@<name>`
+/// parses with `--launch` and `--dismiss-card`.
+#[test]
+fn named_ready() {
+    use super::super::{Verb, run_verb};
+    use super::{L, T, running};
+
+    let ready = |thread: ThreadRef| Verb::Ready {
+        thread,
+        launch: None,
+        dismiss: Vec::new(),
+    };
+    let result = || ok(format!(r#"{{"launch_id":"{L}"}}"#));
+
+    let by_id = Stub::start(vec![ok(running()), result()]);
+    let (code, out_id, err) = run(&by_id, |c, o, e| {
+        run_verb(c, None, ready(ThreadRef::Id(T)), o, e)
+    });
+    assert_eq!(code, ExitCode::Ok, "{err}");
+    assert_eq!(err, "");
+
+    let by_name = Stub::start(vec![
+        list(
+            vec![
+                info(1, Some("other"), ProcessState::Running),
+                info(7, Some("n"), ProcessState::Running),
+            ],
+            &[1, 7],
+        ),
+        ok(running()),
+        result(),
+    ]);
+    let (code, out_name, err) = run(&by_name, |c, o, e| {
+        run_verb(c, None, ready(ThreadRef::Name(name("n"))), o, e)
+    });
+    assert_eq!(code, ExitCode::Ok, "{err}");
+    assert_eq!(err, format!("@n: {T}\n"));
+    assert_eq!(out_name, out_id);
+
+    let requests = |s: &Stub| -> Vec<(String, String, serde_json::Value)> {
+        s.seen()
+            .into_iter()
+            .map(|r| (r.method, r.path, r.body["args"].clone()))
+            .collect()
+    };
+    let named = requests(&by_name);
+    assert_eq!((named[0].0.as_str(), named[0].1.as_str()), ("GET", LIST));
+    assert_eq!(named[1..], requests(&by_id)[..]);
+    assert_eq!(by_name.posts()[0].path, "/api/commands/ready");
+    assert_eq!(
+        by_name.posts()[0].body["args"]["thread_id"],
+        serde_json::to_value(T).unwrap()
+    );
+
+    let unknown = || {
+        Stub::start(vec![list(
+            vec![info(1, Some("other"), ProcessState::Running)],
+            &[1],
+        )])
+    };
+    let ready_stub = unknown();
+    let ready_end = run(&ready_stub, |c, o, e| {
+        run_verb(c, None, ready(ThreadRef::Name(name("nosuch"))), o, e)
+    });
+    let send_stub = unknown();
+    let send_end = run(&send_stub, |c, o, e| {
+        let send = Verb::Send {
+            thread: ThreadRef::Name(name("nosuch")),
+            text: "hi".to_owned(),
+            command_id: None,
+        };
+        run_verb(c, None, send, o, e)
+    });
+    assert_eq!(ready_end, send_end);
+    assert_eq!(
+        ready_end,
+        (
+            ExitCode::Failed,
+            String::new(),
+            "chaldea: no thread named nosuch\n".to_owned()
+        )
+    );
+    assert_eq!(requests(&ready_stub), requests(&send_stub));
+    assert_eq!(ready_stub.seen().len(), 1);
+
+    let parsed = crate::check_args(
+        &[
+            "chaldea",
+            "ready",
+            "@n",
+            "--launch",
+            &L.to_string(),
+            "--dismiss-card",
+            &ThreadId::from_u128(9).to_string(),
+        ]
+        .map(std::ffi::OsString::from),
+    );
+    assert!(
+        parsed.as_ref().is_ok_and(|p| p.contains("Name")),
+        "{parsed:?}"
+    );
+}

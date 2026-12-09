@@ -63,8 +63,8 @@ pub enum Command {
         #[arg(long, value_name = "REF", requires = "worktree")]
         base: Option<String>,
         /// Name the thread ([a-z0-9][a-z0-9_-]{0,63}; owner only). Refused while another
-        /// thread of the name is live; `send`, `wait`, `inspect`, and `stop` then take
-        /// `@<name>` for its id.
+        /// thread of the name is live; `send`, `ready`, `wait`, `inspect`, and `stop` then
+        /// take `@<name>` for its id.
         #[arg(long)]
         name: Option<ThreadName>,
         /// The command's id (a UUID), sent on every attempt instead of a new one: a rerun with
@@ -119,8 +119,8 @@ pub enum Command {
     /// the terminal shows no dialog any more, name every open card with `--dismiss-card` (and
     /// the launch with `--launch`): the cards are closed and the assertion recorded together.
     Ready {
-        #[arg(value_parser = crate::agent_cmd::thread_id)]
-        thread: ThreadId,
+        #[arg(value_parser = crate::agent_cmd::thread_ref)]
+        thread: ThreadRef,
         /// Act only if this is still the thread's current launch (else nothing is done and
         /// the command exits 1); without it, the current launch is read first.
         #[arg(long, value_parser = crate::agent_cmd::launch_id)]
