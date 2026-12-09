@@ -4,7 +4,7 @@
  * bridge"). Each `trace_*` run is exported as ITF to `specs/traces/` and replayed against
  * the real reducers by crates/core/tests/quint_traces.rs.
  *
- * - `trace_refused_*` runs end where the contract refuses a race a reviewer found: the
+ * - `trace_refused_*` runs end where the contract refuses a race: the
  *   writer's recheck cancels the input, or no readiness evidence is admitted.
  * - `trace_coverage_*` runs reach reducer and gate branches the other traces shadow.
  * - `trace_hole_*` and `trace_finding_*` runs reach a state that a contract invariant
