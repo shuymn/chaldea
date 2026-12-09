@@ -369,6 +369,8 @@ pub(crate) struct Supervisor {
     pub(crate) version_left: version::VersionLeft,
     /// The transcript tailers, by launch (C1 D10).
     pub(crate) tailers: crate::transcript::Tailers,
+    /// This daemon's own pid and start time, read once: an agy launch's gate (A1 D2).
+    pub(crate) identity: Option<(u32, String)>,
 }
 
 impl Supervisor {

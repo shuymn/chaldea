@@ -136,7 +136,9 @@ impl CommandHandler for SendHandler {
                 {
                     return Err(refuse(ErrorCode::NoLiveLaunch));
                 }
-                let encoding = capabilities(t.agent, host_os).pty_encoding();
+                let encoding = capabilities(t.agent, host_os)
+                    .ok_or_else(|| refuse(ErrorCode::AgentUnsupported))?
+                    .pty_encoding();
                 let by = caller(auth);
                 let cid = ctx.command_id();
                 let mut job = ThreadJob::new(
@@ -447,7 +449,9 @@ impl CommandHandler for KeyHandler {
                 let t = target(tx, auth, Action::Key, a.thread_id)?;
                 if a.approval_id.is_some() {
                     // One deciding key, as the last token: every earlier one navigates.
-                    let nav = capabilities(t.agent, host_os).card_nav_keys();
+                    let nav = capabilities(t.agent, host_os)
+                        .ok_or_else(|| refuse(ErrorCode::AgentUnsupported))?
+                        .card_nav_keys();
                     let (_, before) = a.keys.split_last().unwrap_or((&KeyToken::Enter, &[]));
                     if before.iter().any(|k| !nav.contains(k)) {
                         return Err(refused(ApiError::bad_args()));

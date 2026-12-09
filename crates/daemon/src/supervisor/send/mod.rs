@@ -11,6 +11,7 @@
 //! 5. **Ambiguity fails closed.**
 //! 6. **One owner per record**: the launch's worker applies every write completion.
 
+pub mod agy;
 mod attribution;
 pub mod claude;
 pub mod codex;
@@ -40,6 +41,7 @@ use super::live::LiveLaunch;
 use super::{Supervisor, SupervisorConfig, lock};
 use crate::hook::TurnMark;
 
+pub use agy::AgyDecoder;
 pub use claude::ClaudeDecoder;
 pub use codex::CodexDecoder;
 pub(crate) use commands::register;

@@ -274,6 +274,7 @@ pub enum Resolution {
 pub enum AgentArg {
     Claude,
     Codex,
+    Agy,
 }
 
 impl From<AgentArg> for Agent {
@@ -281,6 +282,7 @@ impl From<AgentArg> for Agent {
         match a {
             AgentArg::Claude => Agent::Claude,
             AgentArg::Codex => Agent::Codex,
+            AgentArg::Agy => Agent::Agy,
         }
     }
 }

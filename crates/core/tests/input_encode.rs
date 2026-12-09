@@ -1612,13 +1612,13 @@ fn pastes(bytes: &[u8]) -> Option<Vec<&[u8]>> {
     Some(bodies)
 }
 
-/// What the CLI records from a bracketed-paste `Send`: exactly one paste (Claude) or three
-/// with a space first and last (Codex); CR becomes LF; then Claude's `tab4 ∘ nfc` or Codex's
-/// `trim`.
+/// What the CLI records from a bracketed-paste `Send`: exactly one paste (Claude, agy) or
+/// three with a space first and last (Codex); CR becomes LF; then Claude's `tab4 ∘ nfc`,
+/// Codex's `trim`, or agy's ASCII trim of `tab4`.
 fn model_paste(agent: Agent, bytes: &[u8]) -> Option<String> {
     let bodies = pastes(bytes)?;
     let body = match (agent, bodies.as_slice()) {
-        (Agent::Claude, [body]) => *body,
+        (Agent::Claude | Agent::Agy, [body]) => *body,
         (Agent::Codex, [b" ", body, b" "]) => *body,
         _ => return None,
     };
@@ -1634,6 +1634,11 @@ fn model_paste(agent: Agent, bytes: &[u8]) -> Option<String> {
             tab4(&nfc(kept.trim_end()))
         }
         Agent::Codex => format!(" {s} ").trim().to_owned(),
+        // agy 1.5.27 (`fixtures/agy/1.5.27/README.md`): TAB as four spaces, then leading and
+        // trailing ASCII whitespace removed.
+        Agent::Agy => tab4(&s)
+            .trim_matches(|c: char| c.is_ascii_whitespace() || c == '\x0b')
+            .to_owned(),
     })
 }
 
@@ -1818,7 +1823,7 @@ fn corpus_goldens() {
             ),
         ];
         for (agent, os, wants) in rows {
-            let row = chaldea_core::adapter::capabilities(agent, os);
+            let row = chaldea_core::adapter::capabilities(agent, os).unwrap();
             for (purpose, want) in PURPOSES.into_iter().zip(wants) {
                 let got = encode(agent, os, &t, purpose);
                 assert_want(
@@ -2455,5 +2460,149 @@ proptest! {
                 }
             }
         }
+    }
+}
+
+// ---- agy (`docs/design/a1-agy-adapter.md` D6) ----------------------------------------------
+
+/// agy's paste: one bracketed paste of the text, line ends as CR, the submit CR after 300 ms;
+/// an attach paste has no submit. DEL and C1 are `lossy_text` on the paste only; Windows has no
+/// agy row.
+#[test]
+fn agy_paste_bytes() {
+    let t = "が ✅\nb\tc\r\nd";
+    let e = encode(Agent::Agy, HostOs::Macos, t, Purpose::Send).unwrap();
+    assert_eq!(
+        e.text,
+        [PASTE_START, "が ✅\rb\tc\rd".as_bytes(), PASTE_END].concat()
+    );
+    let submit = e.submit.unwrap();
+    assert_eq!(submit.bytes, b"\r");
+    assert_eq!(submit.delay, std::time::Duration::from_millis(300));
+    let a = encode(Agent::Agy, HostOs::Macos, t, Purpose::AttachPaste).unwrap();
+    assert_eq!(a.text, e.text);
+    assert_eq!(a.submit, None);
+    for (text, at) in [("a\u{7f}b", 1), ("ab\u{85}", 2), ("\u{9f}", 0)] {
+        for purpose in PURPOSES {
+            assert_eq!(
+                encode(Agent::Agy, HostOs::Macos, text, purpose),
+                Err(Rejection {
+                    reason: LossyText,
+                    at: Some(at)
+                }),
+                "{text:?} {purpose:?}"
+            );
+        }
+        assert_eq!(check(Agent::Agy, Positional, Purpose::Send, text), Ok(()));
+    }
+    assert_eq!(
+        check(Agent::Agy, Positional, Purpose::AttachPaste, "a"),
+        Err(Rejection {
+            reason: LossyText,
+            at: None
+        })
+    );
+    assert_eq!(
+        encode(Agent::Agy, HostOs::Windows, "a", Purpose::Send),
+        Err(Rejection {
+            reason: LossyText,
+            at: None
+        })
+    );
+    // A leading `/` or `!` reached the model as text: no Claude rule.
+    for text in ["/zz-a1-probe x", "!echo x"] {
+        assert!(encode(Agent::Agy, HostOs::Macos, text, Purpose::Send).is_ok());
+    }
+}
+
+/// agy 1.5.27's recorded prompts (`fixtures/agy/1.5.27`): each `PreInvocation` 0's
+/// `lastUserInput` matches its meta's `sent` under the case's encoding (`-i` or a paste), and
+/// is the meta's `expected_prompt`.
+#[test]
+fn agy_recorded_prompts() {
+    macro_rules! case {
+        ($case:literal, $n:literal, $encoding:expr) => {
+            (
+                concat!($case, "/", $n),
+                $encoding,
+                include_str!(concat!(
+                    "../../../fixtures/agy/1.5.27/",
+                    $case,
+                    "/PreInvocation-",
+                    $n,
+                    ".json"
+                )),
+                include_str!(concat!(
+                    "../../../fixtures/agy/1.5.27/",
+                    $case,
+                    "/PreInvocation-",
+                    $n,
+                    ".meta.json"
+                )),
+            )
+        };
+    }
+    for (case, encoding, body, meta) in [
+        case!("plain-turn", "1", Positional),
+        case!("send-ja", "1", BracketedPaste),
+        case!("tool-call", "1", BracketedPaste),
+        case!("resume", "1", Positional),
+        case!("resume", "2", BracketedPaste),
+        case!("prompt-forms", "1", Positional),
+        case!("prompt-forms", "2", BracketedPaste),
+        case!("prompt-prefixes", "1", BracketedPaste),
+        case!("prompt-prefixes", "2", BracketedPaste),
+        case!("prompt-prefixes", "3", BracketedPaste),
+    ] {
+        let field = |text: &str, key: &str| -> String {
+            let v: serde_json::Value = serde_json::from_str(text).unwrap();
+            v[key].as_str().unwrap().to_owned()
+        };
+        let recorded = field(body, "lastUserInput");
+        let sent = field(meta, "sent");
+        assert_eq!(recorded, field(meta, "expected_prompt"), "{case}");
+        assert_eq!(
+            expected_prompt(Agent::Agy, encoding, &sent).as_deref(),
+            Some(recorded.as_str()),
+            "{case}"
+        );
+        assert!(
+            prompt_matches(Agent::Agy, encoding, &sent, &recorded),
+            "{case}"
+        );
+        assert!(
+            !prompt_matches(Agent::Agy, encoding, &sent, &format!("{recorded}x")),
+            "{case}"
+        );
+    }
+}
+
+/// The forms agy does not record for a sent text do not match: an unexpanded TAB, untrimmed
+/// whitespace, a composed mark, and a positional prompt's CRLF as LF.
+#[test]
+fn agy_unrecorded_forms() {
+    let sent = "  か\u{3099}\tx\r\n";
+    assert_eq!(
+        expected_prompt(Agent::Agy, BracketedPaste, sent).as_deref(),
+        Some("か\u{3099}    x")
+    );
+    for recorded in [
+        "か\u{3099}\tx",
+        " か\u{3099}    x",
+        "か\u{3099}    x\n",
+        "が    x",
+    ] {
+        assert!(
+            !prompt_matches(Agent::Agy, BracketedPaste, sent, recorded),
+            "{recorded:?}"
+        );
+    }
+    let sent = "a\tb\r\nか\u{3099}";
+    assert!(prompt_matches(Agent::Agy, Positional, sent, sent));
+    for recorded in ["a\tb\nか\u{3099}", "a    b\r\nか\u{3099}", "a\tb\r\nが"] {
+        assert!(
+            !prompt_matches(Agent::Agy, Positional, sent, recorded),
+            "{recorded:?}"
+        );
     }
 }

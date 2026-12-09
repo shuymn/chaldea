@@ -56,7 +56,9 @@ async fn admission() {
         for agent in [Agent::Claude, Agent::Codex] {
             // Unbound: nothing opens, so every accepted input stays `queued`.
             let (live, _) = rig.spawn(agent, None).await;
-            let enc = chaldea_core::adapter::capabilities(agent, host).pty_encoding();
+            let enc = chaldea_core::adapter::capabilities(agent, host)
+                .unwrap()
+                .pty_encoding();
             let n = inputs(&rig, &live);
             let id = cid();
             let big = "a".repeat(MAX_PROMPT_BYTES + 1);

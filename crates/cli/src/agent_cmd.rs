@@ -20,6 +20,7 @@ use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use chaldea_core::adapter::{HostOs, capabilities};
 use chaldea_core::command::{
     CloseArgs, CloseResult, InputCancelArgs, InputCommandResult, InputResolveArgs, KeyArgs,
     KeyOutcome, KeyResult, LaunchOutcome, MAX_TASK_SUMMARY_BYTES, ReadyArgs, ReadyResult,
@@ -544,12 +545,30 @@ fn claude_command_hint(text: &str, err: &mut dyn Write) {
     }
 }
 
+/// The host OS this CLI runs on, the daemon's (`None` on a host no daemon runs on).
+fn host_os() -> Option<HostOs> {
+    HostOs::from_os_str(std::env::consts::OS)
+}
+
 /// The prompt checks the daemon makes first, so their reason can be printed: the size, and,
-/// when the agent is known, `check` in its first prompt's encoding (Codex's positional
-/// argument, Claude's queued input). A resumed thread's agent is the daemon's to check.
-fn admit_prompt(agent: Option<Agent>, prompt: Option<&str>, err: &mut dyn Write) -> bool {
+/// when the agent is known, `check` in its first prompt's encoding on `os` (Codex's and agy's
+/// positional argument, Claude's queued input). A resumed thread's agent, and an agent `os`
+/// has no adapter row for (`agent_unsupported`), are the daemon's to check.
+fn admit_prompt(
+    agent: Option<Agent>,
+    os: Option<HostOs>,
+    prompt: Option<&str>,
+    err: &mut dyn Write,
+) -> bool {
     let Some(text) = prompt else {
         return true;
+    };
+    let row = match agent {
+        Some(a) => match os.and_then(|os| capabilities(a, os)) {
+            Some(row) => Some(row),
+            None => return true,
+        },
+        None => None,
     };
     if text.len() > MAX_PROMPT_BYTES {
         say(
@@ -558,14 +577,11 @@ fn admit_prompt(agent: Option<Agent>, prompt: Option<&str>, err: &mut dyn Write)
         );
         return false;
     }
-    let encoding = match agent {
-        Some(Agent::Codex) => InputEncoding::Positional,
-        Some(Agent::Claude) => InputEncoding::BracketedPaste,
-        None => return true,
+    let Some(row) = row else {
+        return true;
     };
-    if let Some(a) = agent
-        && let Err(r) = check(a, encoding, Purpose::Send, text)
-    {
+    let a = row.agent();
+    if let Err(r) = check(a, row.first_prompt(), Purpose::Send, text) {
         let reason = serde_json::to_value(r.reason)
             .ok()
             .and_then(|v| v.as_str().map(str::to_owned))
@@ -601,7 +617,7 @@ impl Client<'_> {
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> ExitCode {
-        if !admit_prompt(Some(args.agent), args.prompt.as_deref(), err) {
+        if !admit_prompt(Some(args.agent), host_os(), args.prompt.as_deref(), err) {
             return ExitCode::Usage;
         }
         let worktree = args.worktree.is_some();
@@ -672,7 +688,7 @@ impl Client<'_> {
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> ExitCode {
-        if !admit_prompt(None, prompt.as_deref(), err) {
+        if !admit_prompt(None, host_os(), prompt.as_deref(), err) {
             return ExitCode::Usage;
         }
         let cutoff = self.cutoff(COMMAND_CUTOFF);

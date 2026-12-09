@@ -528,8 +528,8 @@ async fn matcher() {
         cutoff: None,
     };
     // The rows of the two masks: every class, and `Input` and `Human` only.
-    let all = capabilities(Agent::Claude, HostOs::Windows);
-    let no_reply = capabilities(Agent::Claude, HostOs::Macos);
+    let all = capabilities(Agent::Claude, HostOs::Windows).unwrap();
+    let no_reply = capabilities(Agent::Claude, HostOs::Macos).unwrap();
     let run_in = |row: &'static Capabilities, prompt: &'static str, f: IntakeFactsV1| {
         rig.srv.store.read(move |r| {
             attribute(r, t, l, row, prompt, Some(&f), true)

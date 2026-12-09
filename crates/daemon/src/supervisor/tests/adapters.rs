@@ -28,6 +28,9 @@ async fn equals_table() {
             })
             .collect();
         assert!(!want.is_empty());
+        // A1 D10: agy is listed on macOS only.
+        let agy = want.iter().any(|a| a["agent"] == "agy");
+        assert_eq!(agy, host == HostOs::Macos, "{host:?}");
         assert_eq!(v["adapters"], serde_json::Value::Array(want), "{host:?}");
         rig.srv.stop().await;
     }

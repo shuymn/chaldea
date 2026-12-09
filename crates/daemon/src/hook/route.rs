@@ -21,7 +21,7 @@ use super::adapter::{
 use super::ancestry::{Chain, eligible};
 use super::buffer::{self, Meta};
 use super::intake::IntakeFacts;
-use super::payload::{Decoded, HookHead, decode};
+use super::payload::{Binding, Decoded, HookHead, binding, decode};
 use super::request::HookHeaders;
 use crate::http::{ApiError, Authorized};
 use crate::store::{
@@ -55,7 +55,21 @@ fn agent_name(a: Agent) -> &'static str {
     match a {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
+        Agent::Agy => "agy",
     }
+}
+
+/// The session launch `l` of thread `t` resumes: the thread's bound session when `l` is a
+/// resume (it was passed to the CLI at reservation), else `None`. Read only while `l` is
+/// unbound: its own binding replaces the thread's session.
+pub(crate) fn resumed<'a>(l: &LaunchRow, t: &'a ThreadRow) -> Option<&'a str> {
+    l.expected_previous.and(t.session_id.as_deref())
+}
+
+/// An `X-Chaldea-Agent` naming another agent than the launch's (A1 D4): an absent one
+/// passes.
+fn agent_conflicts(header: Option<&str>, l: &LaunchRow) -> bool {
+    header.is_some_and(|a| a != agent_name(l.agent))
 }
 
 /// A hook event's envelope: the thread's stream, the launch, a hook source.
@@ -286,6 +300,7 @@ fn run_marking(
         _ => None,
     };
     let decision = decide(d, tx, &l, &t, thread, json.is_some(), summary)?;
+    let bind = matches!(decision, Decision::Bind(_));
     // The buffered deliveries received after an overflowing one, promoted once it is
     // recorded.
     let mut later = Vec::new();
@@ -400,9 +415,6 @@ fn run_marking(
             )?)
         }
     };
-    let bind = matches!(routing, NewRouting::Appended(_))
-        && matches!(&d.head, Head::Hook(h) if h.is_session_start())
-        && l.session_id.is_none();
     let recorded = tx.hook_delivery_record(NewHookDelivery {
         launch_id: launch,
         emit_id: emit,
@@ -478,6 +490,9 @@ fn decide(
         Head::Unparseable => return Ok(unparseable(false)),
         Head::Hook(_) if !expanded => return Ok(unparseable(false)),
         Head::SchemaMismatch => return Ok(raw(R::SchemaMismatch)),
+        Head::Hook(_) if agent_conflicts(d.headers.agent.as_deref(), l) => {
+            return Ok(raw(R::SchemaMismatch));
+        }
         Head::Hook(h) => h,
     };
     // Row 3.
@@ -509,14 +524,16 @@ fn decide(
         BindingRule::Ancestry => eligible(),
     };
     // Rows 9–11.
-    if h.is_session_start() {
-        if !selected {
-            return Ok(raw(R::ForeignSession));
+    match binding(l.agent, resumed(l, t), h) {
+        Binding::No => {}
+        Binding::Foreign => return Ok(raw(R::ForeignSession)),
+        Binding::Binds if !selected => return Ok(raw(R::ForeignSession)),
+        Binding::Binds => {
+            return Ok(match reduce(&t.state, &StateInput::SessionBound) {
+                Ok((_, changes)) => Decision::Bind(changes),
+                Err(_) => raw(R::Unbound),
+            });
         }
-        return Ok(match reduce(&t.state, &StateInput::SessionBound) {
-            Ok((_, changes)) => Decision::Bind(changes),
-            Err(_) => raw(R::Unbound),
-        });
     }
     // Rows 12–13.
     if !selected {
@@ -622,9 +639,12 @@ fn promotion(
     let Some(meta) = Meta::parse(&b.hook.meta) else {
         return raw_of(R::SchemaMismatch, JSON, body);
     };
-    let Decoded::Hook(h) = decode(&body) else {
+    let Decoded::Hook(h) = decode(&body, l.agent) else {
         return raw_of(R::SchemaMismatch, JSON, body);
     };
+    if agent_conflicts(meta.agent_header.as_deref(), l) {
+        return raw_of(R::SchemaMismatch, JSON, body);
+    }
     if h.session_id != session
         || meta.thread_header != Some(thread)
         || (rule == BindingRule::Ancestry && !chain_eligible(&meta.chain, l, &d.cfg))

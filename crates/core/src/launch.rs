@@ -24,13 +24,14 @@ pub enum Scrub {
 /// launched CLI (`docs/mvp-design.md` §2.7 "Env scrub"): by name, so the user's own
 /// configuration under the same prefixes (`CODEX_HOME`, `CLAUDE_CODE_USE_BEDROCK`) stays,
 /// plus every `CHALDEA_*` variable. Names are compared as the host compares environment keys.
-pub const ENV_SCRUB: [Scrub; 7] = [
+pub const ENV_SCRUB: [Scrub; 8] = [
     Scrub::Name("CLAUDECODE"),
     Scrub::Name("CLAUDE_CODE_CHILD_SESSION"),
     Scrub::Name("CLAUDE_CODE_SESSION_ID"),
     Scrub::Name("CLAUDE_CODE_MESSAGING_TOKEN"),
     Scrub::Name("CODEX_THREAD_ID"),
     Scrub::Name("CODEX_SESSION_ID"),
+    Scrub::Name("ANTIGRAVITY_CONVERSATION_ID"),
     Scrub::Prefix("CHALDEA_"),
 ];
 
@@ -40,6 +41,30 @@ const MACOS_TERM: &str = "xterm-256color";
 /// The Codex flag that turns off paste-burst detection on Windows, where prompts travel as
 /// key records (`docs/design/input-encoders.md`).
 const CODEX_WINDOWS_FLAGS: [&str; 2] = ["-c", "tui.disable_paste_burst=true"];
+
+/// The variable an agy launch's hook entry requires before it runs the emitter
+/// (`docs/design/a1-agy-adapter.md` D2): the daemon's `<pid>:<start time>`.
+pub const AGY_GATE: &str = "CHALDEA_AGY_GATE";
+
+/// The value of [`AGY_GATE`] for a daemon of this pid and start time (as the PTY runtime
+/// records process identities).
+#[must_use]
+pub fn agy_gate(pid: u32, start_time: &str) -> String {
+    format!("{pid}:{start_time}")
+}
+
+/// The pid and start time of an [`AGY_GATE`] value: a decimal pid in `1..`, `:`, and a
+/// non-empty decimal start time; `None` for any other text.
+#[must_use]
+pub fn parse_agy_gate(v: &str) -> Option<(u32, &str)> {
+    let (pid, start) = v.split_once(':')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !digits(pid) || !digits(start) {
+        return None;
+    }
+    let pid: u32 = pid.parse().ok().filter(|p| *p >= 1)?;
+    Some((pid, start))
+}
 
 /// The host's environment-key equality and prefix test.
 pub type KeyRule = fn(&OsStr, &OsStr) -> bool;
@@ -52,8 +77,8 @@ pub struct LaunchInput {
     pub launch_id: LaunchId,
     /// The thread's bound session: set for a resume, which requires one.
     pub resume_session: Option<String>,
-    /// A Codex positional first prompt; `prepare` refuses a Claude one, and `plan` never
-    /// places one in a Claude argv.
+    /// A Codex or agy positional first prompt; `prepare` refuses a Claude one, and `plan`
+    /// never places one in a Claude argv.
     pub prompt: Option<String>,
     /// The worktree `spawn --worktree` created for this launch
     /// (`docs/design/o1-orchestration.md` D5), and for a resume the previous launch's. A plain
@@ -78,6 +103,9 @@ pub struct LaunchInput {
     /// The daemon's own executable, the program of a Codex launch's hook command
     /// ([`codex_hook_args`]); unused for Claude, whose settings file holds it.
     pub emitter: String,
+    /// The daemon's own pid and start time, an agy launch's [`AGY_GATE`]; `None` when the
+    /// daemon could not read them (the launch then gets no gate and never binds).
+    pub daemon_identity: Option<(u32, String)>,
 }
 
 impl fmt::Debug for LaunchInput {
@@ -126,24 +154,25 @@ impl fmt::Debug for LaunchPlan {
 
 /// The plan of one launch (`docs/design/supervisor.md` §2.7):
 ///
-/// | Launch | Claude | Codex |
-/// |---|---|---|
-/// | Fresh | `--settings <file>` `--session-id <launch_id>` | `--no-daemon` `<hooks>` [Windows flag] [`--` `<prompt>`] |
-/// | Resume | `--settings <file>` `--resume <session_id>` | `resume` `--no-daemon` `<hooks>` [Windows flag] `<session_id>` [`--` `<prompt>`] |
+/// | Launch | Claude | Codex | agy |
+/// |---|---|---|---|
+/// | Fresh | `--settings <file>` `--session-id <launch_id>` | `--no-daemon` `<hooks>` [Windows flag] [`--` `<prompt>`] | [`-i` `<prompt>`] |
+/// | Resume | `--settings <file>` `--resume <session_id>` | `resume` `--no-daemon` `<hooks>` [Windows flag] `<session_id>` [`--` `<prompt>`] | `--conversation` `<session_id>` [`-i` `<prompt>`] |
 ///
 /// The hooks are [`codex_hook_args`] for the host.
 ///
-/// The prompt is one argument after a `--` that ends the argv. The environment is the
-/// daemon's minus [`ENV_SCRUB`], plus `CHALDEA_URL`, `CHALDEA_HOOK_URL`, `CHALDEA_HOOK_TOKEN`,
-/// `CHALDEA_AGENT_TOKEN`, `CHALDEA_THREAD_ID`, and on macOS `TERM=xterm-256color` in place of
-/// the daemon's `TERM`.
+/// Codex's prompt is one argument after a `--` that ends the argv; agy's is the value of
+/// `-i`, which takes even a value starting with `--`. The environment is the daemon's minus
+/// [`ENV_SCRUB`], plus `CHALDEA_URL`, `CHALDEA_HOOK_URL`, `CHALDEA_HOOK_TOKEN`,
+/// `CHALDEA_AGENT_TOKEN`, `CHALDEA_THREAD_ID`, for agy [`AGY_GATE`], and on macOS
+/// `TERM=xterm-256color` in place of the daemon's `TERM`.
 #[must_use]
 pub fn plan(input: &LaunchInput) -> LaunchPlan {
     let args = args(input);
     LaunchPlan {
         argv_digest: argv_digest(&args),
         env: child_env(input),
-        manual: input.agent == Agent::Codex && input.prompt.is_none(),
+        manual: matches!(input.agent, Agent::Codex | Agent::Agy) && input.prompt.is_none(),
         upgraded: false,
         worktree_id: input.worktree_id.clone(),
         args,
@@ -174,6 +203,14 @@ fn args(input: &LaunchInput) -> Vec<String> {
             }
             if let Some(prompt) = &input.prompt {
                 a.extend(["--".to_owned(), prompt.clone()]);
+            }
+        }
+        Agent::Agy => {
+            if let Some(session) = &input.resume_session {
+                a.extend(["--conversation".to_owned(), session.clone()]);
+            }
+            if let Some(prompt) = &input.prompt {
+                a.extend(["-i".to_owned(), prompt.clone()]);
             }
         }
     }
@@ -336,6 +373,14 @@ fn child_env(input: &LaunchInput) -> Vec<(OsString, OsString)> {
         ("CHALDEA_THREAD_ID", input.thread_id.to_string()),
     ];
     env.extend(set.map(|(k, v)| (OsString::from(k), OsString::from(v))));
+    if input.agent == Agent::Agy
+        && let Some((pid, start)) = &input.daemon_identity
+    {
+        env.push((
+            OsString::from(AGY_GATE),
+            OsString::from(agy_gate(*pid, start)),
+        ));
+    }
     if macos {
         env.push((OsString::from("TERM"), OsString::from(MACOS_TERM)));
     }
@@ -401,6 +446,7 @@ pub fn a29_candidate(agent: Agent, reserved_at_ms: u64, p: &A29Process<'_>) -> b
     let exe = match agent {
         Agent::Claude => "claude.exe",
         Agent::Codex => "codex.exe",
+        Agent::Agy => "agy.exe",
     };
     let Some(created_ms) = p
         .created_filetime
@@ -562,6 +608,7 @@ mod tests {
             agent_token: "chd_agent".to_owned(),
             claude_settings: "/work/state/claude-settings.json".to_owned(),
             emitter: "/work/bin/chaldea".to_owned(),
+            daemon_identity: Some((4242, "1795651200123456".to_owned())),
         }
     }
 
@@ -851,7 +898,9 @@ mod tests {
             ("CLAUDE_CODE_MESSAGING_TOKEN", "x"),
             ("CODEX_THREAD_ID", "x"),
             ("CODEX_SESSION_ID", "x"),
+            ("ANTIGRAVITY_CONVERSATION_ID", "x"),
             ("CHALDEA_AGENT_TOKEN", "x"),
+            ("CHALDEA_AGY_GATE", "1:1"),
             ("Chaldea_Hook_Token", "stale"),
             ("claudecode", "1"),
             ("CODEX_HOME", "/work/codex"),
@@ -884,6 +933,8 @@ mod tests {
             "CLAUDE_CODE_MESSAGING_TOKEN",
             "CODEX_THREAD_ID",
             "CODEX_SESSION_ID",
+            "ANTIGRAVITY_CONVERSATION_ID",
+            "CHALDEA_AGY_GATE",
         ] {
             assert!(get(&env, n).is_empty(), "{n}");
         }
@@ -928,6 +979,86 @@ mod tests {
             .filter(|(k, _)| folded(k, OsStr::new("CHALDEA_HOOK_TOKEN")))
             .count();
         assert_eq!(tokens, 1);
+    }
+
+    /// A1 D3: agy's argv is `[--conversation <session>] [-i <prompt>]`, the prompt one
+    /// argument whatever it looks like; without a prompt the launch is manual.
+    #[test]
+    fn agy_argv() {
+        let mut i = input(Agent::Agy, HostOs::Macos);
+        let p = plan(&i);
+        assert!(p.args.is_empty());
+        assert!(p.manual);
+        for prompt in ["--version と書かれた行", "-c x", "a\tb\r\nc", "日本語 😀"] {
+            i.resume_session = None;
+            i.prompt = Some(prompt.to_owned());
+            let p = plan(&i);
+            assert_eq!(p.args, s(&["-i", prompt]));
+            assert!(!p.manual);
+            i.resume_session = Some("1878c5a3-aaef-46b1-8fa2-0d7f7988ca63".to_owned());
+            assert_eq!(
+                plan(&i).args,
+                s(&[
+                    "--conversation",
+                    "1878c5a3-aaef-46b1-8fa2-0d7f7988ca63",
+                    "-i",
+                    prompt
+                ])
+            );
+        }
+        i.prompt = None;
+        let p = plan(&i);
+        assert_eq!(
+            p.args,
+            s(&["--conversation", "1878c5a3-aaef-46b1-8fa2-0d7f7988ca63"])
+        );
+        assert!(p.manual, "a promptless resume is manual");
+    }
+
+    /// A1 D2: only an agy launch gets the gate, the daemon's `<pid>:<start time>`, replacing
+    /// an inherited one; without the daemon's identity it gets none.
+    #[test]
+    fn agy_gate_env() {
+        for agent in [Agent::Claude, Agent::Codex, Agent::Agy] {
+            let mut i = input(agent, HostOs::Macos);
+            i.daemon_env = daemon_env();
+            let env = plan(&i).env;
+            let want: Vec<&OsString> = Vec::new();
+            if agent == Agent::Agy {
+                assert_eq!(
+                    get(&env, AGY_GATE),
+                    vec![&OsString::from("4242:1795651200123456")]
+                );
+            } else {
+                assert_eq!(get(&env, AGY_GATE), want, "{agent:?}");
+            }
+            assert!(get(&env, "ANTIGRAVITY_CONVERSATION_ID").is_empty());
+        }
+        let mut i = input(Agent::Agy, HostOs::Macos);
+        i.daemon_env = daemon_env();
+        i.daemon_identity = None;
+        assert!(get(&plan(&i).env, AGY_GATE).is_empty());
+    }
+
+    #[test]
+    fn agy_gate_form() {
+        assert_eq!(agy_gate(4242, "17"), "4242:17");
+        assert_eq!(parse_agy_gate("4242:17"), Some((4242, "17")));
+        for bad in [
+            "",
+            ":",
+            "4242",
+            "4242:",
+            ":17",
+            "0:17",
+            "-1:17",
+            "4242:1x",
+            "4242:17:1",
+            " 1:1",
+            "99999999999:1",
+        ] {
+            assert_eq!(parse_agy_gate(bad), None, "{bad:?}");
+        }
     }
 
     #[test]

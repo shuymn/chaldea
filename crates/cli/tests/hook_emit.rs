@@ -1583,3 +1583,193 @@ fn fake_cli_nested_parent_stops_when_its_emitter_cannot_spawn() {
     reports.wait("nested", 1);
     assert_eq!(reports.final_of("emitted").len(), 2);
 }
+
+// ---- A1: `hook-emit-agy` behind agy's global entry (`docs/design/a1-agy-adapter.md`) ----
+
+/// D1's command for an emitter at `pinned`, quoted for `sh`.
+#[cfg(target_os = "macos")]
+fn agy_entry(pinned: &str) -> String {
+    let p = pinned.replace('\'', "'\\''");
+    format!(
+        "[ \"$CHALDEA_AGY_GATE\" ] && [ -x '{p}' ] && '{p}' hook-emit-agy >/dev/null 2>&1; exit 0"
+    )
+}
+
+/// This process's `CHALDEA_AGY_GATE`: its pid and start time.
+#[cfg(target_os = "macos")]
+fn own_gate() -> String {
+    let me = chaldea_pty_runtime::host::current_identity().unwrap();
+    chaldea_core::launch::agy_gate(me.pid, &me.start_time)
+}
+
+/// D1's entry run as an agy launch runs it: this process (the gate's daemon) → an `sh`
+/// standing for agy → agy's hook shell `sh -c <entry>` → the emitter. `wrap` puts one more
+/// `sh` between agy and the hook shell. Every emitter variable but the gate is set; the gate
+/// is `gate`.
+#[cfg(target_os = "macos")]
+fn agy_launch(url: &str, pinned: &str, gate: Option<&str>, wrap: bool) -> Command {
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    let mut hook = format!("/bin/sh -c {}; exit 0", quote(&agy_entry(pinned)));
+    if wrap {
+        hook = format!("/bin/sh -c {}; exit 0", quote(&hook));
+    }
+    let mut c = Command::new("/bin/sh");
+    c.args(["-c", &hook])
+        .env_remove(URL)
+        .env_remove(TOKEN)
+        .env_remove(THREAD)
+        .env_remove(chaldea_core::launch::AGY_GATE);
+    for (k, v) in full_env(url) {
+        c.env(k, v);
+    }
+    if let Some(g) = gate {
+        c.env(chaldea_core::launch::AGY_GATE, g);
+    }
+    c
+}
+
+/// A captured hook agy posts: `PreInvocation` with `invocationNum` 0.
+#[cfg(target_os = "macos")]
+const AGY_PAYLOAD: &str =
+    include_str!("../../../fixtures/agy/1.5.27/plain-turn/PreInvocation-1.json");
+
+/// D2: a hook of a launch-shaped chain is posted once, as `X-Chaldea-Agent: agy`, the body
+/// unchanged; another gate start time or pid, an unset gate, or a wrapper between agy and
+/// the hook shell gets no request, and every run exits 0 silently.
+#[cfg(target_os = "macos")]
+#[test]
+fn agy_origin_check() {
+    let stub = Stub::start(&[Reply::Status(200)]);
+    let gate = own_gate();
+    let (pid, start) = gate.split_once(':').unwrap();
+    let bad_start = format!("{pid}:{}", start.parse::<u64>().unwrap() + 1);
+    let parent = format!("{}:{start}", std::os::unix::process::parent_id());
+    for (what, gate, wrap) in [
+        ("unset gate", None, false),
+        ("start time", Some(bad_start.as_str()), false),
+        ("another pid", Some(parent.as_str()), false),
+        ("malformed", Some("x"), false),
+        ("wrapper", Some(gate.as_str()), true),
+    ] {
+        let r = run(
+            &mut agy_launch(&stub.url(), EMITTER, gate, wrap),
+            Stdin::Bytes(AGY_PAYLOAD.as_bytes().to_vec()),
+        );
+        assert_quiet(&r);
+        assert_eq!(stub.accepted(), 0, "{what}");
+    }
+    let r = run(
+        &mut agy_launch(&stub.url(), EMITTER, Some(&gate), false),
+        Stdin::Bytes(AGY_PAYLOAD.as_bytes().to_vec()),
+    );
+    assert_quiet(&r);
+    let reqs = stub.settled();
+    assert_eq!(reqs.len(), 1, "{reqs:?}");
+    assert_eq!(reqs[0].one("X-Chaldea-Agent"), "agy");
+    assert_eq!(reqs[0].body, AGY_PAYLOAD.as_bytes());
+}
+
+/// D8 on a counting receiver: a tool round is not posted; a malformed `invocationNum`, a
+/// missing routing field, an unparseable body, and a truncated one are posted unchanged.
+#[cfg(target_os = "macos")]
+#[test]
+fn agy_filter() {
+    let stub = Stub::start(&[Reply::Status(200)]);
+    let gate = own_gate();
+    let round = r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":2,"lastUserInput":"x"}"#;
+    let r = run(
+        &mut agy_launch(&stub.url(), EMITTER, Some(&gate), false),
+        Stdin::Bytes(round.as_bytes().to_vec()),
+    );
+    assert_quiet(&r);
+    assert_eq!(stub.accepted(), 0, "a tool round");
+    let mut sent: Vec<Vec<u8>> = [
+        r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":-1}"#,
+        r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":1.5}"#,
+        r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":"2"}"#,
+        r#"{"hookEventName":"PreInvocation","conversationId":"c"}"#,
+        r#"{"hookEventName":"PreInvocation","invocationNum":2}"#,
+        r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":2"#,
+    ]
+    .iter()
+    .map(|b| b.as_bytes().to_vec())
+    .collect();
+    // Over 4 MiB: posted as its first 4 MiB, marked truncated.
+    let mut big = round.as_bytes()[..round.len() - 1].to_vec();
+    big.extend_from_slice(br#","pad":""#);
+    big.resize(MIB4 + 10, b'a');
+    big.extend_from_slice(br#""}"#);
+    sent.push(big.clone());
+    for body in &sent {
+        let r = run(
+            &mut agy_launch(&stub.url(), EMITTER, Some(&gate), false),
+            Stdin::Bytes(body.clone()),
+        );
+        assert_quiet(&r);
+    }
+    let reqs = stub.settled();
+    assert_eq!(reqs.len(), sent.len(), "{reqs:?}");
+    for (req, body) in reqs.iter().zip(&sent).take(sent.len() - 1) {
+        assert_eq!(&req.body, body);
+        assert!(req.all("X-Chaldea-Body-Truncated").is_empty());
+    }
+    let last = reqs.last().unwrap();
+    assert_eq!(last.body, big[..MIB4]);
+    assert_eq!(last.one("X-Chaldea-Body-Truncated"), "1");
+}
+
+/// D1's command exits 0 silently, and posts nothing, for an unset gate and for a missing,
+/// non-executable, or failing emitter, and for a binary without `hook-emit-agy` (a pre-A1
+/// `chaldea`, whose `hook-emit` dispatch does not match it).
+#[cfg(target_os = "macos")]
+#[test]
+fn agy_entry_is_silent() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let stub = Stub::start(&[Reply::Status(200)]);
+    let gate = own_gate();
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("missing");
+    let plain = dir.path().join("plain");
+    std::fs::copy(EMITTER, &plain).unwrap();
+    std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let failing = dir.path().join("failing");
+    std::fs::write(&failing, "#!/bin/sh\necho noise; echo noise >&2; exit 3\n").unwrap();
+    std::fs::set_permissions(&failing, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A pre-A1 `chaldea`: the shipped binary given a subcommand it does not have.
+    let pre_a1 = dir.path().join("pre-a1");
+    std::fs::write(
+        &pre_a1,
+        format!("#!/bin/sh\nexec '{EMITTER}' \"$1-pre-a1\"\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&pre_a1, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for (what, pinned, gate) in [
+        ("unset gate", EMITTER, None),
+        ("missing", missing.to_str().unwrap(), Some(gate.as_str())),
+        (
+            "not executable",
+            plain.to_str().unwrap(),
+            Some(gate.as_str()),
+        ),
+        ("failing", failing.to_str().unwrap(), Some(gate.as_str())),
+        ("pre-A1", pre_a1.to_str().unwrap(), Some(gate.as_str())),
+    ] {
+        let r = run(
+            &mut agy_launch(&stub.url(), pinned, gate, false),
+            Stdin::Bytes(AGY_PAYLOAD.as_bytes().to_vec()),
+        );
+        assert_quiet(&r);
+        assert_eq!(stub.accepted(), 0, "{what}");
+    }
+    // The pre-A1 shape directly: a usage error, and no request.
+    let mut c = Command::new(EMITTER);
+    c.arg("hook-emit-agy-pre-a1")
+        .env(chaldea_core::launch::AGY_GATE, &gate);
+    for (k, v) in full_env(&stub.url()) {
+        c.env(k, v);
+    }
+    let r = run(&mut c, Stdin::Bytes(AGY_PAYLOAD.as_bytes().to_vec()));
+    assert_ne!(r.code, Some(0));
+    assert_eq!(stub.accepted(), 0, "pre-A1 directly");
+}

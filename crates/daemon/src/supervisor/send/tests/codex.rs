@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::evidence::{advance, count};
 use super::fixtures::{
-    Fixture, activity_json, decoded, fixture_at, fixtures_in, hook_with, metas_consistent,
+    Fixture, SNAKE, activity_json, decoded, fixture_at, fixtures_in, hook_with, metas_consistent,
     scrubbed_tree,
 };
 use super::flow::parts;
@@ -105,9 +105,15 @@ fn fixture_hygiene() {
         .iter()
         .map(|(e, _)| *e)
         .collect();
-    metas_consistent(&fixtures_in(&version_dir()), &events, &corpus(), |at, _| {
-        panic!("{at}: no Codex capture has a generated prompt");
-    });
+    metas_consistent(
+        &fixtures_in(&version_dir()),
+        &SNAKE,
+        &events,
+        &corpus(),
+        |at, _| {
+            panic!("{at}: no Codex capture has a generated prompt");
+        },
+    );
 }
 
 /// A registered hook missing a field its fact needs (a `PostToolUse` without a string
@@ -173,6 +179,7 @@ async fn parser_panic_is_schema_mismatch() {
         c.decoders = Decoders {
             claude: Arc::new(crate::supervisor::send::fake_decoder::FakeDecoder),
             codex: Arc::new(CodexDecoder::with_parse(boom)),
+            agy: Arc::new(crate::supervisor::send::fake_decoder::FakeDecoder),
         };
     })
     .await;

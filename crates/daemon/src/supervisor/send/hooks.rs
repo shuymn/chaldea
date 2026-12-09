@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use chaldea_core::adapter::{HostOs, ReadinessMode, capabilities, evidence_allowed};
+use chaldea_core::adapter::{Capabilities, HostOs, ReadinessMode, capabilities, evidence_allowed};
 use chaldea_core::canonical::CanonicalJson;
 use chaldea_core::event::TypedEvent;
 use chaldea_core::ids::{Actor, Agent, ApprovalId, InputId, LaunchId, StreamId};
@@ -25,8 +25,8 @@ use crate::hook::{
     AcceptedHook, BindingRule, HookAdapter, HookEvent, Interpretation, MvpHooks, TurnMark,
 };
 use crate::store::{
-    ApprovalRow, BlobInput, CountedClasses, EventAnnex, InputRow, LaunchRow, Prepared, ReadTx,
-    StoreError, WriteBasis, prepare_content,
+    ApprovalRow, BlobInput, EventAnnex, InputRow, LaunchRow, Prepared, ReadTx, StoreError,
+    WriteBasis, prepare_content,
 };
 
 /// What one hook says, as a decoder reads its payload.
@@ -73,22 +73,25 @@ pub trait HookDecoder: Send + Sync + 'static {
     ) -> Result<(HookFact, Vec<HookEvent>), StoreError>;
 }
 
-/// The decoder of each agent (send §2.5 "Decoder seam"): `ClaudeDecoder` for Claude and
-/// `CodexDecoder` for Codex by default; a test may pass one decoder for both.
+/// The decoder of each agent (send §2.5 "Decoder seam"): `ClaudeDecoder` for Claude,
+/// `CodexDecoder` for Codex, and `AgyDecoder` for agy by default; a test may pass one decoder
+/// for all.
 #[doc(hidden)]
 #[derive(Clone)]
 pub struct Decoders {
     pub claude: Arc<dyn HookDecoder>,
     pub codex: Arc<dyn HookDecoder>,
+    pub agy: Arc<dyn HookDecoder>,
 }
 
 impl Decoders {
-    /// The daemon's: `ClaudeDecoder` and `CodexDecoder`.
+    /// The daemon's: `ClaudeDecoder`, `CodexDecoder`, and `AgyDecoder`.
     #[must_use]
     pub fn mvp() -> Decoders {
         Decoders {
             claude: Arc::new(super::claude::ClaudeDecoder::default()),
             codex: Arc::new(super::codex::CodexDecoder::default()),
+            agy: Arc::new(super::agy::AgyDecoder::default()),
         }
     }
 
@@ -97,7 +100,8 @@ impl Decoders {
     pub fn all(d: Arc<dyn HookDecoder>) -> Decoders {
         Decoders {
             claude: d.clone(),
-            codex: d,
+            codex: d.clone(),
+            agy: d,
         }
     }
 
@@ -106,6 +110,7 @@ impl Decoders {
         match agent {
             Agent::Claude => &self.claude,
             Agent::Codex => &self.codex,
+            Agent::Agy => &self.agy,
         }
     }
 }
@@ -257,13 +262,8 @@ impl Events {
 }
 
 impl SupervisorHooks {
-    fn mode(&self, agent: Agent) -> ReadinessMode {
-        self.side.mode(capabilities(agent, self.host_os))
-    }
-
-    /// The classes `agent`'s row counts on this host.
-    fn counted(&self, agent: Agent) -> CountedClasses {
-        counted(capabilities(agent, self.host_os))
+    fn mode(&self, row: &Capabilities) -> ReadinessMode {
+        self.side.mode(row)
     }
 
     /// Hook evidence of `kind` is recorded: the row allows it, the delivery's facts are
@@ -272,15 +272,14 @@ impl SupervisorHooks {
     fn evidence(
         &self,
         l: &LaunchRow,
+        row: &Capabilities,
         kind: ReadinessEvidence,
         hook: &AcceptedHook<'_>,
         facts: Option<&IntakeFactsV1>,
     ) -> Option<WriteBasis> {
         let f = facts?;
-        let counted = self.counted(l.agent);
-        if !(evidence_allowed(l.agent, self.mode(l.agent), kind)
-            && hook.intake_reliable
-            && !f.running)
+        let counted = counted(row);
+        if !(evidence_allowed(l.agent, self.mode(row), kind) && hook.intake_reliable && !f.running)
         {
             return None;
         }
@@ -361,6 +360,12 @@ impl HookAdapter for SupervisorHooks {
         hook: &AcceptedHook<'_>,
     ) -> Result<(Interpretation, TurnMark), StoreError> {
         let l = hook.launch;
+        let Some(row) = capabilities(l.agent, self.host_os) else {
+            return Ok((
+                Interpretation::Raw(RawUnknownReason::UnknownEvent),
+                TurnMark::Other,
+            ));
+        };
         let (fact, extra) = self.side.decoders.of(l.agent).decode(tx, hook)?;
         if fact == HookFact::SchemaMismatch {
             return Ok((
@@ -391,7 +396,8 @@ impl HookAdapter for SupervisorHooks {
                 // Only the binding `SessionStart` is evidence.
                 let binding = !hook.promoted && hook.binding_ordinal == hook.receipt_ordinal;
                 if binding
-                    && let Some(b) = self.evidence(l, ReadinessEvidence::SessionStart, hook, facts)
+                    && let Some(b) =
+                        self.evidence(l, row, ReadinessEvidence::SessionStart, hook, facts)
                 {
                     ev.readiness(ReadinessEvidence::SessionStart, b);
                 }
@@ -402,7 +408,7 @@ impl HookAdapter for SupervisorHooks {
                     tx,
                     thread,
                     l.launch_id,
-                    capabilities(l.agent, self.host_os),
+                    row,
                     &prompt,
                     facts,
                     hook.intake_reliable,
@@ -553,7 +559,8 @@ impl HookAdapter for SupervisorHooks {
                 mark
             }
             HookFact::PostDecision => {
-                if let Some(b) = self.evidence(l, ReadinessEvidence::PostDecision, hook, facts) {
+                if let Some(b) = self.evidence(l, row, ReadinessEvidence::PostDecision, hook, facts)
+                {
                     ev.readiness(ReadinessEvidence::PostDecision, b);
                 }
                 TurnMark::Other

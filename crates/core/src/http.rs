@@ -125,6 +125,9 @@ pub enum ErrorCode {
     /// 409: a named `spawn`, or a `resume` of a named thread, while another thread of the
     /// name is live (`docs/design/r2-role-tag.md` D2).
     NameActive,
+    /// 400: `spawn` or `resume` of an agent this host does not run
+    /// (`docs/design/a1-agy-adapter.md` D10).
+    AgentUnsupported,
 }
 
 /// The body of every rejection the daemon decides. `retry_after` is whole seconds and

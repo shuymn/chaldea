@@ -318,6 +318,7 @@ fn spawn_fake(d: &Daemon, l: &Launch, started: &Path, steps: &[Value]) -> Fake {
     let agent = match l.agent {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
+        Agent::Agy => "agy",
     };
     let mut cmd = Command::new(fake_cli());
     cmd.args(["--mode", "hooks", "--agent", agent, "--emitter", EMITTER])
