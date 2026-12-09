@@ -73,6 +73,10 @@ fn main() {
             run: stop_kills_tree,
         },
         Case {
+            name: "command_id_rerun_replays",
+            run: command_id_rerun_replays,
+        },
+        Case {
             name: "retry_after_crash_is_unknown",
             run: retry_after_crash_is_unknown,
         },
@@ -481,6 +485,86 @@ fn claude_hooks_bind() {
     );
     sent_and_acked(&labels, &d.path, port, &token, &t, "hello", 1);
     emitted_ok(&rx, "UserPromptSubmit");
+    assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
+}
+
+/// R4-C2 (`docs/design/r4-cross-host.md` D1): a rerun of `spawn` or `send` with the same
+/// `--command-id` and arguments prints the first run's result and makes no second thread or
+/// input; the same id with other valid arguments is refused with `conflict` (exit 1).
+fn command_id_rerun_replays() {
+    let labels = Labels::new();
+    let d = state();
+    let cwd = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let (mut daemon, port) = daemon(
+        &labels,
+        &d.path,
+        &["--mode", "banner", "--max-life-secs", "120"],
+    );
+    let token = chaldea_daemon::lifecycle::read_owner_token(&d.path).unwrap();
+    let threads = || {
+        let (status, body) = request_complete(port, "GET", "/api/threads", &token, None);
+        assert_eq!(status, 200, "{body}");
+        let v: Value = serde_json::from_str(&body).unwrap();
+        v["threads"].as_array().unwrap().len()
+    };
+    let spawn_id = uuid_v4();
+    let dir = cwd.path().to_string_lossy().into_owned();
+    let spawn = [
+        "spawn",
+        "--agent",
+        "codex",
+        "--cwd",
+        &dir,
+        "--command-id",
+        &spawn_id,
+    ];
+    let (code, first, err) = agent(&labels, &d.path, &spawn);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(first["outcome"], "started", "{first}");
+    let (code, again, err) = agent(&labels, &d.path, &spawn);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(again, first, "the rerun replays the result");
+    assert_eq!(threads(), 1, "one thread");
+    let moved = other.path().to_string_lossy().into_owned();
+    let (code, _, err) = agent(
+        &labels,
+        &d.path,
+        &[
+            "spawn",
+            "--agent",
+            "codex",
+            "--cwd",
+            &moved,
+            "--command-id",
+            &spawn_id,
+        ],
+    );
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("conflict"), "{err}");
+    assert_eq!(threads(), 1, "no thread for the conflict");
+
+    let t = first["thread_id"].as_str().unwrap().to_owned();
+    let send_id = uuid_v4();
+    let send = ["send", &t, "hello", "--command-id", &send_id];
+    let (code, first, err) = agent(&labels, &d.path, &send);
+    assert_eq!(code, 0, "{err}");
+    assert!(first["input_id"].is_string(), "{first}");
+    let (code, again, err) = agent(&labels, &d.path, &send);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(again["input_id"], first["input_id"], "{again}");
+    let created = |n| of_kind(&envelopes(port, &token, &t), "input_created").len() == n;
+    assert!(created(1), "one input: {:?}", envelopes(port, &token, &t));
+    let (code, _, err) = agent(
+        &labels,
+        &d.path,
+        &["send", &t, "hello again", "--command-id", &send_id],
+    );
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("conflict"), "{err}");
+    assert!(created(1), "no input for the conflict");
+    let (code, _, err) = agent(&labels, &d.path, &["stop", &t]);
+    assert_eq!(code, 0, "{err}");
     assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
 }
 

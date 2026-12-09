@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use chaldea_core::ids::{Agent, InputId, LaunchId, ThreadId, ThreadName};
+use chaldea_core::ids::{Agent, CommandId, InputId, LaunchId, ThreadId, ThreadName};
 use chaldea_core::state::TaskState;
 use clap::{Parser, Subcommand};
 
@@ -45,8 +45,11 @@ pub enum Command {
         cwd: Option<PathBuf>,
         /// A first prompt: Codex's positional argument, or a queued input Claude is sent once
         /// it is ready.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "prompt_file")]
         prompt: Option<String>,
+        /// The first prompt as this file's exact bytes (UTF-8), read before any request.
+        #[arg(long, value_name = "PATH")]
+        prompt_file: Option<PathBuf>,
         /// The thread's task.
         #[arg(long)]
         task: Option<String>,
@@ -64,6 +67,11 @@ pub enum Command {
         /// `@<name>` for its id.
         #[arg(long)]
         name: Option<ThreadName>,
+        /// The command's id (a UUID), sent on every attempt instead of a new one: a rerun with
+        /// the same id and arguments replays the first run's result, and one with other
+        /// arguments is refused with `conflict`.
+        #[arg(long, value_name = "UUID", value_parser = crate::agent_cmd::command_id)]
+        command_id: Option<CommandId>,
     },
     /// Start a thread's agent CLI again on its session.
     Resume {
@@ -71,8 +79,11 @@ pub enum Command {
         thread: ThreadId,
         /// A first prompt: Codex's positional argument, or a queued input Claude is sent once
         /// it is ready.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "prompt_file")]
         prompt: Option<String>,
+        /// The first prompt as this file's exact bytes (UTF-8), read before any request.
+        #[arg(long, value_name = "PATH")]
+        prompt_file: Option<PathBuf>,
         /// Resume only if this exited launch is still the thread's current launch (else
         /// nothing is done and the command exits 1); without it, the current launch is read
         /// first.
@@ -87,7 +98,19 @@ pub enum Command {
         #[arg(value_parser = crate::agent_cmd::thread_ref)]
         thread: ThreadRef,
         /// The prompt.
-        text: String,
+        #[arg(
+            required_unless_present = "prompt_file",
+            conflicts_with = "prompt_file"
+        )]
+        text: Option<String>,
+        /// The prompt as this file's exact bytes (UTF-8), read before any request.
+        #[arg(long, value_name = "PATH")]
+        prompt_file: Option<PathBuf>,
+        /// The command's id (a UUID), sent on every attempt instead of a new one: a rerun with
+        /// the same id and arguments replays the first run's result, and one with other
+        /// arguments is refused with `conflict`.
+        #[arg(long, value_name = "UUID", value_parser = crate::agent_cmd::command_id)]
+        command_id: Option<CommandId>,
     },
     /// Assert that a thread's agent CLI is idle with an empty composer, so a queued prompt
     /// may be written.

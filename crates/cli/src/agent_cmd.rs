@@ -605,9 +605,11 @@ impl Client<'_> {
         (self.now)() + d
     }
 
+    /// `chaldea spawn`, as command `id` when given, else as a new one.
     pub(crate) fn spawn(
         &self,
         args: &SpawnArgs,
+        id: Option<CommandId>,
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> ExitCode {
@@ -620,7 +622,7 @@ impl Client<'_> {
         } else {
             COMMAND_CUTOFF
         });
-        let id = CommandId(uuid::Uuid::new_v4());
+        let id = id.unwrap_or_else(|| CommandId(uuid::Uuid::new_v4()));
         match self.command_as::<_, SpawnResult>(cutoff, id, "spawn", args) {
             Ok(v) => {
                 print(out, &v);
@@ -777,11 +779,13 @@ impl Client<'_> {
         }
     }
 
-    /// `chaldea send`: the input and its state; a rejected text exits 1 with its reason.
+    /// `chaldea send`, as command `id` when given, else as a new one: the input and its state;
+    /// a rejected text exits 1 with its reason.
     pub(crate) fn send(
         &self,
         t: ThreadId,
         text: String,
+        id: Option<CommandId>,
         out: &mut dyn Write,
         err: &mut dyn Write,
     ) -> ExitCode {
@@ -798,7 +802,8 @@ impl Client<'_> {
             text,
             origin: None,
         };
-        match self.command::<_, SendResult>(cutoff, "send", &args) {
+        let id = id.unwrap_or_else(|| CommandId(uuid::Uuid::new_v4()));
+        match self.command_as::<_, SendResult>(cutoff, id, "send", &args) {
             Ok(v) => {
                 print(out, &v);
                 if let Some(r) = v.reject_reason {
@@ -1157,6 +1162,12 @@ pub(crate) fn launch_id(s: &str) -> Result<LaunchId, String> {
         .map_err(|_| format!("`{s}` is not a launch id"))
 }
 
+pub(crate) fn command_id(s: &str) -> Result<CommandId, String> {
+    uuid::Uuid::parse_str(s)
+        .map(CommandId)
+        .map_err(|_| format!("`{s}` is not a command id"))
+}
+
 pub(crate) fn thread_id(s: &str) -> Result<ThreadId, String> {
     uuid::Uuid::parse_str(s)
         .map(ThreadId)
@@ -1236,24 +1247,86 @@ pub(crate) enum Conn<'a> {
     Agent(AgentCreds),
 }
 
+/// A prompt as the command line gave it: inline, or a file's exact bytes (R4 D2).
+pub(crate) enum Prompt {
+    Text(String),
+    File(PathBuf),
+}
+
+impl Prompt {
+    /// `text`, else the file at `file` (the parser allows at most one).
+    pub(crate) fn of(text: Option<String>, file: Option<PathBuf>) -> Option<Prompt> {
+        text.map(Prompt::Text).or_else(|| file.map(Prompt::File))
+    }
+
+    /// The prompt's text, a file read whole: unreadable or not UTF-8 exits 2, and longer than
+    /// [`MAX_PROMPT_BYTES`] exits `too_long`, before any request.
+    fn text(self, too_long: ExitCode, err: &mut dyn Write) -> Result<String, ExitCode> {
+        use std::io::Read;
+        let path = match self {
+            Prompt::Text(t) => return Ok(t),
+            Prompt::File(p) => p,
+        };
+        let mut bytes = Vec::new();
+        let read = std::fs::File::open(&path)
+            .and_then(|f| f.take(MAX_PROMPT_BYTES as u64 + 1).read_to_end(&mut bytes));
+        if let Err(e) = read {
+            say(
+                err,
+                &format!("the prompt file {} cannot be read: {e}", path.display()),
+            );
+            return Err(ExitCode::Usage);
+        }
+        if bytes.len() > MAX_PROMPT_BYTES {
+            say(
+                err,
+                &format!("the prompt is longer than {MAX_PROMPT_BYTES} bytes"),
+            );
+            return Err(too_long);
+        }
+        String::from_utf8(bytes).map_err(|e| {
+            say(
+                err,
+                &format!(
+                    "the prompt file {} is not UTF-8: {}",
+                    path.display(),
+                    e.utf8_error()
+                ),
+            );
+            ExitCode::Usage
+        })
+    }
+}
+
+/// The text of `p`, when given ([`Prompt::text`]).
+fn prompt_text(
+    p: Option<Prompt>,
+    too_long: ExitCode,
+    err: &mut dyn Write,
+) -> Result<Option<String>, ExitCode> {
+    p.map(|p| p.text(too_long, err)).transpose()
+}
+
 /// What the command line asked for.
 pub(crate) enum Verb {
     Spawn {
         agent: Agent,
         cwd: Option<PathBuf>,
-        prompt: Option<String>,
+        prompt: Option<Prompt>,
         task: Option<String>,
         worktree: Option<chaldea_core::command::WorktreeArgs>,
         name: Option<ThreadName>,
+        command_id: Option<CommandId>,
     },
     Resume {
         thread: ThreadId,
-        prompt: Option<String>,
+        prompt: Option<Prompt>,
         launch: Option<LaunchId>,
     },
     Send {
         thread: ThreadRef,
-        text: String,
+        text: Prompt,
+        command_id: Option<CommandId>,
     },
     Ready {
         thread: ThreadId,
@@ -1368,7 +1441,12 @@ fn run_verb(
             task,
             worktree,
             name,
+            command_id,
         } => {
+            let prompt = match prompt_text(prompt, ExitCode::Usage, err) {
+                Ok(p) => p,
+                Err(code) => return code,
+            };
             let cwd = match cwd.map_or_else(std::env::current_dir, std::path::absolute) {
                 Ok(p) => p,
                 Err(e) => {
@@ -1389,6 +1467,7 @@ fn run_verb(
                     worktree,
                     name,
                 },
+                command_id,
                 out,
                 err,
             )
@@ -1397,11 +1476,24 @@ fn run_verb(
             thread,
             prompt,
             launch,
-        } => c.resume(thread, prompt, launch, out, err),
-        Verb::Send { thread, text } => match c.resolve(thread, err) {
-            Ok(t) => c.send(t, text, out, err),
+        } => match prompt_text(prompt, ExitCode::Usage, err) {
+            Ok(prompt) => c.resume(thread, prompt, launch, out, err),
             Err(code) => code,
         },
+        Verb::Send {
+            thread,
+            text,
+            command_id,
+        } => {
+            let text = match text.text(ExitCode::Failed, err) {
+                Ok(t) => t,
+                Err(code) => return code,
+            };
+            match c.resolve(thread, err) {
+                Ok(t) => c.send(t, text, command_id, out, err),
+                Err(code) => code,
+            }
+        }
         Verb::Ready {
             thread,
             launch,

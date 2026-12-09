@@ -751,7 +751,7 @@ fn prompt_checked_first() {
             looked.fetch_add(1, Ordering::SeqCst);
             Err("no daemon is looked up".to_owned())
         };
-        let (code, _, err) = run_with(&stub, &discover, |c, o, e| c.spawn(&args, o, e));
+        let (code, _, err) = run_with(&stub, &discover, |c, o, e| c.spawn(&args, None, o, e));
         assert_eq!(code, ExitCode::Usage, "{err}");
         assert!(err.contains(want), "{err}");
         assert_eq!(looked.load(Ordering::SeqCst), 0);
@@ -804,7 +804,7 @@ fn spawn_worktree_cutoff() {
         &stub,
         &move || Ok(Found::Port(port, RUN.to_owned())),
         &broken,
-        |c, o, e| c.spawn(&args(wt.clone()), o, e),
+        |c, o, e| c.spawn(&args(wt.clone()), None, o, e),
     );
     assert_eq!(code, ExitCode::Ok, "{err}");
     assert!(out.contains("\"outcome\":\"started\""), "{out}");
@@ -825,7 +825,7 @@ fn spawn_worktree_cutoff() {
         Reply::Late(191_000, 409, error("in_progress")),
         ok(result.clone()),
     ]);
-    let (code, out, err) = run(&stub, |c, o, e| c.spawn(&args(wt.clone()), o, e));
+    let (code, out, err) = run(&stub, |c, o, e| c.spawn(&args(wt.clone()), None, o, e));
     assert_eq!(code, ExitCode::Timeout);
     assert!(out.is_empty());
     let id = stub.posts()[0].body["command_id"]
@@ -845,7 +845,7 @@ fn spawn_worktree_cutoff() {
         Reply::Late(70_000, 409, error("in_progress")),
         ok(result),
     ]);
-    let (code, _, err) = run(&stub, |c, o, e| c.spawn(&args(None), o, e));
+    let (code, _, err) = run(&stub, |c, o, e| c.spawn(&args(None), None, o, e));
     assert_eq!(code, ExitCode::Timeout, "{err}");
     assert_eq!(stub.posts().len(), 1);
 }
@@ -929,10 +929,10 @@ fn send_prints_the_input() {
     })
     .unwrap();
     let stub = Stub::start(vec![ok(queued), ok(rejected)]);
-    let (code, out, err) = run(&stub, |c, o, e| c.send(T, "hi".into(), o, e));
+    let (code, out, err) = run(&stub, |c, o, e| c.send(T, "hi".into(), None, o, e));
     assert_eq!(code, ExitCode::Ok, "{err}");
     assert!(out.contains("queued"), "{out}");
-    let (code, _, err) = run(&stub, |c, o, e| c.send(T, "  ".into(), o, e));
+    let (code, _, err) = run(&stub, |c, o, e| c.send(T, "  ".into(), None, o, e));
     assert_eq!(code, ExitCode::Failed);
     assert!(err.contains("empty_prompt"), "{err}");
 }
@@ -1037,7 +1037,7 @@ fn agy_prompt_admission() {
         worktree: None,
         name: None,
     };
-    let (code, _, err) = run(&stub, |c, o, e| c.spawn(&args, o, e));
+    let (code, _, err) = run(&stub, |c, o, e| c.spawn(&args, None, o, e));
     assert_eq!(code, ExitCode::Failed, "{err}");
     assert!(err.contains("agent_unsupported"), "{err}");
 }
@@ -1101,5 +1101,247 @@ fn ready_dismisses_cards() {
              <card> [--dismiss-card <card>]...` naming every one, or `chaldea ready {t} --launch \
              {l}` when none is open\n"
         )
+    );
+}
+
+/// The agent command `args` (after the program name) parse as through the public parser, or
+/// clap's error.
+fn parsed_verb(args: &[&str]) -> Result<super::Verb, clap::Error> {
+    let mut v: Vec<std::ffi::OsString> = vec!["chaldea".into()];
+    v.extend(args.iter().map(std::ffi::OsString::from));
+    let cli = crate::parse(&v)?;
+    Ok(crate::verb(cli.command).unwrap_or_else(|_| panic!("{args:?} is an agent command")))
+}
+
+/// Runs the command line `args` against `stub` as the binary would.
+fn run_line(
+    stub: &Stub,
+    discover: &dyn Fn() -> Result<Found, String>,
+    fault: &dyn Fn(&str) -> Option<std::io::ErrorKind>,
+    args: &[&str],
+) -> (ExitCode, String, String) {
+    let verb = parsed_verb(args).unwrap();
+    run_faulty(stub, discover, fault, |c, o, e| {
+        super::run_verb(c, None, verb, o, e)
+    })
+}
+
+fn spawn_ok() -> String {
+    serde_json::json!({
+        "thread_id": T, "launch_id": L, "input_id": null, "outcome": "started", "worktree": null
+    })
+    .to_string()
+}
+
+fn send_ok() -> String {
+    serde_json::to_string(&chaldea_core::command::SendResult {
+        input_id: chaldea_core::ids::InputId::from_u128(9),
+        state: chaldea_core::input::InputState::Queued,
+        reject_reason: None,
+    })
+    .unwrap()
+}
+
+/// R4-C1 (`docs/design/r4-cross-host.md` D1): through the parser, `spawn` and `send` post the
+/// given `--command-id` on every attempt, forced retries (a write-side disconnect, EOF, 503,
+/// 408, `in_progress`) included; without it two runs post two ids; an id that is not a UUID,
+/// or the flag on `resume`, is a usage error before anything runs.
+#[test]
+fn command_id_flag() {
+    const U: &str = "0b5d6a3e-8f1c-4c2a-9e7d-1a2b3c4d5e6f";
+    let t = T.to_string();
+    let lines: [(&str, Vec<&str>, String); 2] = [
+        (
+            "spawn",
+            vec!["spawn", "--agent", "codex", "--cwd", "/work/repo"],
+            spawn_ok(),
+        ),
+        ("send", vec!["send", &t, "hi"], send_ok()),
+    ];
+    for (verb, line, result) in &lines {
+        let mut with_id = line.clone();
+        with_id.extend(["--command-id", U]);
+        let stub = Stub::start(vec![
+            Reply::Eof,
+            Reply::Json(503, error("outcome_unknown")),
+            Reply::Json(408, error("request_timeout")),
+            Reply::Json(409, error("in_progress")),
+            ok(result.clone()),
+        ]);
+        let attempts = AtomicUsize::new(0);
+        let broken = |_: &str| {
+            (attempts.fetch_add(1, Ordering::SeqCst) == 0).then_some(std::io::ErrorKind::BrokenPipe)
+        };
+        let (code, out, err) = run_line(&stub, &discover_of(&stub), &broken, &with_id);
+        assert_eq!(code, ExitCode::Ok, "{verb}: {err}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(out.trim()).unwrap(),
+            serde_json::from_str::<serde_json::Value>(result).unwrap(),
+            "{verb}"
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 6, "{verb}");
+        let posts = stub.posts();
+        assert_eq!(posts.len(), 5, "{verb}");
+        for p in &posts {
+            assert_eq!(p.path, format!("/api/commands/{verb}"));
+            assert_eq!(p.body["command_id"], U, "{verb}: the given id");
+        }
+
+        // Without the flag: one new id per run.
+        let stub = Stub::start(vec![ok(result.clone()), ok(result.clone())]);
+        for _ in 0..2 {
+            let (code, _, err) = run_line(&stub, &discover_of(&stub), &|_| None, line);
+            assert_eq!(code, ExitCode::Ok, "{verb}: {err}");
+        }
+        let posts = stub.posts();
+        assert_eq!(posts.len(), 2);
+        let ids: Vec<&str> = posts
+            .iter()
+            .map(|p| p.body["command_id"].as_str().unwrap())
+            .collect();
+        assert_ne!(ids[0], ids[1], "{verb}: two runs, two ids");
+        assert!(ids.iter().all(|i| uuid::Uuid::parse_str(i).is_ok()));
+
+        // Not a UUID: a usage error, nothing run.
+        for bad in ["nope", "", "0b5d6a3e-8f1c-4c2a-9e7d"] {
+            let mut bad_line = line.clone();
+            bad_line.extend(["--command-id", bad]);
+            let e = parsed_verb(&bad_line).err().unwrap();
+            assert_eq!(e.exit_code(), 2, "{verb} {bad:?}");
+            assert!(e.to_string().contains("--command-id"), "{e}");
+        }
+    }
+    let e = parsed_verb(&["resume", &t, "--command-id", U])
+        .err()
+        .unwrap();
+    assert_eq!(e.exit_code(), 2);
+}
+
+fn discover_of(stub: &Stub) -> impl Fn() -> Result<Found, String> + use<> {
+    let port = stub.port;
+    move || Ok(Found::Port(port, RUN.to_owned()))
+}
+
+/// R4-C3 (`docs/design/r4-cross-host.md` D2): `--prompt-file` posts the file's exact bytes
+/// as `spawn`'s and `resume`'s `prompt` and `send`'s `text` (CRLF, a composable sequence, an
+/// emoji, and quotes kept); an unreadable file, one not UTF-8, or one over
+/// `MAX_PROMPT_BYTES` (exit 1 for `send`, 2 otherwise) is refused before any request, `@name`
+/// resolution and `resume`'s launch lookup included; with `--prompt` or `send`'s text it is a
+/// usage error.
+#[test]
+fn prompt_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "D-1: 選ぶ\r\nか\u{3099} \u{1F600} \"q\" 'x'\r\n";
+    let file = |name: &str, bytes: &[u8]| {
+        let p = dir.path().join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p.to_str().unwrap().to_owned()
+    };
+    let good = file("good.txt", text.as_bytes());
+    let not_utf8 = file("bad.txt", b"ok \xff\xfe");
+    let over = file(
+        "over.txt",
+        "a".repeat(chaldea_core::input::MAX_PROMPT_BYTES + 1)
+            .as_bytes(),
+    );
+    let at_limit = file(
+        "limit.txt",
+        "a".repeat(chaldea_core::input::MAX_PROMPT_BYTES).as_bytes(),
+    );
+    let missing = dir.path().join("missing.txt").to_str().unwrap().to_owned();
+    let t = T.to_string();
+
+    // Exact bytes, for every verb.
+    let cases: [(&str, Vec<&str>, Vec<Reply>, &str); 3] = [
+        (
+            "spawn",
+            vec!["spawn", "--agent", "claude", "--cwd", "/work/repo"],
+            vec![ok(spawn_ok())],
+            "prompt",
+        ),
+        (
+            "resume",
+            vec!["resume", &t],
+            vec![ok(exited_l()), ok(resume_ok())],
+            "prompt",
+        ),
+        ("send", vec!["send", &t], vec![ok(send_ok())], "text"),
+    ];
+    for (verb, line, replies, field) in cases {
+        let mut l = line.clone();
+        l.extend(["--prompt-file", &good]);
+        let stub = Stub::start(replies);
+        let (code, _, err) = run_line(&stub, &discover_of(&stub), &|_| None, &l);
+        assert_eq!(code, ExitCode::Ok, "{verb}: {err}");
+        let posts = stub.posts();
+        assert_eq!(posts.len(), 1, "{verb}");
+        assert_eq!(posts[0].path, format!("/api/commands/{verb}"));
+        assert_eq!(posts[0].body["args"][field], text, "{verb}: the exact text");
+
+        // Each refusal: its exit code, no daemon looked up.
+        let send_by_name = verb == "send";
+        for (path, want, says) in [
+            (missing.as_str(), ExitCode::Usage, "cannot be read"),
+            (
+                dir.path().to_str().unwrap(),
+                ExitCode::Usage,
+                "cannot be read",
+            ),
+            (not_utf8.as_str(), ExitCode::Usage, "is not UTF-8"),
+            (
+                over.as_str(),
+                if verb == "send" {
+                    ExitCode::Failed
+                } else {
+                    ExitCode::Usage
+                },
+                "longer than",
+            ),
+        ] {
+            let mut lines = vec![line.clone()];
+            if send_by_name {
+                lines.push(vec!["send", "@verifier"]);
+            }
+            for mut l in lines {
+                l.extend(["--prompt-file", path]);
+                let looked = AtomicUsize::new(0);
+                let discover = || {
+                    looked.fetch_add(1, Ordering::SeqCst);
+                    Err("no daemon is looked up".to_owned())
+                };
+                let stub = Stub::start(vec![]);
+                let (code, out, err) = run_line(&stub, &discover, &|_| None, &l);
+                assert_eq!(code, want, "{l:?}: {err}");
+                assert!(out.is_empty());
+                assert!(err.contains(says), "{l:?}: {err}");
+                assert_eq!(looked.load(Ordering::SeqCst), 0, "{l:?}: no request");
+            }
+        }
+
+        // With the inline prompt: a usage error.
+        let mut both = line.clone();
+        if verb == "send" {
+            both.push("hi");
+        } else {
+            both.extend(["--prompt", "hi"]);
+        }
+        both.extend(["--prompt-file", &good]);
+        let e = parsed_verb(&both).err().unwrap();
+        assert_eq!(e.exit_code(), 2, "{verb}");
+    }
+    // `send` needs its text or a file.
+    assert_eq!(parsed_verb(&["send", &t]).err().unwrap().exit_code(), 2);
+    // Exactly `MAX_PROMPT_BYTES` is sent.
+    let stub = Stub::start(vec![ok(send_ok())]);
+    let (code, _, err) = run_line(
+        &stub,
+        &discover_of(&stub),
+        &|_| None,
+        &["send", &t, "--prompt-file", &at_limit],
+    );
+    assert_eq!(code, ExitCode::Ok, "{err}");
+    assert_eq!(
+        stub.posts()[0].body["args"]["text"].as_str().unwrap().len(),
+        chaldea_core::input::MAX_PROMPT_BYTES
     );
 }

@@ -118,7 +118,7 @@ fn rescue_skill_commands() {
     };
     let send = parsed("send");
     assert!(
-        send.starts_with("Send {") && send.contains(r#"text: "--help $HOME it's""#),
+        send.starts_with("Send {") && send.contains(r#"text: Some("--help $HOME it's")"#),
         "{send}"
     );
     let spawn = parsed("spawn");
@@ -142,7 +142,7 @@ fn send_text_after_double_dash() {
     let t = value("thread").unwrap();
     let sent = chaldea_cli::check_args(&argv(&format!("chaldea send {t} -- --help"))).unwrap();
     assert!(
-        sent.starts_with("Send {") && sent.contains(r#"text: "--help""#),
+        sent.starts_with("Send {") && sent.contains(r#"text: Some("--help")"#),
         "{sent}"
     );
     assert!(chaldea_cli::check_args(&argv(&format!("chaldea send {t} --help"))).is_err());
