@@ -1,0 +1,45 @@
+#!/bin/sh
+# role-send <name> <text>
+#
+# Sends <text> to the live thread of the role <name>: `chaldea send @<name> -- <text>`, or with
+# a hosts line for <name>, over SSH on that host (docs/design/r4-cross-host.md D3 to D5),
+# printing the input's JSON on stdout and the follow-up `chaldea wait` on stderr.
+
+set -eu
+
+me='role-send'
+
+usage() {
+    printf '%s: %s\nusage: %s <name> <text>\n' "$me" "$1" "$me" >&2
+    exit 2
+}
+
+# shellcheck source=role-lib.sh
+. "$(dirname -- "$0")/role-lib.sh"
+
+[ $# -eq 2 ] || usage "takes a name and a text"
+case $1 in
+    '') usage "the name is empty" ;;
+    -*) usage "a name starting with '-': $1" ;;
+esac
+name=$1 text=$2
+
+hosts_lookup "$name"
+if [ -z "$dest" ]; then
+    need chaldea
+    exec chaldea send "@$name" -- "$text"
+fi
+need ssh sftp jq uuidgen
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+out=$tmp/out err=$tmp/err
+
+remote_read
+[ "$code" -eq 0 ] || nothing_sent
+t=$(jq -r '.thread_id // empty' "$out" 2>/dev/null || :)
+is_uuid "$t" || fail "$dest: inspect named no thread id for @$name; nothing sent"
+remote_stage "$text"
+remote_write "chaldea send $t" "$t"

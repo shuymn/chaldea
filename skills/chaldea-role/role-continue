@@ -4,11 +4,12 @@
 # Starts the next thread of the role <name> (docs/design/r2-role-tag.md D6): refuses while a
 # thread of the name is live, else runs `chaldea spawn --name <name>` with the flags' agent and
 # path, or the last thread's, and the prompt (default "<name>, continue"). Prints the spawn's
-# JSON on stdout and the follow-up `chaldea wait` on stderr.
+# JSON on stdout and the follow-up `chaldea wait` on stderr. With a hosts line for <name>, every
+# `chaldea` runs over SSH on that host (docs/design/r4-cross-host.md D3 to D5).
 
 set -eu
 
-me=role-continue
+me='role-continue'
 
 usage() {
     printf '%s: %s\nusage: %s <name> [--agent <agent> --cwd <path>] [--prompt <text>]\n' \
@@ -16,10 +17,8 @@ usage() {
     exit 2
 }
 
-fail() {
-    printf '%s: %s\n' "$me" "$1" >&2
-    exit 1
-}
+# shellcheck source=role-lib.sh
+. "$(dirname -- "$0")/role-lib.sh"
 
 name='' agent='' cwd='' prompt='' has_agent='' has_cwd='' has_prompt=''
 while [ $# -gt 0 ]; do
@@ -60,9 +59,12 @@ done
 [ -n "$has_prompt" ] || prompt="$name, continue"
 ask_flags="the agent and path of $name are unknown: pass --agent and --cwd"
 
-for tool in chaldea jq; do
-    command -v "$tool" >/dev/null 2>&1 || fail "$tool is not on PATH"
-done
+hosts_lookup "$name"
+if [ -n "$dest" ]; then
+    need ssh sftp jq uuidgen
+else
+    need chaldea jq
+fi
 
 # Each command's streams go to files, compared and replayed byte for byte (a command
 # substitution would drop trailing newlines).
@@ -74,12 +76,18 @@ out=$tmp/out err=$tmp/err
 
 # Read the name's thread: the live one, else the newest registration.
 code=0
-chaldea inspect "@$name" --json >"$out" 2>"$err" || code=$?
+if [ -n "$dest" ]; then
+    remote_read
+else
+    chaldea inspect "@$name" --json >"$out" 2>"$err" || code=$?
+fi
 if [ "$code" -ne 0 ]; then
     if [ "$code" -eq 1 ] && [ ! -s "$out" ] &&
         printf 'chaldea: no thread named %s\n' "$name" | cmp -s - "$err"; then
         # A first start.
         [ -n "$has_agent" ] || fail "$ask_flags"
+    elif [ -n "$dest" ]; then
+        nothing_sent
     else
         cat "$err" >&2
         exit "$code"
@@ -116,6 +124,13 @@ else
         cwd=$(jq -r "$thread | .cwd // empty" "$out")
         [ -n "$agent" ] && [ -n "$cwd" ] || fail "$ask_flags"
     fi
+fi
+
+if [ -n "$dest" ]; then
+    remote_args "$agent" "$cwd"
+    remote_stage "$prompt"
+    remote_write "chaldea spawn --name $name --agent $agent --cwd '$cwd'" ''
+    exit 0
 fi
 
 code=0

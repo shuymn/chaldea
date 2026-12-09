@@ -64,6 +64,13 @@ name = "role_continue"
 path = "tests/role_continue.rs"
 harness = false
 
+# `role_remote` (docs/design/r4-cross-host.md D3 to D5): `role-continue` and `role-send` over
+# shims for `ssh` and `sftp` whose remote `chaldea` reaches a foreground daemon of this binary.
+[[test]]
+name = "role_remote"
+path = "tests/role_remote.rs"
+harness = false
+
 [[test]]
 name = "daemon_macos"
 path = "tests/daemon_macos.rs"
