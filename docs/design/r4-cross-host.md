@@ -55,7 +55,7 @@ Exit 4 also prints the remote `wait`, run only after a rerun exits 0 with an inp
 - **Daemon crash mid-command:** `unknown_after_crash` (read `inspect`); a restart keeps completed receipts, a restored store copy may not.
 - **Alias retargeting:** read, put, write, and rerun each connect to the alias's current target.
 - **Shell profiles** that print or `cd` break the script.
-- **Setup:** `chaldea` on the SSH login's `PATH`; the daemon started at logon, not over SSH.
+- **Setup:** `chaldea` on the SSH login's `PATH`; its daemon running (starting it over SSH works).
 
 ## 5. Acceptance criteria (real Mac and Windows host)
 
