@@ -1,0 +1,38 @@
+{
+  "fact": {
+    "card_evidence": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "sleep 90",
+        "timeout": 120000,
+        "description": "Wait 90 seconds in background",
+        "run_in_background": true
+      },
+      "tool_use_id": "toolu_0165dvUygqQSU8N1USarAFbh"
+    }
+  },
+  "events": [
+    {
+      "kind": "tool_activity",
+      "phase": "completed",
+      "tool_name": "Bash",
+      "tool_use_id": "toolu_0165dvUygqQSU8N1USarAFbh",
+      "turn_ref": "69ca24b2-6323-4160-88f0-81388aef60ca",
+      "input": {
+        "command": "sleep 90",
+        "timeout": 120000,
+        "description": "Wait 90 seconds in background",
+        "run_in_background": true
+      },
+      "output": {
+        "stdout": "",
+        "stderr": "",
+        "interrupted": false,
+        "isImage": false,
+        "noOutputExpected": false,
+        "backgroundTaskId": "bzpmam7bt"
+      }
+    }
+  ],
+  "route": "interpret"
+}

@@ -1,0 +1,18 @@
+{
+  "fact": "other",
+  "events": [
+    {
+      "kind": "tool_activity",
+      "phase": "started",
+      "tool_name": "Bash",
+      "tool_use_id": "toolu_01DMYJMidqQTcAYMFEUtQPKq",
+      "turn_ref": "164d3537-02ca-4717-a9aa-9f1e41e65ebf",
+      "input": {
+        "command": "date",
+        "description": "Print current date and time"
+      },
+      "output": null
+    }
+  ],
+  "route": "interpret"
+}
