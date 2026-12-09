@@ -20,15 +20,15 @@ Status: proposed. Transport is SSH (D-4c21): the owning host's `chaldea` runs un
 
 Neither knows SSH, hosts, or roles.
 
-**D1. `--command-id <uuid>` on `spawn` and `send`.** Locally, a caller that lost an answer reruns without a second effect. Same store, token, verb, and normalized arguments replay the result; a running first attempt answers `in_progress`, retried to the cutoff; no receipt runs the command; other valid arguments get `conflict` (exit 1). CLI-resolved arguments (`@name`, defaults) can change between runs, so reruns name them. Not on `resume`: without `--launch` it reads the current launch each run, so a rerun after success conflicts.
+**D1. `--command-id <uuid>` on `spawn` and `send`.** A caller that lost an answer reruns without a second effect. Same store, token, verb, and normalized arguments replay the result; a running first attempt answers `in_progress`, retried to the cutoff; no receipt runs the command; other valid arguments get `conflict` (exit 1). CLI-resolved arguments (`@name`, defaults) can change between runs, so reruns name them. Not on `resume`: without `--launch` it reads the current launch each run, so a rerun after success conflicts.
 
-**D2. `--prompt-file <path>` on `spawn`, `send`, and `resume`.** The request text is the file's exact bytes. Locally it keeps long or quote-heavy prompts off the command line. It is read and validated before any request: unreadable, invalid UTF-8, or combined with `--prompt` or `send`'s text exits 2; over `MAX_PROMPT_BYTES` (256 KiB) exits as the same text inline does (1 for `send`, 2 for `spawn` and `resume`). Windows Codex's `spawn` and `resume` pass the prompt as an argument, bound by the 32,767-unit command line.
+**D2. `--prompt-file <path>` on `spawn`, `send`, and `resume`.** The request text is the file's exact bytes. It keeps long or quote-heavy prompts off the command line. It is validated before any request: unreadable, invalid UTF-8, or combined with `--prompt` or `send`'s text exits 2; over `MAX_PROMPT_BYTES` (256 KiB) exits as the same text inline does (1 for `send`, 2 for `spawn` and `resume`). Windows Codex's `spawn` and `resume` pass it as an argument, bound by the 32,767-unit command line.
 
 ## 3. The scripts
 
-**D3. The role-to-host map.** One line per remote role in the caller's `${XDG_CONFIG_HOME:-$HOME/.config}/chaldea-role/hosts`: `<name> <[user@]host> <sh|powershell>` (the login shell). User and host are `[A-Za-z0-9._-]+`; neither starts with `-`, nor the host with `.`; anything else goes through an ssh alias. Blank and `#` lines are skipped. No file, no line, or no config base means local (R2 unchanged, a reversible convention). An unreadable file or config directory, a NUL byte, or a malformed or duplicate line fails every role command before any `ssh` or local `chaldea`.
+**D3. The role-to-host map.** One line per remote role in the caller's `${XDG_CONFIG_HOME:-$HOME/.config}/chaldea-role/hosts`: `<name> <[user@]host> <sh|powershell>` (the login shell). User and host are `[A-Za-z0-9._-]+`; neither starts with `-`, nor the host with `.`; anything else goes through an ssh alias. Blank and `#` lines are skipped. No file, no line, or no config base means local (R2 unchanged, a reversible convention). An unreadable file, an unsearchable config directory, a NUL byte, or a malformed or duplicate line fails every role command before any `ssh` or local `chaldea`.
 
-**D4. The flow.** Each remote step is `ssh -T <dest> <command>` and `sftp -b` with the same options (batch mode, strict host keys, `ControlPath=none`). `<command>` is built as one argument and POSIX-quoted whole when printed. For `powershell` it ends `; if ($LASTEXITCODE -is [int]) { exit $LASTEXITCODE } else { exit 1 }` (PowerShell 5.1 otherwise reports 1 or a stale code). Commands hold only flags, UUIDs, agent names, `'@<name>'` (PowerShell splats a bare `@name`), and `--cwd` in single quotes; a path (flag or `inspect` value) containing `'`, `"`, U+2018–U+201B or U+201C–U+201E (PowerShell's quotes), or a line break, or ending in `\`, is refused. A reply is exactly one JSON object.
+**D4. The flow.** Each remote step is `ssh -T <dest> <command>` and `sftp -b` with the same options (batch mode, strict host keys, `ControlPath=none`). `<command>` is one argument, POSIX-quoted whole when printed. For `powershell` it ends `; if ($LASTEXITCODE -is [int]) { exit $LASTEXITCODE } else { exit 1 }` (PowerShell 5.1 otherwise reports 1 or a stale code). Commands hold only flags, UUIDs, agent names, `'@<name>'` (PowerShell splats a bare `@name`), and `--cwd` in single quotes; a path (flag or `inspect` value) containing `'`, `"`, U+2018–U+201B or U+201C–U+201E (PowerShell's quotes), or a line break, or ending in `\`, is refused. A reply is exactly one JSON object.
 
 1. **Read:** `chaldea inspect '@<name>' --json`. `role-continue` keeps R2's first-start sentinel (exit 1, empty stdout, remote stderr exactly `chaldea: no thread named <name>`, SSH diagnostics kept apart) and decides as R2; `role-send` takes the thread id.
 2. **Stage:** `U` is a lowercased `uuidgen`; write the prompt owner-only (`umask 077`) to a local staging directory, `cd` there, and `put` it into the login directory as `chaldea-prompt-U.txt`.
@@ -45,13 +45,13 @@ Locally, `role-send` runs `chaldea send @<name> -- <text>`.
 | A result the CLI prints: `spawn` `started` on 0 or `spawn_failed` on 1; `send` a non-rejected state on 0 or `rejected` with a reason on 1 | That status, step 4 |
 | Anything else (lost, partial, or malformed reply; SSH 255) | exit 4: "outcome unknown on `<dest>`", stderr, and the exact rerun line; the staged file stays. |
 
-Exit 4 also prints the remote `wait`, to fill only from a rerun's result with an input id. Never a local fallback or automatic resend.
+Exit 4 also prints the remote `wait`, run only after a rerun exits 0 with an input id. Never a local fallback or automatic resend.
 
 ## 4. Limits
 
 - **Unsearchable directory above the config base:** reads as no file; the role runs locally.
 - **After the write starts**, a lost host or a refusal (`name_active`) is unknown (rerun safe); INT, TERM, HUP (130, 143, 129) or a closed stdout or stderr (1, 141) end the script unreported: read `inspect` on the owning host, never rerun with a new id.
-- **Staged file:** stays after any pasted rerun and while the outcome is uncertain (remove it by hand); if gone, a rerun exits 2 unsent.
+- **Staged file:** a pasted rerun leaves it: keep it while unknown, remove it by hand after a complete result (exit 0, or 1 with JSON); if gone, a rerun exits 2.
 - **Daemon crash mid-command:** `unknown_after_crash` (read `inspect`); a restart keeps completed receipts, a restored store copy may not.
 - **Alias retargeting:** read, put, write, and rerun each connect to the alias's current target.
 - **Shell profiles** that print or `cd` break the script.
