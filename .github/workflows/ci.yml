@@ -100,8 +100,10 @@ jobs:
 
       # Includes the contract drift check (crates/core/tests/contracts_export.rs). With
       # --no-fail-fast, one failing test binary does not keep the others from running.
+      # A job that reaches its own timeout keeps no log; this step limit fires first.
       - name: Run tests
         if: runner.os != 'Windows'
+        timeout-minutes: 30
         run: cargo test --workspace --locked --no-fail-fast
 
       # SF-4 (docs/design/stop-facts.md §6): the published positions' stress test, ignored by
