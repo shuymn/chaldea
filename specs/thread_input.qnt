@@ -322,7 +322,8 @@ module thread_input {
 
   // A signal the adapter may turn into readiness evidence: Claude's `SessionStart`, or a
   // `Stop` whose settle interval (abstract) may complete. Any later hook of the launch
-  // invalidates it, and a settle completion names the `Stop` it was started for.
+  // invalidates it (a background subagent's tool hook is not modelled: formal-specs.md
+  // "Abstractions"), and a settle completion names the `Stop` it was started for.
   type EvidenceCandidate = NoEvidenceCandidate | SessionStartCandidate | StopCandidate(StopRef)
 
   type Input = {
