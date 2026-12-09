@@ -254,7 +254,7 @@ describe("sync.status", () => {
     expect(row && rowView(sim.state, row).retrying).toBe(false);
   });
 
-  test("a history timeout on one thread, then selecting another, does not stick (sol M1)", () => {
+  test("a history timeout on one thread, then selecting another, does not stick", () => {
     const sim = seeded();
     sim.quiesce();
     sim.dispatch({ type: "visible", threads: [threadId(2)] });
