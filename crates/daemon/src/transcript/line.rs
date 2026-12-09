@@ -100,7 +100,6 @@ pub(crate) mod tests {
     use super::*;
 
     /// Parses `line` in dialect `d`, fed in pieces of `piece` bytes, and applies the emits.
-    /// A Claude `KeepAside` must follow aside bytes; an agy one may follow an empty reply.
     pub(crate) fn parse(d: Dialect, line: &[u8], piece: usize) -> (Outcome, Vec<u8>) {
         let mut p = LineParser::new(d);
         let mut out = Vec::new();
