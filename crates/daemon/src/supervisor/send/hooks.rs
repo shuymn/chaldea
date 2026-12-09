@@ -72,10 +72,8 @@ pub trait HookDecoder: Send + Sync + 'static {
         hook: &AcceptedHook<'_>,
     ) -> Result<(HookFact, Vec<HookEvent>), StoreError>;
 
-    /// Whether `hook` is a background subagent's tool hook, whose `Other` or unmatched
-    /// `CardEvidence` leaves a settle candidate below it standing (send §2.4).
-    fn subagent_tool(&self, hook: &AcceptedHook<'_>) -> bool {
-        let _ = hook;
+    /// Whether `hook` is a background subagent's tool hook (send §2.4 `Aside`).
+    fn subagent_tool(&self, _hook: &AcceptedHook<'_>) -> bool {
         false
     }
 }
@@ -548,9 +546,6 @@ impl HookAdapter for SupervisorHooks {
                     Some(c) => Some(c),
                     None => self.coarse(tx, hook, &open, &tool_name, &tool_input)?,
                 };
-                let mark = hit.map_or(other, |c| TurnMark::Resolved {
-                    approval_id: c.approval_id,
-                });
                 if let Some(c) = hit {
                     ev.push(
                         format!("card:{}", c.approval_id),
@@ -562,8 +557,12 @@ impl HookAdapter for SupervisorHooks {
                     if open.len() == 1 {
                         ev.apply("resolved", &StateInput::ApprovalsAllResolved);
                     }
+                    TurnMark::Resolved {
+                        approval_id: c.approval_id,
+                    }
+                } else {
+                    other
                 }
-                mark
             }
             HookFact::PostDecision => {
                 if let Some(b) = self.evidence(l, ReadinessEvidence::PostDecision, hook, facts) {

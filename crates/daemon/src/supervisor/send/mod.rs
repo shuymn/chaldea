@@ -215,24 +215,22 @@ impl TurnLog {
     /// none is above `latest`, the boundary below it is a `Start`, and the boundary below
     /// that start is an `End` or none. Returns its ordinal and commit instant.
     pub(crate) fn candidate(&self, latest: u64) -> Option<(u64, Instant)> {
-        let (&s, &(mark, at)) = self
-            .0
-            .iter()
-            .rev()
-            .find(|(_, (m, _))| *m != TurnMark::Aside)?;
-        if s > latest || mark != (TurnMark::End { settle: true }) {
-            return None;
-        }
-        let next = s.checked_add(1)?;
-        let mut above = self.0.range(next..).map(|(o, _)| *o);
-        if !(next..=latest).all(|want| above.next() == Some(want)) || above.next().is_some() {
-            return None;
-        }
-        let mut below = self
-            .0
-            .range(..s)
-            .rev()
-            .filter(|(_, (m, _))| m.is_boundary());
+        let mut entries = self.0.iter().rev();
+        let mut want = latest;
+        let (s, at) = loop {
+            let (&o, &(mark, at)) = entries.next()?;
+            if o != want {
+                return None;
+            }
+            if mark != TurnMark::Aside {
+                if o == u64::MAX || mark != (TurnMark::End { settle: true }) {
+                    return None;
+                }
+                break (o, at);
+            }
+            want = want.checked_sub(1)?;
+        };
+        let mut below = entries.filter(|(_, (m, _))| m.is_boundary());
         let (_, (start, _)) = below.next()?;
         if *start != TurnMark::Start {
             return None;

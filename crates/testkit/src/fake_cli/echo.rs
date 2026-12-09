@@ -45,9 +45,9 @@
 //! `ran`; answering `permission-hold` or `permission-wide` emits nothing, so its card stays
 //! open until a turn boundary (the next prompt line) supersedes it.
 //!
-//! `subagent` emits a background subagent's `PreToolUse` and `PostToolUse` (Claude's
-//! [`SUBAGENT_ID`] as `agent_id`) for the dialogs' tool, after the line's `UserPromptSubmit`
-//! and `Stop` (ok is false without `--emitter`).
+//! `subagent` emits a background subagent's `PreToolUse` and `PostToolUse` (with an
+//! `agent_id`) for the dialogs' tool, after the line's `UserPromptSubmit` and `Stop` (ok is
+//! false without `--emitter`).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
@@ -79,7 +79,6 @@ const PASTE_END: &[u8] = b"\x1b[201~";
 /// The tool the permission dialogs ask about, and its input.
 const DIALOG_TOOL: &str = "Bash";
 const DIALOG_INPUT: &str = "echo card";
-/// The `agent_id` of the `subagent` directive's hooks.
 const SUBAGENT_ID: &str = "fake-subagent";
 /// `permission-wide`'s input: one word wider than a 390 px screen.
 const DIALOG_WIDE_INPUT: &str = "echo wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww";

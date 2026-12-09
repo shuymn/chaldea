@@ -13,7 +13,6 @@ use chaldea_core::input::InputState;
 use chaldea_core::input::encode::{expected_prompt, prompt_matches};
 use chaldea_core::payload::{ApprovalOutcome, InputEncoding};
 use serde_json::{Value, json};
-use sha2::Digest as _;
 
 use super::fixtures::{
     Fixture, activity_json, decoded, fixture_at, fixtures_in, hook_with, metas_consistent,
@@ -82,18 +81,11 @@ async fn fixtures_decode() {
             Value::Array(events),
             "{at}"
         );
-        let tool = matches!(f.event.as_str(), "PreToolUse" | "PostToolUse");
-        assert_eq!(
-            subagent_tool(&f.event, &f.json),
-            tool && f.meta["subagent_tool"] == json!(true),
-            "{at}"
-        );
-        if tool {
-            assert!(
-                f.meta["subagent_tool"].is_boolean(),
-                "{at}: no subagent_tool"
-            );
-        }
+        let expected = matches!(f.event.as_str(), "PreToolUse" | "PostToolUse")
+            && f.meta["subagent_tool"]
+                .as_bool()
+                .unwrap_or_else(|| panic!("{at}: no subagent_tool"));
+        assert_eq!(subagent_tool(&f.event, &f.json), expected, "{at}");
     }
     rig.stop().await;
 }
@@ -134,10 +126,7 @@ fn fixture_hygiene() {
             // Only a subagent's completion, which Claude generated, has no sent text:
             // `sent` is `null`, and the body is the one captured.
             let p = f.json["prompt"].as_str().unwrap();
-            let sha = sha2::Sha256::digest(p.as_bytes())
-                .iter()
-                .map(|b| format!("{b:02x}"))
-                .collect::<String>();
+            let sha = crate::store::sha256_hex(p.as_bytes());
             assert!(
                 GENERATED_SHA256.contains(&(at, sha.as_str())),
                 "{at}: {p:?}"

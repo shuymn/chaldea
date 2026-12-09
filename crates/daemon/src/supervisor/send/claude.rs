@@ -13,9 +13,7 @@
 //! | `PostToolUse` | `CardEvidence` (`tool_name`, `tool_input`, `tool_use_id`) | `tool_activity` `completed` |
 //!
 //! `turn_ref` is the payload's `prompt_id` when present. A registered hook missing a field
-//! its fact needs is `schema_mismatch`; any other hook is `Other`. A `PreToolUse` or
-//! `PostToolUse` whose `agent_id` is a non-empty string is a background subagent's
-//! ([`subagent_tool`]).
+//! its fact needs is `schema_mismatch`; any other hook is `Other`.
 
 use chaldea_core::event::TypedEvent;
 use chaldea_core::payload::{ToolActivity, ToolPhase};
@@ -65,15 +63,13 @@ pub(super) fn tool_of(j: &Value) -> Option<(String, Value)> {
     Some((str_of(j, "tool_name")?, j.get("tool_input")?.clone()))
 }
 
-/// The payload's `agent_id` when it is a non-empty string.
 fn agent_id(j: &Value) -> Option<&str> {
     j.get("agent_id")
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
 }
 
-/// Whether `event_name` with `j` is a background subagent's tool hook: a `PreToolUse` or
-/// `PostToolUse` with a non-empty string `agent_id`. Pure, as [`parse`].
+/// Whether `event_name` with `j` is a background subagent's tool hook (C1 D19).
 #[must_use]
 pub fn subagent_tool(event_name: &str, j: &Value) -> bool {
     matches!(event_name, "PreToolUse" | "PostToolUse") && agent_id(j).is_some()

@@ -1,5 +1,4 @@
-//! Background subagents' tool hooks (C1 D19, send §2.4): a main `Stop` followed only by
-//! them settles; any other hook, a gap, an unfinished intake, or a subagent's card does not.
+//! Background subagents' tool hooks after a `Stop` (C1 D19, send §2.4).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -13,6 +12,7 @@ use serde_json::{Value, json};
 use super::claude::{bound, claude_rig, fixture, own, post};
 use super::evidence::{advance, count};
 use super::flow::parts;
+use super::turn_order::turn;
 use super::{Live, SRig};
 use crate::hook::{IntakeGuard, IntakeProbe, TurnMark};
 use crate::supervisor::send::probe::SupervisorProbe;
@@ -33,17 +33,18 @@ async fn hook(rig: &SRig, live: &Live, case: &str, file: &str) {
     post(rig, live, &own(rig, live, &fixture(case, file))).await;
 }
 
-/// Posts the captured hook `<case>/<file>` with `edit` applied to its body.
+/// Posts the captured hook `<case>/<file>` with `edit` applied to its body; returns the body.
 async fn hook_edited(
     rig: &SRig,
     live: &Live,
     case: &str,
     file: &str,
     edit: impl FnOnce(&mut Value),
-) {
+) -> Value {
     let mut f = fixture(case, file);
     edit(&mut f.json);
     post(rig, live, &own(rig, live, &f)).await;
+    f.json
 }
 
 /// The captured turn of `background-subagent` up to its `Stop`: its start, the Agent call's
@@ -57,11 +58,7 @@ async fn main_turn(rig: &SRig, live: &Live) {
     ] {
         hook(rig, live, "background-subagent", f).await;
     }
-    assert_eq!(rig.thread(live.t).state.turn, TurnState::Unknown);
-}
-
-fn turn(rig: &SRig, live: &Live) -> TurnState {
-    rig.thread(live.t).state.turn
+    assert_eq!(turn(rig, live), TurnState::Unknown);
 }
 
 /// C1-15: the captured `Stop` followed by the subagent's `PreToolUse` and `PostToolUse`
@@ -89,18 +86,10 @@ async fn settles_past_subagent_tool_hooks() {
     advance(&rig, &live, Duration::from_millis(1)).await;
     assert_eq!(count(&rig, &live, "stop_settled"), 1);
     assert_eq!(turn(&rig, &live), TurnState::Idle);
-    // The settle is the `Stop`'s: keyed by its ordinal, not the latest intake's.
-    let key = format!("settle:{}:{stop_ordinal}", live.l);
-    let t = live.t;
-    let keyed = rig.srv.store.read(move |r| {
-        Ok(
-            r.events_after(chaldea_core::ids::StreamId::Thread(t), 0, 10_000)?
-                .events
-                .iter()
-                .any(|e| e.idempotency_key.0 == key),
-        )
-    });
-    assert!(keyed, "no settle keyed by the Stop's ordinal");
+    let key = chaldea_core::ids::IdempotencyKey(format!("settle:{}:{stop_ordinal}", live.l));
+    let t = chaldea_core::ids::StreamId::Thread(live.t);
+    let keyed = rig.srv.store.read(move |r| r.event_by_key(t, &key));
+    assert!(keyed.is_some(), "no settle keyed by the Stop's ordinal");
     let id = rig.send(&live, "pong").await;
     rig.until_input(id, InputState::Sent).await;
     assert_eq!(
@@ -191,23 +180,15 @@ async fn ineligible_hooks_block_settle() {
     for (file, edit) in edits {
         let (rig, live) = settle_rig().await;
         main_turn(&rig, &live).await;
-        let mut f = fixture("background-subagent", file);
-        edit(&mut f.json);
-        if let Some(e) = f.json["hook_event_name"].as_str() {
-            f.event = e.to_owned();
-        }
-        post(&rig, &live, &own(&rig, &live, &f)).await;
+        let body = hook_edited(&rig, &live, "background-subagent", file, edit).await;
         advance(&rig, &live, SETTLE).await;
-        assert_eq!(count(&rig, &live, "stop_settled"), 0, "{file}: {}", f.json);
+        assert_eq!(count(&rig, &live, "stop_settled"), 0, "{file}: {body}");
         rig.stop().await;
     }
 
     let (rig, live) = settle_rig().await;
     hook(&rig, &live, "background-subagent", "UserPromptSubmit-1").await;
-    hook_edited(&rig, &live, "background-subagent", "Stop-1", |j| {
-        j["agent_id"] = json!("a73c738cf67016889");
-    })
-    .await;
+    hook_edited(&rig, &live, "background-subagent", "Stop-1", subagent_id).await;
     assert_eq!(turn(&rig, &live), TurnState::Running);
     advance(&rig, &live, SETTLE).await;
     assert_eq!(count(&rig, &live, "stop_settled"), 0);
@@ -294,7 +275,7 @@ async fn send_during_subagent() {
     rig.stop().await;
 }
 
-/// Control (`subagent-idle-completion`, settles before and after D19): the `Stop` settles,
+/// Control (`subagent-idle-completion`): the `Stop` settles,
 /// the subagent's hooks change nothing, and its completion starts a turn that acks no input
 /// and settles after its `Stop`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

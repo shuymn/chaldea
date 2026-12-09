@@ -559,10 +559,8 @@ fn send_then_wait_turn() {
     assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
 }
 
-/// C1-15: a turn whose `Stop` is followed by a background subagent's `PreToolUse` and
-/// `PostToolUse` (FakeCli's `subagent` directive, through the real emitter) settles: the
-/// subagent's `tool_activity` lies between `turn_stopped` and the `stop_settled` readiness,
-/// and the live launch then takes the next prompt.
+/// C1-15: a turn whose `Stop` is followed by a background subagent's tool hooks, through the
+/// real emitter, settles, and the live launch then takes the next prompt.
 fn subagent_tool_hooks_settle() {
     let labels = Labels::new();
     let d = state();
