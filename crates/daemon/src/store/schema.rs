@@ -590,10 +590,8 @@ ALTER TABLE proj_threads ADD COLUMN name TEXT;
 CREATE INDEX proj_threads_name ON proj_threads (name, registered_seq) WHERE name IS NOT NULL;
 "#;
 
-/// The agy agent (`docs/design/a1-agy-adapter.md` D3): `proj_threads` and `proj_launches`
-/// rebuilt with `agy` admitted by their `agent` checks, every row kept. Foreign keys are
-/// deferred for the rebuild, so the rows of the tables referencing `proj_threads` find their
-/// parent again before the commit.
+/// Admits `agy` (`docs/design/a1-agy-adapter.md` D3). SQLite checks an immediate foreign key
+/// at each statement, so the drop-and-recreate defers them to the commit.
 const V6: &str = r#"
 CREATE TEMP TABLE v6_threads AS SELECT * FROM proj_threads;
 CREATE TEMP TABLE v6_launches AS SELECT * FROM proj_launches;

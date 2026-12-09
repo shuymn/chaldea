@@ -212,25 +212,33 @@ impl TurnLog {
         }
     }
 
-    /// The settle candidate: the highest entry, when its ordinal is `latest`, it is
-    /// `End { settle: true }`, the boundary below it is a `Start`, and the boundary below
-    /// that start is an `End` or none. Returns its commit instant (its ordinal is `latest`).
-    pub(crate) fn candidate(&self, latest: u64) -> Option<Instant> {
-        let (&s, &(mark, at)) = self.0.iter().next_back()?;
-        if s != latest || mark != (TurnMark::End { settle: true }) {
-            return None;
-        }
-        let mut below = self
-            .0
-            .range(..s)
-            .rev()
-            .filter(|(_, (m, _))| m.is_boundary());
+    /// The settle candidate: the highest entry that is not `Aside`, when it is
+    /// `End { settle: true }`, every ordinal above it up to `latest` is an `Aside` entry and
+    /// none is above `latest`, the boundary below it is a `Start`, and the boundary below
+    /// that start is an `End` or none. Returns its ordinal and commit instant.
+    pub(crate) fn candidate(&self, latest: u64) -> Option<(u64, Instant)> {
+        let mut entries = self.0.iter().rev();
+        let mut want = latest;
+        let (s, at) = loop {
+            let (&o, &(mark, at)) = entries.next()?;
+            if o != want {
+                return None;
+            }
+            if mark != TurnMark::Aside {
+                if o == u64::MAX || mark != (TurnMark::End { settle: true }) {
+                    return None;
+                }
+                break (o, at);
+            }
+            want = want.checked_sub(1)?;
+        };
+        let mut below = entries.filter(|(_, (m, _))| m.is_boundary());
         let (_, (start, _)) = below.next()?;
         if *start != TurnMark::Start {
             return None;
         }
         match below.next() {
-            None | Some((_, (TurnMark::End { .. }, _))) => Some(at),
+            None | Some((_, (TurnMark::End { .. }, _))) => Some((s, at)),
             Some(_) => None,
         }
     }

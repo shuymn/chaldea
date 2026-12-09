@@ -120,7 +120,8 @@ fn ended(links: Vec<ProcessEntry>, end: AncestryEnd) -> Ancestry {
 
 /// Whether `parent` started after `child`. Both stamps are decimal integers of one clock
 /// (µs on macOS, 100 ns on Windows); a stamp that does not parse fails closed (newer).
-fn newer(parent: &ProcessEntry, child: &ProcessEntry) -> bool {
+#[must_use]
+pub fn newer(parent: &ProcessEntry, child: &ProcessEntry) -> bool {
     match (
         parent.identity.start_time.parse::<u64>(),
         child.identity.start_time.parse::<u64>(),

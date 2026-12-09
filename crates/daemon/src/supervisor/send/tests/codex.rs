@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chaldea_core::adapter::HostOs;
-use chaldea_core::ids::{Agent, InputId, LaunchId};
+use chaldea_core::ids::{Agent, LaunchId};
 use chaldea_core::input::InputState;
 use chaldea_core::payload::ApprovalOutcome;
 use chaldea_core::state::TurnState;
@@ -20,7 +20,7 @@ use super::fixtures::{
 };
 use super::flow::parts;
 use super::human::{key, outcome};
-use super::{Live, SRig};
+use super::{Live, SRig, input_of, mvp_rig};
 use crate::supervisor::send::codex::{CodexDecoder, Parsed, Said, parse};
 use crate::supervisor::send::{Decoders, HookFact, SETTLE};
 use crate::supervisor::tests::argv;
@@ -205,21 +205,12 @@ async fn parser_panic_is_schema_mismatch() {
     rig.stop().await;
 }
 
-fn input_of(v: &Value) -> InputId {
-    serde_json::from_value(v["input_id"].clone()).unwrap()
-}
-
 /// The assistant texts of the thread, in order.
 fn replies(rig: &SRig, live: &Live) -> Vec<Value> {
     rig.of_kind(live.t, "assistant_message")
         .into_iter()
         .map(|p| p["text"]["inline"].clone())
         .collect()
-}
-
-/// A rig with the daemon's decoders (its clock starts stopped).
-async fn mvp_rig() -> SRig {
-    SRig::with(|c| c.decoders = Decoders::mvp()).await
 }
 
 /// A Codex launch spawned with the captured `plain-turn` prompt and taken through that turn:

@@ -1,23 +1,14 @@
-//! `chaldea hook-emit-agy` (`docs/design/a1-agy-adapter.md` D2, D8): the origin check that
-//! runs before any connection, and the filter of tool rounds. agy runs one global hook entry
-//! for every `agy`, so only a hook of an agy launch this daemon started may be posted.
+//! `chaldea hook-emit-agy`'s origin check and tool-round filter (`docs/design/a1-agy-adapter.md`
+//! D2, D8).
 
-use std::borrow::Cow;
 use std::ffi::OsStr;
 
 use chaldea_core::launch::parse_agy_gate;
-use chaldea_pty_runtime::process::{Lookup, ProcessEntry};
-use serde::Deserialize;
+use chaldea_pty_runtime::process::{Lookup, ProcessEntry, newer};
+use serde_json::Value;
 
 use super::Body;
 
-/// Whether the hook comes from an agy launch of the daemon named by `gate`
-/// (`CHALDEA_AGY_GATE`, `<pid>:<start time>`): the parent D of `me`'s grandparent (emitter →
-/// hook shell S → agy A → D) is the gate's process, pid and start time. No image name is
-/// read: the chain's positions decide. After the walk S and A are read again, and either
-/// one's parent having changed between the reads fails (six lookups in all); a link that is
-/// gone, unreadable, at the root, or newer than its child, and an unset or malformed gate,
-/// fail.
 pub(crate) fn origin_ok(
     gate: Option<&OsStr>,
     me: u32,
@@ -44,13 +35,11 @@ pub(crate) fn origin_ok(
         && unchanged(&agy, lookup)
 }
 
-/// Whether `entry`'s process, read again, is the same process with the same parent.
 fn unchanged(entry: &ProcessEntry, lookup: &mut dyn FnMut(u32) -> Lookup) -> bool {
     matches!(lookup(entry.identity.pid), Lookup::Live(now)
         if now.identity.start_time == entry.identity.start_time && now.ppid == entry.ppid)
 }
 
-/// The live parent of `child`, when it is not newer than `child`.
 fn parent(child: &ProcessEntry, lookup: &mut dyn FnMut(u32) -> Lookup) -> Option<ProcessEntry> {
     let ppid = child.ppid;
     if ppid == 0 || ppid == child.identity.pid {
@@ -59,37 +48,23 @@ fn parent(child: &ProcessEntry, lookup: &mut dyn FnMut(u32) -> Lookup) -> Option
     let Lookup::Live(p) = lookup(ppid) else {
         return None;
     };
-    let started = |e: &ProcessEntry| e.identity.start_time.parse::<u64>().ok();
-    let older = matches!((started(&p), started(child)), (Some(a), Some(b)) if a <= b);
-    (p.identity.pid == ppid && older).then_some(p)
+    (p.identity.pid == ppid && !newer(&p, child)).then_some(p)
 }
 
-/// The fields the filter reads; every other key is skipped unbuilt.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Head<'a> {
-    #[serde(borrow)]
-    hook_event_name: Cow<'a, str>,
-    #[serde(borrow)]
-    conversation_id: Cow<'a, str>,
-    invocation_num: serde_json::Number,
-}
-
-/// Whether `body` is a tool round, which is not posted (D8): a complete, untruncated JSON
-/// object whose `hookEventName` is `PreInvocation`, whose `conversationId` is a non-empty
-/// string, and whose `invocationNum` is a positive integer. Any other shape is posted, so the
-/// daemon records it; that includes a body the daemon cannot expand (invalid UTF-8 or a lone
-/// surrogate escape in any string, which the minimal struct skips without reading).
 pub(crate) fn skips(body: &Body) -> bool {
-    if body.truncated || serde_json::from_slice::<serde_json::Value>(&body.bytes).is_err() {
+    if body.truncated {
         return false;
     }
-    let Ok(h) = serde_json::from_slice::<Head<'_>>(&body.bytes) else {
+    let Ok(Value::Object(m)) = serde_json::from_slice::<Value>(&body.bytes) else {
         return false;
     };
-    h.hook_event_name == "PreInvocation"
-        && !h.conversation_id.is_empty()
-        && h.invocation_num.as_u64().is_some_and(|n| n >= 1)
+    m.get("hookEventName").and_then(Value::as_str) == Some("PreInvocation")
+        && m.get("conversationId")
+            .and_then(Value::as_str)
+            .is_some_and(|c| !c.is_empty())
+        && m.get("invocationNum")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n >= 1)
 }
 
 #[cfg(test)]
@@ -251,6 +226,9 @@ mod tests {
         assert!(skips(&body(
             r#"{"invocationNum":12,"conversationId":"c","hookEventName":"PreInvocation"}"#
         )));
+        assert!(skips(&body(
+            r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":0,"invocationNum":3}"#
+        )));
         let mut truncated = body(round);
         truncated.truncated = true;
         assert!(!skips(&truncated));
@@ -272,6 +250,9 @@ mod tests {
             r#"[1]"#,
             "",
             r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":1,"x":"\uD800"}"#,
+            r#"["PreInvocation","c",1]"#,
+            r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":1,"invocationNum":0}"#,
+            r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":1,"conversationId":""}"#,
         ] {
             assert!(!skips(&body(sent)), "{sent}");
         }

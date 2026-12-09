@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use chaldea_core::adapter::{Capabilities, HostOs, ReadinessMode, capabilities, evidence_allowed};
+use chaldea_core::adapter::{Capabilities, HostOs, capabilities, evidence_allowed};
 use chaldea_core::canonical::CanonicalJson;
 use chaldea_core::event::TypedEvent;
 use chaldea_core::ids::{Actor, Agent, ApprovalId, InputId, LaunchId, StreamId};
@@ -71,11 +71,14 @@ pub trait HookDecoder: Send + Sync + 'static {
         tx: &ReadTx<'_>,
         hook: &AcceptedHook<'_>,
     ) -> Result<(HookFact, Vec<HookEvent>), StoreError>;
+
+    /// Whether `hook` is a background subagent's tool hook (send §2.4 `Aside`).
+    fn subagent_tool(&self, _hook: &AcceptedHook<'_>) -> bool {
+        false
+    }
 }
 
-/// The decoder of each agent (send §2.5 "Decoder seam"): `ClaudeDecoder` for Claude,
-/// `CodexDecoder` for Codex, and `AgyDecoder` for agy by default; a test may pass one decoder
-/// for all.
+/// The decoder of each agent (send §2.5 "Decoder seam"); a test may pass one decoder for all.
 #[doc(hidden)]
 #[derive(Clone)]
 pub struct Decoders {
@@ -85,7 +88,7 @@ pub struct Decoders {
 }
 
 impl Decoders {
-    /// The daemon's: `ClaudeDecoder`, `CodexDecoder`, and `AgyDecoder`.
+    /// The daemon's.
     #[must_use]
     pub fn mvp() -> Decoders {
         Decoders {
@@ -262,10 +265,6 @@ impl Events {
 }
 
 impl SupervisorHooks {
-    fn mode(&self, row: &Capabilities) -> ReadinessMode {
-        self.side.mode(row)
-    }
-
     /// Hook evidence of `kind` is recorded: the row allows it, the delivery's facts are
     /// reliable and present with a cutoff, and no input unit may still write. Its basis: the
     /// cutoff's position over the row's counted classes, and those classes.
@@ -279,7 +278,9 @@ impl SupervisorHooks {
     ) -> Option<WriteBasis> {
         let f = facts?;
         let counted = counted(row);
-        if !(evidence_allowed(l.agent, self.mode(row), kind) && hook.intake_reliable && !f.running)
+        if !(evidence_allowed(l.agent, self.side.mode(row), kind)
+            && hook.intake_reliable
+            && !f.running)
         {
             return None;
         }
@@ -366,7 +367,13 @@ impl HookAdapter for SupervisorHooks {
                 TurnMark::Other,
             ));
         };
-        let (fact, extra) = self.side.decoders.of(l.agent).decode(tx, hook)?;
+        let decoder = self.side.decoders.of(l.agent);
+        let (fact, extra) = decoder.decode(tx, hook)?;
+        let other = if decoder.subagent_tool(hook) {
+            TurnMark::Aside
+        } else {
+            TurnMark::Other
+        };
         if fact == HookFact::SchemaMismatch {
             return Ok((
                 Interpretation::Raw(RawUnknownReason::SchemaMismatch),
@@ -541,9 +548,6 @@ impl HookAdapter for SupervisorHooks {
                     Some(c) => Some(c),
                     None => self.coarse(tx, hook, &open, &tool_name, &tool_input)?,
                 };
-                let mark = hit.map_or(TurnMark::Other, |c| TurnMark::Resolved {
-                    approval_id: c.approval_id,
-                });
                 if let Some(c) = hit {
                     ev.push(
                         format!("card:{}", c.approval_id),
@@ -555,8 +559,12 @@ impl HookAdapter for SupervisorHooks {
                     if open.len() == 1 {
                         ev.apply("resolved", &StateInput::ApprovalsAllResolved);
                     }
+                    TurnMark::Resolved {
+                        approval_id: c.approval_id,
+                    }
+                } else {
+                    other
                 }
-                mark
             }
             HookFact::PostDecision => {
                 if let Some(b) = self.evidence(l, row, ReadinessEvidence::PostDecision, hook, facts)
@@ -565,7 +573,8 @@ impl HookAdapter for SupervisorHooks {
                 }
                 TurnMark::Other
             }
-            HookFact::Other | HookFact::SchemaMismatch => TurnMark::Other,
+            HookFact::Other => other,
+            HookFact::SchemaMismatch => TurnMark::Other,
         };
         let _ = StreamId::Thread(thread);
         let mut events = ev.out;

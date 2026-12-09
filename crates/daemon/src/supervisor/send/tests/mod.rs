@@ -15,6 +15,7 @@ mod lease;
 mod orphan_card;
 mod outcomes;
 pub(crate) mod probe;
+mod subagent;
 mod timers;
 mod turn_order;
 
@@ -76,6 +77,15 @@ impl std::ops::Deref for SRig {
     fn deref(&self) -> &Rig {
         &self.rig
     }
+}
+
+/// A rig with the daemon's decoders (its clock starts stopped).
+async fn mvp_rig() -> SRig {
+    SRig::with(|c| c.decoders = super::Decoders::mvp()).await
+}
+
+fn input_of(v: &Value) -> InputId {
+    serde_json::from_value(v["input_id"].clone()).unwrap()
 }
 
 /// An intake wait no test bound outlasts ([`SRig::with_intake_wait`]).

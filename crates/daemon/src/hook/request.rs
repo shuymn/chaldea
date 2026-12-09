@@ -87,9 +87,11 @@ pub(crate) fn parse(h: &HeaderMap) -> Result<HookHeaders, ApiError> {
         .and_then(|a| u8::try_from(a).ok());
     let emitter_pid = text(h, EMITTER_PID)?.and_then(decimal).filter(|p| *p >= 1);
     let thread = text(h, THREAD_ID)?.and_then(hyphenated_uuid).map(ThreadId);
-    let recorded = |v: Option<&str>| v.filter(|s| !s.is_empty()).unwrap_or(UNKNOWN).to_owned();
     let agent = text(h, AGENT)?.filter(|s| !s.is_empty()).map(str::to_owned);
-    let emitter_version = recorded(text(h, EMITTER_VERSION)?);
+    let emitter_version = text(h, EMITTER_VERSION)?
+        .filter(|s| !s.is_empty())
+        .unwrap_or(UNKNOWN)
+        .to_owned();
     let truncated = text(h, BODY_TRUNCATED)? == Some("1");
     Ok(HookHeaders {
         emit_id,
