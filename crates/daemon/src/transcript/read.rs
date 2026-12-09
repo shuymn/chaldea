@@ -32,7 +32,8 @@ use chaldea_pty_runtime::file::{OpenError, RegularFile, open_regular};
 use sha2::{Digest, Sha256};
 
 use super::acc::{ByteAcc, Meter, SpoolDir};
-use super::claude::{Emit, LineParser, Outcome};
+use super::claude::{Emit, Outcome};
+use super::{agy, claude};
 use crate::store::{
     BlobInput, Continuity, CursorPos, NewGeneration, ReadPos, TranscriptBatch, TranscriptCursor,
     TranscriptLine,
@@ -61,8 +62,62 @@ pub(crate) struct Binding {
     pub(crate) launch_id: LaunchId,
     pub(crate) session_id: String,
     pub(crate) path: String,
-    pub(crate) agent: Agent,
+    pub(crate) dialect: Dialect,
     pub(crate) cli_version: Option<String>,
+}
+
+/// The transcript format of an agent that has one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Dialect {
+    Claude,
+    Agy,
+}
+
+impl Dialect {
+    pub(crate) fn of(agent: Agent) -> Option<Dialect> {
+        match agent {
+            Agent::Claude => Some(Dialect::Claude),
+            Agent::Agy => Some(Dialect::Agy),
+            Agent::Codex => None,
+        }
+    }
+
+    pub(crate) fn agent(self) -> Agent {
+        match self {
+            Dialect::Claude => Agent::Claude,
+            Dialect::Agy => Agent::Agy,
+        }
+    }
+}
+
+/// One line's parser in its dialect.
+#[derive(Debug)]
+enum LineParser {
+    Claude(claude::LineParser),
+    Agy(agy::LineParser),
+}
+
+impl LineParser {
+    fn new(d: Dialect) -> LineParser {
+        match d {
+            Dialect::Claude => LineParser::Claude(claude::LineParser::default()),
+            Dialect::Agy => LineParser::Agy(agy::LineParser::default()),
+        }
+    }
+
+    fn feed(&mut self, bytes: &[u8], out: &mut Vec<Emit>) {
+        match self {
+            LineParser::Claude(p) => p.feed(bytes, out),
+            LineParser::Agy(p) => p.feed(bytes, out),
+        }
+    }
+
+    fn finish(self) -> Outcome {
+        match self {
+            LineParser::Claude(p) => p.finish(),
+            LineParser::Agy(p) => p.finish(),
+        }
+    }
 }
 
 /// What a poll reads from the store first, in one snapshot.
@@ -636,7 +691,7 @@ impl Tail {
             launch_id: self.b.launch_id,
             session_id: self.b.session_id.clone(),
             path: self.b.path.clone(),
-            agent: self.b.agent,
+            agent: self.b.dialect.agent(),
             cli_version: self.b.cli_version.clone(),
             expect,
             new_generation,
@@ -925,7 +980,7 @@ fn next_line(
     let mut text = ByteAcc::new(dir, &meter);
     let mut aside: Option<ByteAcc> = None;
     // `None` once the parser panicked.
-    let mut parser = Some(LineParser::default());
+    let mut parser = Some(LineParser::new(b.dialect));
     let mut emits = Vec::new();
     let (mut len, mut newline) = (0u64, false);
     let mut tail = Recent::default();
@@ -1156,7 +1211,7 @@ fn raw_event(b: &Binding, reason: RawUnknownReason, raw: ByteAcc<'_>) -> io::Res
         TypedEvent::RawUnknown(RawUnknown {
             source: SourceKind::Transcript,
             reason,
-            agent: Some(b.agent),
+            agent: Some(b.dialect.agent()),
             cli_version: b.cli_version.clone(),
             content_type: content_type.to_owned(),
             raw: p.content,

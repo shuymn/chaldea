@@ -72,14 +72,14 @@ const PROMPT_BYTES: usize = 128;
 
 /// A string kept up to a cap.
 #[derive(Debug, Default)]
-struct Capped {
+pub(super) struct Capped {
     cap: usize,
     bytes: Vec<u8>,
     over: bool,
 }
 
 impl Capped {
-    fn new(cap: usize) -> Capped {
+    pub(super) fn new(cap: usize) -> Capped {
         Capped {
             cap,
             bytes: Vec::new(),
@@ -88,13 +88,13 @@ impl Capped {
     }
 
     /// Empties the string for one capped at `cap`, keeping its buffer.
-    fn reset(&mut self, cap: usize) {
+    pub(super) fn reset(&mut self, cap: usize) {
         self.cap = cap;
         self.bytes.clear();
         self.over = false;
     }
 
-    fn push(&mut self, b: &[u8]) {
+    pub(super) fn push(&mut self, b: &[u8]) {
         if self.over || self.bytes.len() + b.len() > self.cap {
             self.over = true;
             self.bytes.clear();
@@ -104,7 +104,7 @@ impl Capped {
     }
 
     /// The string, unless it passed the cap.
-    fn text(&self) -> Option<&str> {
+    pub(super) fn text(&self) -> Option<&str> {
         if self.over {
             None
         } else {
@@ -681,7 +681,7 @@ pub(crate) mod tests {
         assert_eq!(text_of(&line), Ok("ok".into()));
     }
 
-    /// The recoverable region does no I/O and takes no lock by construction: the parser and
+    /// The recoverable region does no I/O and takes no lock by construction: the parsers and
     /// the tokenizer use no file, spool, or lock type, so a line over 64 MiB reaches its
     /// spool only through the caller.
     #[test]
@@ -694,6 +694,10 @@ pub(crate) mod tests {
                     include_str!("claude.rs"),
                     "\n#[cfg(test)]\npub(crate) mod tests",
                 ),
+            ),
+            (
+                "agy.rs",
+                code(include_str!("agy.rs"), "\n#[cfg(test)]\nmod tests"),
             ),
             (
                 "json.rs",

@@ -1,7 +1,8 @@
-//! The transcript tailer in the supervisor (C1 D10): one per Claude launch, reading from its
-//! binding; the final read after the exit, also at daemon shutdown (with a binding that came
-//! after admission closed, a poll begun across the close, and short retries); joined by the
-//! shutdown participant before the store shuts down, or reported as left running.
+//! The transcript tailer in the supervisor (C1 D10, A1 D5): one per Claude or agy launch,
+//! reading from its binding; the final read after the exit, also at daemon shutdown (with a
+//! binding that came after admission closed, a poll begun across the close, and short
+//! retries); joined by the shutdown participant before the store shuts down, or reported as
+//! left running.
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -116,6 +117,46 @@ async fn the_final_read_follows_the_exit() {
         .await;
     let (_t2, _l2) = rig.spawn_codex(None).await;
     assert!(rig.sup.tailers.launches().is_empty());
+    rig.srv.stop().await;
+}
+
+/// An agy launch gets a tailer at its reservation too (`docs/design/a1-agy-adapter.md` D5),
+/// which reads its bound transcript in agy's dialect and makes the final read after the exit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agy_launch_is_tailed_in_its_dialect() {
+    let rig = rig().await;
+    let cwd = rig.cwd.path().to_string_lossy().into_owned();
+    let r = rig
+        .cmd(
+            "spawn",
+            &json!({ "agent": "agy", "cwd": cwd, "prompt": "hi" }),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    let v = json(&r);
+    let t: ThreadId = serde_json::from_value(v["thread_id"].clone()).unwrap();
+    let l: LaunchId = serde_json::from_value(v["launch_id"].clone()).unwrap();
+    assert_eq!(rig.sup.tailers.launches(), [l]);
+    let _files = bind(
+        &rig,
+        t,
+        l,
+        &[
+            "{\"type\":\"USER_INPUT\",\"content\":\"hi\"}\n",
+            "{\"type\":\"PLANNER_RESPONSE\",\"content\":\"ok\"}\n",
+            LINE,
+        ]
+        .concat(),
+    )
+    .await;
+    rig.until("the lines are stored", || {
+        texts(&rig, t) == ["ok", "raw:unknown_event"]
+    })
+    .await;
+    let r = rig.cmd("stop", &json!({ "thread_id": t })).await;
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    rig.until("the tailer ended", || rig.sup.tailers.launches().is_empty())
+        .await;
     rig.srv.stop().await;
 }
 

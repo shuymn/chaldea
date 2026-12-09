@@ -1,5 +1,5 @@
-//! The tailer's lifecycle: started for a Claude launch at its reservation, it waits for the
-//! binding, then polls every [`TAIL_POLL`] until the launch exits (one final read), the
+//! The tailer's lifecycle: started for a Claude or agy launch at its reservation, it waits
+//! for the binding, then polls every [`TAIL_POLL`] until the launch exits (one final read), the
 //! binding moves on (`StaleBinding`), or the supervisor's shutdown participant ends it. At
 //! shutdown no poll starts once admission closes ([`Mode::Hold`]); after the participant has
 //! recorded the launches' exits each tailer reads its binding again if it had none and makes
@@ -21,7 +21,7 @@ use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use super::acc::SpoolDir;
-use super::read::{Backend, Binding, Commit, FINAL_TRIES, Step, Tail, View};
+use super::read::{Backend, Binding, Commit, Dialect, FINAL_TRIES, Step, Tail, View};
 use crate::store::{JobError, ReadTx, Store, StoreError, TranscriptBatch, WriteError};
 use crate::supervisor::Supervisor;
 
@@ -259,7 +259,7 @@ fn bound(r: &ReadTx<'_>, thread: ThreadId, launch: LaunchId) -> Result<Bound, St
             Bound::NotYet
         });
     };
-    let Some(path) = t.transcript_path.clone() else {
+    let (Some(path), Some(dialect)) = (t.transcript_path.clone(), Dialect::of(l.agent)) else {
         return Ok(Bound::Never);
     };
     Ok(Bound::Yes(Binding {
@@ -267,15 +267,16 @@ fn bound(r: &ReadTx<'_>, thread: ThreadId, launch: LaunchId) -> Result<Bound, St
         launch_id: launch,
         session_id: session,
         path,
-        agent: l.agent,
+        dialect,
         cli_version: l.cli_version,
     }))
 }
 
 impl Supervisor {
-    /// Starts the tailer of a Claude launch (from its reservation job; never blocks).
+    /// Starts the tailer of a launch whose agent writes a transcript (from its reservation
+    /// job; never blocks).
     pub(crate) fn tail_launch(self: &Arc<Self>, thread: ThreadId, launch: LaunchId, agent: Agent) {
-        if agent != Agent::Claude {
+        if Dialect::of(agent).is_none() {
             return;
         }
         let mut map = self.tailers.lock();
