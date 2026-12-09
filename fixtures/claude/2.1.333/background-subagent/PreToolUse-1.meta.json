@@ -1,0 +1,20 @@
+{
+  "fact": "other",
+  "events": [
+    {
+      "kind": "tool_activity",
+      "phase": "started",
+      "tool_name": "Agent",
+      "tool_use_id": "toolu_01BBJiQ8pAmERDCBjpvazxdE",
+      "turn_ref": "a3ff14d4-9ea7-4fa8-aac3-2ef57718c03b",
+      "input": {
+        "description": "Run date 40 times",
+        "prompt": "Your only task: run the Bash command `date` 40 times, using one separate Bash tool call for each run (do not combine runs into one call, do not loop in a single command). Do nothing else. When all 40 runs are complete, reply with just the word: done",
+        "subagent_type": "general-purpose"
+      },
+      "output": null
+    }
+  ],
+  "subagent_tool": false,
+  "route": "interpret"
+}

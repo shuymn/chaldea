@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "!echo a1-bang-probe"
+    }
+  },
+  "events": [],
+  "sent": "!echo a1-bang-probe",
+  "expected_prompt": "!echo a1-bang-probe",
+  "route": "interpret"
+}

@@ -276,7 +276,8 @@ pub fn claude_hook_command(emitter: &str, host_os: HostOs) -> String {
 }
 
 /// The settings file's bytes: [`CLAUDE_HOOK_EVENTS`], each with one command hook running
-/// [`claude_hook_command`] (on Windows with `"shell": "powershell"`), and nothing else.
+/// [`claude_hook_command`] (on Windows with `"shell": "powershell"`), and
+/// `"promptSuggestionEnabled": false`, and nothing else.
 #[must_use]
 pub fn claude_settings(emitter: &str, host_os: HostOs) -> Vec<u8> {
     let mut hook = serde_json::json!({
@@ -290,8 +291,11 @@ pub fn claude_settings(emitter: &str, host_os: HostOs) -> Vec<u8> {
         .iter()
         .map(|e| ((*e).to_owned(), serde_json::json!([{ "hooks": [hook] }])))
         .collect();
-    let mut out =
-        serde_json::to_vec_pretty(&serde_json::json!({ "hooks": hooks })).unwrap_or_default();
+    let mut out = serde_json::to_vec_pretty(&serde_json::json!({
+        "hooks": hooks,
+        "promptSuggestionEnabled": false,
+    }))
+    .unwrap_or_default();
     out.push(b'\n');
     out
 }
@@ -759,7 +763,7 @@ mod tests {
     }
 
     /// C1-1: the settings file registers exactly the six events, each one command hook
-    /// running the emitter with `hook-emit claude`.
+    /// running the emitter with `hook-emit claude`, and turns prompt suggestions off.
     #[test]
     fn claude_settings_content() {
         for (os, exe, hook) in [
@@ -780,7 +784,11 @@ mod tests {
         ] {
             let v: serde_json::Value = serde_json::from_slice(&claude_settings(exe, os)).unwrap();
             let obj = v.as_object().unwrap();
-            assert_eq!(obj.keys().collect::<Vec<_>>(), ["hooks"]);
+            assert_eq!(
+                obj.keys().collect::<Vec<_>>(),
+                ["hooks", "promptSuggestionEnabled"]
+            );
+            assert_eq!(v["promptSuggestionEnabled"], false);
             let hooks = v["hooks"].as_object().unwrap();
             let mut names: Vec<&str> = hooks.keys().map(String::as_str).collect();
             names.sort_unstable();

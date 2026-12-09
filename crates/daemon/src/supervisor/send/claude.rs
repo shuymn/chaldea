@@ -7,7 +7,7 @@
 //! |---|---|---|
 //! | `SessionStart` | `SessionStart` | — |
 //! | `UserPromptSubmit` | `PromptSubmitted` (`prompt`) | — |
-//! | `Stop` | `Stop` | — |
+//! | `Stop` | `Stop` (`Other` with an `agent_id`) | — |
 //! | `PermissionRequest` | `CardOpened` (`tool_name`, `tool_input`) | — |
 //! | `PreToolUse` | `Other` | `tool_activity` `started` |
 //! | `PostToolUse` | `CardEvidence` (`tool_name`, `tool_input`, `tool_use_id`) | `tool_activity` `completed` |
@@ -63,6 +63,18 @@ pub(super) fn tool_of(j: &Value) -> Option<(String, Value)> {
     Some((str_of(j, "tool_name")?, j.get("tool_input")?.clone()))
 }
 
+fn agent_id(j: &Value) -> Option<&str> {
+    j.get("agent_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+}
+
+/// Whether `event_name` with `j` is a background subagent's tool hook (C1 D19).
+#[must_use]
+pub fn subagent_tool(event_name: &str, j: &Value) -> bool {
+    matches!(event_name, "PreToolUse" | "PostToolUse") && agent_id(j).is_some()
+}
+
 /// Reads one Claude hook (the table above). Pure: no store, lock, or clock.
 #[must_use]
 pub fn parse(event_name: &str, j: &Value) -> Parsed {
@@ -78,6 +90,7 @@ pub fn parse(event_name: &str, j: &Value) -> Parsed {
             Some(prompt) => read(HookFact::PromptSubmitted { prompt }),
             None => Parsed::Malformed,
         },
+        "Stop" if agent_id(j).is_some() => read(HookFact::Other),
         "Stop" => read(HookFact::Stop),
         "PermissionRequest" => match tool() {
             Some((tool_name, tool_input)) => read(HookFact::CardOpened {
@@ -187,6 +200,10 @@ pub(crate) fn activity_event(a: Activity) -> Result<HookEvent, StoreError> {
 }
 
 impl HookDecoder for ClaudeDecoder {
+    fn subagent_tool(&self, hook: &AcceptedHook<'_>) -> bool {
+        subagent_tool(hook.event_name, hook.json)
+    }
+
     fn decode(
         &self,
         _tx: &ReadTx<'_>,

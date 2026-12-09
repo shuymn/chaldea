@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "がと ✅ を含むこの2行に「OK」とだけ返して\n2行目    タブ"
+    }
+  },
+  "events": [],
+  "sent": "がと ✅ を含むこの2行に「OK」とだけ返して\n2行目\tタブ",
+  "expected_prompt": "がと ✅ を含むこの2行に「OK」とだけ返して\n2行目    タブ",
+  "route": "interpret"
+}

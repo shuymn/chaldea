@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "Reply with exactly the word pong."
+    }
+  },
+  "events": [],
+  "sent": "Reply with exactly the word pong.",
+  "expected_prompt": "Reply with exactly the word pong.",
+  "route": "interpret"
+}

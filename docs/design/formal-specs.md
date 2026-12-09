@@ -37,6 +37,7 @@ Two layers in one module:
 **Model assumptions** (not fixed by the contract):
 
 - Inputs are created only while the launch is `starting` or `running`; `launch_exited` has reason `stopped` exactly when a stop was accepted; the session timer also runs while `stopping`.
+- A background subagent's tool hook (`docs/design/c1-claude-adapter.md` D19) does not enter the model: the daemon's settle rule skips it, so "a later hook" in the model is any other hook of the launch. Its card does enter, as a card.
 - Only hooks of the launch's selected session enter the model. Selecting it is PR 9's check: hooks of another session become `raw_unknown` (`foreign_session`, mvp §2.9).
 - Hooks follow the adapter: `Interrupt` only for Codex (mvp §2.2, §2.7); a manual Codex launch fires none until a human starts the first turn through attach (`manualFirstTurn`; mvp §2.7).
 - A post-decision signal is its own entry for the current turn and may arrive at any point after the turn started, before or after the daemon takes in the turn's `Stop`. The CLI emits it only after every `Stop` hook decided (mvp §2.3), so this over-approximates; PR 12 checks that such a signal exists and its order, and PR 13–14 attribute it on the adapter side if one is adopted.

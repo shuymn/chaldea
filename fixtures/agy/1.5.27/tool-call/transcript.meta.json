@@ -1,0 +1,10 @@
+{
+  "lines": 6,
+  "events": [
+    {
+      "kind": "assistant_message",
+      "text": "2",
+      "occurred_at": "2026-12-09T04:27:41.000Z"
+    }
+  ]
+}

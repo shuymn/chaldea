@@ -61,6 +61,8 @@ use tokio::sync::{broadcast, oneshot};
 
 pub use annex::{AnnexError, Continuity, CountedClass, CountedClasses, EventAnnex, WriteBasis};
 pub use clock::{RandomIds, SystemClock};
+#[cfg(test)]
+pub(crate) use content::sha256_hex;
 pub use content::{ContentError, MAX_BLOB_BYTES, Prepared, prepare_content};
 pub use error::{OpenError, ProjectionError, ReadError, StoreError};
 #[cfg(test)]

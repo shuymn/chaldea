@@ -71,6 +71,11 @@ pub trait HookDecoder: Send + Sync + 'static {
         tx: &ReadTx<'_>,
         hook: &AcceptedHook<'_>,
     ) -> Result<(HookFact, Vec<HookEvent>), StoreError>;
+
+    /// Whether `hook` is a background subagent's tool hook (send §2.4 `Aside`).
+    fn subagent_tool(&self, _hook: &AcceptedHook<'_>) -> bool {
+        false
+    }
 }
 
 /// The decoder of each agent (send §2.5 "Decoder seam"): `ClaudeDecoder` for Claude and
@@ -361,7 +366,13 @@ impl HookAdapter for SupervisorHooks {
         hook: &AcceptedHook<'_>,
     ) -> Result<(Interpretation, TurnMark), StoreError> {
         let l = hook.launch;
-        let (fact, extra) = self.side.decoders.of(l.agent).decode(tx, hook)?;
+        let decoder = self.side.decoders.of(l.agent);
+        let (fact, extra) = decoder.decode(tx, hook)?;
+        let other = if decoder.subagent_tool(hook) {
+            TurnMark::Aside
+        } else {
+            TurnMark::Other
+        };
         if fact == HookFact::SchemaMismatch {
             return Ok((
                 Interpretation::Raw(RawUnknownReason::SchemaMismatch),
@@ -535,9 +546,6 @@ impl HookAdapter for SupervisorHooks {
                     Some(c) => Some(c),
                     None => self.coarse(tx, hook, &open, &tool_name, &tool_input)?,
                 };
-                let mark = hit.map_or(TurnMark::Other, |c| TurnMark::Resolved {
-                    approval_id: c.approval_id,
-                });
                 if let Some(c) = hit {
                     ev.push(
                         format!("card:{}", c.approval_id),
@@ -549,8 +557,12 @@ impl HookAdapter for SupervisorHooks {
                     if open.len() == 1 {
                         ev.apply("resolved", &StateInput::ApprovalsAllResolved);
                     }
+                    TurnMark::Resolved {
+                        approval_id: c.approval_id,
+                    }
+                } else {
+                    other
                 }
-                mark
             }
             HookFact::PostDecision => {
                 if let Some(b) = self.evidence(l, ReadinessEvidence::PostDecision, hook, facts) {
@@ -558,7 +570,8 @@ impl HookAdapter for SupervisorHooks {
                 }
                 TurnMark::Other
             }
-            HookFact::Other | HookFact::SchemaMismatch => TurnMark::Other,
+            HookFact::Other => other,
+            HookFact::SchemaMismatch => TurnMark::Other,
         };
         let _ = StreamId::Thread(thread);
         let mut events = ev.out;

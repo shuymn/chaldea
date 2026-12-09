@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "「了解」とだけ返して\n前後空白"
+    }
+  },
+  "events": [],
+  "sent": "  「了解」とだけ返して\r\n前後空白\t ",
+  "expected_prompt": "「了解」とだけ返して\n前後空白",
+  "route": "interpret"
+}

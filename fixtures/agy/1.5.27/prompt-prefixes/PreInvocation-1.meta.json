@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "/zz-a1-probe 「了解」とだけ返して"
+    }
+  },
+  "events": [],
+  "sent": "/zz-a1-probe 「了解」とだけ返して",
+  "expected_prompt": "/zz-a1-probe 「了解」とだけ返して",
+  "route": "interpret"
+}

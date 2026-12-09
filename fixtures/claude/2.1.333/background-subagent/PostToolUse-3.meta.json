@@ -1,0 +1,29 @@
+{
+  "fact": {
+    "card_evidence": {
+      "tool_name": "SubagentHandback",
+      "tool_input": {
+        "message": "done"
+      },
+      "tool_use_id": "toolu_01NP83V28wD4erKriSKUdVTe"
+    }
+  },
+  "events": [
+    {
+      "kind": "tool_activity",
+      "phase": "completed",
+      "tool_name": "SubagentHandback",
+      "tool_use_id": "toolu_01NP83V28wD4erKriSKUdVTe",
+      "turn_ref": "a3ff14d4-9ea7-4fa8-aac3-2ef57718c03b",
+      "input": {
+        "message": "done"
+      },
+      "output": {
+        "success": true,
+        "message": "Report delivered to your caller."
+      }
+    }
+  ],
+  "subagent_tool": true,
+  "route": "interpret"
+}

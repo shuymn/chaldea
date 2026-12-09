@@ -1,0 +1,21 @@
+{
+  "fact": "other",
+  "events": [
+    {
+      "kind": "tool_activity",
+      "phase": "started",
+      "tool_name": "Bash",
+      "tool_use_id": "toolu_0165dvUygqQSU8N1USarAFbh",
+      "turn_ref": "69ca24b2-6323-4160-88f0-81388aef60ca",
+      "input": {
+        "command": "sleep 90",
+        "timeout": 120000,
+        "description": "Wait 90 seconds in background",
+        "run_in_background": true
+      },
+      "output": null
+    }
+  ],
+  "subagent_tool": true,
+  "route": "interpret"
+}
