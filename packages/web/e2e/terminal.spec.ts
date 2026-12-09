@@ -11,7 +11,7 @@
 import type { Browser, Page, Request, Route } from "@playwright/test";
 
 import { COMPOSITION_WINDOW_MS } from "../src/ui/keys";
-import { clickRow, composer, Daemon, deadline, echoOf, expect, openGate, openLink, openThread, SILENCE_MS, selectThread, test } from "./harness";
+import { clickRow, composer, Daemon, deadline, echoOf, expect, openGate, openLink, openThread, REPLY_MS, SILENCE_MS, selectThread, test } from "./harness";
 import {
   attachTap,
   continueButton,
@@ -600,7 +600,7 @@ test("request_policy_open", async ({ daemon, reports, page }) => {
   await expect(view(page).locator("[data-bar-mode]")).toHaveAttribute("data-bar-mode", "card");
   await view(page).getByRole("toolbar").getByRole("button", { name: "Enter", exact: true }).click();
   await expect(view(page).locator("[data-card-result]")).toContainText("Card key:");
-  await expect(view(page).locator("[data-card-result]")).not.toContainText("sending");
+  await expect(view(page).locator("[data-card-result]")).not.toContainText("sending", { timeout: REPLY_MS });
 
   // The attach tickets (one per attempt) beside the events ones; nothing else.
   expect(tickets.filter((t) => t === `attach:${thread}`)).toHaveLength(2);
