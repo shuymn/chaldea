@@ -64,7 +64,7 @@ describe("sync.converges", () => {
   });
 
   test("regression: a history timeout then deselection leaves the page live (seed 2640285)", () => {
-    // The counterexample of review round 2, replayed by its ops and by its seed and path.
+    // A counterexample the property once found, replayed by its ops and by its seed and path.
     const ops: Op[] = [{ t: "older" }, { t: "loseReq", i: 0 }, { t: "timeout", i: 0 }, { t: "select", n: null }];
     const sim = start("warm");
     for (const op of ops) run(sim, op);
