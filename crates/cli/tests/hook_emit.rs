@@ -1690,10 +1690,15 @@ fn agy_filter() {
         r#"{"hookEventName":"PreInvocation","conversationId":"c"}"#,
         r#"{"hookEventName":"PreInvocation","invocationNum":2}"#,
         r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":2"#,
+        r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":1,"extra":"\uD800"}"#,
     ]
     .iter()
     .map(|b| b.as_bytes().to_vec())
     .collect();
+    sent.push(
+        b"{\"hookEventName\":\"PreInvocation\",\"conversationId\":\"c\",\"invocationNum\":1,\"extra\":\"\xff\"}"
+            .to_vec(),
+    );
     // Over 4 MiB: posted as its first 4 MiB, marked truncated.
     let mut big = round.as_bytes()[..round.len() - 1].to_vec();
     big.extend_from_slice(br#","pad":""#);

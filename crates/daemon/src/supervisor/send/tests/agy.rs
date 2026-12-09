@@ -550,6 +550,14 @@ async fn malformed_deliveries() {
         .hook_of(&live, "PreInvocation", &json!({ "invocationNum": 0 }))
         .truncated();
     assert_eq!(rig.post_for(&live, &h).await.status, 200);
+    for body in [
+        &br#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":1,"x":"\uD800"}"#[..],
+        b"{\"hookEventName\":\"PreInvocation\",\"conversationId\":\"c\",\"invocationNum\":1,\"x\":\"\xff\"}",
+    ] {
+        let mut h = rig.hook_of(&live, "PreInvocation", &json!({}));
+        h.body = body.to_vec();
+        assert_eq!(rig.post_for(&live, &h).await.status, 200);
+    }
     let mut h = rig.hook_of(&live, "Stop", &json!({}));
     h.body = br#"{"hookEventName":"Stop","fullyIdle":true}"#.to_vec();
     assert_eq!(rig.post_for(&live, &h).await.status, 200);
@@ -565,6 +573,8 @@ async fn malformed_deliveries() {
     assert_eq!(
         reasons(&rig, &live)[n..],
         [
+            json!("unparseable"),
+            json!("unparseable"),
             json!("unparseable"),
             json!("unparseable"),
             json!("schema_mismatch"),

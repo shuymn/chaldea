@@ -64,9 +64,10 @@ struct Head<'a> {
 /// Whether `body` is a tool round, which is not posted (D8): a complete, untruncated JSON
 /// object whose `hookEventName` is `PreInvocation`, whose `conversationId` is a non-empty
 /// string, and whose `invocationNum` is a positive integer. Any other shape is posted, so the
-/// daemon records it.
+/// daemon records it; that includes a body the daemon cannot expand (invalid UTF-8 or a lone
+/// surrogate escape in any string, which the minimal struct skips without reading).
 pub(crate) fn skips(body: &Body) -> bool {
-    if body.truncated {
+    if body.truncated || serde_json::from_slice::<serde_json::Value>(&body.bytes).is_err() {
         return false;
     }
     let Ok(h) = serde_json::from_slice::<Head<'_>>(&body.bytes) else {
@@ -235,8 +236,14 @@ mod tests {
             r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":1"#,
             r#"[1]"#,
             "",
+            r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":1,"x":"\uD800"}"#,
         ] {
             assert!(!skips(&body(sent)), "{sent}");
         }
+        let invalid = Body {
+            bytes: b"{\"hookEventName\":\"PreInvocation\",\"conversationId\":\"c\",\"invocationNum\":1,\"x\":\"\xff\"}".to_vec(),
+            truncated: false,
+        };
+        assert!(!skips(&invalid));
     }
 }
