@@ -19,7 +19,7 @@ use super::fixtures::{
 };
 use super::flow::parts;
 use super::gate::stays_queued;
-use super::{Live, SRig};
+use super::{Live, SRig, input_of, mvp_rig};
 use crate::supervisor::send::agy::{AgyDecoder, Parsed, parse};
 use crate::supervisor::send::{Decoders, HookFact, SETTLE};
 use crate::supervisor::tests::argv;
@@ -51,29 +51,12 @@ async fn post(rig: &SRig, live: &Live, case: &str, file: &str) -> Hook {
     h
 }
 
-/// Posts `body` (agy's fields of `live` merged with it) as a hook of `live`.
-async fn post_body(rig: &SRig, live: &Live, event: &str, extra: &Value) -> Hook {
-    let h = rig.hook_of(live, event, extra);
-    let r = rig.post_for(live, &h).await;
-    assert_eq!(r.status, 200, "{event}: {r:?}");
-    h
-}
-
 /// agy's fixture keys: `hookEventName`, and `PreInvocation` 0's `lastUserInput`.
 const AGY: Keys = Keys {
     event: "hookEventName",
     prompt: |f| f.event == "PreInvocation" && f.json["invocationNum"] == json!(0),
     prompt_key: "lastUserInput",
 };
-
-/// A rig with the daemon's decoders (its clock starts stopped).
-async fn mvp_rig() -> SRig {
-    SRig::with(|c| c.decoders = Decoders::mvp()).await
-}
-
-fn input_of(v: &Value) -> InputId {
-    serde_json::from_value(v["input_id"].clone()).unwrap()
-}
 
 fn reasons(rig: &SRig, live: &Live) -> Vec<Value> {
     rig.of_kind(live.t, "raw_unknown")
@@ -366,7 +349,7 @@ async fn stop_qualification() {
         json!({ "fullyIdle": false, "continuationActive": false }),
         json!({ "fullyIdle": true, "continuationActive": true }),
     ] {
-        post_body(&rig, &live, "Stop", &extra).await;
+        rig.hook(&live, "Stop", &extra).await;
         advance(&rig, &live, SETTLE * 2).await;
     }
     assert_eq!(
@@ -414,9 +397,8 @@ async fn resumed(rig: &SRig, live: &Live, prompt: &str) -> (Live, InputId) {
     (live2, id)
 }
 
-/// A1-3 (plan layer), D4: after a confirmed stop, `resume --prompt` with a prompt starting
-/// `--` launches `--conversation <session> -i <prompt>`; the resumed launch's first
-/// `PreInvocation` 0 binds it to the same session and acks the positional input in one job.
+/// A1-3 (plan layer), D4: a resumed launch's first `PreInvocation` 0 binds it to the same
+/// session and acks a positional prompt starting `--`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn resume_binds_on_invocation_zero() {
     let rig = mvp_rig().await;
@@ -431,7 +413,6 @@ async fn resume_binds_on_invocation_zero() {
         Some(live.session.as_str())
     );
     assert_eq!(rig.input(id).state, InputState::Acked);
-    // Bound and acked by the one delivery: its events are consecutive, `session_bound` first.
     let kinds: Vec<String> = rig.events(live.t)[before..]
         .iter()
         .map(|(k, _)| k.clone())
@@ -451,10 +432,8 @@ async fn resume_binds_on_invocation_zero() {
     rig.stop().await;
 }
 
-/// D4: before the resumed launch's valid binding hook, a candidate of another conversation
-/// from the launch's process, and the right conversation from another process, are each
-/// `foreign_session` and leave the launch unbound; malformed candidates (no or a relative
-/// `transcriptPath`, no string `lastUserInput`) bind nothing; the valid hook then binds.
+/// D4: wrong-conversation and wrong-process candidates are `foreign_session`, malformed ones
+/// bind nothing, and a later valid one binds.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn resume_binding_candidates() {
     let rig = mvp_rig().await;
@@ -603,8 +582,7 @@ async fn malformed_deliveries() {
     h.body = br#"{"hookEventName":"Stop","fullyIdle":true}"#.to_vec();
     assert_eq!(rig.post_for(&live, &h).await.status, 200);
     for n in [json!(-1), json!(1.5), json!("0")] {
-        post_body(
-            &rig,
+        rig.hook(
             &live,
             "PreInvocation",
             &json!({ "invocationNum": n, "lastUserInput": "x" }),

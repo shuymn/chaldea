@@ -66,10 +66,10 @@ pub(crate) fn resumed<'a>(l: &LaunchRow, t: &'a ThreadRow) -> Option<&'a str> {
     l.expected_previous.and(t.session_id.as_deref())
 }
 
-/// An `X-Chaldea-Agent` naming another agent than an agy launch's (A1 D4): an absent one
-/// passes, and Claude and Codex launches keep the header as metadata only.
-fn agent_conflicts(header: Option<&str>, l: &LaunchRow) -> bool {
-    l.agent == Agent::Agy && header.is_some_and(|a| a != agent_name(l.agent))
+/// An `X-Chaldea-Agent` other than `agy` on an agy launch (A1 D4); Claude and Codex keep the
+/// header as metadata only.
+fn agy_header_conflicts(header: Option<&str>, agent: Agent) -> bool {
+    agent == Agent::Agy && header.is_some_and(|a| a != "agy")
 }
 
 /// A hook event's envelope: the thread's stream, the launch, a hook source.
@@ -490,7 +490,7 @@ fn decide(
         Head::Unparseable => return Ok(unparseable(false)),
         Head::Hook(_) if !expanded => return Ok(unparseable(false)),
         Head::SchemaMismatch => return Ok(raw(R::SchemaMismatch)),
-        Head::Hook(_) if agent_conflicts(d.headers.agent.as_deref(), l) => {
+        Head::Hook(_) if agy_header_conflicts(d.headers.agent.as_deref(), l.agent) => {
             return Ok(raw(R::SchemaMismatch));
         }
         Head::Hook(h) => h,
@@ -642,7 +642,7 @@ fn promotion(
     let Decoded::Hook(h) = decode(&body, l.agent) else {
         return raw_of(R::SchemaMismatch, JSON, body);
     };
-    if agent_conflicts(meta.agent_header.as_deref(), l) {
+    if agy_header_conflicts(meta.agent_header.as_deref(), l.agent) {
         return raw_of(R::SchemaMismatch, JSON, body);
     }
     if h.session_id != session

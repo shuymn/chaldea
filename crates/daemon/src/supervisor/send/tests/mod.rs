@@ -79,6 +79,15 @@ impl std::ops::Deref for SRig {
     }
 }
 
+/// A rig with the daemon's decoders (its clock starts stopped).
+async fn mvp_rig() -> SRig {
+    SRig::with(|c| c.decoders = super::Decoders::mvp()).await
+}
+
+fn input_of(v: &Value) -> InputId {
+    serde_json::from_value(v["input_id"].clone()).unwrap()
+}
+
 /// An intake wait no test bound outlasts ([`SRig::with_intake_wait`]).
 pub(crate) const LONG_INTAKE_WAIT: Duration = Duration::from_secs(60);
 

@@ -686,8 +686,6 @@ fn reservation_job(
             },
             lid,
         )?;
-        // Codex's and agy's prompt is their positional argument, `sending` until the start job;
-        // Claude's is a queued input the send side writes once the gate opens (send §2.9 D3).
         let positional = input_id.filter(|_| positional_first);
         if let (Some(text), Some(id)) = (&prompt, input_id) {
             let prepared = crate::store::prepare_content(

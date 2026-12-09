@@ -1602,10 +1602,8 @@ fn own_gate() -> String {
     chaldea_core::launch::agy_gate(me.pid, &me.start_time)
 }
 
-/// D1's entry run as an agy launch runs it: this process (the gate's daemon) → an `sh`
-/// standing for agy → agy's hook shell `sh -c <entry>` → the emitter. `wrap` puts one more
-/// `sh` between agy and the hook shell. Every emitter variable but the gate is set; the gate
-/// is `gate`.
+/// D1's entry under this process (the gate's daemon) → `sh` (agy) → the hook shell; `wrap`
+/// adds one more `sh` between them.
 #[cfg(target_os = "macos")]
 fn agy_launch(url: &str, pinned: &str, gate: Option<&str>, wrap: bool) -> Command {
     let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
@@ -1615,13 +1613,8 @@ fn agy_launch(url: &str, pinned: &str, gate: Option<&str>, wrap: bool) -> Comman
     }
     let mut c = Command::new("/bin/sh");
     c.args(["-c", &hook])
-        .env_remove(URL)
-        .env_remove(TOKEN)
-        .env_remove(THREAD)
-        .env_remove(chaldea_core::launch::AGY_GATE);
-    for (k, v) in full_env(url) {
-        c.env(k, v);
-    }
+        .env_remove(chaldea_core::launch::AGY_GATE)
+        .envs(full_env(url));
     if let Some(g) = gate {
         c.env(chaldea_core::launch::AGY_GATE, g);
     }
@@ -1633,9 +1626,7 @@ fn agy_launch(url: &str, pinned: &str, gate: Option<&str>, wrap: bool) -> Comman
 const AGY_PAYLOAD: &str =
     include_str!("../../../fixtures/agy/1.5.27/plain-turn/PreInvocation-1.json");
 
-/// D2: a hook of a launch-shaped chain is posted once, as `X-Chaldea-Agent: agy`, the body
-/// unchanged; another gate start time or pid, an unset gate, or a wrapper between agy and
-/// the hook shell gets no request, and every run exits 0 silently.
+/// D2: only a launch-shaped chain under the gate's process is posted.
 #[cfg(target_os = "macos")]
 #[test]
 fn agy_origin_check() {
@@ -1771,10 +1762,8 @@ fn agy_entry_is_silent() {
     // The pre-A1 shape directly: a usage error, and no request.
     let mut c = Command::new(EMITTER);
     c.arg("hook-emit-agy-pre-a1")
-        .env(chaldea_core::launch::AGY_GATE, &gate);
-    for (k, v) in full_env(&stub.url()) {
-        c.env(k, v);
-    }
+        .env(chaldea_core::launch::AGY_GATE, &gate)
+        .envs(full_env(&stub.url()));
     let r = run(&mut c, Stdin::Bytes(AGY_PAYLOAD.as_bytes().to_vec()));
     assert_ne!(r.code, Some(0));
     assert_eq!(stub.accepted(), 0, "pre-A1 directly");

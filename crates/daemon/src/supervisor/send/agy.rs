@@ -1,19 +1,6 @@
 //! `AgyDecoder` (`docs/design/a1-agy-adapter.md` "AgyDecoder", D7): the [`HookDecoder`] for
-//! `Agent::Agy`. [`parse`] reads one hook's name and JSON into a [`Parsed`], purely; it runs
-//! inside `lifecycle::recoverable` (C1 D7), so a panic there keeps the body as `raw_unknown`
-//! `schema_mismatch` and stops nothing.
-//!
-//! | Hook | Fact |
-//! |---|---|
-//! | `SessionStart` | `SessionStart` |
-//! | `PreInvocation` with `invocationNum` 0 | `PromptSubmitted` (`lastUserInput`) |
-//! | `PreInvocation` with a positive integer `invocationNum` | `Other` |
-//! | `Stop` with `fullyIdle: true` and `continuationActive: false` | `Stop` |
-//! | any other `Stop` | `Other` |
-//!
-//! No hook carries assistant text (the transcript does) and none carries a turn id
-//! (`turn_ref` `None`). A `PreInvocation` without a non-negative integer `invocationNum`, or
-//! with 0 and no string `lastUserInput`, is `schema_mismatch`; any other hook is `Other`.
+//! `Agent::Agy`. [`parse`] runs inside `lifecycle::recoverable` (C1 D7), so a panic there keeps
+//! the body as `raw_unknown` `schema_mismatch`.
 
 use serde_json::Value;
 
@@ -33,7 +20,7 @@ pub enum Parsed {
 /// The payload parser `AgyDecoder` runs (a test passes its own).
 pub type ParseFn = fn(&str, &Value) -> Parsed;
 
-/// Reads one agy hook (the table above). Pure: no store, lock, or clock.
+/// Reads one agy hook. Pure: no store, lock, or clock.
 #[must_use]
 pub fn parse(event_name: &str, j: &Value) -> Parsed {
     match event_name {
@@ -46,14 +33,11 @@ pub fn parse(event_name: &str, j: &Value) -> Parsed {
             Some(_) => Parsed::Read(HookFact::Other),
             None => Parsed::Malformed,
         },
-        "Stop" => {
-            let settled = j.get("fullyIdle") == Some(&Value::Bool(true))
-                && j.get("continuationActive") == Some(&Value::Bool(false));
-            Parsed::Read(if settled {
-                HookFact::Stop
-            } else {
-                HookFact::Other
-            })
+        "Stop"
+            if j.get("fullyIdle").and_then(Value::as_bool) == Some(true)
+                && j.get("continuationActive").and_then(Value::as_bool) == Some(false) =>
+        {
+            Parsed::Read(HookFact::Stop)
         }
         _ => Parsed::Read(HookFact::Other),
     }

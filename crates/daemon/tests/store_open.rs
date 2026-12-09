@@ -574,9 +574,7 @@ fn dump_without_v4(path: &Path) -> Vec<(String, Vec<Vec<rusqlite::types::Value>>
     dump
 }
 
-/// A1 D3 (`docs/design/a1-agy-adapter.md`): a v5 database with a launch, an input, and a
-/// named thread opens as v6 with every row kept and its foreign keys holding; the v5 checks
-/// refused an agy thread, v6 admits one.
+/// A1 D3 (`docs/design/a1-agy-adapter.md`): v5 opens as v6 with its rows kept and admits agy.
 #[test]
 fn v5_upgrades_to_v6() {
     use chaldea_core::ids::{Actor, Agent};

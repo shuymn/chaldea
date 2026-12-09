@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use chaldea_core::adapter::{Capabilities, HostOs, ReadinessMode, capabilities, evidence_allowed};
+use chaldea_core::adapter::{Capabilities, HostOs, capabilities, evidence_allowed};
 use chaldea_core::canonical::CanonicalJson;
 use chaldea_core::event::TypedEvent;
 use chaldea_core::ids::{Actor, Agent, ApprovalId, InputId, LaunchId, StreamId};
@@ -78,9 +78,7 @@ pub trait HookDecoder: Send + Sync + 'static {
     }
 }
 
-/// The decoder of each agent (send §2.5 "Decoder seam"): `ClaudeDecoder` for Claude,
-/// `CodexDecoder` for Codex, and `AgyDecoder` for agy by default; a test may pass one decoder
-/// for all.
+/// The decoder of each agent (send §2.5 "Decoder seam"); a test may pass one decoder for all.
 #[doc(hidden)]
 #[derive(Clone)]
 pub struct Decoders {
@@ -90,7 +88,7 @@ pub struct Decoders {
 }
 
 impl Decoders {
-    /// The daemon's: `ClaudeDecoder`, `CodexDecoder`, and `AgyDecoder`.
+    /// The daemon's.
     #[must_use]
     pub fn mvp() -> Decoders {
         Decoders {
@@ -267,10 +265,6 @@ impl Events {
 }
 
 impl SupervisorHooks {
-    fn mode(&self, row: &Capabilities) -> ReadinessMode {
-        self.side.mode(row)
-    }
-
     /// Hook evidence of `kind` is recorded: the row allows it, the delivery's facts are
     /// reliable and present with a cutoff, and no input unit may still write. Its basis: the
     /// cutoff's position over the row's counted classes, and those classes.
@@ -284,7 +278,9 @@ impl SupervisorHooks {
     ) -> Option<WriteBasis> {
         let f = facts?;
         let counted = counted(row);
-        if !(evidence_allowed(l.agent, self.mode(row), kind) && hook.intake_reliable && !f.running)
+        if !(evidence_allowed(l.agent, self.side.mode(row), kind)
+            && hook.intake_reliable
+            && !f.running)
         {
             return None;
         }

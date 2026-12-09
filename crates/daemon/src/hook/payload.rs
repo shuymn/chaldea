@@ -1,11 +1,7 @@
-//! `decode`: the pure hook-head decoder (`docs/design/hook-ingest.md` §2.3 step 3), the fuzz
-//! target of PR 22, and [`binding`], the one predicate of which hooks bind a launch.
-//!
-//! It reads only the dialect's routing fields (Claude's and Codex's `hook_event_name`,
-//! `session_id`, `transcript_path`; agy's `hookEventName`, `conversationId`, `transcriptPath`,
-//! `invocationNum`, `lastUserInput`), strings borrowed from the body when they have no escape
-//! and owned when they have one; every other value is skipped without being built, though
-//! its JSON syntax is still checked.
+//! `decode`: the pure hook-head decoder (`docs/design/hook-ingest.md` §2.3 step 4, "Dialect"),
+//! and [`binding`], the one predicate of which hooks bind a launch. Every value but the
+//! dialect's routing fields is skipped without being built, though its JSON syntax is still
+//! checked.
 
 use std::borrow::Cow;
 use std::fmt;

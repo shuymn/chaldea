@@ -2577,6 +2577,23 @@ fn agy_recorded_prompts() {
     }
 }
 
+/// Edge TAB, CR, and CRLF around interior TAB, CR, and CRLF: the edges are removed and the
+/// interior is kept as LF and four spaces.
+#[test]
+fn agy_paste_edges() {
+    for (sent, expected) in [
+        ("\t\r\n a\tb\r\nc\rd \t\r", "a    b\nc\nd"),
+        ("\r\r\n\tx\t\r\n\t", "x"),
+        ("\r\n\t\ty\r\n\r\n\tz\t\t\r\n", "y\n\n    z"),
+    ] {
+        assert_eq!(
+            expected_prompt(Agent::Agy, BracketedPaste, sent).as_deref(),
+            Some(expected),
+            "{sent:?}"
+        );
+    }
+}
+
 /// The forms agy does not record for a sent text do not match: an unexpanded TAB, untrimmed
 /// whitespace, a composed mark, and a positional prompt's CRLF as LF.
 #[test]

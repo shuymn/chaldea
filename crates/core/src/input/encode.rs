@@ -124,7 +124,7 @@ fn check_path(p: Path, purpose: Purpose, t: &str) -> Result<(), Rejection> {
     }
     // 2. DEL on Codex's and agy's pastes and on keys; C1 on those pastes.
     let lossy = |c: char| match p {
-        Path::CodexPaste | Path::AgyPaste => ('\u{7f}'..='\u{9f}').contains(&c),
+        Path::CodexPaste | Path::AgyPaste => is_del_or_c1(c),
         Path::WinKeys => c == '\u{7f}',
         Path::ClaudePaste | Path::Positional | Path::AgyPositional => false,
     };
@@ -215,9 +215,11 @@ pub fn expected_prompt(agent: Agent, encoding: InputEncoding, text: &str) -> Opt
     Some(match p {
         Path::ClaudePaste => tab4(&nfc(claude_kept(&lf(text)).trim_end())),
         Path::CodexPaste => lf(text).trim().to_owned(),
-        Path::AgyPaste => tab4(&lf(text))
-            .trim_matches(|c| matches!(c, ' ' | '\t' | '\r' | '\n' | '\x0b' | '\x0c'))
-            .to_owned(),
+        Path::AgyPaste => {
+            tab4(&lf(text.trim_matches(|c| {
+                matches!(c, ' ' | '\t' | '\r' | '\n' | '\x0b' | '\x0c')
+            })))
+        }
         Path::WinKeys => lf(&compose_marks(text)),
         Path::Positional => lf(text),
         Path::AgyPositional => text.to_owned(),

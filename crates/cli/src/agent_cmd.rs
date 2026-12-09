@@ -545,15 +545,12 @@ fn claude_command_hint(text: &str, err: &mut dyn Write) {
     }
 }
 
-/// The host OS this CLI runs on, the daemon's (`None` on a host no daemon runs on).
 fn host_os() -> Option<HostOs> {
     HostOs::from_os_str(std::env::consts::OS)
 }
 
-/// The prompt checks the daemon makes first, so their reason can be printed: the size, and,
-/// when the agent is known, `check` in its first prompt's encoding on `os` (Codex's and agy's
-/// positional argument, Claude's queued input). A resumed thread's agent, and an agent `os`
-/// has no adapter row for (`agent_unsupported`), are the daemon's to check.
+/// The prompt checks the daemon makes first, so their reason can be printed. A resumed
+/// thread's agent, and an agent `os` has no adapter row for, are the daemon's to check.
 fn admit_prompt(
     agent: Option<Agent>,
     os: Option<HostOs>,
@@ -563,13 +560,10 @@ fn admit_prompt(
     let Some(text) = prompt else {
         return true;
     };
-    let row = match agent {
-        Some(a) => match os.and_then(|os| capabilities(a, os)) {
-            Some(row) => Some(row),
-            None => return true,
-        },
-        None => None,
-    };
+    let row = agent.and_then(|a| capabilities(a, os?));
+    if agent.is_some() && row.is_none() {
+        return true;
+    }
     if text.len() > MAX_PROMPT_BYTES {
         say(
             err,
