@@ -1691,6 +1691,7 @@ fn agy_filter() {
         r#"{"hookEventName":"PreInvocation","invocationNum":2}"#,
         r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":2"#,
         r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":1,"extra":"\uD800"}"#,
+        r#"["PreInvocation","c",1]"#,
     ]
     .iter()
     .map(|b| b.as_bytes().to_vec())

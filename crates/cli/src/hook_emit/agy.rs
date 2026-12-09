@@ -2,12 +2,11 @@
 //! runs before any connection, and the filter of tool rounds. agy runs one global hook entry
 //! for every `agy`, so only a hook of an agy launch this daemon started may be posted.
 
-use std::borrow::Cow;
 use std::ffi::OsStr;
 
 use chaldea_core::launch::parse_agy_gate;
 use chaldea_pty_runtime::process::{Lookup, ProcessEntry};
-use serde::Deserialize;
+use serde_json::Value;
 
 use super::Body;
 
@@ -64,32 +63,26 @@ fn parent(child: &ProcessEntry, lookup: &mut dyn FnMut(u32) -> Lookup) -> Option
     (p.identity.pid == ppid && older).then_some(p)
 }
 
-/// The fields the filter reads; every other key is skipped unbuilt.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Head<'a> {
-    #[serde(borrow)]
-    hook_event_name: Cow<'a, str>,
-    #[serde(borrow)]
-    conversation_id: Cow<'a, str>,
-    invocation_num: serde_json::Number,
-}
-
-/// Whether `body` is a tool round, which is not posted (D8): a complete, untruncated JSON
-/// object whose `hookEventName` is `PreInvocation`, whose `conversationId` is a non-empty
-/// string, and whose `invocationNum` is a positive integer. Any other shape is posted, so the
-/// daemon records it; that includes a body the daemon cannot expand (invalid UTF-8 or a lone
-/// surrogate escape in any string, which the minimal struct skips without reading).
+/// Whether `body` is a tool round, which is not posted (D8): an untruncated body that parses
+/// as a whole as a JSON object whose `hookEventName` is `PreInvocation`, whose
+/// `conversationId` is a non-empty string, and whose `invocationNum` is a positive integer (a
+/// repeated key counts with its last value, as the daemon reads it). Any other body is posted,
+/// so the daemon records it: one it cannot expand (invalid UTF-8, a lone surrogate escape),
+/// and any JSON value that is not an object included.
 pub(crate) fn skips(body: &Body) -> bool {
-    if body.truncated || serde_json::from_slice::<serde_json::Value>(&body.bytes).is_err() {
+    if body.truncated {
         return false;
     }
-    let Ok(h) = serde_json::from_slice::<Head<'_>>(&body.bytes) else {
+    let Ok(Value::Object(m)) = serde_json::from_slice::<Value>(&body.bytes) else {
         return false;
     };
-    h.hook_event_name == "PreInvocation"
-        && !h.conversation_id.is_empty()
-        && h.invocation_num.as_u64().is_some_and(|n| n >= 1)
+    m.get("hookEventName").and_then(Value::as_str) == Some("PreInvocation")
+        && m.get("conversationId")
+            .and_then(Value::as_str)
+            .is_some_and(|c| !c.is_empty())
+        && m.get("invocationNum")
+            .and_then(Value::as_u64)
+            .is_some_and(|n| n >= 1)
 }
 
 #[cfg(test)]
@@ -251,6 +244,9 @@ mod tests {
         assert!(skips(&body(
             r#"{"invocationNum":12,"conversationId":"c","hookEventName":"PreInvocation"}"#
         )));
+        assert!(skips(&body(
+            r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":0,"invocationNum":3}"#
+        )));
         let mut truncated = body(round);
         truncated.truncated = true;
         assert!(!skips(&truncated));
@@ -272,6 +268,9 @@ mod tests {
             r#"[1]"#,
             "",
             r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":1,"x":"\uD800"}"#,
+            r#"["PreInvocation","c",1]"#,
+            r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":1,"invocationNum":0}"#,
+            r#"{"hookEventName":"PreInvocation","conversationId":"c","invocationNum":1,"conversationId":""}"#,
         ] {
             assert!(!skips(&body(sent)), "{sent}");
         }
