@@ -8,7 +8,8 @@
       "description": "The CLI a thread runs.",
       "enum": [
         "claude",
-        "codex"
+        "codex",
+        "agy"
       ],
       "type": "string"
     },

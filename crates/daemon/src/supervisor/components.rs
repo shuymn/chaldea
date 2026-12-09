@@ -160,6 +160,9 @@ pub(crate) fn new_supervisor(
         probe_slots: Arc::new(tokio::sync::Semaphore::new(super::PROBE_SLOTS)),
         version_left: super::version::VersionLeft::default(),
         tailers: crate::transcript::Tailers::default(),
+        identity: chaldea_pty_runtime::host::current_identity()
+            .ok()
+            .map(|id| (id.pid, id.start_time)),
     })
 }
 
@@ -371,7 +374,7 @@ impl Supervisor {
     }
 
     /// The program and its leading arguments for `agent`: the configured one, else
-    /// `claude` or `codex` resolved on the daemon's own `PATH` to an absolute path (Codex
+    /// `claude`, `codex`, or `agy` resolved on the daemon's own `PATH` to an absolute path (Codex
     /// through an npm shim's native binary on Windows, `docs/design/x2a-windows-spawn.md`
     /// D2).
     pub(crate) fn program(
@@ -382,6 +385,7 @@ impl Supervisor {
         let name = match agent {
             chaldea_core::ids::Agent::Claude => "claude",
             chaldea_core::ids::Agent::Codex => "codex",
+            chaldea_core::ids::Agent::Agy => "agy",
         };
         if let Some(f) = &self.cfg.program {
             return f(agent).ok_or(LookupError {
@@ -391,7 +395,9 @@ impl Supervisor {
         }
         let path = std::env::var_os("PATH").unwrap_or_default();
         let path = match agent {
-            chaldea_core::ids::Agent::Claude => find_agent_program(name, &path),
+            chaldea_core::ids::Agent::Claude | chaldea_core::ids::Agent::Agy => {
+                find_agent_program(name, &path)
+            }
             chaldea_core::ids::Agent::Codex => find_codex(&path),
         }?;
         tracing::info!(program = %path.display(), "resolved the agent program");

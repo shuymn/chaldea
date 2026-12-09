@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use chaldea_core::adapter::HostOs;
-use chaldea_core::ids::{Agent, InputId, LaunchId};
+use chaldea_core::ids::{Agent, LaunchId};
 use chaldea_core::input::InputState;
 use chaldea_core::payload::ApprovalOutcome;
 use chaldea_core::state::TurnState;
@@ -15,12 +15,12 @@ use serde_json::{Value, json};
 
 use super::evidence::{advance, count};
 use super::fixtures::{
-    Fixture, activity_json, decoded, fixture_at, fixtures_in, hook_with, metas_consistent,
+    Fixture, SNAKE, activity_json, decoded, fixture_at, fixtures_in, hook_with, metas_consistent,
     scrubbed_tree,
 };
 use super::flow::parts;
 use super::human::{key, outcome};
-use super::{Live, SRig};
+use super::{Live, SRig, input_of, mvp_rig};
 use crate::supervisor::send::codex::{CodexDecoder, Parsed, Said, parse};
 use crate::supervisor::send::{Decoders, HookFact, SETTLE};
 use crate::supervisor::tests::argv;
@@ -105,9 +105,15 @@ fn fixture_hygiene() {
         .iter()
         .map(|(e, _)| *e)
         .collect();
-    metas_consistent(&fixtures_in(&version_dir()), &events, &corpus(), |at, _| {
-        panic!("{at}: no Codex capture has a generated prompt");
-    });
+    metas_consistent(
+        &fixtures_in(&version_dir()),
+        &SNAKE,
+        &events,
+        &corpus(),
+        |at, _| {
+            panic!("{at}: no Codex capture has a generated prompt");
+        },
+    );
 }
 
 /// A registered hook missing a field its fact needs (a `PostToolUse` without a string
@@ -173,6 +179,7 @@ async fn parser_panic_is_schema_mismatch() {
         c.decoders = Decoders {
             claude: Arc::new(crate::supervisor::send::fake_decoder::FakeDecoder),
             codex: Arc::new(CodexDecoder::with_parse(boom)),
+            agy: Arc::new(crate::supervisor::send::fake_decoder::FakeDecoder),
         };
     })
     .await;
@@ -198,21 +205,12 @@ async fn parser_panic_is_schema_mismatch() {
     rig.stop().await;
 }
 
-fn input_of(v: &Value) -> InputId {
-    serde_json::from_value(v["input_id"].clone()).unwrap()
-}
-
 /// The assistant texts of the thread, in order.
 fn replies(rig: &SRig, live: &Live) -> Vec<Value> {
     rig.of_kind(live.t, "assistant_message")
         .into_iter()
         .map(|p| p["text"]["inline"].clone())
         .collect()
-}
-
-/// A rig with the daemon's decoders (its clock starts stopped).
-async fn mvp_rig() -> SRig {
-    SRig::with(|c| c.decoders = Decoders::mvp()).await
 }
 
 /// A Codex launch spawned with the captured `plain-turn` prompt and taken through that turn:
@@ -233,6 +231,30 @@ async fn plain_turn(rig: &SRig) -> Live {
     post(rig, &live, "plain-turn", "Stop-1").await;
     advance(rig, &live, SETTLE).await;
     live
+}
+
+/// An `X-Chaldea-Agent` other than `codex` is metadata for a Codex launch (A1 D4 refuses a
+/// conflict only for agy): an eligible `SessionStart` sent with `unknown` binds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn agent_header_is_metadata() {
+    let rig = mvp_rig().await;
+    let prompt = fixture("plain-turn", "UserPromptSubmit-1").meta["sent"].clone();
+    let (live, v) = rig.spawn(Agent::Codex, prompt.as_str()).await;
+    rig.paste(&live, true).await;
+    rig.until_input(input_of(&v), InputState::Sent).await;
+    let mut h = hook_with(
+        &rig,
+        &live,
+        &fixture("plain-turn", "SessionStart-1"),
+        &live.session,
+    );
+    h.agent = Some("unknown".into());
+    assert_eq!(rig.post_for(&live, &h).await.status, 200);
+    assert_eq!(
+        rig.launch(live.l).session_id.as_deref(),
+        Some(live.session.as_str())
+    );
+    rig.stop().await;
 }
 
 /// X1-1, X1-3, X1-4: with `Decoders::mvp()`, the `plain-turn` hooks bind a spawned launch, ack

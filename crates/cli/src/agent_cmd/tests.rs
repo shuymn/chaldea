@@ -8,6 +8,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use chaldea_core::adapter::HostOs;
 use chaldea_core::command::{LaunchOutcome, ResumeResult, StopOutcome, StopResult};
 use chaldea_core::ids::{LaunchId, ThreadId};
 use chaldea_core::payload::ExitReason;
@@ -949,6 +950,7 @@ fn claude_command_explained() {
     let mut err = Vec::new();
     assert!(!super::admit_prompt(
         Some(chaldea_core::ids::Agent::Claude),
+        Some(HostOs::Macos),
         Some(" /clear"),
         &mut err
     ));
@@ -958,6 +960,7 @@ fn claude_command_explained() {
     let mut err = Vec::new();
     assert!(!super::admit_prompt(
         Some(chaldea_core::ids::Agent::Claude),
+        Some(HostOs::Macos),
         Some("a\u{1b}b"),
         &mut err
     ));
@@ -985,6 +988,58 @@ fn claude_command_explained() {
             "{err}"
         );
     }
+}
+
+/// A1 D10: where the host has no agy row the CLI checks nothing locally and sends, so the
+/// daemon answers `agent_unsupported`, which the CLI reports; on macOS agy's positional prompt
+/// is checked as Codex's.
+#[test]
+fn agy_prompt_admission() {
+    use chaldea_core::ids::Agent;
+    for prompt in [
+        "a\u{1b}b",
+        &"a".repeat(chaldea_core::input::MAX_PROMPT_BYTES + 1),
+    ] {
+        let mut err = Vec::new();
+        assert!(super::admit_prompt(
+            Some(Agent::Agy),
+            Some(HostOs::Windows),
+            Some(prompt),
+            &mut err
+        ));
+        assert!(err.is_empty());
+    }
+    let mut err = Vec::new();
+    assert!(!super::admit_prompt(
+        Some(Agent::Agy),
+        Some(HostOs::Macos),
+        Some("a\u{1b}b"),
+        &mut err
+    ));
+    assert!(
+        String::from_utf8(err)
+            .unwrap()
+            .contains("control_character")
+    );
+    let mut err = Vec::new();
+    assert!(super::admit_prompt(
+        Some(Agent::Agy),
+        Some(HostOs::Macos),
+        Some("--version \t/x\u{7f}"),
+        &mut err
+    ));
+    let stub = Stub::start(vec![Reply::Json(400, error("agent_unsupported"))]);
+    let args = chaldea_core::command::SpawnArgs {
+        agent: Agent::Agy,
+        cwd: "/work/repo".to_owned(),
+        prompt: Some("hi".to_owned()),
+        task: None,
+        worktree: None,
+        name: None,
+    };
+    let (code, _, err) = run(&stub, |c, o, e| c.spawn(&args, o, e));
+    assert_eq!(code, ExitCode::Failed, "{err}");
+    assert!(err.contains("agent_unsupported"), "{err}");
 }
 
 /// Esc orphan card EC-18: `--dismiss-card` requires `--launch`; the cards go out as

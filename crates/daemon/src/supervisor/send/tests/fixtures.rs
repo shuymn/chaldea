@@ -70,11 +70,12 @@ pub(super) fn fixture_at(dir: &Path, case: &str, file: &str) -> Fixture {
     }
 }
 
-/// `f` as a hook of `live`: its body with `session_id` set to `session`.
+/// `f` as a hook of `live`: its body with its session id (`session_id`, agy's
+/// `conversationId`) set to `session`.
 pub(super) fn hook_with(rig: &SRig, live: &Live, f: &Fixture, session: &str) -> Hook {
     let mut h = rig.hook_of(live, &f.event, &json!({}));
     let mut j = f.json.clone();
-    j["session_id"] = session.into();
+    j[super::session_key(live.hook.agent)] = session.into();
     h.body = serde_json::to_vec(&j).unwrap();
     h
 }
@@ -217,7 +218,12 @@ pub(super) fn scrubbed_tree(root: &Path) {
         }
         files += 1;
         let text = String::from_utf8(std::fs::read(&p).unwrap()).unwrap();
+        let readme = p.file_name().is_some_and(|n| n == "README.md");
         for b in BANNED {
+            // A README may name the variable; a capture never holds it.
+            if readme && b == "CHALDEA_HOOK_TOKEN" {
+                continue;
+            }
             assert!(!text.contains(b), "{p:?} contains {b:?}");
         }
         for prefix in ["chd_", "chdt_", "chdp_"] {
@@ -253,11 +259,29 @@ pub(super) fn scrubbed_tree(root: &Path) {
     assert!(files > 0);
 }
 
+/// Where a dialect keeps a fixture's event name and its recorded prompt.
+pub(super) struct Keys {
+    /// The event name's key.
+    pub event: &'static str,
+    /// Whether a fixture records a prompt.
+    pub prompt: fn(&Fixture) -> bool,
+    /// The recorded prompt's key.
+    pub prompt_key: &'static str,
+}
+
+/// Claude's and Codex's keys: `hook_event_name`, and `UserPromptSubmit`'s `prompt`.
+pub(super) const SNAKE: Keys = Keys {
+    event: "hook_event_name",
+    prompt: |f| f.event == "UserPromptSubmit",
+    prompt_key: "prompt",
+};
+
 /// Each of `fixtures` is a registered event of `events` named as its file; its meta carries
 /// only its keys; a recorded prompt is its meta's expected form, and every sent prompt is one
 /// of `corpus` (a prompt with no sent text goes to `generated`).
 pub(super) fn metas_consistent(
     fixtures: &[Fixture],
+    keys_of: &Keys,
     events: &[&str],
     corpus: &[(&str, String)],
     generated: impl Fn(&str, &Fixture),
@@ -265,7 +289,7 @@ pub(super) fn metas_consistent(
     for f in fixtures {
         let at = format!("{}/{}", f.case, f.event);
         assert!(events.contains(&f.event.as_str()), "{at}");
-        assert_eq!(f.json["hook_event_name"], json!(f.event), "{at}");
+        assert_eq!(f.json[keys_of.event], json!(f.event), "{at}");
         let keys: Vec<&str> = f
             .meta
             .as_object()
@@ -273,7 +297,7 @@ pub(super) fn metas_consistent(
             .keys()
             .map(String::as_str)
             .collect();
-        let prompt = f.event == "UserPromptSubmit";
+        let prompt = (keys_of.prompt)(f);
         for k in &keys {
             let allowed = match *k {
                 "fact" | "events" | "route" => true,
@@ -291,7 +315,10 @@ pub(super) fn metas_consistent(
             "{at}"
         );
         if prompt {
-            assert_eq!(f.json["prompt"], f.meta["expected_prompt"], "{at}");
+            assert_eq!(
+                f.json[keys_of.prompt_key], f.meta["expected_prompt"],
+                "{at}"
+            );
             match f.meta["sent"].as_str() {
                 Some(sent) => assert!(
                     corpus.iter().any(|(c, t)| *c == f.case && *t == sent),

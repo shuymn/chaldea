@@ -3,4 +3,4 @@
 /**
  * The CLI a thread runs.
  */
-export type Agent = "claude" | "codex";
+export type Agent = "claude" | "codex" | "agy";

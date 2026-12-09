@@ -16,7 +16,7 @@ pub(crate) const PROJECTION_VERSION: u32 = 4;
 
 /// Ordered migration scripts; `MIGRATIONS[i]` brings `user_version` from `i` to `i + 1`.
 /// Any physical DDL change, projection tables included, is a new migration.
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
 
 /// SHA-256 (lowercase hex) of the schema dump of each version (`open::schema_fingerprint`),
 /// in the order of `MIGRATIONS`. `schema_tests::shipped_fingerprints_match_the_migrations`
@@ -27,6 +27,7 @@ pub(crate) const FINGERPRINTS: &[&str] = &[
     "3718d8fce2faf13eb827f086c6c412e54c372c0477288b28da95ed1cc8e46706",
     "812afa9db6c910459f2847a71b531792e3a5c13ce95883a8d4fc08e255048920",
     "d563c7b5e7f935b1f126f62ed47b62493ac2f834c8103e715d92bc9f2b5035b3",
+    "57cc8630312bf8869c54322b3df1012311f323ea8d96f8336aaa3743dae2f3ed",
 ];
 
 const V1: &str = r#"
@@ -587,4 +588,70 @@ const V5: &str = r#"
 ALTER TABLE proj_threads ADD COLUMN name TEXT;
 
 CREATE INDEX proj_threads_name ON proj_threads (name, registered_seq) WHERE name IS NOT NULL;
+"#;
+
+/// Admits `agy` (`docs/design/a1-agy-adapter.md` D3). SQLite checks an immediate foreign key
+/// at each statement, so the drop-and-recreate defers them to the commit.
+const V6: &str = r#"
+CREATE TEMP TABLE v6_threads AS SELECT * FROM proj_threads;
+CREATE TEMP TABLE v6_launches AS SELECT * FROM proj_launches;
+PRAGMA defer_foreign_keys = ON;
+DROP TABLE proj_launches;
+DROP TABLE proj_threads;
+
+CREATE TABLE proj_threads (
+  thread_id         TEXT PRIMARY KEY,
+  agent             TEXT NOT NULL CHECK (agent IN ('claude', 'codex', 'agy')),
+  cwd               TEXT NOT NULL,
+  workspace_id      TEXT NOT NULL,
+  parent_thread_id  TEXT,
+  role              TEXT NOT NULL CHECK (role IN ('standard', 'rescue')),
+  closed            INTEGER NOT NULL CHECK (closed IN (0, 1)),
+  process_state     TEXT NOT NULL CHECK (process_state IN ('starting', 'running', 'stopping', 'exited')),
+  turn_state        TEXT NOT NULL CHECK (turn_state IN ('unknown', 'idle', 'running', 'awaiting_approval')),
+  task_state        TEXT NOT NULL
+                    CHECK (task_state IN ('none', 'active', 'blocked', 'completed', 'failed', 'cancelled')),
+  attention         TEXT NOT NULL CHECK (json_valid(attention) AND json_type(attention) = 'array'),
+  current_launch_id TEXT,
+  session_id        TEXT,
+  transcript_path   TEXT,
+  registered_seq    INTEGER NOT NULL CHECK (registered_seq >= 1),
+  name              TEXT
+) STRICT;
+
+CREATE INDEX proj_threads_name ON proj_threads (name, registered_seq) WHERE name IS NOT NULL;
+
+CREATE TABLE proj_launches (
+  launch_id            TEXT PRIMARY KEY,
+  thread_id            TEXT NOT NULL REFERENCES proj_threads (thread_id),
+  reserved_seq         INTEGER NOT NULL CHECK (reserved_seq >= 1),
+  expected_previous    TEXT,
+  agent                TEXT NOT NULL CHECK (agent IN ('claude', 'codex', 'agy')),
+  argv_digest          TEXT NOT NULL,
+  manual               INTEGER NOT NULL CHECK (manual IN (0, 1)),
+  worktree_id          TEXT,
+  pid                  INTEGER,
+  start_time           TEXT,
+  pgid_or_job          TEXT,
+  cli_version          TEXT,
+  exit_code            INTEGER,
+  exit_signal          INTEGER,
+  exit_reason          TEXT CHECK (exit_reason IS NULL
+                                   OR exit_reason IN ('exit', 'stopped', 'spawn_failed', 'daemon_restart', 'unknown_after_crash')),
+  death_confirmed      INTEGER NOT NULL CHECK (death_confirmed IN (0, 1)),
+  death_method         TEXT,
+  session_id           TEXT,
+  readiness_seq        INTEGER,
+  readiness_evidence   TEXT CHECK (readiness_evidence IS NULL
+                                   OR readiness_evidence IN ('session_start', 'stop_settled', 'post_decision', 'owner_asserted')),
+  write_basis          TEXT CHECK (write_basis IS NULL OR json_valid(write_basis)),
+  last_write_seq       INTEGER,
+  last_human_write_seq INTEGER,
+  last_turn_start_seq  INTEGER
+) STRICT;
+
+INSERT INTO proj_threads SELECT * FROM temp.v6_threads;
+INSERT INTO proj_launches SELECT * FROM temp.v6_launches;
+DROP TABLE temp.v6_threads;
+DROP TABLE temp.v6_launches;
 "#;

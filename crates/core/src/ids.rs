@@ -195,6 +195,7 @@ string_id!(
 pub enum Agent {
     Claude,
     Codex,
+    Agy,
 }
 
 /// A closed enum read openly: a known value, or the string of one this reader does not

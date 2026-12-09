@@ -194,7 +194,7 @@ impl HookAdapter for MvpHooks {
     fn rule(&self, agent: Agent) -> BindingRule {
         match agent {
             Agent::Claude => BindingRule::SessionId,
-            Agent::Codex => BindingRule::Ancestry,
+            Agent::Codex | Agent::Agy => BindingRule::Ancestry,
         }
     }
 

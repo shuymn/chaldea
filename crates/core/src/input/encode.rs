@@ -78,9 +78,12 @@ const UNSUPPORTED: Rejection = Rejection {
 enum Path {
     ClaudePaste,
     CodexPaste,
+    AgyPaste,
     WinKeys,
-    /// `Send` only.
+    /// Codex's, `Send` only.
     Positional,
+    /// agy's `-i`, `Send` only.
+    AgyPositional,
 }
 
 fn path(agent: Agent, encoding: InputEncoding, purpose: Purpose) -> Option<Path> {
@@ -89,8 +92,11 @@ fn path(agent: Agent, encoding: InputEncoding, purpose: Purpose) -> Option<Path>
         (Agent::Codex, InputEncoding::BracketedPaste, _) => Some(Path::CodexPaste),
         (Agent::Codex, InputEncoding::WinKeys, _) => Some(Path::WinKeys),
         (Agent::Codex, InputEncoding::Positional, Purpose::Send) => Some(Path::Positional),
+        (Agent::Agy, InputEncoding::BracketedPaste, _) => Some(Path::AgyPaste),
+        (Agent::Agy, InputEncoding::Positional, Purpose::Send) => Some(Path::AgyPositional),
         (Agent::Claude, InputEncoding::WinKeys | InputEncoding::Positional, _)
-        | (Agent::Codex, InputEncoding::Positional, Purpose::AttachPaste) => None,
+        | (Agent::Codex | Agent::Agy, InputEncoding::Positional, Purpose::AttachPaste)
+        | (Agent::Agy, InputEncoding::WinKeys, _) => None,
     }
 }
 
@@ -116,11 +122,11 @@ fn check_path(p: Path, purpose: Purpose, t: &str) -> Result<(), Rejection> {
     {
         return reject(RejectReason::ControlCharacter, Some(at));
     }
-    // 2. DEL on Codex's paste and on keys; C1 on Codex's paste.
+    // 2. DEL on Codex's and agy's pastes and on keys; C1 on those pastes.
     let lossy = |c: char| match p {
-        Path::CodexPaste => ('\u{7f}'..='\u{9f}').contains(&c),
+        Path::CodexPaste | Path::AgyPaste => is_del_or_c1(c),
         Path::WinKeys => c == '\u{7f}',
-        Path::ClaudePaste | Path::Positional => false,
+        Path::ClaudePaste | Path::Positional | Path::AgyPositional => false,
     };
     if let Some((at, _)) = t.char_indices().find(|&(_, c)| lossy(c)) {
         return reject(RejectReason::LossyText, Some(at));
@@ -161,21 +167,24 @@ fn check_path(p: Path, purpose: Purpose, t: &str) -> Result<(), Rejection> {
 }
 
 /// With `row = capabilities(agent, os)`: [`check`] on the row's PTY encoding, then the bytes
-/// of that encoding and, for `Send`, the submit after the row's `submit_delay`.
+/// of that encoding and, for `Send`, the submit after the row's `submit_delay`. A pair with no
+/// row is unsupported.
 pub fn encode(
     agent: Agent,
     os: HostOs,
     text: &str,
     purpose: Purpose,
 ) -> Result<Encoded, Rejection> {
-    encode_row(capabilities(agent, os), text, purpose)
+    encode_row(capabilities(agent, os).ok_or(UNSUPPORTED)?, text, purpose)
 }
 
 fn encode_row(row: &Capabilities, text: &str, purpose: Purpose) -> Result<Encoded, Rejection> {
     let p = path(row.agent(), row.pty_encoding(), purpose).ok_or(UNSUPPORTED)?;
     check_path(p, purpose, text)?;
     let bytes = match (p, purpose) {
-        (Path::ClaudePaste, _) | (Path::CodexPaste, Purpose::AttachPaste) => paste(text),
+        (Path::ClaudePaste | Path::AgyPaste, _) | (Path::CodexPaste, Purpose::AttachPaste) => {
+            paste(text)
+        }
         (Path::CodexPaste, Purpose::Send) => {
             // A space, the text, a space: each its own paste (§2.6).
             let mut out = paste(" ");
@@ -185,7 +194,7 @@ fn encode_row(row: &Capabilities, text: &str, purpose: Purpose) -> Result<Encode
         }
         (Path::WinKeys, _) => win_keys(text, purpose),
         // No bytes travel through the PTY for a positional prompt; no table row has it.
-        (Path::Positional, _) => return Err(UNSUPPORTED),
+        (Path::Positional | Path::AgyPositional, _) => return Err(UNSUPPORTED),
     };
     let submit = (purpose == Purpose::Send).then_some(Submit {
         delay: row.submit_delay(),
@@ -206,8 +215,14 @@ pub fn expected_prompt(agent: Agent, encoding: InputEncoding, text: &str) -> Opt
     Some(match p {
         Path::ClaudePaste => tab4(&nfc(claude_kept(&lf(text)).trim_end())),
         Path::CodexPaste => lf(text).trim().to_owned(),
+        Path::AgyPaste => {
+            tab4(&lf(text.trim_matches(|c| {
+                matches!(c, ' ' | '\t' | '\r' | '\n' | '\x0b' | '\x0c')
+            })))
+        }
         Path::WinKeys => lf(&compose_marks(text)),
         Path::Positional => lf(text),
+        Path::AgyPositional => text.to_owned(),
     })
 }
 
@@ -215,7 +230,7 @@ pub fn expected_prompt(agent: Agent, encoding: InputEncoding, text: &str) -> Opt
 /// form Claude 2.1.331 records (`fixtures/claude/2.1.331/README.md`), either
 /// [`expected_prompt`] or the wrapper around the text's line ends as LF, trailing whitespace
 /// removed, and each TAB as four spaces, with no NFC (DEL and C1 removed or kept: the captures cover neither in a
-/// wrapped paste); for Codex, exactly [`expected_prompt`]. `false` whenever `expected_prompt`
+/// wrapped paste); for Codex and agy, exactly [`expected_prompt`]. `false` whenever `expected_prompt`
 /// is `None`.
 #[must_use]
 pub fn prompt_matches(agent: Agent, encoding: InputEncoding, text: &str, recorded: &str) -> bool {

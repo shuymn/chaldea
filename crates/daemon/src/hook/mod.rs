@@ -132,6 +132,8 @@ fn refused_internal() -> JobError {
 struct PreRead {
     thread: ThreadId,
     launch: LaunchRow,
+    /// The session the launch resumes, when it is a resume (A1 D4).
+    resumed: Option<String>,
     delivery: Option<HookDelivery>,
     stored_max: u64,
 }
@@ -208,9 +210,8 @@ impl HookIngest {
             .clone()
             .try_acquire_many_owned(permits)
             .map_err(|_| ApiError::busy())?;
-        // 3. Body and the discriminating fields.
+        // 3. Body.
         let body = ctx.body_within(body, MAX_HOOK_BODY).await?;
-        let head = route::Head::from(payload::decode(&body));
         // 4. Pre-read.
         let sha = ctx
             .principal()
@@ -225,6 +226,8 @@ impl HookIngest {
         if let Some(d) = &pre.delivery {
             return Ok(reply(&d.first_reply));
         }
+        // The discriminating fields, in the dialect of the authenticated launch's agent.
+        let head = route::Head::from(payload::decode(&body, pre.launch.agent));
         // 5. Intake: the ordinal, the facts, and the pid wait's origin together.
         let intake::Taken {
             ticket,
@@ -269,7 +272,9 @@ impl HookIngest {
         };
         // 8. Binding order.
         let may_bind = !headers.truncated
-            && matches!(&head, route::Head::Hook(h) if h.is_session_start())
+            && matches!(&head, route::Head::Hook(h)
+                if payload::binding(pre.launch.agent, pre.resumed.as_deref(), h)
+                    == payload::Binding::Binds)
             && pre.launch.session_id.is_none();
         if may_bind {
             let order = self.order.clone();
@@ -422,8 +427,13 @@ fn pre_read(
     let Some(l) = tx.launch(launch)? else {
         return Ok(Err(ApiError::unauthorized()));
     };
+    let resumed = match tx.thread(thread)? {
+        Some(t) => route::resumed(&l, &t).map(str::to_owned),
+        None => None,
+    };
     Ok(Ok(PreRead {
         thread,
+        resumed,
         delivery: tx.hook_delivery(launch, emit)?,
         stored_max: tx.max_receipt_ordinal(launch)?,
         launch: l,

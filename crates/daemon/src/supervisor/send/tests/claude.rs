@@ -15,7 +15,7 @@ use chaldea_core::payload::{ApprovalOutcome, InputEncoding};
 use serde_json::{Value, json};
 
 use super::fixtures::{
-    Fixture, activity_json, decoded, fixture_at, fixtures_in, hook_with, metas_consistent,
+    Fixture, SNAKE, activity_json, decoded, fixture_at, fixtures_in, hook_with, metas_consistent,
     scrubbed_tree,
 };
 use super::flow::parts;
@@ -120,6 +120,7 @@ fn fixture_hygiene() {
     scrubbed_tree(Path::new(FIXTURES));
     metas_consistent(
         &fixtures(),
+        &SNAKE,
         &chaldea_core::launch::CLAUDE_HOOK_EVENTS,
         &corpus(),
         |at, f| {
@@ -253,6 +254,7 @@ fn claude_decoders(c: &mut crate::supervisor::SupervisorConfig) {
     c.decoders = Decoders {
         claude: Arc::new(ClaudeDecoder::default()),
         codex: Arc::new(FakeDecoder),
+        agy: Arc::new(FakeDecoder),
     };
 }
 
@@ -602,6 +604,7 @@ async fn version_in_raw_unknown() {
         c.decoders = Decoders {
             claude: Arc::new(ClaudeDecoder::default()),
             codex: Arc::new(FakeDecoder),
+            agy: Arc::new(FakeDecoder),
         };
         let argv = crate::supervisor::tests::version::fake_program(&[
             "--version-text",
@@ -831,6 +834,7 @@ async fn no_send_side_resolves_nothing() {
         c.decoders = Decoders {
             claude: Arc::new(ClaudeDecoder::default()),
             codex: Arc::new(FakeDecoder),
+            agy: Arc::new(FakeDecoder),
         };
         c.exit_steps.push(Arc::new(super::turn_order::RefuseExit));
     })
@@ -911,6 +915,7 @@ async fn parser_panic_is_schema_mismatch() {
         c.decoders = Decoders {
             claude: Arc::new(ClaudeDecoder::with_parse(boom)),
             codex: Arc::new(FakeDecoder),
+            agy: Arc::new(FakeDecoder),
         };
     })
     .await;

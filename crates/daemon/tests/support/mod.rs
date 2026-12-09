@@ -128,6 +128,69 @@ impl IdSource for CounterIds {
     }
 }
 
+/// Undoes schema v6 (agy in the `agent` checks): `proj_threads` and `proj_launches` rebuilt
+/// with v5's text, so a v6 database without agy threads reads as v5. Runs before
+/// `store_open`'s `V5_DOWN`.
+pub const V6_DOWN: &str = r#"
+PRAGMA foreign_keys = OFF;
+CREATE TEMP TABLE down_threads AS SELECT * FROM proj_threads;
+CREATE TEMP TABLE down_launches AS SELECT * FROM proj_launches;
+DROP TABLE proj_launches;
+DROP TABLE proj_threads;
+CREATE TABLE proj_threads (
+  thread_id         TEXT PRIMARY KEY,
+  agent             TEXT NOT NULL CHECK (agent IN ('claude', 'codex')),
+  cwd               TEXT NOT NULL,
+  workspace_id      TEXT NOT NULL,
+  parent_thread_id  TEXT,
+  role              TEXT NOT NULL CHECK (role IN ('standard', 'rescue')),
+  closed            INTEGER NOT NULL CHECK (closed IN (0, 1)),
+  process_state     TEXT NOT NULL CHECK (process_state IN ('starting', 'running', 'stopping', 'exited')),
+  turn_state        TEXT NOT NULL CHECK (turn_state IN ('unknown', 'idle', 'running', 'awaiting_approval')),
+  task_state        TEXT NOT NULL
+                    CHECK (task_state IN ('none', 'active', 'blocked', 'completed', 'failed', 'cancelled')),
+  attention         TEXT NOT NULL CHECK (json_valid(attention) AND json_type(attention) = 'array'),
+  current_launch_id TEXT,
+  session_id        TEXT,
+  transcript_path   TEXT,
+  registered_seq    INTEGER NOT NULL CHECK (registered_seq >= 1)
+, name TEXT) STRICT;
+CREATE INDEX proj_threads_name ON proj_threads (name, registered_seq) WHERE name IS NOT NULL;
+CREATE TABLE proj_launches (
+  launch_id            TEXT PRIMARY KEY,
+  thread_id            TEXT NOT NULL REFERENCES proj_threads (thread_id),
+  reserved_seq         INTEGER NOT NULL CHECK (reserved_seq >= 1),
+  expected_previous    TEXT,
+  agent                TEXT NOT NULL CHECK (agent IN ('claude', 'codex')),
+  argv_digest          TEXT NOT NULL,
+  manual               INTEGER NOT NULL CHECK (manual IN (0, 1)),
+  worktree_id          TEXT,
+  pid                  INTEGER,
+  start_time           TEXT,
+  pgid_or_job          TEXT,
+  cli_version          TEXT,
+  exit_code            INTEGER,
+  exit_signal          INTEGER,
+  exit_reason          TEXT CHECK (exit_reason IS NULL
+                                   OR exit_reason IN ('exit', 'stopped', 'spawn_failed', 'daemon_restart', 'unknown_after_crash')),
+  death_confirmed      INTEGER NOT NULL CHECK (death_confirmed IN (0, 1)),
+  death_method         TEXT,
+  session_id           TEXT,
+  readiness_seq        INTEGER,
+  readiness_evidence   TEXT CHECK (readiness_evidence IS NULL
+                                   OR readiness_evidence IN ('session_start', 'stop_settled', 'post_decision', 'owner_asserted')),
+  write_basis          TEXT CHECK (write_basis IS NULL OR json_valid(write_basis)),
+  last_write_seq       INTEGER,
+  last_human_write_seq INTEGER,
+  last_turn_start_seq  INTEGER
+) STRICT;
+INSERT INTO proj_threads SELECT * FROM temp.down_threads;
+INSERT INTO proj_launches SELECT * FROM temp.down_launches;
+DROP TABLE temp.down_threads;
+DROP TABLE temp.down_launches;
+PRAGMA user_version = 5;
+"#;
+
 #[must_use]
 pub fn config(path: PathBuf, clock: Arc<FixedClock>) -> StoreConfig {
     StoreConfig {

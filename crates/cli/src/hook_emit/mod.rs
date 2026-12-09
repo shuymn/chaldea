@@ -1,12 +1,15 @@
 //! `chaldea hook-emit <agent>` (hook-ingest §2.13): posts one hook payload from stdin to
 //! `CHALDEA_HOOK_URL` with one `emit_id`, retries within its budget, and always exits 0
-//! within 3 s with nothing on stdout or stderr.
+//! within 3 s with nothing on stdout or stderr. `chaldea hook-emit-agy`
+//! (`docs/design/a1-agy-adapter.md` D2, D8) is the same run for agy's global hook entry,
+//! posting only a hook of an agy launch of the gate's daemon that is not a tool round.
 //!
 //! Budget, from `T0` (the start of [`main`]): the watchdog exits at `T0 + 3000 ms`; stdin
 //! must reach EOF before `T0 + 1500 ms`; no attempt starts unless 300 ms remain before the
 //! work end `E = T0 + 2900 ms`. Attempt `k` has the absolute deadline `min(E, s_k + 1800 ms)`
 //! for `k = 1` and `min(E, s_k + 1000 ms)` for `k = 2, 3`, after a backoff of 0, 50, 100 ms.
 
+mod agy;
 mod client;
 mod env;
 mod watchdog;
@@ -98,6 +101,38 @@ pub(crate) fn main(args: &[OsString], stall: Stall) -> ! {
     let Some(body) = read_stdin(budget.stdin_end) else {
         host::exit_now(0)
     };
+    stalled(stall);
+    post(&env, agent_header(args), &body, budget)
+}
+
+/// `hook-emit-agy`: the run of §2.13 for agy, the origin check before anything is read and
+/// the filter before any connection; never returns, and exits 0 on every path.
+pub(crate) fn main_agy(stall: Stall) -> ! {
+    let t0 = Instant::now();
+    let budget = Budget::from(t0);
+    watchdog::start(budget.watchdog);
+    let gate = std::env::var_os(chaldea_core::launch::AGY_GATE);
+    if !agy::origin_ok(
+        gate.as_deref(),
+        std::process::id(),
+        &mut chaldea_pty_runtime::process::lookup,
+    ) {
+        host::exit_now(0)
+    }
+    let Some(env) = env::read() else {
+        host::exit_now(0)
+    };
+    let Some(body) = read_stdin(budget.stdin_end) else {
+        host::exit_now(0)
+    };
+    stalled(stall);
+    if agy::skips(&body) {
+        host::exit_now(0)
+    }
+    post(&env, Some("agy"), &body, budget)
+}
+
+fn stalled(stall: Stall) {
     match stall {
         Stall::Off => {}
         Stall::AfterStdin => {
@@ -106,9 +141,12 @@ pub(crate) fn main(args: &[OsString], stall: Stall) -> ! {
         }
         Stall::PanicAfterStdin => panic!("injected hook-emit panic"),
     }
-    let agent = agent_header(args);
+}
+
+/// Steps 3–5 of §2.13: the attempts of one request, then the exit.
+fn post(env: &Env, agent: Option<&str>, body: &Body, budget: Budget) -> ! {
     let request = Request {
-        env: &env,
+        env,
         agent,
         emit_id: uuid::Uuid::new_v4(),
         pid: std::process::id(),
