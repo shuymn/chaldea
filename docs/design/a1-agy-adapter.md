@@ -8,23 +8,23 @@ Real agy 1.5.27, macOS; history from `GET /api/events`. **Prerequisites:** D1's 
 
 | ID | Criterion | Real check |
 |---|---|---|
-| A1-1 | When `chaldea spawn --agent agy --prompt` with Japanese and emoji runs, the launch shall bind on `SessionStart`, the prompt end `acked` byte-equal, and the thread end `idle` with the assistant's text. | `spawn --prompt`; `wait --input`; history: `session_bound` (hook source), `acked`, `user_message.prompt` equal to the text, `readiness_observed` (`stop_settled`), an `assistant_message` (transcript source) equal to the screen's reply. |
+| A1-1 | When `spawn --agent agy` runs with a Japanese and emoji prompt, the launch shall bind on `SessionStart`, the prompt end `acked` byte-equal, the thread `idle` with the reply. | `spawn --prompt`; `wait --input`; history: `session_bound` (hook source), `acked`, `user_message.prompt` equal to the text, `readiness_observed` (`stop_settled`), an `assistant_message` (transcript source) equal to the screen's reply. |
 | A1-2 | When a prompt with Japanese, emoji, a decomposed mark, LF, and TAB is sent, it shall be recorded in D6's form and end `acked`. | `send` on A1-1's launch; `wait --input`; history as A1-1. |
-| A1-3 | When `chaldea resume --prompt` runs after a confirmed stop, the same conversation shall bind and the prompt, even one starting `--`, end `acked`. | `stop`; `resume --prompt="--version …"`; `wait --input`; history: `session_bound` (new launch, same session ID), `acked`, one new `assistant_message`, none repeated. |
-| A1-4 | While an `agy` Chaldea did not launch runs in a Claude thread or nested in an agy thread, the entry shall send no request. | With the installed entry and a receiver counting requests before authentication as the hook URL, a Claude thread and an agy thread each run `agy -p "reply ok"`: zero requests. Positive control: a direct agy launch with the gate set is counted. |
+| A1-3 | When `chaldea resume --prompt` runs after a confirmed stop, the same conversation shall bind and the prompt, even one starting `--`, end `acked`. | `stop`; `resume --prompt="--version …"`; `wait --input`; history: `death_confirmed` before; `session_bound` (new launch, same session ID), `acked`, `user_message.prompt` starting `--version`, one new `assistant_message`, none repeated. |
+| A1-4 | While an `agy` Chaldea did not launch runs in a Claude thread or nested in an agy thread, the entry shall send no request. | With the installed entry and a receiver counting requests before authentication as the hook URL, a Claude thread and an agy thread each run `agy -p "reply ok"`, an ungated probe hook proving the nested agy ran: zero requests with its conversation ID. Positive control: a direct agy launch is counted. |
 
 ## 2. Decisions
 
 | ID | Decision | Rejected |
 |---|---|---|
 | D1 | **Public** the owner adds the entry below to `~/.gemini/config/hooks.json` once, `<PINNED>` being the absolute path of a link they keep to the installed `chaldea` across upgrades (e.g. the install's `current/chaldea`). agy has no per-launch hook flag (README). Chaldea writes nothing under `~/.gemini`. | A checkout `.agents/hooks.json`; an executable named by the environment. |
-| D2 | **Gate and origin.** Launches scrub inherited `CHALDEA_*`; only agy launches set `CHALDEA_AGY_GATE` to the daemon's pid and start time. The shell runs the emitter only with a non-empty gate and an executable `<PINNED>`, always exiting 0 silently. `hook-emit agy` posts only when its parent is the hook shell (`sh`), whose parent's parent is the gate's pid with that start time (each launch is the daemon's child); any unreadable, missing, reparented, or mismatched link exits 0 before connecting. So an `agy` in a Claude thread (no gate) or nested in an agy launch sends nothing; daemon ancestry stays a second check. | A name walk (a renamed nested `agy` lets it pick the outer one). |
-| D3 | **Public** `Agent::Agy` (`agy`). Argv: fresh `-i <prompt>`; resume `--conversation <session> [-i <prompt>]` (`-i` takes even `--…`). Env: X1's plus `CHALDEA_AGY_GATE`; `ENV_SCRUB` adds `ANTIGRAVITY_CONVERSATION_ID`. A fresh `spawn` without a prompt is refused `bad_args` (mvp §8 D5); a promptless `resume` is manual. A migration admits `agy`. | A promptless spawn (nothing binds before the first prompt). |
+| D2 | **Gate and origin.** Launches scrub inherited `CHALDEA_*`; only agy launches set `CHALDEA_AGY_GATE` to the daemon's pid and start time. The shell runs the emitter only with a gate and an executable `<PINNED>`, exiting 0 silently. `hook-emit-agy`, a subcommand pre-A1 binaries reject, posts only when its parent is the hook shell (`sh`), whose parent's parent is the gate's pid with that start time (each launch is the daemon's child); any unreadable, missing, reparented, or mismatched link exits 0 before connecting. Daemon ancestry stays a second check. | A name walk (a renamed nested `agy` passes). |
+| D3 | **Public** `Agent::Agy` (`agy`). Argv: fresh `-i <prompt>`; resume `--conversation <session> [-i <prompt>]` (`-i` takes `--…`). Env: X1's plus `CHALDEA_AGY_GATE`; `ENV_SCRUB` adds `ANTIGRAVITY_CONVERSATION_ID`. A fresh `spawn` without a prompt is refused `bad_args` (mvp §8 D5); a promptless `resume` is manual. A migration admits `agy`. | A promptless spawn (nothing binds before the first prompt). |
 | D4 | **Binding** (rule `Ancestry`). The payload dialect follows the authenticated launch's agent; an explicit conflicting `X-Chaldea-Agent` is refused; an absent one passes. Fresh launches bind only on `SessionStart`; resumed ones only on an invocation-zero `PreInvocation` whose `conversationId` equals the `--conversation` session, another ID being `foreign_session` (launch stays unbound). A binding candidate needs a non-empty absolute `transcriptPath`, and the resume form a string `lastUserInput`; a malformed candidate is not one, so a later valid hook binds. One adapter predicate serves intake, routing, and promotion. **Public**: mvp §2.9, hook-ingest §2.2, §2.5, §2.7. | Any `PreInvocation` binding (another conversation could bind); the header choosing (unauthenticated). |
 | D5 | **Assistant text**: C1's tailer, agy parser. A `PLANNER_RESPONSE` with string `content` is an `assistant_message`, `created_at` `…:SSZ` written `…:SS.000Z`. Skipped: `USER_INPUT`, `GENERIC`, `SYSTEM_MESSAGE` with string `content`; `PLANNER_RESPONSE` with `tool_calls` and no `content`. Anything else is `raw_unknown` verbatim. Resume appends to the same file. | Hooks (none carries it). |
-| D6 | **Input**: `ESC[200~` text `ESC[201~`, CR after 300 ms; nothing while DECSET 2004 is off. DEL and C1 are `lossy_text`, as Codex's paste. Expected: positional, byte-equal; paste, CRLF and CR as LF, TAB as four spaces, leading and trailing ASCII whitespace removed, marks kept. Pastes led by `/` (no such command) or `!` reached the model as text (README): allowed. | Refusing TAB (here it is no key, unlike Windows Codex). |
+| D6 | **Input**: `ESC[200~` text `ESC[201~`, CR after 300 ms; nothing while DECSET 2004 is off. DEL and C1 are `lossy_text`, as Codex's paste. Expected: positional, byte-equal; paste, CRLF and CR as LF, TAB as four spaces, leading and trailing ASCII whitespace removed, marks kept. `/` and `!` pastes reached the model as text (README). | Refusing TAB (here it is no key, unlike Windows Codex). |
 | D7 | **Stop**: only `fullyIdle: true` with `continuationActive: false` (every capture) gives `stop_settled` evidence; another `Stop` is `raw_unknown`, no readiness. | Every `Stop` (a busy loop would open the gate). |
-| D8 | `hook-emit agy` skips only a complete, untruncated `PreInvocation` with valid routing fields and a positive integer `invocationNum` (a tool round), read through a minimal struct; any other shape is sent, so the daemon records it. | A no-event interpretation (every delivery appends an event). |
+| D8 | `hook-emit-agy` skips only a complete, untruncated `PreInvocation` with valid routing fields and a positive integer `invocationNum` (a tool round), read through a minimal struct; any other shape is sent, so the daemon records it. | A no-event interpretation (every delivery appends an event). |
 | D9 | Approval cards: **cannot**. No hook marks a dialog (README); the turn stays `running`; the owner answers in the terminal view. | A card from `PreToolUse` timing. |
 | D10 | **Public** Windows is unsupported: agy `spawn` and `resume` are refused `agent_unsupported` (400) before any reservation, resume's target check still first; the CLI defers to the daemon; `GET /api/adapters` omits agy. | — |
 
@@ -33,9 +33,9 @@ Real agy 1.5.27, macOS; history from `GET /api/events`. **Prerequisites:** D1's 
 ```json
 {
   "chaldea": {
-    "SessionStart": [{ "type": "command", "command": "[ \"$CHALDEA_AGY_GATE\" ] && [ -x '<PINNED>' ] && '<PINNED>' hook-emit agy >/dev/null 2>&1; exit 0", "timeout": 10 }],
-    "PreInvocation": [{ "type": "command", "command": "[ \"$CHALDEA_AGY_GATE\" ] && [ -x '<PINNED>' ] && '<PINNED>' hook-emit agy >/dev/null 2>&1; exit 0", "timeout": 10 }],
-    "Stop": [{ "type": "command", "command": "[ \"$CHALDEA_AGY_GATE\" ] && [ -x '<PINNED>' ] && '<PINNED>' hook-emit agy >/dev/null 2>&1; exit 0", "timeout": 10 }]
+    "SessionStart": [{ "type": "command", "command": "[ \"$CHALDEA_AGY_GATE\" ] && [ -x '<PINNED>' ] && '<PINNED>' hook-emit-agy >/dev/null 2>&1; exit 0", "timeout": 10 }],
+    "PreInvocation": [{ "type": "command", "command": "[ \"$CHALDEA_AGY_GATE\" ] && [ -x '<PINNED>' ] && '<PINNED>' hook-emit-agy >/dev/null 2>&1; exit 0", "timeout": 10 }],
+    "Stop": [{ "type": "command", "command": "[ \"$CHALDEA_AGY_GATE\" ] && [ -x '<PINNED>' ] && '<PINNED>' hook-emit-agy >/dev/null 2>&1; exit 0", "timeout": 10 }]
   }
 }
 ```
@@ -44,29 +44,29 @@ Real agy 1.5.27, macOS; history from `GET /api/events`. **Prerequisites:** D1's 
 
 ### AgyDecoder
 
-As X1's, `turn_ref` `None`: `SessionStart` → `SessionStart`; `PreInvocation` 0 → `PromptSubmitted` (`lastUserInput`); a D7 `Stop` → `Stop`; a `PreInvocation` without an integer `invocationNum`, or 0 without a string `lastUserInput` → `SchemaMismatch`; anything else → `Other`.
+As X1's, `turn_ref` `None`: `SessionStart` → `SessionStart`; `PreInvocation` 0 → `PromptSubmitted` (`lastUserInput`); a D7 `Stop` → `Stop`; a `PreInvocation` without a non-negative integer `invocationNum`, or 0 without a string `lastUserInput` → `SchemaMismatch`; anything else → `Other`.
 
 ## 3. Capability column (mvp §2.7)
 
-- Hook injection: **cannot** per launch; one global entry. Hook events: `SessionStart`, `PreInvocation`, `Stop`. Hook trust: checked by A1-1.
+- Hook injection: **cannot** per launch; one global entry. Hook events: `SessionStart`, `PreInvocation`, `Stop`. Hook trust: no prompt seen in the captures; A1-1 checks the global entry.
 - Session binding: D4. `readiness_evidence`: `stop_settle` mode (D7). Resume: `--conversation <session> [-i <prompt>]`.
 - First prompt: `-i <prompt>`, byte-equal. Text encoding and submit: D6. Counted writes: `input`, `human`, `reply` (`counts_replies` true). Extra flags: none.
 - Assistant text: transcript (D5). Approval cards (new row): **cannot**. Startup landmines: folder trust dialog. Env scrub: adds `ANTIGRAVITY_CONVERSATION_ID`. Windows: unsupported (D10).
 
 ## 4. Out of scope
 
-Tool hooks; interrupts (Esc sent no `Stop`); CLI version; PWA spawn form.
+Tool hooks; interrupts (Esc sends no `Stop`); CLI version; PWA spawn form.
 
 ## 5. Plan layer
 
 - D3's argv, env, refusals; D10's 400 from CLI and HTTP spawn and resume, zero reservations: `core::launch` goldens, Windows-mapped rig.
 - D1's command exits 0 silently for an unset gate and a missing, non-executable, or failing emitter: `sh -c` test.
-- `hook-emit agy` sends nothing for an unset gate, a broken chain, or a tool round; it sends malformed shapes, truncated bodies, and a launch's hook once: counting receiver, injected process table.
-- D4 binds atomically with interpretation, in receipt order; a wrong ID from the right process, or the reverse, is `foreign_session`; a malformed candidate then a valid one binds the valid one: route and intake tests.
+- `hook-emit-agy` sends nothing for an unset gate, a broken chain, a tool round, or a pre-A1 `<PINNED>`; it sends malformed shapes, truncated bodies, and a launch's hook once: counting receiver, injected process table.
+- D4 binds atomically with interpretation, in receipt order; a wrong ID from the right process, or the reverse, is `foreign_session`; a malformed candidate then a valid one binds the valid one; an omitted, matching, or conflicting `X-Chaldea-Agent`: route and intake tests.
 - Fixtures decode to their metas; X1's hygiene, malformed, panic claims; non-D7 `Stop`, no readiness: `send/tests/agy.rs`.
 - D6's bytes, no write with DECSET 2004 off, DEL/C1 refused; fixture prompts match, an unexpanded TAB, untrimmed space, composed mark, or positional CRLF as LF does not: `input_encode.rs`, writer test.
-- Across stop and resume (prefix, then append) old replies appear once, new ones on the resumed launch: `transcript` tests.
-- A fresh positional prompt, a PTY send, and a resumed positional prompt each reach `acked`; misleading PTY text moves no state; without hooks the launch stays unbound with `session_start_timeout`: send rig, agy launch.
+- Transcript excerpts give exactly their metas' events; across stop and resume (prefix, then append) old replies appear once, new ones on the resumed launch: `transcript` tests.
+- A fresh positional prompt, a PTY send, and a resumed positional prompt each reach `acked`; misleading PTY text moves no state; exit without `Stop` records `exited`; without hooks the launch stays unbound with `session_start_timeout`: send rig, agy launch.
 
 ## 6. Risks
 
@@ -75,9 +75,9 @@ Each shows as `session_start_timeout` unless noted.
 - `agy` resolves to the mise shim, not the launch pid: put the install directory first on `PATH`.
 - A wrapper between agy and the hook shell breaks D2's chain: hooks are dropped.
 - agy asks to review the global entry: the owner answers once.
-- agy self-updates (no known setting stops it): recapture per version.
+- agy self-updates (no known setting stops it): `agy --version`; recapture per version.
 - U+3000 at a paste's ends, or a pasted real command (`/quit`), is uncaptured: no ack, `unconfirmed`, never resent.
-- A pre-A1 `<PINNED>` runs no origin check or filter: tool rounds become `raw_unknown`; daemon ancestry still refuses nested hooks.
+- A pre-A1 `<PINNED>` rejects `hook-emit-agy`: hooks are dropped.
 
 ## 7. Slices
 
