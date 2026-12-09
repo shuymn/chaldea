@@ -385,6 +385,7 @@ fn named_ready() {
         let send = Verb::Send {
             thread: ThreadRef::Name(name("nosuch")),
             text: "hi".to_owned(),
+            command_id: None,
         };
         run_verb(c, None, send, o, e)
     });
