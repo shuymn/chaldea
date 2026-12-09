@@ -42,66 +42,11 @@ mod unix {
 
     use serde_json::Value;
 
-    use super::support::faults::{AGENT_PROGRAM, Labels, cmd};
-    use super::support::{
-        Proc, WAIT, fake_cli, kill_and_reap, request_complete, run_to_exit, state, term, wait_for,
+    use super::support::faults::Labels;
+    use super::support::role::{
+        Gate, chaldea, daemon, exact, prompt_of, quote, require, skill_dir, which,
     };
-
-    /// The skill's directory, put on the script's `PATH`.
-    fn skill_dir() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skills/chaldea-role")
-    }
-
-    /// `prog` on this process's `PATH`, or a failure naming it: the test never skips.
-    fn require(prog: &str) {
-        let found = std::env::var_os("PATH")
-            .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(prog).is_file()));
-        assert!(
-            found,
-            "{prog} is not on PATH: role_continue_script needs it"
-        );
-    }
-
-    /// `s` as one POSIX shell word.
-    fn quote(s: &str) -> String {
-        format!("'{}'", s.replace('\'', r"'\''"))
-    }
-
-    /// Runs `c` to its exit within [`WAIT`] (killed past it) with stdout and stderr in files:
-    /// exit code and both streams byte for byte, where a line reader would add a missing
-    /// final newline.
-    fn exact(c: &mut Command) -> (i32, String, String) {
-        let dir = tempfile::tempdir().unwrap();
-        let (o, e) = (dir.path().join("out"), dir.path().join("err"));
-        c.stdout(std::fs::File::create(&o).unwrap())
-            .stderr(std::fs::File::create(&e).unwrap());
-        let mut child = chaldea_daemon::lifecycle::spawn_locked(c).unwrap();
-        let end = std::time::Instant::now() + WAIT;
-        let status = loop {
-            if let Some(s) = child.try_wait().unwrap() {
-                break s;
-            }
-            if std::time::Instant::now() >= end {
-                kill_and_reap(&mut child);
-                panic!("{c:?} did not exit within {WAIT:?}");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        };
-        let read = |p: &Path| String::from_utf8(std::fs::read(p).unwrap()).unwrap();
-        (
-            status.code().expect("exited by a signal"),
-            read(&o),
-            read(&e),
-        )
-    }
-
-    /// `prog`'s path on this process's `PATH`.
-    fn which(prog: &str) -> PathBuf {
-        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-            .map(|d| d.join(prog))
-            .find(|p| p.is_file())
-            .unwrap_or_else(|| panic!("{prog} is not on PATH"))
-    }
+    use super::support::{state, term};
 
     /// The script's environment: the fixture `PATH` (the skill, then the wrapper's directory,
     /// then this process's), set inside the zsh command after its startup files ran, the
@@ -185,6 +130,7 @@ mod unix {
             c.args(["-c", &format!("export PATH=\"$ROLE_TEST_PATH\"; {line}")])
                 .env("ROLE_TEST_PATH", path)
                 .env("ZDOTDIR", &self.zdot)
+                .env("XDG_CONFIG_HOME", self.zdot.join("no-config"))
                 .env(chaldea_daemon::lifecycle::STATE_DIR_ENV, &self.state)
                 .env_remove("CHALDEA_AGENT_TOKEN")
                 .env_remove("CHALDEA_THREAD_ID")
@@ -292,64 +238,6 @@ mod unix {
         }
     }
 
-    /// The file that holds FakeCli's first `SessionStart` until the test creates it: a launch
-    /// is published before `spawn` answers, so creating it after the script returned keeps
-    /// the hook after the publication (as `supervisor_e2e`'s `SessionGate`).
-    struct Gate(tempfile::TempDir);
-
-    impl Gate {
-        fn file(&self) -> PathBuf {
-            self.0.path().join("open")
-        }
-        fn open(&self) {
-            std::fs::write(self.file(), b"").unwrap();
-        }
-        fn close(&self) {
-            std::fs::remove_file(self.file()).unwrap();
-        }
-    }
-
-    /// A foreground daemon whose agent program is FakeCli `echo` with the real emitter.
-    fn daemon(labels: &Labels, dir: &Path, gate: &Gate) -> (Proc, u16) {
-        let argv = vec![
-            fake_cli().to_string_lossy().into_owned(),
-            "--mode".to_owned(),
-            "echo".to_owned(),
-            "--emitter".to_owned(),
-            env!("CARGO_BIN_EXE_chaldea").to_owned(),
-            "--agent".to_owned(),
-            "claude".to_owned(),
-            "--session-start-gate".to_owned(),
-            gate.file().to_string_lossy().into_owned(),
-            "--max-life-secs".to_owned(),
-            "120".to_owned(),
-            "--".to_owned(),
-        ];
-        let json = serde_json::to_string(&argv).unwrap();
-        let p = Proc::spawn(&mut cmd(
-            labels,
-            dir,
-            &["daemon", "run"],
-            &[(AGENT_PROGRAM, OsStr::new(&json))],
-        ));
-        let port = p.serving();
-        (p, port)
-    }
-
-    /// The real `chaldea <args>` on the state directory: exit code, stdout as JSON, stderr.
-    fn chaldea(dir: &Path, args: &[&str]) -> (i32, Value, String) {
-        let mut c = super::support::chaldea(
-            args,
-            &[(chaldea_daemon::lifecycle::STATE_DIR_ENV, dir.as_os_str())],
-        );
-        let (code, out, err) = run_to_exit(&mut c);
-        (
-            code,
-            serde_json::from_str(out.trim()).unwrap_or(Value::Null),
-            err,
-        )
-    }
-
     fn argv(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| (*s).to_owned()).collect()
     }
@@ -366,34 +254,6 @@ mod unix {
             "the follow-up names the new thread and input"
         );
         (t, i)
-    }
-
-    /// Waits for the `user_message` of input `i` on `t` and returns its prompt text.
-    fn prompt_of(port: u16, token: &str, t: &str, i: &str) -> String {
-        let find = || {
-            let (status, body) = request_complete(
-                port,
-                "GET",
-                &format!("/api/events?stream_id=thread:{t}&limit=1000"),
-                token,
-                None,
-            );
-            assert_eq!(status, 200, "{body}");
-            let v: Value = serde_json::from_str(&body).unwrap();
-            v["events"].as_array().unwrap().iter().find_map(|e| {
-                (e["kind"] == "user_message" && e["payload"]["input_id"] == i).then(|| {
-                    e["payload"]["prompt"]["inline"]
-                        .as_str()
-                        .unwrap()
-                        .to_owned()
-                })
-            })
-        };
-        assert!(
-            wait_for(|| find().is_some()),
-            "no user_message for {i} on {t}"
-        );
-        find().unwrap()
     }
 
     /// The real `inspect <thread_ref> --json` output with its snapshot removed: what the CLI
@@ -426,9 +286,9 @@ mod unix {
         let d = state();
         let cwd = tempfile::tempdir().unwrap();
         let cwd_s = cwd.path().to_string_lossy().into_owned();
-        let gate = Gate(tempfile::tempdir().unwrap());
+        let gate = Gate::new();
         let env = Env::new(&d.path);
-        let (mut daemon1, port) = daemon(&labels, &d.path, &gate);
+        let (mut daemon1, port) = daemon(&labels, &d.path, &gate, None);
         let token = chaldea_daemon::lifecycle::read_owner_token(&d.path).unwrap();
 
         // The name alone with no thread: asks for the flags, through the real refusal line.
@@ -593,7 +453,7 @@ mod unix {
         }
 
         gate.close();
-        let (mut daemon2, port) = daemon(&labels, &d.path, &gate);
+        let (mut daemon2, port) = daemon(&labels, &d.path, &gate, None);
         env.clear();
         let (code, out, err) = env.run(&["r1"]);
         assert_eq!(code, 0, "{err}");
@@ -626,7 +486,7 @@ mod unix {
         // death, so the script prints the preview line and sends no spawn.
         term(daemon2.pid(), rustix::process::Signal::KILL);
         let _ = daemon2.wait();
-        let (mut daemon3, _) = daemon(&labels, &d.path, &gate);
+        let (mut daemon3, _) = daemon(&labels, &d.path, &gate, None);
         let (code, v, err) = chaldea(&d.path, &["inspect", &t2, "--json"]);
         assert_eq!(code, 0, "{err}");
         assert!(!v["snapshot"]["launch"]["exit_reason"].is_null(), "{v}");
