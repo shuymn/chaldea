@@ -68,4 +68,4 @@ FC: FakeCli/FakePty CI (macOS, Windows); M1: real Claude on macOS (Windows at M2
 | File descriptors run out. | Tailer log. | Ingest stalls and retries; bytes stay in the file. |
 | Lenient forms where captures do not cover a transform. | C1-5. | Two candidates ack none. |
 | Memory per line. | — | Values over 64 MiB spool (D14); a line holds at most about 192 MiB plus fixed buffers and a one-bit-per-container tokenizer stack. |
-| A resume before the old tailer's final read, or a line growing through it. | Tailer log. | The next tailer reads from the cursor. A line still being written may be stored as `partial_line`. |
+| A resume before the old tailer's final read, or a line growing through it. | Tailer log. | The next tailer reads from the cursor. A line still being written may be stored as `partial_line`. A reply line, Claude's or agy's, appended after the old launch's last poll and read only once the resumed launch is reserved is stored once under the resumed launch: not lost, not repeated. |
