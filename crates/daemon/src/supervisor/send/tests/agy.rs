@@ -18,6 +18,7 @@ use super::fixtures::{
     Fixture, Keys, decoded, fixture_at, fixtures_in, hook_with, metas_consistent, scrubbed_tree,
 };
 use super::flow::parts;
+use super::gate::stays_queued;
 use super::{Live, SRig};
 use crate::supervisor::send::agy::{AgyDecoder, Parsed, parse};
 use crate::supervisor::send::{Decoders, HookFact, SETTLE};
@@ -305,6 +306,46 @@ async fn main_path() {
     post(&rig, &live, "send-ja", "Stop-1").await;
     advance(&rig, &live, SETTLE).await;
     assert_eq!(count(&rig, &live, "stop_settled"), 2);
+    rig.stop().await;
+}
+
+/// D6: while DECSET 2004 is off an agy send on a ready launch stays `queued` and writes
+/// nothing; once it is on again the send is written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn paste_off_writes_nothing() {
+    let rig = mvp_rig().await;
+    let live = plain_turn(&rig).await;
+    rig.paste(&live, false).await;
+    let id = stays_queued(&rig, &live, "agy, 2004 off").await;
+    rig.paste(&live, true).await;
+    rig.pass(&live).await;
+    rig.until_input(id, InputState::Sent).await;
+    rig.stop().await;
+}
+
+/// D4: a hook buffered with `X-Chaldea-Agent` omitted keeps it omitted through the stored
+/// meta and is promoted at the binding: its prompt acks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn omitted_header_is_promoted() {
+    let rig = mvp_rig().await;
+    let prompt = sent("plain-turn", "PreInvocation-1");
+    let (live, v) = rig.spawn(Agent::Agy, Some(&prompt)).await;
+    let id = input_of(&v);
+    rig.paste(&live, true).await;
+    rig.until_input(id, InputState::Sent).await;
+    let mut h = hook_with(
+        &rig,
+        &live,
+        &fixture("plain-turn", "PreInvocation-1"),
+        &live.session,
+    );
+    h.agent = None;
+    assert_eq!(rig.post_for(&live, &h).await.status, 200);
+    assert_eq!(rig.launch(live.l).session_id, None);
+    assert_eq!(rig.input(id).state, InputState::Sent);
+    post(&rig, &live, "plain-turn", "SessionStart-1").await;
+    assert_eq!(rig.input(id).state, InputState::Acked);
+    assert_eq!(reasons(&rig, &live), [json!("unknown_event")]);
     rig.stop().await;
 }
 

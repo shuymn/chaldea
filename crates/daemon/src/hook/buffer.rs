@@ -169,5 +169,8 @@ mod tests {
         original.intake = None;
         let stored = serde_json::to_string(&original).unwrap();
         assert_eq!(Meta::parse(&stored).unwrap().intake, None);
+        original.agent_header = None;
+        let stored = serde_json::to_string(&original).unwrap();
+        assert_eq!(Meta::parse(&stored).unwrap().agent_header, None);
     }
 }
