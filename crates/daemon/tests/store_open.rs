@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use chaldea_core::ids::{IdempotencyKey, StreamId};
 use chaldea_daemon::store::{Checkpoint, OpenError, ReadError, Store, SubmitError};
 use rusqlite::{Connection, OpenFlags};
-use support::{FixedClock, T0, TestStore, config, registered, shutdown_checked, soon, thread};
+use support::{
+    FixedClock, T0, TestStore, V6_DOWN, config, registered, shutdown_checked, soon, thread,
+};
 
 const WAIT: Duration = Duration::from_secs(30);
 
@@ -153,7 +155,7 @@ fn refuses_newer_schema() {
             r,
             Err(OpenError::NewerSchema {
                 found: 99,
-                supported: 5
+                supported: 6
             })
         ),
         "{:?}",
@@ -172,7 +174,7 @@ fn refuses_altered_schema() {
         .execute_batch("DROP TRIGGER events_no_update")
         .unwrap();
     match open(&s.path()) {
-        Err(OpenError::SchemaMismatch { version: 5, names }) => {
+        Err(OpenError::SchemaMismatch { version: 6, names }) => {
             assert!(names.contains(&"events_no_update".to_owned()), "{names:?}");
         }
         other => panic!("{:?}", other.err()),
@@ -224,7 +226,7 @@ fn sqlite_version_is_bundled() {
     )]
     let info = s.read(|r| r.schema_info());
     assert_eq!(info.sqlite_version, "3.54.1");
-    assert_eq!(info.user_version, 5);
+    assert_eq!(info.user_version, 6);
     assert_eq!(info.application_id, 0x4348_4C44);
 }
 
@@ -572,6 +574,85 @@ fn dump_without_v4(path: &Path) -> Vec<(String, Vec<Vec<rusqlite::types::Value>>
     dump
 }
 
+/// A1 D3 (`docs/design/a1-agy-adapter.md`): v5 opens as v6 with its rows kept and admits agy.
+#[test]
+fn v5_upgrades_to_v6() {
+    use chaldea_core::ids::{Actor, Agent};
+    use chaldea_core::payload::{
+        Content, Encoding, InputCreated, InputEncoding, InputInitialState, InputOrigin,
+    };
+    use support::{bound_thread, event, input, launch};
+
+    let mut s = TestStore::new();
+    let epoch = s.store().epoch().clone();
+    bound_thread(&s, thread(1), launch(1), None);
+    let mut named = registered(thread(2), false);
+    if let chaldea_core::event::TypedEvent::ThreadRegistered(r) = &mut named.event {
+        r.agent = Agent::Codex;
+        r.name = Some("ops".parse().unwrap());
+    }
+    s.append(vec![named]).unwrap();
+    s.append(vec![event(
+        StreamId::Thread(thread(1)),
+        "input:1",
+        chaldea_core::event::TypedEvent::InputCreated(InputCreated {
+            input_id: input(1),
+            launch_id: Some(launch(1)),
+            initial_state: InputInitialState::Queued,
+            text: Content::Inline {
+                inline: "hi".into(),
+                encoding: Encoding::Utf8,
+            },
+            encoding: InputEncoding::BracketedPaste,
+            origin: InputOrigin::Cli,
+            created_by: Actor::Human,
+        }),
+    )])
+    .unwrap();
+    s.shutdown();
+    let raw = Connection::open(s.path()).unwrap();
+    raw.execute_batch(V6_DOWN).unwrap();
+    let refused = raw.execute(
+        "UPDATE proj_threads SET agent = 'agy' WHERE thread_id = ?1",
+        [thread(1).to_string()],
+    );
+    assert!(refused.is_err(), "v5 admitted agy");
+    drop(raw);
+    let before = support::http::dump(&s.path());
+
+    s.reopen();
+    #[allow(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method path is not general over the lifetime"
+    )]
+    let info = s.read(|r| r.schema_info());
+    assert_eq!(
+        (info.user_version, info.projection_version.as_str()),
+        (6, "4")
+    );
+    assert_eq!(s.store().epoch(), &epoch);
+    assert_eq!(support::http::dump(&s.path()), before, "a v5 row changed");
+    let raw = Connection::open(s.path()).unwrap();
+    let mut fk = raw.prepare("PRAGMA foreign_key_check").unwrap();
+    assert_eq!(fk.query([]).unwrap().next().unwrap().map(|_| ()), None);
+    drop(fk);
+    drop(raw);
+    let diff = s.run(|tx| Ok(tx.verify_projections()?)).unwrap();
+    assert!(diff.is_empty(), "{diff:?}");
+    let mut agy = registered(thread(3), false);
+    if let chaldea_core::event::TypedEvent::ThreadRegistered(r) = &mut agy.event {
+        r.agent = Agent::Agy;
+    }
+    s.append(vec![agy]).unwrap();
+    #[allow(
+        clippy::redundant_closure_for_method_calls,
+        reason = "the method path is not general over the lifetime"
+    )]
+    let threads = s.read(|r| r.threads());
+    let agents: Vec<Agent> = threads.iter().map(|t| t.agent).collect();
+    assert_eq!(agents, [Agent::Claude, Agent::Codex, Agent::Agy]);
+}
+
 /// R2 (`docs/design/r2-role-tag.md` D1, event-store §2.4): a v4 database at projection
 /// version 3 opens as v5 at projection version 4, rebuilding the projections from its events.
 /// The epoch, every event, and the unnamed threads survive, with no name.
@@ -587,7 +668,7 @@ fn v4_upgrades_to_v5() {
     Connection::open(s.path())
         .unwrap()
         .execute_batch(&format!(
-            "{V5_DOWN} UPDATE meta SET value = '3' WHERE key = 'projection_version'"
+            "{V6_DOWN} {V5_DOWN} UPDATE meta SET value = '3' WHERE key = 'projection_version'"
         ))
         .unwrap();
     let before = support::http::dump(&s.path());
@@ -600,7 +681,7 @@ fn v4_upgrades_to_v5() {
     let info = s.read(|r| r.schema_info());
     assert_eq!(
         (info.user_version, info.projection_version.as_str()),
-        (5, "4")
+        (6, "4")
     );
     assert_eq!(s.store().epoch(), &epoch);
     let after = dump_without_v5(&s.path());
@@ -654,13 +735,13 @@ fn v3_upgrades_to_v4() {
     s.shutdown();
     Connection::open(s.path())
         .unwrap()
-        .execute_batch(&format!("{V5_DOWN} {V4_DOWN}"))
+        .execute_batch(&format!("{V6_DOWN} {V5_DOWN} {V4_DOWN}"))
         .unwrap();
     let before = support::http::dump(&s.path());
 
     s.reopen();
     assert_eq!(dump_without_v4(&s.path()), before, "a v3 row changed");
-    assert_eq!(s.read(|r| Ok(r.schema_info()?.user_version)), 5);
+    assert_eq!(s.read(|r| Ok(r.schema_info()?.user_version)), 6);
     for (sha, bytes, media) in blobs {
         let (exists, body) =
             s.read(move |r| Ok((r.blob_ref_exists(stream, &sha)?, r.blob(stream, &sha)?)));
@@ -741,7 +822,7 @@ fn v1_upgrades_to_v2() {
     Connection::open(s.path())
         .unwrap()
         .execute_batch(&format!(
-            "{V5_DOWN} {V4_DOWN} DROP TRIGGER events_session_bound_once; {V3_DOWN} \
+            "{V6_DOWN} {V5_DOWN} {V4_DOWN} DROP TRIGGER events_session_bound_once; {V3_DOWN} \
              PRAGMA user_version = 1"
         ))
         .unwrap();
@@ -749,7 +830,7 @@ fn v1_upgrades_to_v2() {
 
     s.reopen();
     assert_eq!(dump_without_v4(&s.path()), before, "a v1 row changed");
-    assert_eq!(s.read(|r| Ok(r.schema_info()?.user_version)), 5);
+    assert_eq!(s.read(|r| Ok(r.schema_info()?.user_version)), 6);
     let diff = s.run(|tx| Ok(tx.verify_projections()?)).unwrap();
     assert!(diff.is_empty(), "{diff:?}");
     // The v2 trigger is in force: a second binding of l1 is refused.
@@ -855,7 +936,7 @@ fn v2_upgrades_to_v3() {
     Connection::open(s.path())
         .unwrap()
         .execute_batch(&format!(
-            "{V5_DOWN} {V4_DOWN} {V3_DOWN} PRAGMA user_version = 2; \
+            "{V6_DOWN} {V5_DOWN} {V4_DOWN} {V3_DOWN} PRAGMA user_version = 2; \
              UPDATE meta SET value = '1' WHERE key = 'projection_version'; \
              UPDATE proj_launches SET last_write_seq = 999"
         ))
@@ -868,7 +949,7 @@ fn v2_upgrades_to_v3() {
     let info = s.read(|r| r.schema_info());
     assert_eq!(
         (info.user_version, info.projection_version.as_str()),
-        (5, "4")
+        (6, "4")
     );
     let diff = s.run(|tx| Ok(tx.verify_projections()?)).unwrap();
     assert!(diff.is_empty(), "{diff:?}");

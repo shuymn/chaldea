@@ -1041,7 +1041,7 @@ async fn basis_classes() {
                     "post_decision",
                     "owner_asserted",
                 ],
-                Agent::Codex => &["stop_settled", "post_decision", "owner_asserted"],
+                Agent::Codex | Agent::Agy => &["stop_settled", "post_decision", "owner_asserted"],
             };
             for kind in kinds {
                 for highest in [OriginClass::Input, OriginClass::Human] {

@@ -15,7 +15,7 @@ pub(crate) const AGENT: &str = "x-chaldea-agent";
 pub(crate) const EMITTER_VERSION: &str = "x-chaldea-emitter-version";
 pub(crate) const BODY_TRUNCATED: &str = "x-chaldea-body-truncated";
 
-/// Recorded for an absent or empty agent or version.
+/// Recorded for an absent or empty version.
 pub(crate) const UNKNOWN: &str = "unknown";
 
 /// The request's `X-Chaldea-*` values.
@@ -28,8 +28,9 @@ pub(crate) struct HookHeaders {
     pub(crate) emitter_pid: Option<u32>,
     /// A hyphenated UUID; `None` otherwise (row 4 treats both alike).
     pub(crate) thread: Option<ThreadId>,
-    /// As sent, or `unknown`; recorded only.
-    pub(crate) agent: String,
+    /// As sent; `None` when absent or empty. Only a value other than `agy` on an agy launch
+    /// decides anything (§2.7 row 2).
+    pub(crate) agent: Option<String>,
     /// As sent, or `unknown`; recorded only.
     pub(crate) emitter_version: String,
     /// `X-Chaldea-Body-Truncated: 1`.
@@ -86,9 +87,11 @@ pub(crate) fn parse(h: &HeaderMap) -> Result<HookHeaders, ApiError> {
         .and_then(|a| u8::try_from(a).ok());
     let emitter_pid = text(h, EMITTER_PID)?.and_then(decimal).filter(|p| *p >= 1);
     let thread = text(h, THREAD_ID)?.and_then(hyphenated_uuid).map(ThreadId);
-    let recorded = |v: Option<&str>| v.filter(|s| !s.is_empty()).unwrap_or(UNKNOWN).to_owned();
-    let agent = recorded(text(h, AGENT)?);
-    let emitter_version = recorded(text(h, EMITTER_VERSION)?);
+    let agent = text(h, AGENT)?.filter(|s| !s.is_empty()).map(str::to_owned);
+    let emitter_version = text(h, EMITTER_VERSION)?
+        .filter(|s| !s.is_empty())
+        .unwrap_or(UNKNOWN)
+        .to_owned();
     let truncated = text(h, BODY_TRUNCATED)? == Some("1");
     Ok(HookHeaders {
         emit_id,
@@ -141,7 +144,7 @@ mod tests {
                 attempt: Some(2),
                 emitter_pid: Some(4242),
                 thread: Some(ThreadId(Uuid::parse_str(ID).unwrap())),
-                agent: "codex".into(),
+                agent: Some("codex".into()),
                 emitter_version: "0.1.0".into(),
                 truncated: true,
             }
@@ -150,7 +153,7 @@ mod tests {
         assert_eq!(minimal.attempt, None);
         assert_eq!(minimal.emitter_pid, None);
         assert_eq!(minimal.thread, None);
-        assert_eq!(minimal.agent, UNKNOWN);
+        assert_eq!(minimal.agent, None);
         assert_eq!(minimal.emitter_version, UNKNOWN);
         assert!(!minimal.truncated);
 
@@ -213,8 +216,8 @@ mod tests {
         ]))
         .unwrap();
         assert_eq!(
-            (empty.agent.as_str(), empty.emitter_version.as_str()),
-            (UNKNOWN, UNKNOWN)
+            (empty.agent, empty.emitter_version.as_str()),
+            (None, UNKNOWN)
         );
     }
 }

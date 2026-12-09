@@ -94,7 +94,7 @@ impl HostOs {
 /// use chaldea_core::ids::Agent;
 /// use chaldea_core::payload::InputEncoding;
 ///
-/// let mut r = *capabilities(Agent::Codex, HostOs::Macos);
+/// let mut r = *capabilities(Agent::Codex, HostOs::Macos).unwrap();
 /// r.pty_encoding = InputEncoding::Positional;
 /// ```
 ///
@@ -200,8 +200,9 @@ impl Capabilities {
 }
 
 /// Every row, in the order `(Claude, Macos)`, `(Claude, Windows)`, `(Codex, Macos)`,
-/// `(Codex, Windows)`. [`capabilities`] returns the same rows.
-pub const CAPABILITIES: [Capabilities; 4] = [
+/// `(Codex, Windows)`, `(Agy, Macos)`. [`capabilities`] returns the same rows; `(Agy,
+/// Windows)` has none (`docs/design/a1-agy-adapter.md` D10).
+pub const CAPABILITIES: [Capabilities; 5] = [
     Capabilities::new(
         Agent::Claude,
         HostOs::Macos,
@@ -234,17 +235,28 @@ pub const CAPABILITIES: [Capabilities; 4] = [
         SUBMIT_DELAY,
         true,
     ),
+    Capabilities::new(
+        Agent::Agy,
+        HostOs::Macos,
+        InputEncoding::BracketedPaste,
+        InputEncoding::Positional,
+        SUBMIT_DELAY,
+        true,
+    ),
 ];
 
-/// The row of `(agent, os)`. Exhaustive over both enums: a new variant fails to compile until
-/// it has a row.
+/// The row of `(agent, os)`; `None` for a pair the host does not run, which `spawn` and
+/// `resume` refuse `agent_unsupported` before any reservation. Exhaustive over both enums: a
+/// new variant fails to compile until it has a row or is declared unsupported.
 #[must_use]
-pub fn capabilities(agent: Agent, os: HostOs) -> &'static Capabilities {
+pub fn capabilities(agent: Agent, os: HostOs) -> Option<&'static Capabilities> {
     match (agent, os) {
-        (Agent::Claude, HostOs::Macos) => &CAPABILITIES[0],
-        (Agent::Claude, HostOs::Windows) => &CAPABILITIES[1],
-        (Agent::Codex, HostOs::Macos) => &CAPABILITIES[2],
-        (Agent::Codex, HostOs::Windows) => &CAPABILITIES[3],
+        (Agent::Claude, HostOs::Macos) => Some(&CAPABILITIES[0]),
+        (Agent::Claude, HostOs::Windows) => Some(&CAPABILITIES[1]),
+        (Agent::Codex, HostOs::Macos) => Some(&CAPABILITIES[2]),
+        (Agent::Codex, HostOs::Windows) => Some(&CAPABILITIES[3]),
+        (Agent::Agy, HostOs::Macos) => Some(&CAPABILITIES[4]),
+        (Agent::Agy, HostOs::Windows) => None,
     }
 }
 
@@ -252,7 +264,7 @@ pub fn capabilities(agent: Agent, os: HostOs) -> &'static Capabilities {
 mod tests {
     use super::*;
 
-    const AGENTS: [Agent; 2] = [Agent::Claude, Agent::Codex];
+    const AGENTS: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Agy];
     const OSES: [HostOs; 2] = [HostOs::Macos, HostOs::Windows];
 
     /// Every row on every host, so a `cfg` choice fails on the other CI runner.
@@ -282,9 +294,10 @@ mod tests {
                 true,
             ),
             (Agent::Codex, HostOs::Windows, WinKeys, Positional, true),
+            (Agent::Agy, HostOs::Macos, BracketedPaste, Positional, true),
         ];
         for (agent, os, pty, first, replies) in want {
-            let r = capabilities(agent, os);
+            let r = capabilities(agent, os).unwrap();
             assert_eq!(
                 (
                     r.agent(),
@@ -305,12 +318,14 @@ mod tests {
         let mut from_match = Vec::new();
         for agent in AGENTS {
             for os in OSES {
-                let r = capabilities(agent, os);
-                assert_eq!((r.agent(), r.os()), (agent, os));
-                from_match.push(*r);
+                if let Some(r) = capabilities(agent, os) {
+                    assert_eq!((r.agent(), r.os()), (agent, os));
+                    from_match.push(*r);
+                }
             }
         }
         assert_eq!(from_match, CAPABILITIES);
+        assert_eq!(capabilities(Agent::Agy, HostOs::Windows), None);
     }
 
     #[test]

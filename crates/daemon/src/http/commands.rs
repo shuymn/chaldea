@@ -164,7 +164,9 @@ fn handler_code(code: ErrorCode) -> Option<HandlerCode> {
         | ErrorCode::KeyNotWritten
         | ErrorCode::InputState
         | ErrorCode::UnitRunning => at(StatusCode::CONFLICT),
-        ErrorCode::PromptRejected | ErrorCode::PromptTooLarge => at(StatusCode::BAD_REQUEST),
+        ErrorCode::PromptRejected | ErrorCode::PromptTooLarge | ErrorCode::AgentUnsupported => {
+            at(StatusCode::BAD_REQUEST)
+        }
         // A stop that could not take its launch in time; nothing changed.
         ErrorCode::LaunchBusy => at(StatusCode::GATEWAY_TIMEOUT),
         // Routing, framing, method, and authentication: the outer layer and the guard.
