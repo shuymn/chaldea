@@ -49,6 +49,10 @@ fn main() {
             run: send_then_wait_turn,
         },
         Case {
+            name: "subagent_tool_hooks_settle",
+            run: subagent_tool_hooks_settle,
+        },
+        Case {
             name: "wait_needs_owner_on_card",
             run: wait_needs_owner_on_card,
         },
@@ -552,6 +556,74 @@ fn send_then_wait_turn() {
     let out: Value = serde_json::from_str(wait.stdout().trim()).unwrap();
     assert_eq!(out["turn_state"], "idle", "{out}");
     assert_eq!(out["process_state"], "running", "{out}");
+    assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
+}
+
+/// C1-15: a turn whose `Stop` is followed by a background subagent's tool hooks, through the
+/// real emitter, settles, and the live launch then takes the next prompt.
+fn subagent_tool_hooks_settle() {
+    let labels = Labels::new();
+    let d = state();
+    let cwd = tempfile::tempdir().unwrap();
+    let emitter = env!("CARGO_BIN_EXE_chaldea");
+    let gate = SessionGate::new();
+    let [flag, path] = gate.args();
+    let stop = tempfile::tempdir().unwrap();
+    let stop_gate = stop.path().join("stop");
+    let stop_arg = stop_gate.to_string_lossy().into_owned();
+    let (mut daemon, port, rx) = claude_daemon(
+        &labels,
+        &d.path,
+        &[
+            "--mode",
+            "echo",
+            "--emitter",
+            emitter,
+            "--agent",
+            "claude",
+            "--directives",
+            &flag,
+            &path,
+            "--stop-gate",
+            &stop_arg,
+        ],
+    );
+    let (t, _) = spawn_claude(&labels, &d.path, cwd.path(), None);
+    gate.open();
+    emitted_ok(&rx, "SessionStart");
+    let token = chaldea_daemon::lifecycle::read_owner_token(&d.path).unwrap();
+    events_of(port, &token, &t, "readiness_observed", 1);
+    std::fs::write(&stop_gate, b"").unwrap();
+    sent_and_acked(&labels, &d.path, port, &token, &t, "@fake subagent", 1);
+    for e in ["UserPromptSubmit", "Stop", "PreToolUse", "PostToolUse"] {
+        emitted_ok(&rx, e);
+    }
+    let ready = events_of(port, &token, &t, "readiness_observed", 2);
+    assert_eq!(
+        ready[1]["payload"]["evidence"], "stop_settled",
+        "{}",
+        ready[1]
+    );
+    let all = envelopes(port, &token, &t);
+    let seq = |e: &Value| e["seq"].as_u64().unwrap();
+    let stopped = of_kind(&all, "status_changed")
+        .into_iter()
+        .find(|e| e["payload"]["cause"] == "turn_stopped")
+        .map(seq)
+        .unwrap();
+    let activity: Vec<u64> = of_kind(&all, "tool_activity")
+        .into_iter()
+        .map(seq)
+        .collect();
+    assert_eq!(activity.len(), 2, "{all:?}");
+    assert!(
+        activity.iter().all(|&s| stopped < s && s < seq(&ready[1])),
+        "{all:?}"
+    );
+    std::fs::write(&stop_gate, b"").unwrap();
+    sent_and_acked(&labels, &d.path, port, &token, &t, "again", 2);
+    emitted_ok(&rx, "UserPromptSubmit");
+    emitted_ok(&rx, "Stop");
     assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
 }
 
