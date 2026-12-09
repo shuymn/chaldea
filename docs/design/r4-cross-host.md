@@ -1,82 +1,92 @@
-# R4: Cross-Host Addressing
+# R4: Cross-Host Roles
 
-R4 makes arch §1 scenario 3 hold: from the Mac, the owner continues and answers a role on another host (the Windows verifier), whose own `chaldea` and store resolve the thread and check the grant.
+R4 makes arch §1 scenario 3 hold: from the Mac, the owner asks the Windows verifier to continue and answers it. The core gains two CLI flags meaningful on one host; everything remote is SSH plus the `chaldea-role` scripts.
 
-Status: proposed; Q1 (D1–D2) and Q2 (D3–D5) are open.
+Status: proposed. Transport is SSH (owner decision D-4c21): the owning host's `chaldea` runs under the owner's SSH login, its token never leaves it, and any process running as the owner on the Mac (agents included) can act as the owner there.
 
-## 1. Facts (2026-12-09, the tested SSH configuration)
+## 1. Requirements
 
-SSH key login works; no Chaldea firewall rule or overlay exists. The Windows SSH shell, PowerShell 5.1, drops `"` from native argv but passed stdin and stdout byte for byte; a command took 0.7 s.
-
-## 2. Decisions
-
-**D1. Transport: framed exec over SSH** (Q1). Each invocation is one SSH session running `chaldea remote`, framed on stdio (D3); the remote CLI reaches its daemon on loopback as today. Under the same store limit (§6), it keeps the owner token on Windows with no local forward; an **SSH tunnel** would reuse HTTP framing but needs a token copy on the Mac and a tunnel lifecycle, winning only if Windows cannot run a matching `chaldea` over SSH. Rejected: a **LAN listener** (TLS, firewall, a `Host` change); an **overlay** (none installed).
-
-**D2. Accepted authority** (Q1). Any Mac process that can use the owner's SSH key has the Windows account's authority, whatever Chaldea checks. Refusing `--ssh` and `recover` in a launch context (any launch variable set, even empty) only prevents accidents. Enforced isolation needs a credential agents cannot use; neither transport has one.
-
-**D3. Interface** (Q2, public CLI):
-
-- **`chaldea remote`** (on the owning host). Its first frame, flushed before it reads stdin, is a **ready frame** `{v: 1, epoch}` (mvp §2.4), or, with no serving daemon, a `posted: false` reply. It reads one request `{v: 1, epoch, command_id, verb, args}` and makes zero POSTs if it is cut, oversized, invalid, or of another `epoch`. It runs the verb with the frame's `command_id` on every attempt and replies `{v: 1, posted, final, exit, stdout, stderr}`. `posted` comes from the HTTP write path: once any attempt may have written a POST, later failures, 408s, or refusals never clear it. `final` means a stored result or a terminal receipt. Stdout carries only frames: a decimal length, newline, and that many JSON bytes (≤ 8 MiB).
-- **`chaldea --ssh <destination> --epoch <epoch> <verb> …`** (on the Mac) for `inspect`, `spawn`, `send`, `wait`. It runs `ssh -T -a -x -S none -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o LogLevel=ERROR -- <destination> chaldea remote` and writes nothing before a ready frame with that `epoch`. `spawn` needs an explicit `--cwd`, sent verbatim (the remote refuses a relative one); `send @<name>` resolves the name in a separate routed read, so the frame holds the thread id. `--ssh <destination> ready` prints the `epoch`.
-- **`chaldea recover <record>`** (D5).
-- **Skill:** `${XDG_CONFIG_HOME:-$HOME/.config}/chaldea-role/hosts` holds `<name> <destination> <epoch>` lines; a malformed or duplicate line, an unreadable file, or a destination starting with `-` fails mapped commands; unmapped is R2. `role-run <name> <verb> …` runs through the route; `role-run recover` runs `chaldea recover`. Rejected: a daemon registry (host-first core routing).
-
-**D4. Outcomes** of a first invocation:
-
-| Caller saw | Exit | Record |
+| Requirement | Guarantee | Met by |
 |---|---|---|
-| No ready frame (connection, host key, missing `chaldea`, stray output), another `epoch`, an early `posted: false` reply (its stderr shown), or an unsaved record | 1, naming the destination | none |
-| A `posted: false` reply, or a read without a final reply | 1, or the reply's exit | deleted |
-| A validated `final: true` reply | its native exit | deleted |
-| Anything else after release (a cut or invalid reply; `posted` without `final`), whatever the SSH exit | 4, printing `role-run recover <record>` | kept |
+| Addressed by role, not host | `role-continue verifier`, `role-send verifier <text>` | The hosts line (D3) maps the name to an SSH destination. |
+| Runs on the role's registered host and checkout | Last thread's host, agent, path | Host from the hosts line; agent and path from the owning daemon's registration, read over SSH (R2 D6). |
+| Unreachable before dispatch | Visible failure; zero launches anywhere | The script reads first (D4); any failure before the write starts exits 1, "nothing sent". No local `chaldea` runs for a mapped name. |
+| Lost after acceptance | Unknown; recovered with the same `command_id` on that host only | The script exits 4 printing the exact rerun (D1, D2), which receipts replay (mvp §2.4). No automatic resend. |
+| Prompt intact (Japanese, emoji) | The owning host receives the caller's exact bytes | The prompt crosses as a file (sftp), complete or failed, read by `--prompt-file` (D2); no user text crosses a remote shell. |
+| Localhost and grant checks | Unchanged | The remote `chaldea` uses its own daemon on loopback and owner token. |
+| The answer comes back | The role's report reaches the caller | The caller runs the printed `wait` over SSH, a read. |
 
-No unattended replay: the remote CLI retries its daemon with the same `command_id` to its cutoff, as today; then only the owner's `recover` resends, never elsewhere.
+## 2. Core additions
 
-**D5. Recovery record.** Before releasing a `spawn` or `send`, the CLI atomically writes `<state dir>/recovery/<command_id>.json` (0600): the destination, its saved SSH configuration (`ssh -G` user, hostname, port, host-key alias), `epoch`, and the exact request frame, prompt text included. `recover`, under the launch-context guard, sends the byte-identical frame only while that configuration, strict host-key verification, and the enrolled `epoch` hold. It keeps the record unless the original write is settled: deleted only on its stored result, or on `unknown_after_crash`, reported as an unknown effect with replay stopped. Receipts (mvp §2.4): completed replays; running is retried; none executes once there; another body or token conflicts only when a receipt exists, settling nothing.
+Both are CLI flags with a reason on one host; neither knows SSH, hosts, or roles, and neither exists today.
 
-**D6. Scope.** Only D3's verbs are routed. `role-continue` routes `inspect` and `spawn`, keeps R2's branches, and prints the routed `wait`; for a mapped role's live or unconfirmed thread it prefixes R2's hint with `on <destination>:` (smaller than routing `stop`).
+**D1. `--command-id <uuid>` on `spawn` and `send`.** Local meaning: a caller that lost a command's answer (CLI killed, exit 4, script crashed) reruns it with the same id and gets the stored result, `in_progress`, or `unknown_after_crash` (mvp §2.4), never a second effect. Other arguments under the same id get 409 `conflict` (exit 1, no effect). A non-canonical UUID is exit 2 before any request. Not on `resume`: its CLI reads the current launch each run, so a rerun after success would conflict.
 
-## 3. Acceptance criteria
+**D2. `--prompt-file <path>` on `spawn`, `send`, and `resume`.** The prompt is the file's exact bytes. Local meaning: a long or quote-heavy prompt need not pass through a shell or the Windows 32,767-character command line (`MAX_PROMPT_BYTES` is 256 KiB). It is read before the first request; an unreadable file, invalid UTF-8, over `MAX_PROMPT_BYTES`, or combined with `--prompt` or `send`'s text is exit 2 with no request.
 
-One CLI-only run: current builds, `verifier` enrolled, Claude Code and a role checkout on Windows. Windows checks run `chaldea` there, not through the route.
+## 3. The scripts
 
-| ID | Criterion (EARS) | Source | Check |
-|---|---|---|---|
-| R4-1 | When the owner runs `role-continue verifier --agent claude --cwd <checkout> --prompt <p>`, a thread `verifier` shall start on Windows there, none on the Mac. | arch §1 sc. 3 | Windows thread, `cwd`; Mac threads. |
-| R4-2 | When the owner runs the printed `wait`, the Mac shall print the report made after that input. | arch §1 sc. 3 | Windows `task_set`. |
-| R4-3 | When the owner answers with `role-run verifier send @verifier <text>` holding Japanese, `"`, `'`, and a newline, that input's `user_message` shall equal the adapter's expected form. | invariant 4 | Windows payload. |
-| R4-4 | When, after that thread stops, the owner runs `role-continue verifier` alone, a new Windows thread shall start with the same agent and path and the prompt `verifier, continue`. | arch §1 sc. 1, 3 | Windows: new id, `agent`, `cwd`, first `user_message`. |
-| R4-5 | If the Windows host sleeps or its daemon is stopped, `role-continue verifier` shall exit 1 naming the destination, with no launch anywhere. | roadmap R4 | Exit, stderr; launch events on both hosts. |
-| R4-6 | If the reply is lost after Windows accepted `spawn` (separately, `send`), the command shall exit 4 printing `role-run recover <record>`, which shall return the original thread (input) id with one effect. | roadmap R4 | `hold_reply` fault hook; Windows launch (input) count. |
+**D3. The role-to-host map.** One line per remote role in the caller's `${XDG_CONFIG_HOME:-$HOME/.config}/chaldea-role/hosts`: `<name> <ssh-destination> <sh|powershell>`, the last naming its login shell. A name without a line is local, exactly R2. An unreadable file, or a malformed (bad name, destination starting with `-`, unknown shell) or duplicate line, fails every role command before any SSH.
 
-## 4. Plan layer
+Why there: the caller needs the host before reaching anything, so the map cannot live on the owning host (its daemon, `roles/<name>/`), and the caller may run outside any checkout. Agent and path stay in the owning daemon's registration (R2); the line holds only what R2 lacks. A missing line cannot launch locally: without flags `role-continue` needs a prior local thread.
 
-| ID | Claim | Source | Test that fails if it breaks |
-|---|---|---|---|
-| R4-C1 | `chaldea remote` flushes the ready frame before reading stdin and makes zero POSTs for a cut (at a UTF-8 boundary), oversized, invalid, or other-`epoch` request. | D3 | `remote_frame_validation` |
-| R4-C2 | A fixture daemon accepts the first POST, loses its reply, then refuses the retry: the reply is `posted` without `final`; the Mac exits 4, keeping the record. | D3, D4 | `remote_posted_survives_retry` |
-| R4-C3 | The caller writes nothing before a valid ready frame, prints nothing from a partial reply, and gives each D4 row its exit and record state. | D3, D4 | `ssh_outcome_table` (fake `ssh`) |
-| R4-C4 | The record exists (0600) before release; `recover` sends the identical frame, or nothing on a mismatch or in a launch context, keeping the record per D5. | D2, D5 | `recover_binds_route`; `recover_keeps_unresolved` |
-| R4-C5 | `--ssh` passes exactly D3's options and command, and starts no `ssh` in a launch context (each variable alone or empty). | D2, D3 | `ssh_invocation` |
-| R4-C6 | `role-run` fails closed on route errors, never running a mapped role locally; unmapped `role-continue` is R2's; mapped hints carry `on <destination>:`. | D3, D6 | `role_run_script`; `role_continue_script` |
-| R4-C7 | Frames pass intact via PowerShell 5.1. | D1 | R4-3 on the real host |
-| R4-C8 | `Host`, Bearer unchanged. | D1 | `http_layers::host_rejections`, `bearer_rejections` |
+**D4. The flow.** `role-continue` (R2, extended) and a new `role-send <name> <text>` share a sourced helper. For a mapped name each step is one `ssh -T <dest> '<fixed command>'` (batch mode, strict host keys, no shared connection), appending `; exit $LASTEXITCODE` for `powershell`, which otherwise reports any failing native command as 1 (measured: PowerShell 5.1 as the SSH shell). Fixed commands hold only flags, UUIDs, agent names, `'@<name>'` (PowerShell splats a bare `@name`), and a first start's `--cwd` in single quotes.
 
-## 5. Checks for the implementation review
+1. **Read:** `chaldea inspect '@<name>' --json`. `role-continue` decides as R2; `role-send` takes the thread id.
+2. **Stage:** pick a UUID `U`, write the prompt locally, and `sftp -b` put it as `chaldea-prompt-U.txt` in the destination's login directory.
+3. **Write:** `chaldea spawn --name <name> --agent <a> --cwd '<p>' --prompt-file chaldea-prompt-U.txt --command-id U`, or `chaldea send <thread_id> …` with the same two flags. `send` names the id from step 1, so a rerun matches even if the name moved.
+4. **Report:** print the JSON and the remote `wait <thread_id> --until task --input <input_id>` line; remove the staged file (best effort).
 
-- R4-2: with an older report present, the wait prints the report after that input.
-- R4-6: cut before the caller validates; `recover` while Windows is down keeps the record; the next returns the original id with the same daemon verb, `command_id`, and arguments, one effect, and no record.
-- C1, C5, C7: the ready frame arrives while stdin is open and empty; `-S none` is passed; an early `posted: false` reply and a UTF-8 request cross PowerShell 5.1.
+Locally, `role-send` runs `chaldea send @<name> <text>` and prints the `wait`.
 
-## 6. Risks and limits
+**D5. Outcomes, decided conservatively** (remote error text is never interpreted).
 
-- **Store identity** is `epoch`, as locally today: a daemon replaced within one invocation, or a restored database copy, goes undetected; recovery assumes intact store history.
-- **Windows setup:** the daemon starts at the desktop (SSH-started survival unchecked); a matching `chaldea` is on the SSH `PATH`.
-- **Cross-host agent delegation** waits for enforced isolation (D2).
+| What happened | Script result |
+|---|---|
+| Invalid hosts file, failed read (SSH 255 included), or failed put | exit 1: "`<dest>`: nothing sent", with remote stderr. A partial staged file names no command. |
+| Write exited 0 | exit 0, step 4 |
+| Write exited otherwise, SSH 255 included | exit 4: "outcome unknown on `<dest>`", remote stderr, the exact ssh line to rerun; the staged file stays. |
+
+A rerun replays, or retries an `in_progress` first run to its cutoff; after `unknown_after_crash` the owner reads `inspect` over SSH. Never a local fallback or an automatic resend.
+
+## 4. Limits
+
+- **Host lost between read and write:** reported unknown though nothing may have run; the rerun is safe.
+- **Refusals after the write starts** (`name_active`) are reported unknown, with their stderr.
+- **Daemon replaced mid-command:** `unknown_after_crash`.
+- **Store restored from a copy, or token replaced:** a rerun can run again or conflict.
+- **Paths:** the script refuses a `--cwd` containing `'` or `"` or ending in `\` (PowerShell 5.1 argv quoting); non-ASCII paths are unverified.
+- **Staged file deleted before a rerun:** the rerun exits 2, nothing sent.
+- **Unknown outcomes leave `chaldea-prompt-*.txt` behind.**
+- **Owning-host setup:** `chaldea` on the SSH login's `PATH`; the daemon started at the owner's logon, not over SSH.
+
+## 5. Acceptance criteria (real Mac and Windows host)
+
+Real Codex or Claude Code on Windows; hosts line `verifier <windows-host> powershell`; `roles/verifier/brief.md` in a checkout under `C:\w\`. Checks use only `chaldea` and the scripts.
+
+| ID | Criterion (EARS) | Check |
+|---|---|---|
+| R4-1 | When the owner runs `role-continue verifier --agent <agent> --cwd C:\w\<repo> --prompt "verifier, start: …"` on the Mac, a thread named `verifier` shall start on Windows in that checkout, and the printed wait shall return `blocked` naming `D-…`. | Windows `inspect '@verifier' --json`: agent, cwd; Mac `inspect @verifier`: no thread. |
+| R4-2 | When, after that thread ended with death confirmed, the owner runs `role-continue verifier` alone, a new thread shall start on Windows with the same agent, path, and the prompt `verifier, continue`, and report the same `D-…`. | New thread id; agent, cwd, `user_message`. |
+| R4-3 | When the owner runs `role-send verifier "D-…: <option> 日本語か゚😀 \"q\""` and the printed wait, the `user_message` shall equal those bytes and the wait shall return `completed`. | `inspect --json` text; wait exit 0. |
+| R4-4 | If the Windows host is offline or its daemon stopped, when the owner runs `role-continue verifier` or `role-send`, the script shall exit 1 stating nothing was sent, and no thread shall launch on either host. | Exit; both thread lists. |
+| R4-5 | If the write's reply is lost (an `ssh` wrapper runs the real write, then exits 255 discarding output), the script shall exit 4 with a rerun line, and that line shall print the same `input_id` with one `user_message` on Windows. | Both outputs; `inspect --json`. |
+
+## 6. Plan layer
+
+| ID | Claim | Test that fails if it breaks |
+|---|---|---|
+| R4-C1 | `--command-id` is sent on every attempt; absent, each invocation draws a fresh id; invalid, exit 2, no request. | `agent_cmd::tests::command_id_flag` |
+| R4-C2 | Two `spawn` or `send` runs with one id and the same arguments make one effect and print one result; other arguments get `conflict`. | `supervisor_e2e::command_id_rerun_replays` |
+| R4-C3 | `--prompt-file` sends exact bytes (CRLF, combining marks, emoji); each D2 refusal exits 2 with zero requests. | `agent_cmd::tests::prompt_file` |
+| R4-C4 | An unmapped name behaves as R2; an invalid hosts file fails before any `ssh`. | `role_continue` cases unchanged; `role_remote::hosts_file` |
+| R4-C5 | With `ssh`/`sftp` shims (an `sh` destination, the test daemon), a failed read or put exits 1 with zero POSTs; a failed write exits 4 and its rerun yields one effect. | `role_remote::outcomes` |
 
 ## 7. Slices
 
-Each updates the docs it touches (arch §1, mvp §2.4–§2.5, R2 D6, the role skill, `README.md`).
+1. **CLI flags** (D1, D2): R4-C1 to R4-C3 pass on macOS and Windows CI; `supervisor.md` §2.2 and `supervisor-send.md` §2.2 list the flags.
+2. **Scripts** (D3 to D5), after slice 1: R4-C4 and R4-C5 pass; `skills/chaldea-role/SKILL.md` documents the hosts line and `role-send`; then R4-1 to R4-5 on the real hosts.
 
-1. **CLI** (D2–D5): R4-C1–C5 and C8 pass on macOS and Windows CI.
-2. **Skill** (D3, D6): R4-C6, then §3 and C7 on the real hosts.
+## 8. Owner questions
+
+None.
