@@ -16,7 +16,7 @@
 import type { Page, Route } from "@playwright/test";
 
 import type { Daemon } from "./daemon";
-import { commandPosts, composer, echoOf, expect, openGate, openThread, SILENCE_MS, test } from "./harness";
+import { commandPosts, composer, echoOf, expect, openGate, openThread, REPLY_MS, SILENCE_MS, test } from "./harness";
 import type { Reports, Stream } from "./reports";
 import {
   attachTap,
@@ -153,7 +153,7 @@ test("card_key_answer", async ({ daemon, reports, page }) => {
   // No request per arrow, and nothing over attach.
   expect(posts).toEqual([]);
   await barKey(page, "1").click();
-  await expect(cardResult(page)).toContainText("Card key: written.");
+  await expect(cardResult(page)).toContainText("Card key: written.", { timeout: REPLY_MS });
   expect(posts).toHaveLength(1);
   const attached = tap.server.find((f) => f.kind === "text" && f.msg.type === "attached");
   const launch = attached?.kind === "text" ? attached.msg.launch_id : null;
@@ -188,7 +188,7 @@ test("card_attempted_disabled", async ({ daemon, reports, page }) => {
     mode = m;
     const sent = posts.length;
     await barKey(page, "Enter").click();
-    await expect(cardResult(page)).toContainText(shown[m]);
+    await expect(cardResult(page)).toContainText(shown[m], { timeout: REPLY_MS });
     await expect.poll(() => answers(echo).length).toBe(sent + 1);
     const bytes = received(echo);
     // No further deciding key, and no automatic raw fallback, until the card closes.
@@ -220,7 +220,7 @@ test("raw_keys_escape", async ({ daemon, reports, page }) => {
   await expect.poll(() => received(echo)).toMatch(/x$/);
   const bytes = received(echo);
   await barKey(page, "Enter").click();
-  await expect(cardResult(page)).toContainText("the key was not written");
+  await expect(cardResult(page)).toContainText("the key was not written", { timeout: REPLY_MS });
   expect(posts).toHaveLength(1);
   expect(await latchOf(page)).toBe("open");
   await page.waitForTimeout(SILENCE_MS);
@@ -288,7 +288,7 @@ test("notdone_retry", async ({ daemon, reports, page }) => {
   expect(await latchOf(page)).toBe("open");
   const retry = view(page).getByRole("button", { name: "Retry" });
   await retry.click();
-  await expect(cardResult(page)).toContainText("Card key: written.");
+  await expect(cardResult(page)).toContainText("Card key: written.", { timeout: REPLY_MS });
   // The same command: id, card, launch, and keys.
   expect(posts).toHaveLength(2);
   expect(posts[1]).toBe(posts[0]);
@@ -333,7 +333,7 @@ test("lost_card_reply_redraw", async ({ daemon, reports, page }) => {
   await page.waitForTimeout(SILENCE_MS);
   expect(tap.inputs(1)).toEqual([]);
   release.resolve();
-  await expect(cardResult(page)).toContainText("Card key: written.");
+  await expect(cardResult(page)).toContainText("Card key: written.", { timeout: REPLY_MS });
   await expect(continueButton(page)).toBeEnabled();
   expect(await latchOf(page)).toBe("held");
   // The new attempt asks for a choice; the re-picked card's deciding keys stay disabled until

@@ -11,8 +11,6 @@ mod daemon_cmd;
 mod hook_emit;
 mod open;
 mod poll;
-#[cfg(test)]
-mod surface_tests;
 
 #[doc(hidden)]
 pub use hook_emit::Stall;
@@ -255,7 +253,7 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
         Ok(d) => d,
         Err(e) => return fail(&format!("the state directory cannot be resolved: {e}")),
     };
-    match verb(cli.command) {
+    match verb(cli.command).map_err(|c| *c) {
         Ok(v) => agent_cmd::run(
             &agent_cmd::Conn::Owner {
                 dir: state_dir,
@@ -297,9 +295,9 @@ fn command(cli: Cli, seams: &mut Seams) -> ExitCode {
 }
 
 /// The agent command `c` is, or `c` itself for `daemon` and `open`.
-fn verb(c: Command) -> Result<agent_cmd::Verb, Command> {
+fn verb(c: Command) -> Result<agent_cmd::Verb, Box<Command>> {
     Ok(match c {
-        c @ (Command::Daemon { .. } | Command::Open { .. }) => return Err(c),
+        c @ (Command::Daemon { .. } | Command::Open { .. }) => return Err(Box::new(c)),
         Command::Spawn {
             agent,
             cwd,

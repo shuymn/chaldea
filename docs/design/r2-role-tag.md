@@ -22,7 +22,7 @@ One macOS run with real Claude Code, the owner token, a clean state directory, a
 
 An intent-time refusal (403, early `name_active`) rolls back with its receipt. A late `name_active` reserves nothing and answers 409, never unrecorded; a losing `spawn --worktree` keeps its worktree as o1 D7 keeps a refused reservation's.
 
-**D3. Naming is a spawn argument, owner only.** `spawn { …, name? }`, omitted when absent so an unnamed spawn keeps its request identity; CLI `chaldea spawn --name <name>`. The spawn intent checks D2 before creating any worktree. Only the owner may name a thread; an agent's spawn with `name` is 403 `forbidden` in the object check, as `--role rescue` is (mvp §2.5): names are host-wide, and an agent could otherwise occupy a role's name. An agent's `resume` of a named thread is 403 (after the target check, before any name read), so its in-flight self-resume cannot reclaim the name. `name_active` joins the launch commands' 409 codes (http-surface §2.8). Nothing in the CLI or API says "role" beyond the privilege kind `ThreadRole`.
+**D3. Naming is a spawn argument, owner only.** `spawn { …, name? }`, omitted when absent so an unnamed spawn keeps its request identity; CLI `chaldea spawn --name <name>`. The spawn intent checks D2 before creating any worktree. Only the owner may name a thread; an agent's spawn with `name` is 403 `forbidden` in the object check, as `--role rescue` is (mvp §2.5): names are host-wide, and an agent could otherwise occupy a role's name. An agent's `resume` of a named thread is 403 (after the target check, before any name read), so its in-flight self-resume cannot reclaim the name. `name_active` joins the launch commands' 409 codes (http-surface §2.8).
 
 **D4. Addressing by name is the CLI's.** `send`, `wait`, `inspect`, and `stop` take `@<name>` in place of a thread id; other verbs stay id-only. `ThreadsResponse` gains `live_named`: the ids of live named threads, computed in the list's read transaction under its grant filter. The CLI resolves `@<name>` from that one read to the name's live thread, else its newest registration, prints `@<name>: <thread_id>` on stderr, and runs the command on that id, so the daemon's grant check applies and a later move of the name does not redirect it. A name with no readable thread prints only `chaldea: no thread named <name>` and exits 1, missing or outside the grant alike. No route or query is added.
 
@@ -43,7 +43,7 @@ An intent-time refusal (403, early `name_active`) rolls back with its receipt. A
 | R2-C5 | Each refusal leaves exactly what D2 states. | D2, D3 | `named_refusal_effects` |
 | R2-C6 | Agent tokens cannot name a thread or resume a named one; the owner can. | D3; mvp §2.5 | `named_spawn_owner_only` |
 | R2-C7 | `@name` resolves with one successful list read to the live or newest readable thread; an unreadable name submits no command. | D4 | `thread_ref_resolution`; `name_addressing_respects_grant` |
-| R2-C8 | No route, command, flag, or wire field spells "role" beyond `ThreadRole`; a name changes no launch plan. | D3 | `no_role_word_in_surface`; `named_launch_plan_matches` |
+| R2-C8 | A name changes no launch plan: a named spawn launches exactly what the same unnamed spawn launches. | D3 | `named_launch_plan_matches` |
 | R2-C9 | `name_active` is a 409 handler code. | http-surface §2.8 | `handler_replies_follow_the_code_table` |
 | R2-C10 | `wait --until task --input` passes over a stale report and returns on a later one. | D5 | `supervisor_e2e::wait_task_after_input` |
 

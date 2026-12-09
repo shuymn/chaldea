@@ -135,6 +135,7 @@ fn main() {
         .collect();
     println!("running {} tests", selected.len());
     for c in selected {
+        println!("test {} ... started", c.name);
         run_case(c);
         println!("test {} ... ok", c.name);
     }

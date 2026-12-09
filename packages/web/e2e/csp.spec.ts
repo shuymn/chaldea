@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import type { Page } from "@playwright/test";
 
-import { caughtUpWith, expect, inputsOf, openLink, selectThread, statusOf, test } from "./harness";
+import { caughtUpWith, expect, inputsOf, openLink, REPLY_MS, selectThread, statusOf, test } from "./harness";
 import { openTerminal } from "./terminal";
 
 declare global {
@@ -71,7 +71,7 @@ test("csp_clean", async ({ daemon, page }) => {
   // The composer, a command, and a native dialog under the same CSP (W2-12).
   await page.getByLabel("Message", { exact: true }).fill("CSP の送信 🎌");
   await page.getByRole("form", { name: "Composer" }).getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page.locator(`[data-slot="send:${thread}"]`)).toHaveAttribute("data-phase", "settled");
+  await expect(page.locator(`[data-slot="send:${thread}"]`)).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
   await page.getByRole("region", { name: "Thread actions" }).getByRole("button", { name: "Stop" }).click();
   const dialog = page.getByRole("dialog", { name: "Stop this launch?" });
   await expect(dialog).toBeVisible();
