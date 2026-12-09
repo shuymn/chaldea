@@ -302,6 +302,7 @@ pub(super) fn metas_consistent(
             let allowed = match *k {
                 "fact" | "events" | "route" => true,
                 "sent" | "expected_prompt" => prompt,
+                "subagent_tool" => matches!(f.event.as_str(), "PreToolUse" | "PostToolUse"),
                 _ => false,
             };
             assert!(allowed, "{at}: meta key {k}");

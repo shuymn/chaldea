@@ -1,0 +1,18 @@
+{
+  "fact": "other",
+  "events": [
+    {
+      "kind": "tool_activity",
+      "phase": "started",
+      "tool_name": "SubagentHandback",
+      "tool_use_id": "toolu_01NP83V28wD4erKriSKUdVTe",
+      "turn_ref": "a3ff14d4-9ea7-4fa8-aac3-2ef57718c03b",
+      "input": {
+        "message": "done"
+      },
+      "output": null
+    }
+  ],
+  "subagent_tool": true,
+  "route": "interpret"
+}

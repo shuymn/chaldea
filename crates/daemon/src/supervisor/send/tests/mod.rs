@@ -15,6 +15,7 @@ mod lease;
 mod orphan_card;
 mod outcomes;
 pub(crate) mod probe;
+mod subagent;
 mod timers;
 mod turn_order;
 

@@ -235,7 +235,7 @@ impl IntakeProbe for SupervisorProbe {
                     TurnMark::Resolved { approval_id } => {
                         st.cards.remove(&approval_id);
                     }
-                    TurnMark::Start | TurnMark::End { .. } | TurnMark::Other => {}
+                    TurnMark::Start | TurnMark::End { .. } | TurnMark::Aside | TurnMark::Other => {}
                 }
             }
         }

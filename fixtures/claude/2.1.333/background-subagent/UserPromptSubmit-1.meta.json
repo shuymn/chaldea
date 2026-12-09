@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "Use the Agent tool with run_in_background set to true to start one general-purpose subagent whose only task is: run the Bash command date 40 times, one separate Bash call at a time, then reply done. Right after starting it, end your turn by replying with the single word started. Do not wait for it."
+    }
+  },
+  "events": [],
+  "sent": "Use the Agent tool with run_in_background set to true to start one general-purpose subagent whose only task is: run the Bash command date 40 times, one separate Bash call at a time, then reply done. Right after starting it, end your turn by replying with the single word started. Do not wait for it.",
+  "expected_prompt": "Use the Agent tool with run_in_background set to true to start one general-purpose subagent whose only task is: run the Bash command date 40 times, one separate Bash call at a time, then reply done. Right after starting it, end your turn by replying with the single word started. Do not wait for it.",
+  "route": "interpret"
+}

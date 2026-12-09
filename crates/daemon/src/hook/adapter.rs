@@ -81,6 +81,8 @@ pub enum TurnMark {
     },
     /// A card resolved by this hook's evidence.
     Resolved { approval_id: ApprovalId },
+    /// A background subagent's tool hook that resolved no card.
+    Aside,
     /// Any other hook.
     Other,
 }
