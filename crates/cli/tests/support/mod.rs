@@ -24,6 +24,8 @@ use chaldea_daemon::lifecycle::{
 pub mod faults;
 #[path = "../../../daemon/tests/support/lifecycle.rs"]
 mod lifecycle;
+#[cfg(unix)]
+pub mod role;
 pub mod runner;
 #[allow(unused_imports, reason = "each test file uses part of these helpers")]
 pub use lifecycle::{kill_and_reap, open_store, token_of};

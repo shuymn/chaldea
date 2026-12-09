@@ -1,0 +1,36 @@
+#!/bin/sh
+
+set -eu
+
+me='role-send'
+
+usage() {
+    printf '%s: %s\nusage: %s <name> <text>\n' "$me" "$1" "$me" >&2
+    exit 2
+}
+
+# shellcheck source=role-lib.sh
+. "$(dirname -- "$0")/role-lib.sh"
+
+[ $# -eq 2 ] || usage "takes a name and a text"
+case $1 in
+    '') usage "the name is empty" ;;
+    -*) usage "a name starting with '-': $1" ;;
+esac
+name=$1 text=$2
+
+hosts_lookup "$name"
+if [ -z "$dest" ]; then
+    need chaldea
+    exec chaldea send "@$name" -- "$text"
+fi
+need ssh sftp jq uuidgen
+
+remote_tmp
+use_tmp
+
+remote_read
+[ "$code" -eq 0 ] || nothing_sent
+remote_thread
+remote_stage "$text"
+remote_write "chaldea send $t" "$t"
