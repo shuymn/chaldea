@@ -368,6 +368,9 @@ async fn settle(sup: &Arc<Supervisor>, sl: &Arc<SendLaunch>, view: &View, now: I
     if !fence_quiet(word) {
         return;
     }
+    if view.thread.state.turn != TurnState::Unknown {
+        return;
+    }
     let latest = sl.latest_intake.load(Ordering::SeqCst);
     let candidate = {
         let st = sl.state();
@@ -376,11 +379,10 @@ async fn settle(sup: &Arc<Supervisor>, sl: &Arc<SendLaunch>, view: &View, now: I
         }
         st.log.candidate(latest)
     };
-    let Some(at) = candidate else {
+    let Some((ordinal, at)) = candidate else {
         return;
     };
-    let ordinal = latest;
-    if now < at + SETTLE || view.thread.state.turn != TurnState::Unknown {
+    if now < at + SETTLE {
         return;
     }
     let mode = sup.send.mode(sl.caps);
