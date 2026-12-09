@@ -67,6 +67,8 @@ Registered in `Built::commands` beside 10a1's four (E1). Each `prepare` parses `
 
 `send`'s admission (C8): text over `MAX_PROMPT_BYTES` is 400 `prompt_too_large` in `prepare`, before any receipt or input. A rejected input is created and rejected in one job so that its reason is public (`input_state_changed.reason`), as input-encoders §4's PR 10 row asks. `origin` is the client's claim and decides nothing. A second request with the same `command_id` replays the stored result, or answers 409 `in_progress` while the first runs (http-surface §2.8).
 
+**CLI flags** (`docs/design/r4-cross-host.md` D1, D2). `chaldea send [--command-id <uuid>]` sends that id on every attempt instead of a new one, so a rerun with the same arguments replays the result and one with other arguments is refused `conflict` (exit 1). `--prompt-file <path>` in place of the text sends the file's exact bytes, read before any request (`@<name>` resolution included): unreadable, not UTF-8, or with the text exits 2; over `MAX_PROMPT_BYTES` exits 1.
+
 **Codes** (new `ErrorCode` variants, each in `handler_code` at one status, E2; success types carry no top-level `code`, http-surface §2.8 "Handler replies", asserted per type):
 
 | Code (new) | Status | When | Can the work happen later? |
