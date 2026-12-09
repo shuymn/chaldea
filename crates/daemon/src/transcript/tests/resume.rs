@@ -309,3 +309,63 @@ fn a_line_growing_through_the_final_read_ends_it_unread() {
     assert_eq!(fx.cursor().unwrap().read_offset, one.len() as u64);
     assert_eq!(tail.stats.unread, 1);
 }
+
+#[test]
+fn an_agy_resume_appends_after_the_committed_prefix() {
+    let case = |c: &str| {
+        std::fs::read(format!(
+            "{}/../../fixtures/agy/1.5.27/{c}/transcript.jsonl",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    };
+    let prefix = [case("plain-turn"), case("send-ja")].concat();
+    let append = case("resume");
+    let fx = Fx::agy();
+    fx.write(&prefix);
+    let mut first = fx.tail();
+    assert_eq!(fx.settle(&mut first), Step::Wait);
+    assert_eq!(fx.cursor().unwrap().read_offset, prefix.len() as u64);
+    let l2 = support::launch(2);
+    let path = fx.path.to_string_lossy().into_owned();
+    fx.add(vec![
+        support::exited(fx.t, fx.l),
+        support::reserved(fx.t, l2),
+        support::started(fx.t, l2),
+        support::bound(fx.t, l2, "s1", Some(&path)),
+    ]);
+    assert!(matches!(first.poll(&fx.backend()), Step::End(_)));
+    fx.append(&append);
+    let mut next = fx.tail_of(l2);
+    assert_eq!(fx.settle(&mut next), Step::Wait);
+    let evs = fx.events();
+    let got: Vec<_> = evs
+        .iter()
+        .map(|e| (e.short(), e.launch, e.generation, e.occurred_at.as_str()))
+        .collect();
+    let (l1, g) = (Some(fx.l), Some(1));
+    assert_eq!(
+        got[1..],
+        [
+            ("text:ぽん".to_owned(), l1, g, "2026-12-09T04:27:08.000Z"),
+            ("text:OK".to_owned(), l1, g, "2026-12-09T04:27:16.000Z"),
+            (
+                "text:再開".to_owned(),
+                Some(l2),
+                g,
+                "2026-12-09T04:29:28.000Z"
+            ),
+            (
+                "text:もう一度".to_owned(),
+                Some(l2),
+                g,
+                "2026-12-09T04:29:35.000Z"
+            ),
+        ]
+    );
+    assert_eq!(got[0].0, "generation:1");
+    assert_eq!(
+        fx.cursor().unwrap().read_offset,
+        (prefix.len() + append.len()) as u64
+    );
+}

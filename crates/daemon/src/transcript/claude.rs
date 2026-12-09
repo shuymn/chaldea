@@ -14,6 +14,7 @@ use chaldea_core::ids::{Timestamp, stamp_millis};
 use chaldea_core::payload::RawUnknownReason;
 
 use super::json::{Sink, Tok, Tokenizer};
+use super::line::{Emit, Outcome};
 
 /// The line types of the 2.1.331 captures (`fixtures/claude/2.1.331/`).
 pub(crate) const KNOWN_TYPES: &[&str] = &[
@@ -37,33 +38,6 @@ pub(crate) const KNOWN_TYPES: &[&str] = &[
     "user",
 ];
 
-/// Assistant text found while feeding, in order.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Emit {
-    /// Bytes of the line's text.
-    Text(Vec<u8>),
-    /// Bytes of a block's `text` read before the block's `type`: held aside.
-    Aside(Vec<u8>),
-    /// The block is a `text` block: the aside bytes follow the line's text.
-    KeepAside,
-    /// The block is not a `text` block: the aside bytes are dropped.
-    DropAside,
-}
-
-/// What one line is.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Outcome {
-    /// An `assistant` line with text (the emitted text).
-    Assistant {
-        occurred_at: Option<Timestamp>,
-        turn_ref: Option<String>,
-    },
-    /// A known line that produces no event.
-    Skip,
-    /// A line kept verbatim as `raw_unknown` with this reason.
-    Raw(RawUnknownReason),
-}
-
 /// The longest key or `type` value compared; a longer one matches nothing.
 const KEY_BYTES: usize = 32;
 const VALUE_BYTES: usize = 64;
@@ -72,14 +46,14 @@ const PROMPT_BYTES: usize = 128;
 
 /// A string kept up to a cap.
 #[derive(Debug, Default)]
-struct Capped {
+pub(super) struct Capped {
     cap: usize,
     bytes: Vec<u8>,
     over: bool,
 }
 
 impl Capped {
-    fn new(cap: usize) -> Capped {
+    pub(super) fn new(cap: usize) -> Capped {
         Capped {
             cap,
             bytes: Vec::new(),
@@ -88,13 +62,13 @@ impl Capped {
     }
 
     /// Empties the string for one capped at `cap`, keeping its buffer.
-    fn reset(&mut self, cap: usize) {
+    pub(super) fn reset(&mut self, cap: usize) {
         self.cap = cap;
         self.bytes.clear();
         self.over = false;
     }
 
-    fn push(&mut self, b: &[u8]) {
+    pub(super) fn push(&mut self, b: &[u8]) {
         if self.over || self.bytes.len() + b.len() > self.cap {
             self.over = true;
             self.bytes.clear();
@@ -104,7 +78,7 @@ impl Capped {
     }
 
     /// The string, unless it passed the cap.
-    fn text(&self) -> Option<&str> {
+    pub(super) fn text(&self) -> Option<&str> {
         if self.over {
             None
         } else {
@@ -205,14 +179,6 @@ struct Feed<'a> {
 }
 
 impl Feed<'_> {
-    fn emit_bytes(&mut self, aside: bool, b: &[u8]) {
-        match (self.out.last_mut(), aside) {
-            (Some(Emit::Text(v)), false) | (Some(Emit::Aside(v)), true) => v.extend_from_slice(b),
-            (_, false) => self.out.push(Emit::Text(b.to_vec())),
-            (_, true) => self.out.push(Emit::Aside(b.to_vec())),
-        }
-    }
-
     /// The slot of a value starting now.
     fn slot(&self) -> Slot {
         match self.w.frames.last() {
@@ -425,8 +391,8 @@ impl Sink for Feed<'_> {
             Tok::Chunk(b) => match self.w.str_to {
                 StrTo::Key => self.w.key.push(b),
                 StrTo::Capped(_) => self.w.value.push(b),
-                StrTo::Text => self.emit_bytes(false, b),
-                StrTo::Aside => self.emit_bytes(true, b),
+                StrTo::Text => Emit::push(self.out, false, b),
+                StrTo::Aside => Emit::push(self.out, true, b),
                 StrTo::Discard => {}
             },
             Tok::StrEnd => {
@@ -548,28 +514,13 @@ impl LineParser {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::transcript::line::Dialect;
 
     /// A line of this type makes the parser panic (unit tests only).
     pub(crate) const PANIC_TYPE: &str = "chaldea-test-panic";
 
-    /// Parses `line` fed in pieces of `piece` bytes and applies the emits.
     fn parse(line: &[u8], piece: usize) -> (Outcome, Vec<u8>) {
-        let mut p = LineParser::default();
-        let mut out = Vec::new();
-        for c in line.chunks(piece.max(1)) {
-            p.feed(c, &mut out);
-        }
-        let mut text = Vec::new();
-        let mut aside: Option<Vec<u8>> = None;
-        for e in out {
-            match e {
-                Emit::Text(b) => text.extend_from_slice(&b),
-                Emit::Aside(b) => aside.get_or_insert_default().extend_from_slice(&b),
-                Emit::KeepAside => text.extend_from_slice(&aside.take().unwrap()),
-                Emit::DropAside => aside = None,
-            }
-        }
-        (p.finish(), text)
+        crate::transcript::line::tests::parse(Dialect::Claude, line, piece)
     }
 
     fn text_of(line: &str) -> Result<String, String> {
@@ -681,7 +632,7 @@ pub(crate) mod tests {
         assert_eq!(text_of(&line), Ok("ok".into()));
     }
 
-    /// The recoverable region does no I/O and takes no lock by construction: the parser and
+    /// The recoverable region does no I/O and takes no lock by construction: the parsers and
     /// the tokenizer use no file, spool, or lock type, so a line over 64 MiB reaches its
     /// spool only through the caller.
     #[test]
@@ -692,6 +643,17 @@ pub(crate) mod tests {
                 "claude.rs",
                 code(
                     include_str!("claude.rs"),
+                    "\n#[cfg(test)]\npub(crate) mod tests",
+                ),
+            ),
+            (
+                "agy.rs",
+                code(include_str!("agy.rs"), "\n#[cfg(test)]\nmod tests"),
+            ),
+            (
+                "line.rs",
+                code(
+                    include_str!("line.rs"),
                     "\n#[cfg(test)]\npub(crate) mod tests",
                 ),
             ),
