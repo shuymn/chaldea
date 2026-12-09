@@ -4,7 +4,7 @@
     {
       "kind": "assistant_message",
       "text": "OK",
-      "occurred_at": "2026-12-09T04:27:16Z"
+      "occurred_at": "2026-12-09T04:27:16.000Z"
     }
   ]
 }

@@ -4,12 +4,12 @@
     {
       "kind": "assistant_message",
       "text": "再開",
-      "occurred_at": "2026-12-09T04:29:28Z"
+      "occurred_at": "2026-12-09T04:29:28.000Z"
     },
     {
       "kind": "assistant_message",
       "text": "もう一度",
-      "occurred_at": "2026-12-09T04:29:35Z"
+      "occurred_at": "2026-12-09T04:29:35.000Z"
     }
   ]
 }
