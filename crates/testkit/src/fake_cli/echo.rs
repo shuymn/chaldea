@@ -44,6 +44,10 @@
 //! directives. Answering `permission` emits the tool's `PostToolUse`, so the card closes as
 //! `ran`; answering `permission-hold` or `permission-wide` emits nothing, so its card stays
 //! open until a turn boundary (the next prompt line) supersedes it.
+//!
+//! `subagent` emits a background subagent's `PreToolUse` and `PostToolUse` (Claude's
+//! [`SUBAGENT_ID`] as `agent_id`) for the dialogs' tool, after the line's `UserPromptSubmit`
+//! and `Stop` (ok is false without `--emitter`).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Command, Stdio};
@@ -75,6 +79,8 @@ const PASTE_END: &[u8] = b"\x1b[201~";
 /// The tool the permission dialogs ask about, and its input.
 const DIALOG_TOOL: &str = "Bash";
 const DIALOG_INPUT: &str = "echo card";
+/// The `agent_id` of the `subagent` directive's hooks.
+const SUBAGENT_ID: &str = "fake-subagent";
 /// `permission-wide`'s input: one word wider than a 390 px screen.
 const DIALOG_WIDE_INPUT: &str = "echo wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww";
 
@@ -167,6 +173,18 @@ fn act(step: Step, prompts: Option<&Prompts<'_>>, rep: &Reporter) -> bool {
                             && write_out("PERMISSION-DIALOG\r\n")
                     });
                     (true, ok, ok)
+                }
+                "subagent" => {
+                    let ok = prompts.is_some_and(|p| {
+                        ["PreToolUse", "PostToolUse"].into_iter().all(|name| {
+                            let mut h = tool_hook(&p.session, name, DIALOG_INPUT);
+                            h["agent_id"] = SUBAGENT_ID.into();
+                            h["agent_type"] = "general-purpose".into();
+                            h["tool_use_id"] = "toolu_fake_subagent".into();
+                            p.emit(&h, rep)
+                        })
+                    });
+                    (true, ok, false)
                 }
                 _ => match screen(&word, rep) {
                     Some(ok) => (true, ok, false),

@@ -71,6 +71,13 @@ pub trait HookDecoder: Send + Sync + 'static {
         tx: &ReadTx<'_>,
         hook: &AcceptedHook<'_>,
     ) -> Result<(HookFact, Vec<HookEvent>), StoreError>;
+
+    /// Whether `hook` is a background subagent's tool hook, whose `Other` or unmatched
+    /// `CardEvidence` leaves a settle candidate below it standing (send §2.4).
+    fn subagent_tool(&self, hook: &AcceptedHook<'_>) -> bool {
+        let _ = hook;
+        false
+    }
 }
 
 /// The decoder of each agent (send §2.5 "Decoder seam"): `ClaudeDecoder` for Claude and
@@ -361,7 +368,13 @@ impl HookAdapter for SupervisorHooks {
         hook: &AcceptedHook<'_>,
     ) -> Result<(Interpretation, TurnMark), StoreError> {
         let l = hook.launch;
-        let (fact, extra) = self.side.decoders.of(l.agent).decode(tx, hook)?;
+        let decoder = self.side.decoders.of(l.agent);
+        let (fact, extra) = decoder.decode(tx, hook)?;
+        let other = if decoder.subagent_tool(hook) {
+            TurnMark::Aside
+        } else {
+            TurnMark::Other
+        };
         if fact == HookFact::SchemaMismatch {
             return Ok((
                 Interpretation::Raw(RawUnknownReason::SchemaMismatch),
@@ -535,7 +548,7 @@ impl HookAdapter for SupervisorHooks {
                     Some(c) => Some(c),
                     None => self.coarse(tx, hook, &open, &tool_name, &tool_input)?,
                 };
-                let mark = hit.map_or(TurnMark::Other, |c| TurnMark::Resolved {
+                let mark = hit.map_or(other, |c| TurnMark::Resolved {
                     approval_id: c.approval_id,
                 });
                 if let Some(c) = hit {
@@ -558,7 +571,8 @@ impl HookAdapter for SupervisorHooks {
                 }
                 TurnMark::Other
             }
-            HookFact::Other | HookFact::SchemaMismatch => TurnMark::Other,
+            HookFact::Other => other,
+            HookFact::SchemaMismatch => TurnMark::Other,
         };
         let _ = StreamId::Thread(thread);
         let mut events = ev.out;

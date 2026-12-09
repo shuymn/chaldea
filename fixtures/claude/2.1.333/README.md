@@ -9,9 +9,9 @@ permission dialog opened. Paths are scrubbed as in `../2.1.331/README.md`: the w
 `/work/tmp/claude/`.
 
 Each case is an excerpt of one launch's hooks in receipt order, numbered per event within the
-case; the metas follow `../2.1.331/README.md` (`fact` and `events` as the current decoder reads
-them, `route`, and for a `UserPromptSubmit`, `sent` and `expected_prompt`). The thread events
-named below are the daemon's, from the same runs.
+case; the metas follow `../2.1.331/README.md` (`fact`, `events`, `route`, `subagent_tool`, and
+for a `UserPromptSubmit`, `sent` and `expected_prompt`). The thread events named below are those
+of the daemon the captures ran under, before `docs/design/c1-claude-adapter.md` D19.
 
 ## Cases
 
@@ -23,11 +23,13 @@ named below are the daemon's, from the same runs.
 
 ## Findings
 
-- **Which hooks are a subagent's**: every `PreToolUse` and `PostToolUse` a subagent fires carries
-  `agent_id` (the `agentId` of the Agent call's `tool_response`) and `agent_type`
-  (`general-purpose` here); the main session's hooks carry neither. `prompt_id` is the prompt id
-  of the main turn that started the subagent, also on the subagent's hooks fired during later main
-  turns (`send-during-subagent`), so it does not tell them apart.
+- **Which hooks are a subagent's**: in these captures (2.1.333 here, and 2.1.331's `subagent`
+  case, whose subagent also fired a `PermissionRequest`), every `PreToolUse` and `PostToolUse` a
+  subagent fired carried `agent_id` (the `agentId` of the Agent call's `tool_response`) and
+  `agent_type` (`general-purpose` here); the main session's hooks carried neither. A subagent's
+  hooks carry the `prompt_id` of the main session's latest prompt: in `send-during-subagent` its
+  hooks during and after the sent prompt's turn carry that turn's id, so `prompt_id` does not
+  tell them apart.
 - **Order**: the Agent call's `PostToolUse` (`isAsync`) and the main `Stop` come first; the
   subagent's own hooks follow at any time, also within the settle interval after the `Stop` and
   during later main turns.

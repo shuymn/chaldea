@@ -16,5 +16,6 @@
       "output": null
     }
   ],
+  "subagent_tool": true,
   "route": "interpret"
 }

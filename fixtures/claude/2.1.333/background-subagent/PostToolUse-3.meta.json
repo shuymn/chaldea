@@ -24,5 +24,6 @@
       }
     }
   ],
+  "subagent_tool": true,
   "route": "interpret"
 }

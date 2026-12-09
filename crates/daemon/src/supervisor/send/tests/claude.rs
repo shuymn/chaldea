@@ -23,41 +23,48 @@ use super::flow::parts;
 use super::human::{key, outcome};
 use super::outcomes::tick_at;
 use super::{Live, SRig};
-use crate::supervisor::send::claude::{ClaudeDecoder, Parsed, parse};
+use crate::supervisor::send::claude::{ClaudeDecoder, Parsed, parse, subagent_tool};
 use crate::supervisor::send::fake_decoder::FakeDecoder;
 use crate::supervisor::send::{ACK_WINDOW, Decoders, HookFact};
 use crate::supervisor::tests::support::hook::Hook;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/claude");
-const VERSION: &str = "2.1.331";
+const VERSIONS: [&str; 2] = ["2.1.331", "2.1.333"];
 
-fn version_dir() -> PathBuf {
-    Path::new(FIXTURES).join(VERSION)
-}
-
-/// Every captured hook, by case and file name.
+/// Every captured hook of every version, by case and file name (case names are unique
+/// across versions).
 fn fixtures() -> Vec<Fixture> {
-    fixtures_in(&version_dir())
+    VERSIONS
+        .iter()
+        .flat_map(|v| fixtures_in(&Path::new(FIXTURES).join(v)))
+        .collect()
 }
 
-fn fixture(case: &str, file: &str) -> Fixture {
-    fixture_at(&version_dir(), case, file)
+/// The hook `<case>/<file>` of the version that holds `case`.
+pub(super) fn fixture(case: &str, file: &str) -> Fixture {
+    let dir: PathBuf = VERSIONS
+        .iter()
+        .map(|v| Path::new(FIXTURES).join(v))
+        .find(|d| d.join(case).is_dir())
+        .unwrap_or_else(|| panic!("no case {case}"));
+    fixture_at(&dir, case, file)
 }
 
 /// `f` as a hook of `live` in `live`'s own session.
-fn own(rig: &SRig, live: &Live, f: &Fixture) -> Hook {
+pub(super) fn own(rig: &SRig, live: &Live, f: &Fixture) -> Hook {
     hook_with(rig, live, f, &live.session)
 }
 
 /// Posts `h` for `live`, requiring 200.
-async fn post(rig: &SRig, live: &Live, h: &Hook) {
+pub(super) async fn post(rig: &SRig, live: &Live, h: &Hook) {
     let r = rig.post_for(live, h).await;
     assert_eq!(r.status, 200, "{r:?}");
 }
 
 /// C1-3: every fixture, through `HookDecoder::decode` with a launch row and a read
 /// transaction of the store, gives its recorded fact and events; `parse` alone gives the
-/// same, and no registered event decodes to `Other` without an event.
+/// same, and no registered event decodes to `Other` without an event. A tool hook is a
+/// subagent's exactly as its meta's `subagent_tool` records (C1 D19).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn fixtures_decode() {
     let rig = claude_rig().await;
@@ -75,6 +82,18 @@ async fn fixtures_decode() {
             Value::Array(events),
             "{at}"
         );
+        let tool = matches!(f.event.as_str(), "PreToolUse" | "PostToolUse");
+        assert_eq!(
+            subagent_tool(&f.event, &f.json),
+            tool && f.meta["subagent_tool"] == json!(true),
+            "{at}"
+        );
+        if tool {
+            assert!(
+                f.meta["subagent_tool"].is_boolean(),
+                "{at}: no subagent_tool"
+            );
+        }
     }
     rig.stop().await;
 }
@@ -112,16 +131,15 @@ fn fixture_hygiene() {
         &chaldea_core::launch::CLAUDE_HOOK_EVENTS,
         &corpus(),
         |at, f| {
-            // Only the subagent's completion, which Claude generated, has no sent text:
+            // Only a subagent's completion, which Claude generated, has no sent text:
             // `sent` is `null`, and the body is the one captured.
-            assert_eq!(at, "subagent/UserPromptSubmit", "{at}");
             let p = f.json["prompt"].as_str().unwrap();
-            assert_eq!(
-                sha2::Sha256::digest(p.as_bytes())
-                    .iter()
-                    .map(|b| format!("{b:02x}"))
-                    .collect::<String>(),
-                SUBAGENT_NOTIFICATION_SHA256,
+            let sha = sha2::Sha256::digest(p.as_bytes())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            assert!(
+                GENERATED_SHA256.contains(&(at, sha.as_str())),
                 "{at}: {p:?}"
             );
         },
@@ -130,10 +148,24 @@ fn fixture_hygiene() {
 
 /// Every prompt the captures sent, by case: synthetic instructions and the corpus of the
 /// README, written here independently of the fixtures.
-/// The SHA-256 of the one generated prompt the captures hold: the `<task-notification>` of
-/// `subagent`'s completion (1,016 bytes).
-const SUBAGENT_NOTIFICATION_SHA256: &str =
-    "10809841b79e9eec15e8f50bc7c3f2a9999f6b99dd433b8a0d5c2f2a78cc72f4";
+/// The SHA-256 of each generated prompt the captures hold, by case and event: the
+/// `<task-notification>` of `subagent`'s completion (1,016 bytes) and of
+/// `subagent-idle-completion`'s (875 bytes), and the `<agent-message>` of
+/// `background-subagent`'s (539 bytes).
+const GENERATED_SHA256: [(&str, &str); 3] = [
+    (
+        "subagent/UserPromptSubmit",
+        "10809841b79e9eec15e8f50bc7c3f2a9999f6b99dd433b8a0d5c2f2a78cc72f4",
+    ),
+    (
+        "subagent-idle-completion/UserPromptSubmit",
+        "0bf1d9c911df155efd2c6b3f364e4e0b0a47caa71e01239d48597dab0ecd894e",
+    ),
+    (
+        "background-subagent/UserPromptSubmit",
+        "74de301ca8d6550dc54fa28e8b47a59697cb69b08b0a0308fb77a6576ed9a936",
+    ),
+];
 
 fn corpus() -> Vec<(&'static str, String)> {
     let lit = |c: &'static str, t: &str| (c, t.to_owned());
@@ -166,6 +198,14 @@ fn corpus() -> Vec<(&'static str, String)> {
         lit("corpus-del", "a\u{7f}b"),
         lit("corpus-c1", "a\u{80}b\u{9f}c"),
         lit("corpus-hash", "#zz corpus"),
+        lit(
+            "background-subagent",
+            "Use the Agent tool with run_in_background set to true to start one \
+             general-purpose subagent whose only task is: run the Bash command date 40 times, \
+             one separate Bash call at a time, then reply done. Right after starting it, end \
+             your turn by replying with the single word started. Do not wait for it.",
+        ),
+        lit("send-during-subagent", "Reply with exactly the word pong."),
     ]
 }
 
@@ -216,7 +256,7 @@ fn captured_prompt_forms() {
 }
 
 /// A rig whose Claude launches use `ClaudeDecoder` (Codex keeps `FakeDecoder`).
-async fn claude_rig() -> SRig {
+pub(super) async fn claude_rig() -> SRig {
     SRig::with(claude_decoders).await
 }
 
@@ -228,7 +268,7 @@ fn claude_decoders(c: &mut crate::supervisor::SupervisorConfig) {
 }
 
 /// A Claude launch, DECSET 2004 on, bound by the captured `SessionStart`.
-async fn bound(rig: &SRig) -> Live {
+pub(super) async fn bound(rig: &SRig) -> Live {
     let (live, _) = rig.spawn(Agent::Claude, None).await;
     rig.paste(&live, true).await;
     post(

@@ -14,9 +14,11 @@ settings added, which saved it to a file; the daemon recorded the same prompt.
 
 Each `<Event>-<n>.meta.json` holds, from the captures and independent of the decoder: `fact`
 (what the hook says), `events` (the adapter's own events, `tool_activity` here), `route`
-(`bind`, `interpret`, or `foreign_session`, as the daemon routed it), and for a
-`UserPromptSubmit`, `sent` (the text the daemon sent, `null` for a prompt Claude generated) and
-`expected_prompt` (the recorded prompt, literally).
+(`bind`, `interpret`, or `foreign_session`, as the daemon routed it), for a `PreToolUse` or
+`PostToolUse`, `subagent_tool` (whether its `agent_id` is a non-empty string: a background
+subagent's tool hook, `docs/design/c1-claude-adapter.md` D19), and for a `UserPromptSubmit`,
+`sent` (the text the daemon sent, `null` for a prompt Claude generated) and `expected_prompt`
+(the recorded prompt, literally).
 
 `<case>/transcript.jsonl` is an excerpt of the session transcript Claude wrote during that case
 (`~/.claude/projects/<cwd>/<session>.jsonl`): selected whole lines, in the file's order, scrubbed
