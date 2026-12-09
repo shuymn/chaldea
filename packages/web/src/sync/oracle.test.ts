@@ -1,4 +1,4 @@
-// The window oracle itself (review round 2): it rejects a window that lost a page it was
+// The window oracle itself: it rejects a window that lost a page it was
 // served, or that claims to be detached at the head, and accepts a page halved by the
 // read limit.
 

@@ -342,7 +342,7 @@ describe("commands.retry (unit)", () => {
     expect(b.slot(slots.send(T1))?.phase).toBe("released");
   });
 
-  test("a thread 404 invalidates the target in the same socket session (review r4)", () => {
+  test("a thread 404 invalidates the target in the same socket session", () => {
     const c = new Cmds();
     c.send(T1, "draft");
     c.do({ type: "context", ctx: { session: S1.session, gone: { [T1]: true } } });
