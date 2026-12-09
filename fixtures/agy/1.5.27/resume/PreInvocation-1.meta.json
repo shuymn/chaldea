@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "--version と書かれた行に「再開」とだけ返して 🔁"
+    }
+  },
+  "events": [],
+  "sent": "--version と書かれた行に「再開」とだけ返して 🔁",
+  "expected_prompt": "--version と書かれた行に「再開」とだけ返して 🔁",
+  "route": "bind"
+}

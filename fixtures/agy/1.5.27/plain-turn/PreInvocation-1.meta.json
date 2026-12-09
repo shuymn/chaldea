@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "「ぽん」とだけ返して 🏓👨‍👩‍👧"
+    }
+  },
+  "events": [],
+  "sent": "「ぽん」とだけ返して 🏓👨‍👩‍👧",
+  "expected_prompt": "「ぽん」とだけ返して 🏓👨‍👩‍👧",
+  "route": "interpret"
+}

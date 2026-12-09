@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "「もう一度」とだけ返して 🙂"
+    }
+  },
+  "events": [],
+  "sent": "「もう一度」とだけ返して 🙂",
+  "expected_prompt": "「もう一度」とだけ返して 🙂",
+  "route": "interpret"
+}
