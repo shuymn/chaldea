@@ -68,10 +68,10 @@ else
 fi
 use_tmp
 
-code=0
 if [ -n "$dest" ]; then
     remote_read
 else
+    code=0
     chaldea inspect "@$name" --json >"$out" 2>"$err" || code=$?
 fi
 if [ "$code" -ne 0 ]; then
