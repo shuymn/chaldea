@@ -186,6 +186,19 @@ export class ModelServer {
     this.append(`thread:${id}`, "assistant_message", { text: { inline, encoding: "utf8" }, turn_ref: null }, id);
   }
 
+  /** A prompt the CLI recorded. */
+  userMessage(id: string, text: string): void {
+    if (!this.db.threads.has(id)) return;
+    this.append(`thread:${id}`, "user_message", { prompt: { inline: text, encoding: "utf8" }, input_id: null }, id);
+  }
+
+  /** `task_set` with its `status_changed`, as `chaldea task set` records them. */
+  taskSet(id: string, to: Axes["task"], summary: string | null): void {
+    if (!this.db.threads.has(id)) return;
+    this.append(`thread:${id}`, "task_set", { to, by: `thread:${id}`, summary }, id);
+    this.status(id, "task", to);
+  }
+
   toolActivity(id: string, tool: string): void {
     if (!this.db.threads.has(id)) return;
     const input = { inline: JSON.stringify({ command: `run ${tool}` }), encoding: "utf8" };

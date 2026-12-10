@@ -10,9 +10,13 @@ import type { EventsResponse } from "@chaldea/contracts/generated/EventsResponse
 
 import type { WsServerMessage } from "@chaldea/contracts/generated/WsServerMessage";
 
+import type { TypedEvent } from "@chaldea/contracts/generated/TypedEvent";
+
 import type { Action, Effect, FetchResult, TicketResult } from "./effects";
 import {
   type ArrivalMarks,
+  type Brief,
+  BRIEF_TEXT,
   type CardView,
   type Copy,
   HOST,
@@ -22,6 +26,7 @@ import {
   listRows,
   newStream,
   NO_ARRIVALS,
+  NO_BRIEF,
   type Pending,
   type Request,
   type State,
@@ -923,6 +928,7 @@ function emptyCopy(key: string): Copy {
     done: [],
     rawUnknown: 0,
     cards: [],
+    brief: NO_BRIEF,
   };
 }
 
@@ -965,9 +971,14 @@ function applyEvent(copy: Copy, e: EventEnvelope): Copy {
     }
     return { kind: "host", cursor: e.seq, threads, rawUnknown: copy.rawUnknown + raw } satisfies HostCopy;
   }
-  const next: ThreadCopy = { ...copy, cursor: e.seq, rawUnknown: copy.rawUnknown + raw };
-  if (d.outcome !== "typed") return next;
+  if (d.outcome !== "typed") return { ...copy, cursor: e.seq, rawUnknown: copy.rawUnknown + raw };
   const ev = d.event;
+  const next: ThreadCopy = {
+    ...copy,
+    cursor: e.seq,
+    rawUnknown: copy.rawUnknown + raw,
+    brief: briefAfter(copy.brief, e, ev),
+  };
   switch (ev.kind) {
     case "status_changed": {
       const p = ev.payload;
@@ -1036,6 +1047,34 @@ function applyEvent(copy: Copy, e: EventEnvelope): Copy {
   }
 }
 
+function briefAfter(b: Brief, e: EventEnvelope, ev: TypedEvent): Brief {
+  switch (ev.kind) {
+    case "user_message":
+      return { ...b, promptSeq: e.seq };
+    case "task_set": {
+      const summary = ev.payload.summary;
+      const seen = { ...b, taskSeq: e.seq, summary };
+      return summary === null ? seen : { ...seen, text: summary.slice(0, BRIEF_TEXT), at: e.occurred_at };
+    }
+    case "assistant_message": {
+      const t = ev.payload.text;
+      const text = "inline" in t && t.encoding === "base64" ? "(binary content)" : contentPreview(t);
+      return { ...b, text: text.slice(0, BRIEF_TEXT), at: e.occurred_at };
+    }
+    default:
+      return b;
+  }
+}
+
+function seedBrief(events: readonly EventEnvelope[]): Brief {
+  let b = NO_BRIEF;
+  for (const e of [...events].sort((x, y) => x.seq - y.seq)) {
+    const d = decode(e);
+    if (d.outcome === "typed") b = briefAfter(b, e, d.event);
+  }
+  return b;
+}
+
 function contentPreview(c: Content): string {
   return "inline" in c ? c.inline : c.preview;
 }
@@ -1082,6 +1121,7 @@ function snapshotCopy(body: Extract<EventsResponse, { mode: "snapshot" }>): Copy
     done: [],
     rawUnknown: snap.raw_unknown_count,
     cards: snap.open_approvals.map(cardOf),
+    brief: seedBrief(snap.recent_events.filter((e) => e.seq <= body.as_of_seq)),
   };
 }
 
