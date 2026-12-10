@@ -2,7 +2,7 @@
 // without a valid thread copy are the host's, labelled "last known" or "unavailable"
 // (F1); a followed row whose stream failed shows the failure and a retry. The rows on
 // screen (IntersectionObserver) are reported once scrolling settles: no scroll event and
-// no visibility change for 250 ms.
+// no visibility change for 250 ms; while the list itself is hidden, the last rows stand.
 
 import { useEffect, useRef } from "react";
 
@@ -82,6 +82,8 @@ export function ThreadList(props: {
       }, SETTLE_MS);
     };
     const io = new IntersectionObserver((entries) => {
+      // A list hidden under 48rem keeps the rows last on screen: hiding it is no scroll.
+      if (typeof list.checkVisibility === "function" && !list.checkVisibility()) return;
       for (const e of entries) {
         const t = (e.target as HTMLElement).dataset.thread;
         if (!t) continue;

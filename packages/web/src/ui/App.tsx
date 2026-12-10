@@ -78,9 +78,11 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
   const answered = useCallback((seq: number) => setAnswer((a) => (a?.seq === seq ? null : a)), []);
   const selected = state.selected;
   const terminal = selected !== null && terminalOf === selected;
-  // A pending answer belongs to the selection it was given for.
+  // A pending answer belongs to the selection it was given for; a new selection (a row, or a
+  // spawn's) shows its thread.
   useEffect(() => {
     setAnswer((a) => (a !== null && a.thread !== selected ? null : a));
+    if (selected !== null) setPane("thread");
   }, [selected]);
   const leaveTerminal = useCallback(() => {
     const at = document.activeElement;
@@ -145,7 +147,7 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
               </button>
             </p>
           )}
-          <div className="layout" data-pane={shownPane} data-surface={terminal ? "terminal" : "conversation"}>
+          <div className="layout" data-pane={shownPane} data-shown={terminal ? "terminal" : "conversation"}>
             <div className="pane-list">
               <ThreadList state={state} onSelect={select} onVisible={visible} onRetry={retry} />
               <details className="spawn px-3 py-2">
@@ -160,7 +162,7 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
                 // Keyed by thread: a switch resets the composer's IME flag and timestamp and
                 // the conversation's scroll.
                 <ConversationSurface
-                  key={selected}
+                  key={`conversation:${selected}`}
                   state={state}
                   cmds={cmds}
                   thread={selected}
@@ -179,7 +181,7 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
               )}
               {terminal && cards !== null && (
                 <TerminalSurface
-                  key={selected}
+                  key={`terminal:${selected}`}
                   surfaceRef={terminalSurface}
                   state={state}
                   cmds={cmds}

@@ -155,6 +155,41 @@ describe("ui", () => {
     }
   });
 
+  test("hiding the list (one surface under 48rem) keeps the rows last reported on screen", () => {
+    vi.useFakeTimers();
+    type Observe = (entries: { target: Element; isIntersecting: boolean }[]) => void;
+    const io: { observe: Observe | null } = { observe: null };
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: Observe) {
+          io.observe = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    let shown = true;
+    // jsdom has no layout: the list's own visibility is stubbed.
+    Object.defineProperty(HTMLElement.prototype, "checkVisibility", { configurable: true, value: () => shown });
+    try {
+      const sim = live();
+      const reports: string[][] = [];
+      render(<ThreadList state={sim.state} onSelect={noop} onVisible={(t) => reports.push(t)} onRetry={noop} />);
+      const rows = screen.getAllByRole("listitem");
+      io.observe?.(rows.map((target) => ({ target, isIntersecting: true })));
+      shown = false;
+      io.observe?.(rows.map((target) => ({ target, isIntersecting: false })));
+      vi.advanceTimersByTime(SETTLE_MS);
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.sort()).toEqual(rows.map((r) => r.dataset.thread).sort());
+    } finally {
+      delete (HTMLElement.prototype as { checkVisibility?: unknown }).checkVisibility;
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   test("the timeline is an ordered list of plain text, unknown events labelled, with window controls", () => {
     const sim = live();
     render(<Timeline state={sim.state} onOlder={noop} onNewer={noop} onLatest={noop} onRetry={noop} />);

@@ -10,6 +10,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { CommandRunner } from "../commands/runner";
 import type { Runner } from "../sync/runner";
 import type { Sim } from "../sync/sim";
+import { threadId } from "../sync/model/server";
 import { threadStream } from "../sync/state";
 import type { DisclosureIntent } from "../terminal/attach";
 import type { AnswerRequest } from "../terminal/keys";
@@ -129,7 +130,7 @@ describe("terminal surface", () => {
     expect(within(surface).getByRole("region", { name: "Thread actions" })).toBeTruthy();
     expect(within(surface).getByRole("button", { name: "Close terminal" }).getAttribute("aria-expanded")).toBe("true");
     expect(seen.at(-1)).toMatchObject({ shown: true, answer: { approvalId: A1 } });
-    expect(document.querySelector(".layout")?.getAttribute("data-surface")).toBe("terminal");
+    expect(document.querySelector(".layout")?.getAttribute("data-shown")).toBe("terminal");
   });
 
   test("leaving the surface unmounts it and drops the answer; focus returns to Terminal", async () => {
@@ -157,6 +158,19 @@ describe("terminal surface", () => {
     });
     await screen.findByText("view");
     expect(seen.at(-1)).toMatchObject({ shown: true, answer: null });
+  });
+
+  test("a selection change with the terminal surface open leaves one conversation, the new thread's", () => {
+    const sim = running();
+    const { settle } = mount(sim);
+    act(() => fireEvent.click(screen.getByRole("button", { name: "Terminal" })));
+    expect(document.querySelectorAll('[data-surface="terminal"]')).toHaveLength(1);
+    const other = threadId(1);
+    act(() => fireEvent.click(document.querySelector(`li[data-thread="${other}"] button`)!));
+    settle();
+    expect(document.querySelectorAll('[data-surface="conversation"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-surface="terminal"]')).toHaveLength(0);
+    expect(document.querySelector("[data-window-hi]")?.getAttribute("data-window-hi")).toBe(String(sim.state.window?.events.at(-1)?.seq));
   });
 
   test("the terminal surface names the thread with its axes and holds Events", () => {

@@ -89,7 +89,7 @@ body {
 @media (width < 48rem) {
   .layout[data-pane="thread"] > .pane-list,
   .layout[data-pane="list"] > .pane-thread,
-  .layout[data-surface="terminal"] .surface-conversation {
+  .layout[data-shown="terminal"] .surface-conversation {
     display: none;
   }
 }
@@ -105,12 +105,12 @@ body {
   }
 }
 @media (48rem <= width < 75rem) {
-  .layout[data-surface="terminal"] .surface-conversation {
+  .layout[data-shown="terminal"] .surface-conversation {
     display: none;
   }
 }
 @media (width >= 75rem) {
-  .layout[data-surface="terminal"] > .pane-thread {
+  .layout[data-shown="terminal"] > .pane-thread {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
   .surface-terminal {

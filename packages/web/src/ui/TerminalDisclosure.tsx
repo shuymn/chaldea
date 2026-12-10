@@ -3,12 +3,12 @@
 // place that changes the open intent and records the credential generation for it. Opening loads the
 // terminal chunk behind a `lazy()` boundary, so first paint fetches neither its JS nor its
 // WASM. Closing hides the view (`hidden`), which ends its attempt and keeps the last screen;
-// opening again does not reattach (only Redraw does, D5). A thread switch unmounts it. A
-// chunk that fails to load shows Reload and asks for no ticket.
+// opening again does not reattach (only Redraw does, D5). A thread switch, or leaving the
+// terminal surface, unmounts it. A chunk that fails to load shows Reload and asks for no ticket.
 //
 // "Answer in terminal" (docs/design/t2-terminal.md §6.0 "Loading", "Card mode") opens the view
 // through this same gesture: the banner's click records the credential generation in use then
-// (App.tsx selects the thread first when it is another one), and the disclosure of that thread
+// (App.tsx selects the thread first when it is another one and shows its terminal surface), and the disclosure of that thread
 // sets its `Intent` with it, exactly as its button would, then hands the card to the view.
 
 import { Component, lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
