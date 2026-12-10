@@ -38,7 +38,7 @@ const L1 = "0193cccc-0000-7000-8000-000000000001";
 const A1 = "0193eeee-0000-7000-8000-000000000001";
 
 describe("card_banner (unit)", () => {
-  test("an open card is an entry with its tool, input preview, and Answer in terminal; resolving removes it", () => {
+  test("an open card is an entry with its tool, Answer in terminal, and input preview; resolving removes it", () => {
     const sim = seeded();
     sim.server.status(T2, "process", "running");
     sim.server.launchReserved(T2, L1);
@@ -53,6 +53,8 @@ describe("card_banner (unit)", () => {
     const entry = screen.getByRole("region", { name: "Attention" }).querySelector(`[data-card="${A1}"]`);
     expect(entry?.querySelector("[data-tool]")?.textContent).toBe("Bash");
     expect(entry?.querySelector("[data-tool-input]")?.textContent).toBe('{"command":"run Bash"}');
+    const button = entry?.querySelector("button");
+    expect(button?.compareDocumentPosition(entry!.querySelector("[data-tool-input]")!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     fireEvent.click(screen.getByRole("button", { name: "Answer in terminal" }));
     expect(answers).toEqual([[T2, A1]]);
     sim.server.approvalResolved(T2, A1, "ran");

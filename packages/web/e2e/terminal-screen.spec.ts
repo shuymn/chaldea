@@ -6,7 +6,7 @@
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { echoOf, expect, openGate, openThread, shownSeqs, SILENCE_MS, test, untilShown } from "./harness";
+import { echoOf, expect, openEvents, openGate, openThread, shownSeqs, SILENCE_MS, test, untilShown } from "./harness";
 import {
   attachTap,
   drawn,
@@ -180,10 +180,9 @@ test("screen_changes_state_fixed", async ({ daemon, page }) => {
   );
   expect(sent.at(-1)!.seq).toBe(head);
   await untilShown(page, head);
-  // Everything the page shows outside the terminal view: the list, actions, inputs, composer,
-  // banner, and timeline (the sync and command state as rendered). The status bar's
-  // announcement region is left out: it announces the send's events, debounced (StatusBar.tsx
-  // `ANNOUNCE_MS`), and the rendered last event and the daemon's events stand for it below.
+  await openEvents(page);
+  // The status bar's announcement region is left out: it announces the send's events, debounced
+  // (StatusBar.tsx `ANNOUNCE_MS`), and the rendered last event and the daemon's events stand for it below.
   const outside = () =>
     page.evaluate(() => {
       const clone = document.body.cloneNode(true) as HTMLElement;

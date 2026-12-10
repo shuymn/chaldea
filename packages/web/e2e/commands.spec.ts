@@ -11,10 +11,11 @@ import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 
-import type { Page, Route } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 
 import {
   caughtUpWith,
+  clickRow,
   commandLine,
   commandPosts,
   composer,
@@ -25,16 +26,20 @@ import {
   inputsOf,
   linesHooked,
   openGate,
+  openInputs,
+  openSpawn,
   openLink,
   openThread,
   REPLY_MS,
   SILENCE_MS,
   selectThread,
   sendButton,
+  showList,
   socketTap,
   statusOf,
   test,
 } from "./harness";
+import { enterTerminal } from "./terminal";
 
 const SPENT = "This link is spent or expired";
 
@@ -82,6 +87,7 @@ test("ready_opens_gate", async ({ daemon, page }) => {
   await expect(inputRow(page, second!.input_id)).toHaveAttribute("data-state", "queued");
   const readies = commandPosts(page, "ready");
 
+  await enterTerminal(page);
   await actions(page).getByRole("button", { name: "Mark ready" }).click();
   const dialog = page.getByRole("dialog", { name: "Mark the CLI ready?" });
   await expect(dialog).toBeVisible();
@@ -118,6 +124,8 @@ test("gate_timeout_cancel", async ({ daemon, page }, info) => {
   await daemon.waitInputs(thread, (is) => is[1]?.state === "cancelled");
   await expect(banner(page)).toHaveCount(0);
   await expect(inputRow(page, second!.input_id)).toHaveAttribute("data-state", "cancelled");
+  await openInputs(page);
+  await expect(inputRow(page, second!.input_id)).toBeVisible();
   await expect(inputRow(page, second!.input_id).getByRole("button")).toHaveCount(0);
 });
 
@@ -220,6 +228,7 @@ test("double_submit", async ({ daemon, page }) => {
   await expect(inputRow(page, once!.input_id)).toHaveAttribute("data-state", "acked");
 
   const cwd = mkdtempSync(join(daemon.root, "cwd-form-"));
+  await openSpawn(page);
   await page.getByLabel("Working directory (absolute path)").fill(cwd);
   await page.getByRole("button", { name: "Start thread" }).dblclick();
   await expect(commandLine(page, "spawn")).toHaveAttribute("data-phase", "settled", { timeout: 45_000 });
@@ -276,6 +285,7 @@ test("spawn_stop_resume", async ({ daemon, page }) => {
   await openLink(page, await daemon.pairUrl());
   await expect(statusOf(page)).toHaveText("live");
   const cwd = mkdtempSync(join(daemon.root, "cwd-form-"));
+  await openSpawn(page);
   await page.getByLabel("Working directory (absolute path)").fill(cwd);
   await page.getByLabel("Task (optional)").fill("from the form");
   await page.getByRole("button", { name: "Start thread" }).click();
@@ -287,6 +297,7 @@ test("spawn_stop_resume", async ({ daemon, page }) => {
   await expect(page.locator(`li[data-thread="${thread}"] button`).first()).toHaveAttribute("aria-current", "true");
   await daemon.waitEvents(thread, (es) => es.some((e) => e.kind === "readiness_observed"));
 
+  await enterTerminal(page);
   await expect(actions(page).getByRole("button", { name: "Stop" })).toBeEnabled({ timeout: 20_000 });
   await actions(page).getByRole("button", { name: "Stop" }).click();
   const dialog = page.getByRole("dialog", { name: "Stop this launch?" });
@@ -312,6 +323,7 @@ test.describe("without a claude on PATH", () => {
   test("spawn_failed", async ({ daemon, page }) => {
     await openLink(page, await daemon.pairUrl());
     await expect(statusOf(page)).toHaveText("live");
+    await openSpawn(page);
     await page.getByLabel("Working directory (absolute path)").fill(mkdtempSync(join(daemon.root, "cwd-")));
     await page.getByRole("button", { name: "Start thread" }).click();
     await expect(commandLine(page, "spawn")).toContainText("outcome: spawn_failed", { timeout: 45_000 });
@@ -323,6 +335,7 @@ test("stop_dialog_pins", async ({ daemon, page }) => {
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
   const stops = commandPosts(page, "stop");
+  await enterTerminal(page);
   await actions(page).getByRole("button", { name: "Stop" }).click();
   const dialog = page.getByRole("dialog", { name: "Stop this launch?" });
   await expect(dialog).toBeVisible();
@@ -350,6 +363,7 @@ test("death_unconfirmed_replies", async ({ daemon, page }) => {
     route.fulfill({ status: 409, contentType: "application/json", body: '{"code":"death_unconfirmed"}' }),
   );
   await openThread(page, daemon, thread);
+  await enterTerminal(page);
   await actions(page).getByRole("button", { name: "Stop" }).click();
   await page.getByRole("dialog", { name: "Stop this launch?" }).getByRole("button", { name: "Stop" }).click();
   await expect(commandLine(page, `launch:${thread}`)).toContainText("death not confirmed", { timeout: 45_000 });
@@ -402,10 +416,12 @@ test("reply_body_cut", async ({ daemon, page }) => {
     await openThread(page, daemon, thread);
     const spawns = commandPosts(page, "spawn");
     const sends = commandPosts(page, "send");
+    await openSpawn(page);
     await page.getByLabel("Working directory (absolute path)").fill(mkdtempSync(join(daemon.root, "cwd-")));
     await page.getByRole("button", { name: "Start thread" }).click();
     await expect(commandLine(page, "spawn")).toHaveAttribute("data-phase", "check_thread", { timeout: 20_000 });
     await expect(page.getByRole("button", { name: "Start thread" })).toBeDisabled();
+    await clickRow(page, thread);
     await composer(page).fill("cut reply");
     await sendButton(page).click();
     const line = commandLine(page, `send:${thread}`);
@@ -452,6 +468,7 @@ test("single_flight_held", async ({ daemon, page }) => {
   expect(sends).toHaveLength(1);
   expect(await daemon.inputs(thread)).toHaveLength(1);
 
+  await enterTerminal(page);
   await actions(page).getByRole("button", { name: "Stop" }).click();
   await page.getByRole("dialog", { name: "Stop this launch?" }).getByRole("button", { name: "Stop" }).click();
   const stop = await stopHold.next();
@@ -499,13 +516,21 @@ test("dialog_keyboard", async ({ daemon, page, browserName }) => {
   const tab = browserName === "webkit" ? "Alt+Tab" : "Tab";
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
+  const tabTo = async (target: Locator) => {
+    for (let i = 0; i < 60 && !(await target.evaluate((el) => el === document.activeElement)); i++) {
+      await page.keyboard.press(tab);
+    }
+    await expect(target).toBeFocused();
+  };
+  await showList(page);
+  await page.locator(`li[data-thread="${thread}"] button`).first().focus();
+  await page.keyboard.press("Enter");
+  const terminal = page.getByRole("button", { name: "Terminal", exact: true });
+  await tabTo(terminal);
+  await page.keyboard.press("Enter");
   const trigger = actions(page).getByRole("button", { name: "Stop" });
   await expect(trigger).toBeEnabled();
-  await page.locator(`li[data-thread="${thread}"] button`).first().focus();
-  for (let i = 0; i < 40 && !(await trigger.evaluate((el) => el === document.activeElement)); i++) {
-    await page.keyboard.press(tab);
-  }
-  await expect(trigger).toBeFocused();
+  await tabTo(trigger);
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog", { name: "Stop this launch?" });
   await expect(dialog).toBeVisible();

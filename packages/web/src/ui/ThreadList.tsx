@@ -2,7 +2,7 @@
 // without a valid thread copy are the host's, labelled "last known" or "unavailable"
 // (F1); a followed row whose stream failed shows the failure and a retry. The rows on
 // screen (IntersectionObserver) are reported once scrolling settles: no scroll event and
-// no visibility change for 250 ms.
+// no visibility change for 250 ms; while the list itself is hidden, the last rows stand.
 
 import { useEffect, useRef } from "react";
 
@@ -82,6 +82,8 @@ export function ThreadList(props: {
       }, SETTLE_MS);
     };
     const io = new IntersectionObserver((entries) => {
+      // Hiding the list can deliver non-intersecting entries for rows that did not scroll away.
+      if (typeof list.checkVisibility === "function" && !list.checkVisibility()) return;
       for (const e of entries) {
         const t = (e.target as HTMLElement).dataset.thread;
         if (!t) continue;
@@ -90,7 +92,8 @@ export function ThreadList(props: {
       }
       restart();
     });
-    visible.current = new Set();
+    const present = new Set(ids.split(" "));
+    visible.current = new Set([...visible.current].filter((t) => present.has(t)));
     for (const li of list.querySelectorAll<HTMLElement>("li[data-thread]")) io.observe(li);
     // Capture: a scroll of the page or of any container scrolls the rows.
     addEventListener("scroll", restart, { capture: true, passive: true });
