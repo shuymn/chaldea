@@ -1,10 +1,5 @@
-// The page: header with the status, the attention banner, and three surfaces that each
-// scroll by themselves: the thread list with the new-thread form, the selected thread's
-// conversation (live strip and composer at its bottom edge), and its terminal surface
-// (thread actions, terminal disclosure, Events). Under 48rem one surface shows; from 48rem
-// the list and one surface; from 75rem the list, the conversation, and the terminal surface
-// when open (docs/design/w1-pwa.md §2.5, docs/design/w2-composer.md,
-// docs/design/t2-terminal.md §2.1).
+// The page: header with the status, the attention banner, the thread list, and the selected
+// thread's conversation and terminal surfaces (docs/design/w1-pwa.md §2.5).
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
@@ -26,9 +21,7 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
   const state = useSyncExternalStore(runner.subscribe, runner.getState);
   const cmds = useSyncExternalStore(commands.subscribe, commands.getState);
   const ops = useMemo(() => bindOps(commands), [commands]);
-  // Under 48rem: the list, or the selected thread's surface.
   const [pane, setPane] = useState<"list" | "thread">("list");
-  // The thread whose terminal surface is open; another selection shows its conversation.
   const [terminalOf, setTerminalOf] = useState<string | null>(null);
   const terminalButton = useRef<HTMLButtonElement>(null);
   const terminalSurface = useRef<HTMLDivElement>(null);
@@ -58,8 +51,6 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
     }),
     [runner],
   );
-  // "Answer in terminal": the click's generation is recorded here; another followed thread is
-  // selected first and its terminal surface shown, since the disclosure mounts only there.
   const [answer, setAnswer] = useState<AnswerTarget | null>(null);
   const answerSeq = useRef(0);
   const answerCard = useCallback(
@@ -78,8 +69,6 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
   const answered = useCallback((seq: number) => setAnswer((a) => (a?.seq === seq ? null : a)), []);
   const selected = state.selected;
   const terminal = selected !== null && terminalOf === selected;
-  // A pending answer and an open terminal surface belong to the selection they were given
-  // for; a new selection (a row, or a spawn's) shows its thread's conversation.
   useEffect(() => {
     setAnswer((a) => (a !== null && a.thread !== selected ? null : a));
     setTerminalOf((t) => (t === selected ? t : null));
@@ -89,7 +78,6 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
     const at = document.activeElement;
     refocus.current = at !== null && (terminalSurface.current?.contains(at) ?? false);
     setTerminalOf(null);
-    setAnswer(null);
   }, []);
   useEffect(() => {
     if (terminal || !refocus.current) return;
@@ -98,7 +86,6 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
   }, [terminal]);
   const cards = useMemo(() => (selected === null ? null : cardPort(runner, commands, selected)), [runner, commands, selected]);
   const host = state.streams.host;
-  const agentOf = (thread: string) => (host?.copy?.kind === "host" ? (host.copy.threads[thread]?.info.agent ?? null) : null);
   const shownPane = selected === null ? "list" : pane;
   const storageFailed = state.storageFailed && state.generation === undefined;
   const notice = storageFailed || state.generation === null;
@@ -106,7 +93,7 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
     ? { href: "#main", text: "Skip to the notice" }
     : terminal
       ? { href: "#terminal-heading", text: "Skip to the terminal" }
-      : selected !== null && shownPane === "thread"
+      : shownPane === "thread"
         ? { href: "#conversation-heading", text: "Skip to the conversation" }
         : { href: "#threads-heading", text: "Skip to the threads" };
   return (
@@ -164,8 +151,6 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
               {selected === null ? (
                 <p className="p-3">Select a thread to read its conversation.</p>
               ) : (
-                // Keyed by thread: a switch resets the composer's IME flag and timestamp and
-                // the conversation's scroll.
                 <ConversationSurface
                   key={`conversation:${selected}`}
                   state={state}
@@ -173,10 +158,7 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
                   thread={selected}
                   ops={ops}
                   onBack={() => setPane("list")}
-                  onTerminal={() => {
-                    setTerminalOf(selected);
-                    setAnswer(null);
-                  }}
+                  onTerminal={() => setTerminalOf(selected)}
                   terminalButton={terminalButton}
                   onOlder={onOlder}
                   onNewer={onNewer}
@@ -192,7 +174,6 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
                   cmds={cmds}
                   thread={selected}
                   ops={ops}
-                  codex={agentOf(selected) === "codex"}
                   credential={credential}
                   cards={cards}
                   answer={answer}

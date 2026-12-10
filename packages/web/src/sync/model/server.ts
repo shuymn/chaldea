@@ -186,7 +186,6 @@ export class ModelServer {
     this.append(`thread:${id}`, "assistant_message", { text: { inline, encoding: "utf8" }, turn_ref: null }, id);
   }
 
-  /** A started `tool_activity` of `tool`. */
   toolActivity(id: string, tool: string): void {
     if (!this.db.threads.has(id)) return;
     const input = { inline: JSON.stringify({ command: `run ${tool}` }), encoding: "utf8" };

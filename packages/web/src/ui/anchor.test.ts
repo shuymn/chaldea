@@ -1,14 +1,10 @@
 // @vitest-environment jsdom
-// The reading position across paging (amendment to D3): the first item still shown is put
-// back at its offset, a fold matched by either end and an open fold by its entries; with
-// none shown, the scroll stays. The geometry is stubbed: each element's top is its `data-y`
-// minus the container's scrollTop.
+// The reading position across paging: the first item still shown is put back at its offset.
 
 import { describe, expect, test } from "vitest";
 
 import { type Anchor, marks, restore } from "./anchor";
 
-/** A scroll area of height 100 at y = 0 holding items `[lo, hi, y, height]`. */
 function area(items: [number, number, number, number][], scrollTop = 0): HTMLElement {
   const el = document.createElement("div");
   el.scrollTop = scrollTop;
@@ -83,7 +79,6 @@ describe("anchor", () => {
 
   test("Load older: a fold that merged across the page boundary keeps its place", () => {
     const a: Anchor = { window: 1, marks: [{ lo: 4, hi: 5, entry: false, top: 0 }] };
-    // An older page added 300 px above, and its last tool entries joined the fold 4-5 as 2-5.
     const el = area([
       [1, 1, 0, 300],
       [2, 5, 300, 40],

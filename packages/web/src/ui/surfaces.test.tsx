@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-// The page's surfaces through `App` over a live sim: "Load older" asks once (C4), the live
-// strip's inputs work whatever part of the history is shown (C11), and "Answer in terminal"
-// shows the terminal surface and hands the card to the view; leaving the surface drops it
-// and returns focus to "Terminal" (C8). Layout and scroll are checked in a real browser.
+// The page's surfaces through `App` over a live sim: paging, the live strip, and "Answer in
+// terminal". Layout and scroll are checked in a real browser.
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -34,7 +32,6 @@ afterEach(() => {
 
 const A1 = "0193eeee-0000-7000-8000-000000000001";
 
-/** `App` over `sim`: each dispatch, and each `settle()`, re-renders with the sim's state. */
 function mount(sim: Sim) {
   const listeners = new Set<() => void>();
   const notify = () => {
@@ -197,7 +194,6 @@ describe("terminal surface", () => {
     expect(document.querySelectorAll('[data-surface="conversation"]')).toHaveLength(1);
     expect(document.querySelectorAll('[data-surface="terminal"]')).toHaveLength(0);
     expect(document.querySelector("[data-window-hi]")?.getAttribute("data-window-hi")).toBe(String(sim.state.window?.events.at(-1)?.seq));
-    // Back to the first thread: its conversation, not the terminal surface it had open.
     act(() => fireEvent.click(document.querySelector(`li[data-thread="${T}"] button`)!));
     settle();
     expect(document.querySelector(".layout")?.getAttribute("data-shown")).toBe("conversation");

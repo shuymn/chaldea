@@ -38,7 +38,6 @@ const tool = (seq: number, name: string, id: string | null, phase = "started") =
   ev(seq, "tool_activity", { phase, tool_name: name, tool_use_id: id, turn_ref: null, input: text(`in ${seq}`), output: null });
 const hidden = (seq: number) => ev(seq, "status_changed", { field: "turn_state", from: "idle", to: "running", cause: "prompt_submitted" });
 
-/** Each item as `kind lo-hi` plus what it shows. */
 const shape = (items: Item[]) =>
   items.map((i) => {
     const at = `${i.kind} ${i.lo}-${i.hi}`;

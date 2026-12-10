@@ -1,12 +1,7 @@
-// The conversation surface of the selected thread: a header with "Terminal", the history
-// window as conversation items (items.ts) newest at the bottom, the live strip, and the
-// composer at the bottom edge. Scrolls to the end once per window after its tail arrives
-// and the area is shown, stays at the end while it is in view (also when the area resizes),
-// and keeps the item being read in place across "Load older" and "Load newer". An opened
-// tool fold stays open when a page adds entries at either end of it. Not a live region: new
-// events are announced by the page's one status region.
+// The conversation surface of the selected thread: a header with "Terminal", the history as
+// conversation items, the live strip, and the composer.
 
-import { type Ref, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type Ref, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { CmdState } from "../commands/reducer";
 import { HOST, type State, threadStream } from "../sync/state";
@@ -23,7 +18,6 @@ function when(ts: string): string {
   return Number.isNaN(d.getTime()) ? ts : time.format(d);
 }
 
-/** The thread's heading: `@name`, else the agent; `agent · <last segment of cwd>`; and the full cwd. */
 export function threadTitle(state: State, thread: string): { title: string; sub: string; full: string } {
   const host = state.streams[HOST]?.copy;
   const info = host?.kind === "host" ? host.threads[thread]?.info : undefined;
@@ -31,7 +25,6 @@ export function threadTitle(state: State, thread: string): { title: string; sub:
   return { title: info.name !== null ? `@${info.name}` : info.agent, sub: `${info.agent} · ${lastSegment(info.cwd)}`, full: info.cwd };
 }
 
-/** The last non-empty segment of a POSIX or Windows path, else the path. */
 export function lastSegment(path: string): string {
   return path.split(/[\\/]/).findLast((s) => s !== "") ?? path;
 }
@@ -47,13 +40,13 @@ function Body(props: { text: { body: string | null; preview: boolean } }) {
   );
 }
 
-/** The first and last seqs of an opened fold, as they were when it was last toggled. */
 type Opened = { readonly lo: number; readonly hi: number };
 
-/** Whether `item` is the fold `o` was taken from: it still holds either end. */
 const isFold = (item: Item, o: Opened) => (item.lo <= o.lo && o.lo <= item.hi) || (item.lo <= o.hi && o.hi <= item.hi);
 
-function ItemView(props: { item: Item; open: boolean; onToggle: (open: boolean) => void }) {
+type Fold = Extract<Item, { kind: "tools" }>;
+
+function ItemView(props: { item: Exclude<Item, Fold> }) {
   const { item } = props;
   switch (item.kind) {
     case "user":
@@ -85,21 +78,24 @@ function ItemView(props: { item: Item; open: boolean; onToggle: (open: boolean) 
       );
     case "exit":
       return <p className="text-sm">Launch exited: {item.text}</p>;
-    case "tools":
-      return (
-        <details className="text-sm" open={props.open} onToggle={(e) => props.onToggle(e.currentTarget.open)}>
-          <summary>{foldSummary(item)}</summary>
-          <ol className="ps-4">
-            {item.entries.map((e) => (
-              <li key={e.seq} data-lo={e.seq} data-hi={e.seq} data-entry="" className="py-1">
-                <p className="font-semibold">{e.text.title}</p>
-                <Body text={e.text} />
-              </li>
-            ))}
-          </ol>
-        </details>
-      );
   }
+}
+
+function ToolFold(props: { item: Fold; open: boolean; onToggle: (open: boolean) => void }) {
+  const { item } = props;
+  return (
+    <details className="text-sm" open={props.open} onToggle={(e) => props.onToggle(e.currentTarget.open)}>
+      <summary>{foldSummary(item)}</summary>
+      <ol className="ps-4">
+        {item.entries.map((e) => (
+          <li key={e.seq} data-lo={e.seq} data-hi={e.seq} data-entry="" className="py-1">
+            <p className="font-semibold">{e.text.title}</p>
+            <Body text={e.text} />
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
 }
 
 function ConversationLog(props: {
@@ -114,7 +110,8 @@ function ConversationLog(props: {
   const stream = state.streams[threadStream(thread)];
   const cursor = stream?.copy?.cursor ?? null;
   const w = state.window?.thread === thread ? state.window : null;
-  const items = w === null ? [] : toItems(w.events);
+  const events = w?.events;
+  const items = useMemo(() => (events === undefined ? [] : toItems(events)), [events]);
   const last = w?.events.at(-1)?.seq ?? 0;
   const scroller = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -128,10 +125,9 @@ function ConversationLog(props: {
   const [opened, setOpened] = useState<readonly Opened[]>([]);
   const toggle = (item: Item, open: boolean) =>
     setOpened((prev) => {
+      if (open && prev.some((o) => o.lo === item.lo && o.hi === item.hi)) return prev;
       const rest = prev.filter((o) => !isFold(item, o));
-      const was = rest.length < prev.length;
-      if (!open) return was ? rest : prev;
-      if (was && prev.some((o) => o.lo === item.lo && o.hi === item.hi)) return prev;
+      if (!open) return rest.length < prev.length ? rest : prev;
       return [...rest, { lo: item.lo, hi: item.hi }];
     });
 
@@ -152,7 +148,6 @@ function ConversationLog(props: {
     return () => io.disconnect();
   }, []);
 
-  /** The first scroll to the end of window `win`, once its tail is in and the area has a height. */
   const firstEnd = (el: HTMLElement, win: NonNullable<typeof w>) => {
     if (win.events.length === 0 || win.pending?.purpose === "tail" || el.clientHeight === 0) return;
     ended.current = win.id;
@@ -242,7 +237,11 @@ function ConversationLog(props: {
           <ol className="flex flex-col gap-3 py-2">
             {items.map((item) => (
               <li key={item.key} data-lo={item.lo} data-hi={item.hi} data-item={item.kind} className="flex min-w-0 flex-col">
-                <ItemView item={item} open={opened.some((o) => isFold(item, o))} onToggle={(open) => toggle(item, open)} />
+                {item.kind === "tools" ? (
+                  <ToolFold item={item} open={opened.some((o) => isFold(item, o))} onToggle={(open) => toggle(item, open)} />
+                ) : (
+                  <ItemView item={item} />
+                )}
               </li>
             ))}
           </ol>
@@ -256,7 +255,7 @@ function ConversationLog(props: {
         )}
         {errorAt === "bottom" && errorLine}
         {w !== null && !w.attached && <p className="pb-2 text-sm">Showing older history; live events are not added here.</p>}
-        <div ref={end} className="h-px" data-end="" />
+        <div ref={end} className="h-px" />
       </div>
       {jump && (
         <p className="flex justify-end px-3 py-1">

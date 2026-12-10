@@ -20,7 +20,6 @@ afterEach(cleanup);
 
 const noop = () => {};
 
-/** The element the skip link points at. */
 const skipTarget = () => document.querySelector(screen.getByText(/^Skip to/).getAttribute("href") ?? "");
 
 function live() {
@@ -189,8 +188,6 @@ describe("ui", () => {
       vi.advanceTimersByTime(SETTLE_MS);
       expect(reports).toHaveLength(1);
       expect(reports[0]?.sort()).toEqual(ids);
-      // A new host row while hidden rebuilds the observer; a scroll elsewhere still reports
-      // the rows last measured on screen.
       sim.server.register(99, false);
       sim.quiesce();
       rerender(<ThreadList state={sim.state} onSelect={noop} onVisible={(t) => reports.push(t)} onRetry={noop} />);

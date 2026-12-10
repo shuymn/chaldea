@@ -1,7 +1,5 @@
-// The live strip between the conversation and the composer: the thread's inputs from its
-// copy, never from the history window, so their actions work whatever part of the history
-// is shown. Open while an input is active; its height is bounded and scrolls by itself so it
-// never pushes the composer off screen.
+// The live strip between the conversation and the composer: the thread's inputs, from its
+// copy rather than the history window.
 
 import { useEffect, useState } from "react";
 

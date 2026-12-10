@@ -82,7 +82,7 @@ export function ThreadList(props: {
       }, SETTLE_MS);
     };
     const io = new IntersectionObserver((entries) => {
-      // A list hidden under 48rem keeps the rows last on screen: hiding it is no scroll.
+      // Hiding the list can deliver non-intersecting entries for rows that did not scroll away.
       if (typeof list.checkVisibility === "function" && !list.checkVisibility()) return;
       for (const e of entries) {
         const t = (e.target as HTMLElement).dataset.thread;

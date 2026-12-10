@@ -53,7 +53,6 @@ describe("card_banner (unit)", () => {
     const entry = screen.getByRole("region", { name: "Attention" }).querySelector(`[data-card="${A1}"]`);
     expect(entry?.querySelector("[data-tool]")?.textContent).toBe("Bash");
     expect(entry?.querySelector("[data-tool-input]")?.textContent).toBe('{"command":"run Bash"}');
-    // A capped banner shows the action first: the preview can be long.
     const button = entry?.querySelector("button");
     expect(button?.compareDocumentPosition(entry!.querySelector("[data-tool-input]")!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     fireEvent.click(screen.getByRole("button", { name: "Answer in terminal" }));

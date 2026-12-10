@@ -5,7 +5,7 @@
 import type { Ref } from "react";
 
 import type { CmdState } from "../commands/reducer";
-import { listRows, rowView, type State } from "../sync/state";
+import { HOST, rowView, type State } from "../sync/state";
 import type { CredentialView } from "../terminal/attach";
 import type { CardPort } from "../terminal/keys";
 import { threadTitle } from "./Conversation";
@@ -22,7 +22,6 @@ export function TerminalSurface(props: {
   cmds: CmdState;
   thread: string;
   ops: Ops;
-  codex: boolean;
   credential: CredentialView;
   cards: CardPort;
   answer: AnswerTarget | null;
@@ -35,8 +34,9 @@ export function TerminalSurface(props: {
 }) {
   const { state, cmds, thread, ops } = props;
   const { title } = threadTitle(state, thread);
-  const row = listRows(state).find((r) => r.info.thread_id === thread);
-  const view = row === undefined ? null : rowView(state, row);
+  const host = state.streams[HOST]?.copy;
+  const row = host?.kind === "host" ? host.threads[thread] : undefined;
+  const view = row === undefined || state.gone[thread] ? null : rowView(state, row);
   return (
     <div ref={props.surfaceRef} className="surface surface-terminal" data-surface="terminal">
       <header className="surface-header flex items-center gap-2 border-b border-neutral-300 px-3 py-2 dark:border-neutral-700">
@@ -59,7 +59,7 @@ export function TerminalSurface(props: {
         <ThreadActions state={state} cmds={cmds} thread={thread} ops={ops} />
         <TerminalDisclosure
           thread={thread}
-          codex={props.codex}
+          codex={row?.info.agent === "codex"}
           credential={props.credential}
           cards={props.cards}
           answer={props.answer}

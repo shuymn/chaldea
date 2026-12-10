@@ -18,8 +18,7 @@ body {
   color: CanvasText;
 }
 
-/* Content stays clear of notches and system bars (viewport-fit=cover). The page is one
-   screen tall; the list, the conversation, and the terminal surface each scroll inside. */
+/* Content stays clear of notches and system bars (viewport-fit=cover). */
 .page {
   display: flex;
   flex-direction: column;
@@ -69,9 +68,6 @@ body {
   min-block-size: 0;
   overflow-y: auto;
 }
-/* The conversation keeps its own place across paging and live events (Conversation.tsx),
-   and about three lines of a message; when the window is too short for that, the surface
-   scrolls so the composer stays reachable. */
 .conversation-scroll {
   overflow-anchor: none;
   min-block-size: 4lh;
@@ -93,7 +89,6 @@ body {
 }
 
 @media (width < 48rem) {
-  /* One screen holds the banner, the strip, the composer, and the conversation between. */
   .attention {
     max-block-size: 22dvh;
   }
@@ -101,8 +96,7 @@ body {
     max-block-size: 18dvh;
   }
   .layout[data-pane="thread"] > .pane-list,
-  .layout[data-pane="list"] > .pane-thread,
-  .layout[data-shown="terminal"] .surface-conversation {
+  .layout[data-pane="list"] > .pane-thread {
     display: none;
   }
 }
@@ -117,7 +111,7 @@ body {
     display: none;
   }
 }
-@media (48rem <= width < 75rem) {
+@media (width < 75rem) {
   .layout[data-shown="terminal"] .surface-conversation {
     display: none;
   }
