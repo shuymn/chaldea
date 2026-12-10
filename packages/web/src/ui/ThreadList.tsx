@@ -6,7 +6,7 @@
 // scrolling settles: no scroll event and no visibility change for 250 ms; while the list
 // itself is hidden, the last rows stand.
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
 import { listRows, type RowView, rowView, type State } from "../sync/state";
 import { lastSegment, when } from "./Conversation";
@@ -76,6 +76,7 @@ function Row(props: {
           <button
             type="button"
             className="control"
+            data-answer=""
             onClick={(ev) =>
               answer.kind === "permission"
                 ? props.onAnswer(info.thread_id, answer.approvalId, ev.currentTarget)
@@ -116,6 +117,20 @@ export function ThreadList(props: {
   const report = useRef(onVisible);
   report.current = onVisible;
   const ids = rows.map((r) => r.view.info.thread_id).join(" ");
+  // A row that changes group is a new node: read the focused control from the DOM being
+  // replaced, and give the new row's matching control the focus that fell to the body.
+  const focused = useRef<{ thread: string; answer: boolean } | null>(null);
+  const at = typeof document === "undefined" ? null : document.activeElement;
+  const from = at instanceof HTMLElement && navRef.current?.contains(at) ? at.closest<HTMLElement>("li[data-thread]") : null;
+  focused.current = from?.dataset.thread === undefined ? null : { thread: from.dataset.thread, answer: at?.hasAttribute("data-answer") ?? false };
+
+  useLayoutEffect(() => {
+    const f = focused.current;
+    if (f === null || (document.activeElement !== null && document.activeElement !== document.body)) return;
+    const li = navRef.current?.querySelector(`li[data-thread="${f.thread}"]`);
+    const target = (f.answer ? li?.querySelector<HTMLElement>("[data-answer]") : null) ?? li?.querySelector<HTMLElement>("button");
+    target?.focus();
+  });
 
   const observe = useCallback((el: HTMLLIElement | null) => {
     if (el === null) return undefined;

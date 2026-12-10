@@ -113,6 +113,40 @@ describe("ui", () => {
     expect(answers).toEqual([[threadId(2), A]]);
   });
 
+  test("a focused row keeps focus when its turn starts awaiting approval", () => {
+    const sim = live();
+    const id = threadId(2);
+    const view = () => <ThreadList state={sim.state} {...handlers} onVisible={noop} />;
+    const { rerender } = render(view());
+    const button = () => document.querySelector<HTMLButtonElement>(`li[data-thread="${id}"] button`)!;
+    button().focus();
+    sim.server.status(id, "turn", "awaiting_approval");
+    sim.quiesce();
+    rerender(view());
+    expect(button().closest("li")?.dataset.group).toBe("waiting");
+    expect(document.activeElement).toBe(button());
+  });
+
+  test("a focused Answer keeps focus when its row changes group, and falls back to the row button without one", () => {
+    const sim = live();
+    const id = threadId(2);
+    const L = "0193cccc-0000-7000-8000-000000000001";
+    const A = "0193eeee-0000-7000-8000-000000000001";
+    sim.server.launchReserved(id, L);
+    sim.server.approvalRequested(id, A, "Bash");
+    sim.quiesce();
+    const view = () => <ThreadList state={sim.state} {...handlers} onVisible={noop} />;
+    const { rerender } = render(view());
+    const row = () => document.querySelector<HTMLElement>(`li[data-thread="${id}"]`)!;
+    within(row()).getByRole("button", { name: "Answer" }).focus();
+    sim.server.status(id, "process", "exited");
+    sim.server.close(id);
+    sim.quiesce();
+    rerender(view());
+    expect(row().dataset.group).toBe("quiet");
+    expect(document.activeElement).toBe(row().querySelector("button"));
+  });
+
   test("a row that changes group with its id unchanged stays observed and listed once", () => {
     const observed = new Set<Element>();
     vi.stubGlobal(
