@@ -183,6 +183,24 @@ describe("terminal surface", () => {
     expect(seen.at(-1)).toMatchObject({ shown: true, answer: null });
   });
 
+  test("an Answer given in the same update as leaving the surface is not replayed on the next entry", async () => {
+    const sim = running();
+    sim.server.approvalRequested(T, A1, "Bash");
+    sim.quiesce();
+    mount(sim);
+    fireEvent.click(screen.getByRole("button", { name: "Terminal" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Answer in terminal" }));
+      fireEvent.click(screen.getByRole("button", { name: "Back to conversation" }));
+      await Promise.resolve();
+    });
+    expect(document.querySelector('[data-surface="terminal"]')).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Terminal" }));
+    const surface = document.querySelector('[data-surface="terminal"]') as HTMLElement;
+    expect(within(surface).getByRole("button", { name: "Open terminal" }).getAttribute("aria-expanded")).toBe("false");
+    expect(seen.some((s) => s.answer !== null)).toBe(false);
+  });
+
   test("a selection change with the terminal surface open leaves one conversation, the new thread's", () => {
     const sim = running();
     const { settle } = mount(sim);

@@ -78,6 +78,7 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
     const at = document.activeElement;
     refocus.current = at !== null && (terminalSurface.current?.contains(at) ?? false);
     setTerminalOf(null);
+    setAnswer(null);
   }, []);
   useEffect(() => {
     if (terminal || !refocus.current) return;
@@ -158,7 +159,10 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
                   thread={selected}
                   ops={ops}
                   onBack={() => setPane("list")}
-                  onTerminal={() => setTerminalOf(selected)}
+                  onTerminal={() => {
+                    setTerminalOf(selected);
+                    setAnswer(null);
+                  }}
                   terminalButton={terminalButton}
                   onOlder={onOlder}
                   onNewer={onNewer}
