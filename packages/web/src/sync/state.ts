@@ -111,20 +111,12 @@ export const TERMINAL_INPUTS = 20;
 
 export const TERMINAL_STATES: ReadonlySet<InputState> = new Set(["acked", "rejected", "cancelled", "dismissed"]);
 
-/** At most this many characters of `Brief.text`. */
 export const BRIEF_TEXT = 200;
 
-/**
- * The thread's latest report or message, for its list row. `taskSeq` and `promptSeq` are
- * the seqs of the latest `task_set` and `user_message` (0 when none was seen).
- */
 export interface Brief {
-  /** The newer of the latest task summary and assistant text, at most `BRIEF_TEXT` characters. */
   readonly text: string;
-  /** `occurred_at` of the event `text` came from; empty when `text` is. */
   readonly at: string;
   readonly taskSeq: number;
-  /** The summary of the `task_set` at `taskSeq`, whole. */
   readonly summary: string | null;
   readonly promptSeq: number;
 }
@@ -149,7 +141,6 @@ export interface ThreadCopy {
   readonly rawUnknown: number;
   /** Open approval cards, in opening order; never from attach output (T2-13). */
   readonly cards: readonly CardView[];
-  /** From the stream's events; a snapshot seeds it from its `recent_events`. */
   readonly brief: Brief;
 }
 

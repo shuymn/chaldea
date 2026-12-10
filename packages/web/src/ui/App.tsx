@@ -1,6 +1,3 @@
-// The page: header with the status, the thread list, and the selected thread's conversation
-// and terminal surfaces (docs/design/w1-pwa.md §2.5).
-
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { CommandRunner } from "../commands/runner";

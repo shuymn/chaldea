@@ -352,7 +352,6 @@ test("vertical_fit_390 (card)", async ({ daemon, page }, info) => {
   await expect(attention.locator("[data-card]")).toHaveCount(1);
   await expect(attention.locator("li").first()).toHaveAttribute("data-cause", "card");
   await expect(attention.locator("[data-card]").getByRole("button", { name: "Answer" })).toHaveCount(1);
-  // With the card open, the turn's own note would repeat it.
   await expect(attention.getByText("Awaiting an approval in the CLI")).toHaveCount(0);
   await expect(strip(page).locator("summary")).toHaveText("Inputs: 1 active, 20 done");
   await expect(strip(page).locator("section[aria-labelledby='inputs-heading']")).toBeVisible();
