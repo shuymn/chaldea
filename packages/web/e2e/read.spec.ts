@@ -364,6 +364,7 @@ test("vertical_fit_390 (card)", async ({ daemon, page }, info) => {
   await caughtUpWith(page, daemon, thread);
   const banner = page.getByRole("region", { name: "Attention" });
   await expect(banner.locator("[data-card]")).toHaveCount(1);
+  await expect(banner.locator("[data-card]").getByRole("button", { name: "Answer in terminal" })).toHaveCount(1);
   await expect(banner.getByText("Awaiting an approval in the CLI")).toBeVisible();
   await expect(strip(page).locator("summary")).toHaveText("Inputs: 1 active, 20 done");
   await expect(strip(page).locator("section")).toBeVisible();
