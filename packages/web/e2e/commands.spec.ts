@@ -11,7 +11,7 @@ import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 
-import type { Page, Route } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 
 import {
   caughtUpWith,
@@ -34,6 +34,7 @@ import {
   SILENCE_MS,
   selectThread,
   sendButton,
+  showList,
   socketTap,
   statusOf,
   test,
@@ -516,14 +517,22 @@ test("dialog_keyboard", async ({ daemon, page, browserName }) => {
   const tab = browserName === "webkit" ? "Alt+Tab" : "Tab";
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
-  await enterTerminal(page);
+  const tabTo = async (target: Locator) => {
+    for (let i = 0; i < 60 && !(await target.evaluate((el) => el === document.activeElement)); i++) {
+      await page.keyboard.press(tab);
+    }
+    await expect(target).toBeFocused();
+  };
+  // From the thread row, by keyboard only: the row, the conversation's "Terminal", then Stop.
+  await showList(page);
+  await page.locator(`li[data-thread="${thread}"] button`).first().focus();
+  await page.keyboard.press("Enter");
+  const terminal = page.getByRole("button", { name: "Terminal", exact: true });
+  await tabTo(terminal);
+  await page.keyboard.press("Enter");
   const trigger = actions(page).getByRole("button", { name: "Stop" });
   await expect(trigger).toBeEnabled();
-  await page.getByRole("button", { name: "Back to conversation" }).focus();
-  for (let i = 0; i < 40 && !(await trigger.evaluate((el) => el === document.activeElement)); i++) {
-    await page.keyboard.press(tab);
-  }
-  await expect(trigger).toBeFocused();
+  await tabTo(trigger);
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog", { name: "Stop this launch?" });
   await expect(dialog).toBeVisible();

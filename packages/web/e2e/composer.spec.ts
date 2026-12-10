@@ -17,6 +17,7 @@ import {
   expect,
   openGate,
   openLink,
+  openSpawn,
   openThread,
   REPLY_MS,
   SILENCE_MS,
@@ -168,13 +169,15 @@ test("offline_locks", async ({ daemon, page }) => {
   await daemon.stop();
   await expect(statusOf(page)).toHaveText("offline", { timeout: 20_000 });
   await expect(sendButton(page)).toBeDisabled();
-  await expect(page.locator("details.spawn").getByRole("button", { name: "Start thread", includeHidden: true })).toBeDisabled();
   await composer(page).press("Control+Enter");
   await composer(page).press("Enter");
   // The reducer refused them with a notice, posting nothing.
   await expect(page.locator("[data-last-command]")).toContainText("Send: not sent — the page is not live.");
   expect(posts).toEqual([]);
   expect(await composer(page).inputValue()).toMatch(/^kept while offline/);
+  // The new-thread form, opened (from the list under 48rem), is locked too.
+  await openSpawn(page);
+  await expect(page.getByRole("button", { name: "Start thread" })).toBeDisabled();
 });
 
 /** Holds the thread's forward reads while `on`; `release` lets the held ones go. */
