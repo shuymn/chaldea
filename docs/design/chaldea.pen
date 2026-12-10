@@ -5115,7 +5115,7 @@
               "id": "r3xHsn",
               "name": "Text",
               "fill": "#9AA3B2",
-              "content": "・Thread list: the name leads, and the three raw state axes give way to three groups: waiting for you, working, quiet.",
+              "content": "・Thread list: the name leads, and the three raw state axes give way to three groups: waiting for you, working, quiet. A thread waits for you while it has an open permission, an attention cause, or a decision reported after its last prompt. A row shows the latest recorded report, message or permission, or only its state.",
               "textGrowth": "fixed-width",
               "width": "fill_container",
               "lineHeight": 1.6,
@@ -5245,7 +5245,7 @@
               "id": "rURiKZ",
               "name": "Text",
               "fill": "#9AA3B2",
-              "content": "・Conversation: your messages, the agent's messages, and decision and permission cards, newest at the bottom and in view on open. Tool activity folds into one line. Older messages load on scroll.",
+              "content": "・Conversation: your messages, the agent's messages, and decision and permission cards, newest at the bottom and in view on open. Recorded tool activity folds into one line. Older messages load on scroll.",
               "textGrowth": "fixed-width",
               "width": "fill_container",
               "lineHeight": 1.6,
@@ -5257,7 +5257,7 @@
               "id": "rp5HlS",
               "name": "Text",
               "fill": "#9AA3B2",
-              "content": "・Decision card: the question and options a role reported. Choosing an option fills the reply with its id and the option; sending the reply answers it.",
+              "content": "・Decision card: the question and options a role reported. Choosing an option fills the reply with its id and the option; sending the reply answers it. A report that does not follow the format shows as text, and the reply is typed by hand.",
               "textGrowth": "fixed-width",
               "width": "fill_container",
               "lineHeight": 1.6,
@@ -5398,7 +5398,7 @@
             {
               "type": "frame",
               "id": "rbvHjT",
-              "name": "Hosts",
+              "name": "Connection",
               "gap": 6,
               "alignItems": "center",
               "children": [
@@ -5415,7 +5415,7 @@
                   "id": "rD2rE9",
                   "name": "Text",
                   "fill": "#9AA3B2",
-                  "content": "2 hosts",
+                  "content": "connected",
                   "lineHeight": 1.45,
                   "fontFamily": "Inter",
                   "fontSize": 11.5
@@ -5587,7 +5587,7 @@
                           "id": "r2yfs5",
                           "name": "Text",
                           "fill": "#646E80",
-                          "content": "claude · mac-studio",
+                          "content": "claude · ~/work/app",
                           "lineHeight": 1.45,
                           "fontFamily": "Inter",
                           "fontSize": 11.5
@@ -5722,7 +5722,7 @@
                           "id": "rDHPBm",
                           "name": "Text",
                           "fill": "#646E80",
-                          "content": "claude · daybreak",
+                          "content": "claude · ~/work/api",
                           "lineHeight": 1.45,
                           "fontFamily": "Inter",
                           "fontSize": 11.5
@@ -5850,7 +5850,7 @@
                       "id": "rBNK2O",
                       "name": "Text",
                       "fill": "#646E80",
-                      "content": "codex · mac-studio",
+                      "content": "codex · ~/work/docs",
                       "lineHeight": 1.45,
                       "fontFamily": "Inter",
                       "fontSize": 11
@@ -5905,7 +5905,7 @@
                           "id": "rBKVNN",
                           "name": "Text",
                           "fill": "#E6E9EF",
-                          "content": "claude · ~/src/kastty",
+                          "content": "claude · ~/work/parser",
                           "lineHeight": 1.45,
                           "fontFamily": "Inter",
                           "fontSize": 13.5,
@@ -5928,7 +5928,7 @@
                       "id": "rW4uFG",
                       "name": "Text",
                       "fill": "#9AA3B2",
-                      "content": "テストを実行中: cargo test -p kastty-core",
+                      "content": "テストを実行中: cargo test -p parser",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
                       "lineHeight": 1.45,
@@ -5940,7 +5940,7 @@
                       "id": "r5MH5f",
                       "name": "Text",
                       "fill": "#646E80",
-                      "content": "no name · mac-studio",
+                      "content": "no name",
                       "lineHeight": 1.45,
                       "fontFamily": "Inter",
                       "fontSize": 11
@@ -6043,7 +6043,7 @@
                       "id": "rPz6rd",
                       "name": "Text",
                       "fill": "#9AA3B2",
-                      "content": "Done: Windows の R4-1〜5 を確認、すべて合格",
+                      "content": "Done: Windows での動作を確認、すべて合格",
                       "textGrowth": "fixed-width",
                       "width": "fill_container",
                       "lineHeight": 1.45,
@@ -6055,7 +6055,7 @@
                       "id": "rhJ3ga",
                       "name": "Text",
                       "fill": "#646E80",
-                      "content": "claude · daybreak",
+                      "content": "claude · ~/work/api",
                       "lineHeight": 1.45,
                       "fontFamily": "Inter",
                       "fontSize": 11
@@ -6145,7 +6145,7 @@
                       "id": "rjhhRd",
                       "name": "Text",
                       "fill": "#646E80",
-                      "content": "claude · mac-studio",
+                      "content": "claude · ~/work/app",
                       "lineHeight": 1.45,
                       "fontFamily": "Inter",
                       "fontSize": 11
@@ -6262,7 +6262,7 @@
                       "id": "rJCr11",
                       "name": "Text",
                       "fill": "#646E80",
-                      "content": "claude · mac-studio",
+                      "content": "claude · ~/work/app",
                       "lineHeight": 1.45,
                       "fontFamily": "Inter",
                       "fontSize": 11.5
@@ -6460,7 +6460,7 @@
                   "id": "rfLrJW",
                   "name": "Text",
                   "fill": "#646E80",
-                  "content": "9 steps · Bash, Read, Edit · 2 min",
+                  "content": "9 tool calls · Bash, Read, Edit · 2 min",
                   "lineHeight": 1.45,
                   "fontFamily": "JetBrains Mono",
                   "fontSize": 11.5
@@ -6478,7 +6478,7 @@
                   "id": "r4eGoH",
                   "name": "Text",
                   "fill": "#E6E9EF",
-                  "content": "本番 daemon の更新は成功していて、PWA 入りのビルドで動いています。ブラウザで開く操作だけお願いします。",
+                  "content": "ビルドは成功していて、新しい版で動いています。ブラウザで開く操作だけお願いします。",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
                   "lineHeight": 1.55,
@@ -6508,7 +6508,7 @@
                   "id": "rhklcl",
                   "name": "Text",
                   "fill": "#9AA3B2",
-                  "content": "Done: handover: 本番 daemon を更新済み",
+                  "content": "Done: 新しい版に更新済み",
                   "lineHeight": 1.45,
                   "fontFamily": "Inter",
                   "fontSize": 11.5
@@ -6715,7 +6715,7 @@
                   "id": "rDrGvU",
                   "name": "Text",
                   "fill": "#646E80",
-                  "content": "14 steps · Read, Bash, Write · 6 min",
+                  "content": "14 tool calls · Read, Bash, Write · 6 min",
                   "lineHeight": 1.45,
                   "fontFamily": "JetBrains Mono",
                   "fontSize": 11.5
@@ -6905,7 +6905,7 @@
                       "id": "rrQzQw",
                       "name": "Text",
                       "fill": "#646E80",
-                      "content": "claude · mac-studio",
+                      "content": "claude · ~/work/app",
                       "lineHeight": 1.45,
                       "fontFamily": "Inter",
                       "fontSize": 11.5
@@ -7103,7 +7103,7 @@
                   "id": "rpJumr",
                   "name": "Text",
                   "fill": "#646E80",
-                  "content": "31 steps · Read, Bash, Write · 18 min",
+                  "content": "31 tool calls · Read, Bash, Write · 18 min",
                   "lineHeight": 1.45,
                   "fontFamily": "JetBrains Mono",
                   "fontSize": 11.5
@@ -7374,7 +7374,7 @@
     },
     {
       "type": "frame",
-      "id": "rm0mLm",
+      "id": "rKMGFE",
       "x": 1990,
       "y": 2100,
       "name": "R4 Rescue terminal: answer a permission (390x844)",
@@ -7446,7 +7446,7 @@
                       "id": "rYiyIb",
                       "name": "Text",
                       "fill": "#646E80",
-                      "content": "claude · daybreak",
+                      "content": "claude · ~/work/api",
                       "lineHeight": 1.45,
                       "fontFamily": "Inter",
                       "fontSize": 11.5
@@ -7657,7 +7657,7 @@
               "id": "r1UwB4",
               "name": "Text",
               "fill": "#F59E0B",
-              "content": "Live screen only, no scrollback. Read history in the conversation.",
+              "content": "Opens on the live screen. Read earlier messages in the conversation.",
               "textGrowth": "fixed-width",
               "width": "fill_container",
               "lineHeight": 1.45,
@@ -7752,8 +7752,8 @@
         },
         {
           "type": "frame",
-          "id": "ryttIM",
-          "name": "Key bar",
+          "id": "rQJh1p",
+          "name": "Key target",
           "width": "fill_container",
           "fill": "#11141A",
           "stroke": "#232936",
@@ -7761,95 +7761,90 @@
             "top": 1
           },
           "strokeAlignment": "inner",
+          "gap": 10,
+          "padding": [
+            8,
+            12,
+            0,
+            12
+          ],
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "text",
+              "id": "rlyGQD",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "Keys answer @reviewer's open permission: Bash",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.45,
+              "fontFamily": "Inter",
+              "fontSize": 11.5
+            },
+            {
+              "type": "frame",
+              "id": "rcQkuX",
+              "name": "Operate",
+              "gap": 6,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rFFeEY",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "Operate",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 11.5
+                },
+                {
+                  "type": "frame",
+                  "id": "rLdJ8G",
+                  "name": "Pill",
+                  "fill": "#161A22",
+                  "cornerRadius": 10,
+                  "stroke": "#232936",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "padding": [
+                    2,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rhLrjP",
+                      "name": "Text",
+                      "fill": "#22C55E",
+                      "content": "on",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 10.5,
+                      "fontWeight": "600"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "ry05kd",
+          "name": "Key bar",
+          "width": "fill_container",
+          "fill": "#11141A",
           "gap": 6,
           "padding": [
-            10,
+            8,
             12,
             6,
             12
           ],
           "children": [
-            {
-              "type": "frame",
-              "id": "rFFeEY",
-              "name": "Key",
-              "width": "fill_container",
-              "height": 40,
-              "fill": "#161A22",
-              "cornerRadius": 8,
-              "stroke": "#232936",
-              "strokeWidth": 1,
-              "strokeAlignment": "inner",
-              "justifyContent": "center",
-              "alignItems": "center",
-              "children": [
-                {
-                  "type": "text",
-                  "id": "rlyGQD",
-                  "name": "Text",
-                  "fill": "#E6E9EF",
-                  "content": "1",
-                  "lineHeight": 1.45,
-                  "fontFamily": "JetBrains Mono",
-                  "fontSize": 12.5,
-                  "fontWeight": "600"
-                }
-              ]
-            },
-            {
-              "type": "frame",
-              "id": "rLdJ8G",
-              "name": "Key",
-              "width": "fill_container",
-              "height": 40,
-              "fill": "#161A22",
-              "cornerRadius": 8,
-              "stroke": "#232936",
-              "strokeWidth": 1,
-              "strokeAlignment": "inner",
-              "justifyContent": "center",
-              "alignItems": "center",
-              "children": [
-                {
-                  "type": "text",
-                  "id": "rhLrjP",
-                  "name": "Text",
-                  "fill": "#E6E9EF",
-                  "content": "2",
-                  "lineHeight": 1.45,
-                  "fontFamily": "JetBrains Mono",
-                  "fontSize": 12.5,
-                  "fontWeight": "600"
-                }
-              ]
-            },
-            {
-              "type": "frame",
-              "id": "rQJh1p",
-              "name": "Key",
-              "width": "fill_container",
-              "height": 40,
-              "fill": "#161A22",
-              "cornerRadius": 8,
-              "stroke": "#232936",
-              "strokeWidth": 1,
-              "strokeAlignment": "inner",
-              "justifyContent": "center",
-              "alignItems": "center",
-              "children": [
-                {
-                  "type": "text",
-                  "id": "rcQkuX",
-                  "name": "Text",
-                  "fill": "#E6E9EF",
-                  "content": "3",
-                  "lineHeight": 1.45,
-                  "fontFamily": "JetBrains Mono",
-                  "fontSize": 12.5,
-                  "fontWeight": "600"
-                }
-              ]
-            },
             {
               "type": "frame",
               "id": "rU6apr",
@@ -7869,7 +7864,7 @@
                   "id": "rV2k91",
                   "name": "Text",
                   "fill": "#E6E9EF",
-                  "content": "Esc",
+                  "content": "1",
                   "lineHeight": 1.45,
                   "fontFamily": "JetBrains Mono",
                   "fontSize": 12.5,
@@ -7896,7 +7891,7 @@
                   "id": "r9byEm",
                   "name": "Text",
                   "fill": "#E6E9EF",
-                  "content": "↑",
+                  "content": "2",
                   "lineHeight": 1.45,
                   "fontFamily": "JetBrains Mono",
                   "fontSize": 12.5,
@@ -7923,7 +7918,7 @@
                   "id": "rKz3vS",
                   "name": "Text",
                   "fill": "#E6E9EF",
-                  "content": "↓",
+                  "content": "3",
                   "lineHeight": 1.45,
                   "fontFamily": "JetBrains Mono",
                   "fontSize": 12.5,
@@ -7950,6 +7945,87 @@
                   "id": "rZjp3S",
                   "name": "Text",
                   "fill": "#E6E9EF",
+                  "content": "Esc",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 12.5,
+                  "fontWeight": "600"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "riVho4",
+              "name": "Key",
+              "width": "fill_container",
+              "height": 40,
+              "fill": "#161A22",
+              "cornerRadius": 8,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "ryttIM",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "↑",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 12.5,
+                  "fontWeight": "600"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rlXLr1",
+              "name": "Key",
+              "width": "fill_container",
+              "height": 40,
+              "fill": "#161A22",
+              "cornerRadius": 8,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "ryPmTR",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "↓",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 12.5,
+                  "fontWeight": "600"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "r3psY3",
+              "name": "Key",
+              "width": "fill_container",
+              "height": 40,
+              "fill": "#161A22",
+              "cornerRadius": 8,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rhWfwD",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
                   "content": "Enter",
                   "lineHeight": 1.45,
                   "fontFamily": "JetBrains Mono",
@@ -7962,7 +8038,7 @@
         },
         {
           "type": "frame",
-          "id": "rL96M1",
+          "id": "rpaXGu",
           "name": "Rescue actions",
           "width": "fill_container",
           "fill": "#11141A",
@@ -7977,7 +8053,7 @@
           "children": [
             {
               "type": "frame",
-              "id": "ryPmTR",
+              "id": "r0FknU",
               "name": "Button",
               "fill": "#161A22",
               "cornerRadius": 8,
@@ -7992,7 +8068,7 @@
               "children": [
                 {
                   "type": "text",
-                  "id": "riVho4",
+                  "id": "rvk9o0",
                   "name": "Text",
                   "fill": "#E6E9EF",
                   "content": "Redraw",
@@ -8005,7 +8081,7 @@
             },
             {
               "type": "frame",
-              "id": "rhWfwD",
+              "id": "rm0mLm",
               "name": "Button",
               "fill": "#161A22",
               "cornerRadius": 8,
@@ -8020,7 +8096,7 @@
               "children": [
                 {
                   "type": "text",
-                  "id": "rlXLr1",
+                  "id": "rL96M1",
                   "name": "Text",
                   "fill": "#E6E9EF",
                   "content": "Mark ready",
@@ -8033,7 +8109,7 @@
             },
             {
               "type": "frame",
-              "id": "ry05kd",
+              "id": "rkQAvD",
               "name": "Button",
               "fill": "#161A22",
               "cornerRadius": 8,
@@ -8048,7 +8124,7 @@
               "children": [
                 {
                   "type": "text",
-                  "id": "r3psY3",
+                  "id": "rWajB2",
                   "name": "Text",
                   "fill": "#F43F5E",
                   "content": "Stop",
@@ -8061,13 +8137,13 @@
             },
             {
               "type": "frame",
-              "id": "rvk9o0",
+              "id": "rDpGGk",
               "name": "Spacer",
               "width": "fill_container"
             },
             {
               "type": "text",
-              "id": "r0FknU",
+              "id": "rmKKBb",
               "name": "Text",
               "fill": "#9AA3B2",
               "content": "Events ›",
@@ -8081,7 +8157,7 @@
     },
     {
       "type": "frame",
-      "id": "rYdbQf",
+      "id": "rU8LQL",
       "x": 0,
       "y": 3040,
       "name": "R5 Desktop: list, conversation, rescue panel (1440x900)",
@@ -8095,7 +8171,7 @@
       "children": [
         {
           "type": "frame",
-          "id": "rCxg7G",
+          "id": "r54w7b",
           "name": "Sidebar: roles",
           "width": 340,
           "height": "fill_container",
@@ -8109,7 +8185,7 @@
           "children": [
             {
               "type": "frame",
-              "id": "rpaXGu",
+              "id": "rVaE0r",
               "name": "App header",
               "width": "fill_container",
               "fill": "#11141A",
@@ -8127,7 +8203,7 @@
               "children": [
                 {
                   "type": "text",
-                  "id": "rWajB2",
+                  "id": "ra5zIn",
                   "name": "Text",
                   "fill": "#E6E9EF",
                   "content": "Chaldea",
@@ -8138,14 +8214,14 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rmKKBb",
-                  "name": "Hosts",
+                  "id": "rMRd69",
+                  "name": "Connection",
                   "gap": 6,
                   "alignItems": "center",
                   "children": [
                     {
                       "type": "ellipse",
-                      "id": "rkQAvD",
+                      "id": "rCl2h4",
                       "name": "Dot",
                       "fill": "#22C55E",
                       "width": 6,
@@ -8153,10 +8229,10 @@
                     },
                     {
                       "type": "text",
-                      "id": "rDpGGk",
+                      "id": "rqE9rT",
                       "name": "Text",
                       "fill": "#9AA3B2",
-                      "content": "2 hosts",
+                      "content": "connected",
                       "lineHeight": 1.45,
                       "fontFamily": "Inter",
                       "fontSize": 11.5
@@ -8167,7 +8243,7 @@
             },
             {
               "type": "frame",
-              "id": "rCepvj",
+              "id": "rlDUPa",
               "name": "Sidebar list",
               "clip": true,
               "width": "fill_container",
@@ -8176,7 +8252,7 @@
               "children": [
                 {
                   "type": "frame",
-                  "id": "ra5zIn",
+                  "id": "rl9zQy",
                   "name": "Section label",
                   "width": "fill_container",
                   "padding": [
@@ -8188,7 +8264,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "id": "rKMGFE",
+                      "id": "rFlD8C",
                       "name": "Text",
                       "fill": "#F59E0B",
                       "content": "WAITING FOR YOU · 2",
@@ -8201,7 +8277,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rlLidS",
+                  "id": "r6hTar",
                   "name": "Waiting list",
                   "width": "fill_container",
                   "layout": "vertical",
@@ -8215,7 +8291,7 @@
                   "children": [
                     {
                       "type": "frame",
-                      "id": "rmKXu8",
+                      "id": "ruheaW",
                       "name": "Waiting card",
                       "width": "fill_container",
                       "fill": "#161A22",
@@ -8229,7 +8305,7 @@
                       "children": [
                         {
                           "type": "frame",
-                          "id": "ra1LMn",
+                          "id": "rENTAy",
                           "name": "Card top",
                           "width": "fill_container",
                           "justifyContent": "space_between",
@@ -8237,14 +8313,14 @@
                           "children": [
                             {
                               "type": "frame",
-                              "id": "rSB9U0",
+                              "id": "rdlLxl",
                               "name": "Card who",
                               "gap": 8,
                               "alignItems": "center",
                               "children": [
                                 {
                                   "type": "ellipse",
-                                  "id": "rS6lfs",
+                                  "id": "ra1LMn",
                                   "name": "Dot",
                                   "fill": "#F59E0B",
                                   "width": 8,
@@ -8252,7 +8328,7 @@
                                 },
                                 {
                                   "type": "text",
-                                  "id": "rE8rSz",
+                                  "id": "rNvjRr",
                                   "name": "Text",
                                   "fill": "#E6E9EF",
                                   "content": "@orchestrator",
@@ -8263,7 +8339,7 @@
                                 },
                                 {
                                   "type": "frame",
-                                  "id": "r2Txqk",
+                                  "id": "rQJRV5",
                                   "name": "Pill",
                                   "fill": "#261E10",
                                   "cornerRadius": 10,
@@ -8278,7 +8354,7 @@
                                   "children": [
                                     {
                                       "type": "text",
-                                      "id": "roZn2P",
+                                      "id": "riJQWE",
                                       "name": "Text",
                                       "fill": "#F59E0B",
                                       "content": "decision",
@@ -8293,7 +8369,7 @@
                             },
                             {
                               "type": "text",
-                              "id": "r11Kp6",
+                              "id": "rmKXu8",
                               "name": "Text",
                               "fill": "#646E80",
                               "content": "12 min",
@@ -8305,7 +8381,7 @@
                         },
                         {
                           "type": "text",
-                          "id": "rNvjRr",
+                          "id": "rEl0YV",
                           "name": "Text",
                           "fill": "#E6E9EF",
                           "content": "D-9c2e: 画面の下書きを承認しますか？",
@@ -8317,7 +8393,7 @@
                         },
                         {
                           "type": "frame",
-                          "id": "rdlLxl",
+                          "id": "r7NMmD",
                           "name": "Card foot",
                           "width": "fill_container",
                           "justifyContent": "space_between",
@@ -8325,17 +8401,17 @@
                           "children": [
                             {
                               "type": "text",
-                              "id": "riJQWE",
+                              "id": "rNomlq",
                               "name": "Text",
                               "fill": "#646E80",
-                              "content": "claude · mac-studio",
+                              "content": "claude · ~/work/app",
                               "lineHeight": 1.45,
                               "fontFamily": "Inter",
                               "fontSize": 11.5
                             },
                             {
                               "type": "text",
-                              "id": "rQJRV5",
+                              "id": "rWDRpm",
                               "name": "Text",
                               "fill": "#F59E0B",
                               "content": "Answer ›",
@@ -8350,7 +8426,7 @@
                     },
                     {
                       "type": "frame",
-                      "id": "rDg14S",
+                      "id": "raXRMw",
                       "name": "Waiting card",
                       "width": "fill_container",
                       "fill": "#161A22",
@@ -8364,7 +8440,7 @@
                       "children": [
                         {
                           "type": "frame",
-                          "id": "r4dWtA",
+                          "id": "rlLidS",
                           "name": "Card top",
                           "width": "fill_container",
                           "justifyContent": "space_between",
@@ -8372,14 +8448,14 @@
                           "children": [
                             {
                               "type": "frame",
-                              "id": "r7NMmD",
+                              "id": "rerS9a",
                               "name": "Card who",
                               "gap": 8,
                               "alignItems": "center",
                               "children": [
                                 {
                                   "type": "ellipse",
-                                  "id": "rENTAy",
+                                  "id": "r4dWtA",
                                   "name": "Dot",
                                   "fill": "#F59E0B",
                                   "width": 8,
@@ -8387,7 +8463,7 @@
                                 },
                                 {
                                   "type": "text",
-                                  "id": "rEl0YV",
+                                  "id": "rb5boy",
                                   "name": "Text",
                                   "fill": "#E6E9EF",
                                   "content": "@reviewer",
@@ -8398,7 +8474,7 @@
                                 },
                                 {
                                   "type": "frame",
-                                  "id": "rWDRpm",
+                                  "id": "r1QoNm",
                                   "name": "Pill",
                                   "fill": "#261E10",
                                   "cornerRadius": 10,
@@ -8413,7 +8489,7 @@
                                   "children": [
                                     {
                                       "type": "text",
-                                      "id": "rNomlq",
+                                      "id": "rEfYH4",
                                       "name": "Text",
                                       "fill": "#F59E0B",
                                       "content": "permission",
@@ -8428,7 +8504,7 @@
                             },
                             {
                               "type": "text",
-                              "id": "ruheaW",
+                              "id": "rDg14S",
                               "name": "Text",
                               "fill": "#646E80",
                               "content": "3 min",
@@ -8440,7 +8516,7 @@
                         },
                         {
                           "type": "text",
-                          "id": "rb5boy",
+                          "id": "rCepvj",
                           "name": "Text",
                           "fill": "#E6E9EF",
                           "content": "Bash: rm -rf target/tmp",
@@ -8452,7 +8528,7 @@
                         },
                         {
                           "type": "frame",
-                          "id": "rerS9a",
+                          "id": "rCxg7G",
                           "name": "Card foot",
                           "width": "fill_container",
                           "justifyContent": "space_between",
@@ -8460,17 +8536,17 @@
                           "children": [
                             {
                               "type": "text",
-                              "id": "rEfYH4",
+                              "id": "rRDbvz",
                               "name": "Text",
                               "fill": "#646E80",
-                              "content": "claude · daybreak",
+                              "content": "claude · ~/work/api",
                               "lineHeight": 1.45,
                               "fontFamily": "Inter",
                               "fontSize": 11.5
                             },
                             {
                               "type": "text",
-                              "id": "r1QoNm",
+                              "id": "rcUGUP",
                               "name": "Text",
                               "fill": "#F59E0B",
                               "content": "Answer ›",
@@ -8487,7 +8563,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rDkqfH",
+                  "id": "rNGYsB",
                   "name": "Section label",
                   "width": "fill_container",
                   "padding": [
@@ -8499,7 +8575,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "id": "rwdYs4",
+                      "id": "rpuhkk",
                       "name": "Text",
                       "fill": "#646E80",
                       "content": "WORKING · 2",
@@ -8512,7 +8588,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rciWUA",
+                  "id": "ryyIVD",
                   "name": "Role row",
                   "width": "fill_container",
                   "stroke": "#232936",
@@ -8529,7 +8605,7 @@
                   "children": [
                     {
                       "type": "ellipse",
-                      "id": "rV6K6d",
+                      "id": "rEehJe",
                       "name": "Dot",
                       "fill": "#22C55E",
                       "width": 8,
@@ -8537,7 +8613,7 @@
                     },
                     {
                       "type": "frame",
-                      "id": "rEehJe",
+                      "id": "rhcnVj",
                       "name": "Row body",
                       "width": "fill_container",
                       "layout": "vertical",
@@ -8545,7 +8621,7 @@
                       "children": [
                         {
                           "type": "frame",
-                          "id": "r82w8j",
+                          "id": "rYZtqy",
                           "name": "Row top",
                           "width": "fill_container",
                           "justifyContent": "space_between",
@@ -8553,7 +8629,7 @@
                           "children": [
                             {
                               "type": "text",
-                              "id": "rUf0A3",
+                              "id": "rciWUA",
                               "name": "Text",
                               "fill": "#E6E9EF",
                               "content": "@docs-writer",
@@ -8564,7 +8640,7 @@
                             },
                             {
                               "type": "text",
-                              "id": "rzBPCr",
+                              "id": "rXvHf1",
                               "name": "Text",
                               "fill": "#646E80",
                               "content": "now",
@@ -8576,7 +8652,7 @@
                         },
                         {
                           "type": "text",
-                          "id": "rpuhkk",
+                          "id": "rfDbh1",
                           "name": "Text",
                           "fill": "#9AA3B2",
                           "content": "README の導入を書き直しています",
@@ -8588,10 +8664,10 @@
                         },
                         {
                           "type": "text",
-                          "id": "rNGYsB",
+                          "id": "r2n7Ju",
                           "name": "Text",
                           "fill": "#646E80",
-                          "content": "codex · mac-studio",
+                          "content": "codex · ~/work/docs",
                           "lineHeight": 1.45,
                           "fontFamily": "Inter",
                           "fontSize": 11
@@ -8602,7 +8678,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "r7u6co",
+                  "id": "r9KZJH",
                   "name": "Role row",
                   "width": "fill_container",
                   "stroke": "#232936",
@@ -8619,7 +8695,7 @@
                   "children": [
                     {
                       "type": "ellipse",
-                      "id": "rXvHf1",
+                      "id": "rANjOg",
                       "name": "Dot",
                       "fill": "#22C55E",
                       "width": 8,
@@ -8627,7 +8703,7 @@
                     },
                     {
                       "type": "frame",
-                      "id": "rANjOg",
+                      "id": "rdJTar",
                       "name": "Row body",
                       "width": "fill_container",
                       "layout": "vertical",
@@ -8635,7 +8711,7 @@
                       "children": [
                         {
                           "type": "frame",
-                          "id": "r2n7Ju",
+                          "id": "rMCkj1",
                           "name": "Row top",
                           "width": "fill_container",
                           "justifyContent": "space_between",
@@ -8643,10 +8719,10 @@
                           "children": [
                             {
                               "type": "text",
-                              "id": "rYZtqy",
+                              "id": "r7u6co",
                               "name": "Text",
                               "fill": "#E6E9EF",
-                              "content": "claude · ~/src/kastty",
+                              "content": "claude · ~/work/parser",
                               "lineHeight": 1.45,
                               "fontFamily": "Inter",
                               "fontSize": 13.5,
@@ -8654,7 +8730,7 @@
                             },
                             {
                               "type": "text",
-                              "id": "rfDbh1",
+                              "id": "rz3YFD",
                               "name": "Text",
                               "fill": "#646E80",
                               "content": "1 min",
@@ -8666,10 +8742,10 @@
                         },
                         {
                           "type": "text",
-                          "id": "rhcnVj",
+                          "id": "r5eo4U",
                           "name": "Text",
                           "fill": "#9AA3B2",
-                          "content": "テストを実行中: cargo test -p kastty-core",
+                          "content": "テストを実行中: cargo test -p parser",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
                           "lineHeight": 1.45,
@@ -8678,10 +8754,10 @@
                         },
                         {
                           "type": "text",
-                          "id": "ryyIVD",
+                          "id": "rydAHS",
                           "name": "Text",
                           "fill": "#646E80",
-                          "content": "no name · mac-studio",
+                          "content": "no name",
                           "lineHeight": 1.45,
                           "fontFamily": "Inter",
                           "fontSize": 11
@@ -8692,7 +8768,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rMCkj1",
+                  "id": "rMR137",
                   "name": "Section label",
                   "width": "fill_container",
                   "padding": [
@@ -8704,7 +8780,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "id": "rz3YFD",
+                      "id": "rtxwLs",
                       "name": "Text",
                       "fill": "#646E80",
                       "content": "QUIET · 2",
@@ -8717,7 +8793,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rGHz4B",
+                  "id": "rtGaPc",
                   "name": "Role row",
                   "width": "fill_container",
                   "stroke": "#232936",
@@ -8734,7 +8810,7 @@
                   "children": [
                     {
                       "type": "ellipse",
-                      "id": "r5eo4U",
+                      "id": "rh3lGz",
                       "name": "Dot",
                       "fill": "#646E80",
                       "width": 8,
@@ -8742,7 +8818,7 @@
                     },
                     {
                       "type": "frame",
-                      "id": "rh3lGz",
+                      "id": "rBvoth",
                       "name": "Row body",
                       "width": "fill_container",
                       "layout": "vertical",
@@ -8750,7 +8826,7 @@
                       "children": [
                         {
                           "type": "frame",
-                          "id": "r9KZJH",
+                          "id": "rTvJMK",
                           "name": "Row top",
                           "width": "fill_container",
                           "justifyContent": "space_between",
@@ -8758,7 +8834,7 @@
                           "children": [
                             {
                               "type": "text",
-                              "id": "rydAHS",
+                              "id": "rGHz4B",
                               "name": "Text",
                               "fill": "#E6E9EF",
                               "content": "@verifier",
@@ -8769,7 +8845,7 @@
                             },
                             {
                               "type": "text",
-                              "id": "rdJTar",
+                              "id": "rvxSgp",
                               "name": "Text",
                               "fill": "#646E80",
                               "content": "2 h",
@@ -8781,10 +8857,10 @@
                         },
                         {
                           "type": "text",
-                          "id": "rtxwLs",
+                          "id": "r02sYU",
                           "name": "Text",
                           "fill": "#9AA3B2",
-                          "content": "Done: Windows の R4-1〜5 を確認、すべて合格",
+                          "content": "Done: Windows での動作を確認、すべて合格",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
                           "lineHeight": 1.45,
@@ -8793,10 +8869,10 @@
                         },
                         {
                           "type": "text",
-                          "id": "rMR137",
+                          "id": "rszFtK",
                           "name": "Text",
                           "fill": "#646E80",
-                          "content": "claude · daybreak",
+                          "content": "claude · ~/work/api",
                           "lineHeight": 1.45,
                           "fontFamily": "Inter",
                           "fontSize": 11
@@ -8807,7 +8883,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rD0n0P",
+                  "id": "r11Kp6",
                   "name": "Role row",
                   "width": "fill_container",
                   "stroke": "#232936",
@@ -8824,7 +8900,7 @@
                   "children": [
                     {
                       "type": "ellipse",
-                      "id": "rvxSgp",
+                      "id": "r5rTvZ",
                       "name": "Dot",
                       "fill": "#646E80",
                       "width": 8,
@@ -8832,7 +8908,7 @@
                     },
                     {
                       "type": "frame",
-                      "id": "r5rTvZ",
+                      "id": "rSB9U0",
                       "name": "Row body",
                       "width": "fill_container",
                       "layout": "vertical",
@@ -8840,7 +8916,7 @@
                       "children": [
                         {
                           "type": "frame",
-                          "id": "rszFtK",
+                          "id": "rE8rSz",
                           "name": "Row top",
                           "width": "fill_container",
                           "justifyContent": "space_between",
@@ -8848,7 +8924,7 @@
                           "children": [
                             {
                               "type": "text",
-                              "id": "rTvJMK",
+                              "id": "rD0n0P",
                               "name": "Text",
                               "fill": "#E6E9EF",
                               "content": "@release",
@@ -8859,7 +8935,7 @@
                             },
                             {
                               "type": "text",
-                              "id": "r02sYU",
+                              "id": "rS6lfs",
                               "name": "Text",
                               "fill": "#646E80",
                               "content": "yesterday",
@@ -8871,7 +8947,7 @@
                         },
                         {
                           "type": "text",
-                          "id": "rBvoth",
+                          "id": "roZn2P",
                           "name": "Text",
                           "fill": "#9AA3B2",
                           "content": "v0.3.0 のタグを切りました。次の指示を待っています",
@@ -8883,10 +8959,10 @@
                         },
                         {
                           "type": "text",
-                          "id": "rtGaPc",
+                          "id": "r2Txqk",
                           "name": "Text",
                           "fill": "#646E80",
-                          "content": "claude · mac-studio",
+                          "content": "claude · ~/work/app",
                           "lineHeight": 1.45,
                           "fontFamily": "Inter",
                           "fontSize": 11
@@ -8899,7 +8975,7 @@
             },
             {
               "type": "frame",
-              "id": "rcUGUP",
+              "id": "r88jdS",
               "name": "New thread",
               "width": "fill_container",
               "stroke": "#232936",
@@ -8916,7 +8992,7 @@
               "children": [
                 {
                   "type": "text",
-                  "id": "rRDbvz",
+                  "id": "r27ezF",
                   "name": "Text",
                   "fill": "#9AA3B2",
                   "content": "+ New thread",
@@ -8931,7 +9007,7 @@
         },
         {
           "type": "frame",
-          "id": "rfVUsE",
+          "id": "rJENG6",
           "name": "Conversation pane",
           "width": "fill_container",
           "height": "fill_container",
@@ -8939,7 +9015,7 @@
           "children": [
             {
               "type": "frame",
-              "id": "rz6lq1",
+              "id": "rpnqEl",
               "name": "Thread header",
               "width": "fill_container",
               "fill": "#11141A",
@@ -8957,24 +9033,24 @@
               "children": [
                 {
                   "type": "frame",
-                  "id": "r27ezF",
+                  "id": "rz6lq1",
                   "name": "Header left",
                   "gap": 12,
                   "alignItems": "center",
                   "children": [
                     {
                       "type": "frame",
-                      "id": "rlDUPa",
+                      "id": "rqABOo",
                       "name": "Header title",
                       "layout": "vertical",
                       "gap": 1,
                       "children": [
                         {
                           "type": "text",
-                          "id": "raXRMw",
+                          "id": "r4fbKf",
                           "name": "Text",
                           "fill": "#E6E9EF",
-                          "content": "@orchestrator",
+                          "content": "@reviewer",
                           "lineHeight": 1.45,
                           "fontFamily": "Inter",
                           "fontSize": 15,
@@ -8982,10 +9058,10 @@
                         },
                         {
                           "type": "text",
-                          "id": "r6hTar",
+                          "id": "roAoC6",
                           "name": "Text",
                           "fill": "#646E80",
-                          "content": "claude · mac-studio",
+                          "content": "claude · ~/work/api",
                           "lineHeight": 1.45,
                           "fontFamily": "Inter",
                           "fontSize": 11.5
@@ -8996,21 +9072,21 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rqABOo",
+                  "id": "rPdbid",
                   "name": "Header right",
                   "gap": 14,
                   "alignItems": "center",
                   "children": [
                     {
                       "type": "frame",
-                      "id": "r4fbKf",
+                      "id": "rCJtjo",
                       "name": "Status",
                       "gap": 6,
                       "alignItems": "center",
                       "children": [
                         {
                           "type": "ellipse",
-                          "id": "r88jdS",
+                          "id": "rZQJRv",
                           "name": "Dot",
                           "fill": "#F59E0B",
                           "width": 7,
@@ -9018,7 +9094,7 @@
                         },
                         {
                           "type": "text",
-                          "id": "r54w7b",
+                          "id": "rZsoWz",
                           "name": "Text",
                           "fill": "#F59E0B",
                           "content": "waiting for you",
@@ -9031,7 +9107,7 @@
                     },
                     {
                       "type": "text",
-                      "id": "roAoC6",
+                      "id": "rvz2PL",
                       "name": "Text",
                       "fill": "#9AA3B2",
                       "content": "⋯",
@@ -9045,7 +9121,7 @@
             },
             {
               "type": "frame",
-              "id": "rsCrd6",
+              "id": "rgY1MF",
               "name": "Conversation column wrap",
               "clip": true,
               "width": "fill_container",
@@ -9053,13 +9129,13 @@
               "children": [
                 {
                   "type": "frame",
-                  "id": "rZQJRv",
+                  "id": "rpsFa5",
                   "name": "Gutter",
                   "width": "fill_container"
                 },
                 {
                   "type": "frame",
-                  "id": "ruEb00",
+                  "id": "raUM8M",
                   "name": "Conversation column",
                   "width": 600,
                   "height": "fill_container",
@@ -9072,14 +9148,14 @@
                   "children": [
                     {
                       "type": "frame",
-                      "id": "rCJtjo",
+                      "id": "r57Q74",
                       "name": "Divider",
                       "width": "fill_container",
                       "justifyContent": "center",
                       "children": [
                         {
                           "type": "text",
-                          "id": "rZsoWz",
+                          "id": "rpcT7A",
                           "name": "Text",
                           "fill": "#646E80",
                           "content": "Today",
@@ -9092,7 +9168,7 @@
                     },
                     {
                       "type": "frame",
-                      "id": "rj9Wiv",
+                      "id": "rLC5e9",
                       "name": "User message",
                       "width": "fill_container",
                       "layout": "vertical",
@@ -9100,19 +9176,19 @@
                       "children": [
                         {
                           "type": "frame",
-                          "id": "rpsFa5",
+                          "id": "rl8mk0",
                           "name": "Bubble row",
                           "width": "fill_container",
                           "children": [
                             {
                               "type": "frame",
-                              "id": "rvz2PL",
+                              "id": "rlQDJh",
                               "name": "Spacer",
                               "width": "fill_container"
                             },
                             {
                               "type": "frame",
-                              "id": "rpnqEl",
+                              "id": "r7rktq",
                               "name": "Bubble",
                               "width": 250,
                               "fill": "#1D222D",
@@ -9124,10 +9200,10 @@
                               "children": [
                                 {
                                   "type": "text",
-                                  "id": "rPdbid",
+                                  "id": "rj9Wiv",
                                   "name": "Text",
                                   "fill": "#E6E9EF",
-                                  "content": "試した結果を渡します。画面全体を下書きしてください。",
+                                  "content": "一時ファイルを片付けてからレビューを続けてください。",
                                   "textGrowth": "fixed-width",
                                   "width": "fill_container",
                                   "lineHeight": 1.5,
@@ -9140,22 +9216,22 @@
                         },
                         {
                           "type": "frame",
-                          "id": "rlQDJh",
+                          "id": "rbs4OS",
                           "name": "Meta row",
                           "width": "fill_container",
                           "children": [
                             {
                               "type": "frame",
-                              "id": "rpcT7A",
+                              "id": "r4u6ZH",
                               "name": "Spacer",
                               "width": "fill_container"
                             },
                             {
                               "type": "text",
-                              "id": "r57Q74",
+                              "id": "rMfr5h",
                               "name": "Text",
                               "fill": "#646E80",
-                              "content": "23:52 · delivered",
+                              "content": "23:40 · delivered",
                               "lineHeight": 1.45,
                               "fontFamily": "Inter",
                               "fontSize": 10.5
@@ -9166,7 +9242,7 @@
                     },
                     {
                       "type": "frame",
-                      "id": "r4u6ZH",
+                      "id": "rB7R1N",
                       "name": "Activity (collapsed)",
                       "width": "fill_container",
                       "fill": "#11141A",
@@ -9183,7 +9259,7 @@
                       "children": [
                         {
                           "type": "text",
-                          "id": "r7rktq",
+                          "id": "r7fh5k",
                           "name": "Text",
                           "fill": "#646E80",
                           "content": "▸",
@@ -9193,10 +9269,10 @@
                         },
                         {
                           "type": "text",
-                          "id": "rl8mk0",
+                          "id": "rnSEgf",
                           "name": "Text",
                           "fill": "#646E80",
-                          "content": "31 steps · Read, Bash, Write · 18 min",
+                          "content": "4 tool calls · Read, Bash · 1 min",
                           "lineHeight": 1.45,
                           "fontFamily": "JetBrains Mono",
                           "fontSize": 11.5
@@ -9205,16 +9281,16 @@
                     },
                     {
                       "type": "frame",
-                      "id": "rbs4OS",
+                      "id": "r9gwTF",
                       "name": "Assistant message",
                       "width": "fill_container",
                       "children": [
                         {
                           "type": "text",
-                          "id": "rMfr5h",
+                          "id": "ryZJ8I",
                           "name": "Text",
                           "fill": "#E6E9EF",
-                          "content": "下書きを docs/design/chaldea.pen に置きました。一覧、会話、答える画面、救済の端末の 4 つです。",
+                          "content": "target/tmp に古いビルドの出力が残っています。消してから続けます。",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
                           "lineHeight": 1.55,
@@ -9225,8 +9301,8 @@
                     },
                     {
                       "type": "frame",
-                      "id": "r513sU",
-                      "name": "Decision card",
+                      "id": "rsCrd6",
+                      "name": "Permission card",
                       "width": "fill_container",
                       "fill": "#261E10",
                       "cornerRadius": 10,
@@ -9239,14 +9315,14 @@
                       "children": [
                         {
                           "type": "frame",
-                          "id": "rB7R1N",
-                          "name": "Decision top",
+                          "id": "rEgunS",
+                          "name": "Permission top",
                           "gap": 8,
                           "alignItems": "center",
                           "children": [
                             {
                               "type": "frame",
-                              "id": "r7fh5k",
+                              "id": "rD6jtV",
                               "name": "Pill",
                               "fill": "#261E10",
                               "cornerRadius": 10,
@@ -9261,10 +9337,10 @@
                               "children": [
                                 {
                                   "type": "text",
-                                  "id": "rLC5e9",
+                                  "id": "ruXRVF",
                                   "name": "Text",
                                   "fill": "#F59E0B",
-                                  "content": "decision",
+                                  "content": "permission",
                                   "lineHeight": 1.45,
                                   "fontFamily": "Inter",
                                   "fontSize": 10.5,
@@ -9274,10 +9350,10 @@
                             },
                             {
                               "type": "text",
-                              "id": "rnSEgf",
+                              "id": "r9sMFe",
                               "name": "Text",
                               "fill": "#F59E0B",
-                              "content": "D-9c2e",
+                              "content": "Bash",
                               "lineHeight": 1.45,
                               "fontFamily": "JetBrains Mono",
                               "fontSize": 11.5
@@ -9286,38 +9362,25 @@
                         },
                         {
                           "type": "text",
-                          "id": "ryZJ8I",
+                          "id": "rxTWRy",
                           "name": "Text",
                           "fill": "#E6E9EF",
-                          "content": "画面の下書きを承認しますか？",
+                          "content": "rm -rf target/tmp",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
                           "lineHeight": 1.45,
-                          "fontFamily": "Inter",
-                          "fontSize": 14,
-                          "fontWeight": "600"
-                        },
-                        {
-                          "type": "text",
-                          "id": "r9gwTF",
-                          "name": "Text",
-                          "fill": "#9AA3B2",
-                          "content": "approve: この下書きに合わせて画面を作る\nrevise: 直す点を返信に書く",
-                          "textGrowth": "fixed-width",
-                          "width": "fill_container",
-                          "lineHeight": 1.55,
-                          "fontFamily": "Inter",
+                          "fontFamily": "JetBrains Mono",
                           "fontSize": 12.5
                         },
                         {
                           "type": "frame",
-                          "id": "rxTWRy",
+                          "id": "ruEb00",
                           "name": "Options",
                           "gap": 8,
                           "children": [
                             {
                               "type": "frame",
-                              "id": "rD6jtV",
+                              "id": "r513sU",
                               "name": "Button",
                               "fill": "#3B82F6",
                               "cornerRadius": 8,
@@ -9329,42 +9392,14 @@
                               "children": [
                                 {
                                   "type": "text",
-                                  "id": "ruXRVF",
+                                  "id": "rvKeKC",
                                   "name": "Text",
                                   "fill": "#FFFFFF",
-                                  "content": "approve",
+                                  "content": "Open keypad",
                                   "lineHeight": 1.45,
                                   "fontFamily": "Inter",
                                   "fontSize": 12.5,
                                   "fontWeight": "600"
-                                }
-                              ]
-                            },
-                            {
-                              "type": "frame",
-                              "id": "rEgunS",
-                              "name": "Button",
-                              "fill": "#161A22",
-                              "cornerRadius": 8,
-                              "stroke": "#232936",
-                              "strokeWidth": 1,
-                              "strokeAlignment": "inner",
-                              "padding": [
-                                7,
-                                14
-                              ],
-                              "alignItems": "center",
-                              "children": [
-                                {
-                                  "type": "text",
-                                  "id": "r9sMFe",
-                                  "name": "Text",
-                                  "fill": "#E6E9EF",
-                                  "content": "revise",
-                                  "lineHeight": 1.45,
-                                  "fontFamily": "Inter",
-                                  "fontSize": 12.5,
-                                  "fontWeight": "500"
                                 }
                               ]
                             }
@@ -9372,10 +9407,10 @@
                         },
                         {
                           "type": "text",
-                          "id": "rvKeKC",
+                          "id": "rUaqWS",
                           "name": "Text",
                           "fill": "#646E80",
-                          "content": "Tapping an option fills the reply below. Edit it, then send.",
+                          "content": "Answered with the agent's own keys in the rescue terminal.",
                           "textGrowth": "fixed-width",
                           "width": "fill_container",
                           "lineHeight": 1.45,
@@ -9388,7 +9423,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rUaqWS",
+                  "id": "rBGxhT",
                   "name": "Gutter",
                   "width": "fill_container"
                 }
@@ -9396,7 +9431,7 @@
             },
             {
               "type": "frame",
-              "id": "r5nLAQ",
+              "id": "rvnYoF",
               "name": "Composer wrap",
               "width": "fill_container",
               "fill": "#11141A",
@@ -9408,19 +9443,19 @@
               "children": [
                 {
                   "type": "frame",
-                  "id": "raUM8M",
+                  "id": "rzHDyh",
                   "name": "Gutter",
                   "width": "fill_container"
                 },
                 {
                   "type": "frame",
-                  "id": "rs6BGt",
+                  "id": "rfVUsE",
                   "name": "Composer column",
                   "width": 624,
                   "children": [
                     {
                       "type": "frame",
-                      "id": "rUMiIf",
+                      "id": "r5nLAQ",
                       "name": "Composer",
                       "width": "fill_container",
                       "fill": "#11141A",
@@ -9440,13 +9475,13 @@
                       "children": [
                         {
                           "type": "frame",
-                          "id": "rgY1MF",
+                          "id": "rUMiIf",
                           "name": "Textarea",
                           "width": "fill_container",
                           "height": 38,
                           "fill": "#0C0E12",
                           "cornerRadius": 10,
-                          "stroke": "#3B82F6",
+                          "stroke": "#232936",
                           "strokeWidth": 1,
                           "strokeAlignment": "inner",
                           "padding": [
@@ -9456,10 +9491,10 @@
                           "children": [
                             {
                               "type": "text",
-                              "id": "rBGxhT",
+                              "id": "rIX0bt",
                               "name": "Text",
-                              "fill": "#E6E9EF",
-                              "content": "D-9c2e: approve",
+                              "fill": "#646E80",
+                              "content": "Message @reviewer…",
                               "textGrowth": "fixed-width",
                               "width": "fill_container",
                               "lineHeight": 1.5,
@@ -9470,7 +9505,7 @@
                         },
                         {
                           "type": "frame",
-                          "id": "rIX0bt",
+                          "id": "r1L1SI",
                           "name": "Send",
                           "fill": "#3B82F6",
                           "cornerRadius": 10,
@@ -9482,7 +9517,7 @@
                           "children": [
                             {
                               "type": "text",
-                              "id": "rzHDyh",
+                              "id": "rs6BGt",
                               "name": "Text",
                               "fill": "#FFFFFF",
                               "content": "Send",
@@ -9499,7 +9534,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "r1L1SI",
+                  "id": "rpgjE9",
                   "name": "Gutter",
                   "width": "fill_container"
                 }
@@ -9509,7 +9544,7 @@
         },
         {
           "type": "frame",
-          "id": "rc1Tru",
+          "id": "rpAawq",
           "name": "Rescue panel (closed by default, opened from ⋯)",
           "width": 420,
           "height": "fill_container",
@@ -9523,7 +9558,7 @@
           "children": [
             {
               "type": "frame",
-              "id": "rJENG6",
+              "id": "rkZquV",
               "name": "Rescue header",
               "width": "fill_container",
               "fill": "#11141A",
@@ -9541,10 +9576,10 @@
               "children": [
                 {
                   "type": "text",
-                  "id": "rpgjE9",
+                  "id": "rq95rj",
                   "name": "Text",
                   "fill": "#E6E9EF",
-                  "content": "Rescue terminal",
+                  "content": "Rescue terminal · @reviewer",
                   "lineHeight": 1.45,
                   "fontFamily": "Inter",
                   "fontSize": 13.5,
@@ -9552,7 +9587,7 @@
                 },
                 {
                   "type": "text",
-                  "id": "rvnYoF",
+                  "id": "rh6b1z",
                   "name": "Text",
                   "fill": "#9AA3B2",
                   "content": "✕",
@@ -9564,7 +9599,7 @@
             },
             {
               "type": "frame",
-              "id": "rh6b1z",
+              "id": "rZzawb",
               "name": "Rescue note",
               "width": "fill_container",
               "fill": "#261E10",
@@ -9580,10 +9615,10 @@
               "children": [
                 {
                   "type": "text",
-                  "id": "rq95rj",
+                  "id": "rEy4UG",
                   "name": "Text",
                   "fill": "#F59E0B",
-                  "content": "Live screen only, no scrollback. Read history in the conversation.",
+                  "content": "Opens on the live screen. Read earlier messages in the conversation.",
                   "textGrowth": "fixed-width",
                   "width": "fill_container",
                   "lineHeight": 1.45,
@@ -9594,7 +9629,7 @@
             },
             {
               "type": "frame",
-              "id": "rwOiGd",
+              "id": "rPeSTV",
               "name": "Terminal (live screen)",
               "clip": true,
               "width": "fill_container",
@@ -9606,7 +9641,7 @@
               "children": [
                 {
                   "type": "text",
-                  "id": "rkZquV",
+                  "id": "rJEcAk",
                   "name": "Text",
                   "fill": "#E6E9EF",
                   "content": "● Bash(rm -rf target/tmp)",
@@ -9616,7 +9651,7 @@
                 },
                 {
                   "type": "text",
-                  "id": "rEy4UG",
+                  "id": "rYrZJS",
                   "name": "Text",
                   "fill": "#9AA3B2",
                   "content": "  Remove the temporary build output",
@@ -9626,7 +9661,7 @@
                 },
                 {
                   "type": "text",
-                  "id": "rZzawb",
+                  "id": "rWDDm1",
                   "name": "Text",
                   "fill": "#9AA3B2",
                   "content": " ",
@@ -9636,7 +9671,7 @@
                 },
                 {
                   "type": "text",
-                  "id": "rJEcAk",
+                  "id": "r7XcyZ",
                   "name": "Text",
                   "fill": "#E6E9EF",
                   "content": "Do you want to proceed?",
@@ -9646,7 +9681,7 @@
                 },
                 {
                   "type": "text",
-                  "id": "rYrZJS",
+                  "id": "rwOiGd",
                   "name": "Text",
                   "fill": "#3B82F6",
                   "content": "❯ 1. Yes",
@@ -9656,7 +9691,7 @@
                 },
                 {
                   "type": "text",
-                  "id": "rWDDm1",
+                  "id": "rFev09",
                   "name": "Text",
                   "fill": "#9AA3B2",
                   "content": "  2. Yes, and don't ask again for rm in this folder",
@@ -9666,7 +9701,7 @@
                 },
                 {
                   "type": "text",
-                  "id": "r7XcyZ",
+                  "id": "rmpozm",
                   "name": "Text",
                   "fill": "#9AA3B2",
                   "content": "  3. No, and tell Claude what to do differently (esc)",
@@ -9678,8 +9713,8 @@
             },
             {
               "type": "frame",
-              "id": "ranjAl",
-              "name": "Key bar",
+              "id": "rs7hz8",
+              "name": "Key target",
               "width": "fill_container",
               "fill": "#11141A",
               "stroke": "#232936",
@@ -9687,9 +9722,85 @@
                 "top": 1
               },
               "strokeAlignment": "inner",
+              "gap": 10,
+              "padding": [
+                8,
+                12,
+                0,
+                12
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "r9iXfV",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "Keys answer @reviewer's open permission: Bash",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 11.5
+                },
+                {
+                  "type": "frame",
+                  "id": "rWsYb9",
+                  "name": "Operate",
+                  "gap": 6,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rubc2w",
+                      "name": "Text",
+                      "fill": "#9AA3B2",
+                      "content": "Operate",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 11.5
+                    },
+                    {
+                      "type": "frame",
+                      "id": "rESYjp",
+                      "name": "Pill",
+                      "fill": "#161A22",
+                      "cornerRadius": 10,
+                      "stroke": "#232936",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        2,
+                        8
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rs6PfK",
+                          "name": "Text",
+                          "fill": "#22C55E",
+                          "content": "on",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 10.5,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rh6xQq",
+              "name": "Key bar",
+              "width": "fill_container",
+              "fill": "#11141A",
               "gap": 6,
               "padding": [
-                10,
+                8,
                 12,
                 6,
                 12
@@ -9697,7 +9808,7 @@
               "children": [
                 {
                   "type": "frame",
-                  "id": "rmpozm",
+                  "id": "rxsPwU",
                   "name": "Key",
                   "width": "fill_container",
                   "height": 40,
@@ -9711,7 +9822,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "id": "rFev09",
+                      "id": "rTDWTr",
                       "name": "Text",
                       "fill": "#E6E9EF",
                       "content": "1",
@@ -9724,7 +9835,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "r9iXfV",
+                  "id": "rAW6rX",
                   "name": "Key",
                   "width": "fill_container",
                   "height": 40,
@@ -9738,7 +9849,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "id": "rPeSTV",
+                      "id": "rJjEeF",
                       "name": "Text",
                       "fill": "#E6E9EF",
                       "content": "2",
@@ -9751,7 +9862,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rs6PfK",
+                  "id": "ranjAl",
                   "name": "Key",
                   "width": "fill_container",
                   "height": 40,
@@ -9765,7 +9876,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "id": "rubc2w",
+                      "id": "rdkmZv",
                       "name": "Text",
                       "fill": "#E6E9EF",
                       "content": "3",
@@ -9778,7 +9889,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rWsYb9",
+                  "id": "rvljWD",
                   "name": "Key",
                   "width": "fill_container",
                   "height": 40,
@@ -9792,7 +9903,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "id": "rESYjp",
+                      "id": "rjAUoF",
                       "name": "Text",
                       "fill": "#E6E9EF",
                       "content": "Esc",
@@ -9805,7 +9916,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rTDWTr",
+                  "id": "rga3zW",
                   "name": "Key",
                   "width": "fill_container",
                   "height": 40,
@@ -9819,7 +9930,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "id": "rs7hz8",
+                      "id": "r8SOIR",
                       "name": "Text",
                       "fill": "#E6E9EF",
                       "content": "↑",
@@ -9832,7 +9943,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rJjEeF",
+                  "id": "rWekvJ",
                   "name": "Key",
                   "width": "fill_container",
                   "height": 40,
@@ -9846,7 +9957,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "id": "rxsPwU",
+                      "id": "rFDdT8",
                       "name": "Text",
                       "fill": "#E6E9EF",
                       "content": "↓",
@@ -9859,7 +9970,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rdkmZv",
+                  "id": "reY41f",
                   "name": "Key",
                   "width": "fill_container",
                   "height": 40,
@@ -9873,7 +9984,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "id": "rAW6rX",
+                      "id": "rnEr8S",
                       "name": "Text",
                       "fill": "#E6E9EF",
                       "content": "Enter",
@@ -9888,7 +9999,7 @@
             },
             {
               "type": "frame",
-              "id": "rh6xQq",
+              "id": "r2hTLy",
               "name": "Rescue actions",
               "width": "fill_container",
               "fill": "#11141A",
@@ -9903,7 +10014,7 @@
               "children": [
                 {
                   "type": "frame",
-                  "id": "rvljWD",
+                  "id": "rYdbQf",
                   "name": "Button",
                   "fill": "#161A22",
                   "cornerRadius": 8,
@@ -9918,7 +10029,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "id": "rjAUoF",
+                      "id": "rc1Tru",
                       "name": "Text",
                       "fill": "#E6E9EF",
                       "content": "Redraw",
@@ -9931,7 +10042,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rga3zW",
+                  "id": "ruZANl",
                   "name": "Button",
                   "fill": "#161A22",
                   "cornerRadius": 8,
@@ -9946,7 +10057,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "id": "r8SOIR",
+                      "id": "rimaF6",
                       "name": "Text",
                       "fill": "#E6E9EF",
                       "content": "Mark ready",
@@ -9959,7 +10070,7 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rWekvJ",
+                  "id": "rOugSt",
                   "name": "Button",
                   "fill": "#161A22",
                   "cornerRadius": 8,
@@ -9974,7 +10085,7 @@
                   "children": [
                     {
                       "type": "text",
-                      "id": "rFDdT8",
+                      "id": "rLJkhf",
                       "name": "Text",
                       "fill": "#F43F5E",
                       "content": "Stop",
@@ -9987,13 +10098,13 @@
                 },
                 {
                   "type": "frame",
-                  "id": "rnEr8S",
+                  "id": "rrDeam",
                   "name": "Spacer",
                   "width": "fill_container"
                 },
                 {
                   "type": "text",
-                  "id": "reY41f",
+                  "id": "rkcbfN",
                   "name": "Text",
                   "fill": "#9AA3B2",
                   "content": "Events ›",
