@@ -28,7 +28,7 @@ IndexedDB holds `{ generation (UUID), token }`. A 401 deletes it only when the s
 
 A pure reducer `(State, Action) → (State, Effect[])` holds sync state.
 
-- **Followed set** (= subscriptions, http:474): `host`, the selected thread, up to 64 open threads, visible first in list order, recomputed when scrolling settles, evicting hidden ones only for newly visible ones. Unfollowing drops the copy, aging its requests.
+- **Followed set** (= subscriptions, http:474): `host`, the selected thread, up to 64 open threads, visible first in list order, recomputed when scrolling settles (while the list itself is hidden, its last rows on screen count as visible), evicting hidden ones only for newly visible ones. Unfollowing drops the copy, aging its requests.
 - **F1 both ways** (formal-specs:325): host owns membership and `closed`; a valid thread copy owns axes and attention; initial `task_state` comes from registration. Unfollowed rows label host values "last known" or "unavailable".
 - **Rules**: formal-specs §7.1, §7.4 (:224-240, :339). A thread 404 removes copy, selection, and row for the epoch; a `host` 404 is an error.
 - **Socket**: every `open` makes earlier requests older, resets announced heads, subscribes the full set, and makes streams and pending history due; callbacks bind to it. `hello` sets the socket's epoch only; heads count in the held epoch, merged by max for followed ids, omissions ignored (http D15). Only a current successful forward response sets the epoch; a backward resync waits for a later forward issue.
@@ -38,13 +38,18 @@ A pure reducer `(State, Action) → (State, Effect[])` holds sync state.
 
 ### 2.4 History Window
 
-The displayed thread has one contiguous window (2,000 events, 16 MiB) at or below the cursor, filled by backward reads; selection loads the newest page once the cursor is known. Attached (ending at the cursor), live events append and the oldest drop past the cap. "Older" reads before the first retained seq; past the cap the newest drop, detaching it. "Newer" reads `n = min(limit, cursor − last)` events (`before_seq = last + n + 1`), reattaching at the current cursor; "Jump to latest" reloads the tail. A bound snapshot resets an attached window to the new tail and keeps a detached one; `CursorAhead` discards and reloads it, aging its history requests; an epoch switch drops it.
+The displayed thread has one contiguous window (2,000 events, 16 MiB) at or below the cursor, filled by backward reads; selection loads the newest page once the cursor is known. Attached (ending at the cursor), live events append and the oldest drop past the cap. "Older" ("Load older" in the conversation) reads before the first retained seq; past the cap the newest drop, detaching it. "Newer" ("Load newer") reads `n = min(limit, cursor − last)` events (`before_seq = last + n + 1`), reattaching at the current cursor; "Jump to latest" reloads the tail of a detached window. A bound snapshot resets an attached window to the new tail and keeps a detached one; `CursorAhead` discards and reloads it, aging its history requests; an epoch switch drops it.
 
 ### 2.5 Rendering
 
 The decoder mirrors `TypedEvent::decode` (`event.rs:216-229`) against the Rust-exported `SCHEMA_VERSION`; each generic case renders as "unknown event" without failing a page (mvp:58). Validators are Ajv 2020 standalone code (no `eval`) with explicit formats.
 
-The list shows agent, cwd, axes, attention, closed; the timeline, events in `seq` order as plain text, blobs as preview, never screen text.
+Three surfaces each scroll by themselves: the list, the selected thread's conversation, and its terminal surface (`docs/design/t2-terminal.md` §2.1). Under 48rem one shows at a time, with back controls; from 48rem the list and one surface; from 75rem the list, the conversation, and the terminal surface as a third column when open. Everything is plain text, blobs as preview, never screen text.
+
+- **List**: agent, cwd, axes, attention, closed.
+- **Conversation**: from the window, user and agent messages, task reports with a summary, permission requests, and launch exits, newest at the bottom; consecutive recorded tool entries (hidden kinds between them do not split them) fold into one expandable line counting distinct tool ids. The live strip (the thread's inputs, from its copy, so they work whatever part of the history is shown) and the composer sit below it. It is not a live region.
+- **Scroll**: once per window, after its tail arrives, the conversation shows its end without moving focus; an event arriving while the end is in view keeps it in view, otherwise the position holds and "Jump to latest" shows. "Load older" and "Load newer" keep the item being read at its offset, unless the cap removed it.
+- **Events**, on the terminal surface: every event of the window in `seq` order with the window controls.
 
 ## 3. Decisions
 
@@ -70,7 +75,7 @@ All reversible.
 | W1-1 | When the owner runs `chaldea open` (browser cold and warm), the list shall appear with no fragment left; a spent link in a fresh profile shall ask for a fresh link (PR8-P-4). |
 | W1-2 | While a Claude thread runs, its followed row and attached timeline shall update live. |
 | W1-3 | When the daemon stops, the page shall keep its content, show offline and the last sync time, and catch up after restart without duplicate or missing rows. |
-| W1-4 | At 390 × 844 CSS px, list and timeline shall show every field and control without horizontal scrolling. |
+| W1-4 | At 390 × 844 CSS px, the list, the conversation, and Events shall show every field and control without horizontal scrolling. |
 
 **Plan layer** (each test fails on revert).
 
