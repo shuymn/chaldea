@@ -11,7 +11,8 @@ import type { CommandRunner } from "../commands/runner";
 import type { Runner } from "../sync/runner";
 import type { Sim } from "../sync/sim";
 import { threadId } from "../sync/model/server";
-import { threadStream } from "../sync/state";
+import { seeded } from "../sync/ops";
+import { DEFAULT_CONFIG, threadStream } from "../sync/state";
 import type { DisclosureIntent } from "../terminal/attach";
 import type { AnswerRequest } from "../terminal/keys";
 import { App } from "./App";
@@ -83,6 +84,31 @@ describe("conversation", () => {
     settle();
     expect(backward(sim)).toBe(0);
     expect(screen.getByRole("button", { name: "Load older" })).toHaveProperty("disabled", false);
+  });
+
+  test("an expanded tool fold stays expanded when Load older adds its earlier entries", () => {
+    const sim = seeded(DEFAULT_CONFIG);
+    for (let k = 0; k < 101; k++) sim.server.toolActivity(T, "Bash");
+    sim.dispatch({ type: "select", thread: T });
+    sim.quiesce();
+    const head = sim.server.head(threadStream(T));
+    expect(sim.state.window).toMatchObject({ lo: head - 99, hi: head });
+    const { settle } = mount(sim);
+    const fold = () => document.querySelector<HTMLDetailsElement>('[data-item="tools"] details')!;
+    expect(fold().querySelectorAll("[data-entry]")).toHaveLength(100);
+    act(() => {
+      fold().open = true;
+      fold().dispatchEvent(new Event("toggle"));
+    });
+    act(() => fireEvent.click(screen.getByRole("button", { name: "Load older" })));
+    settle();
+    expect(fold().querySelectorAll("[data-entry]")).toHaveLength(101);
+    expect(fold().open).toBe(true);
+    act(() => {
+      fold().open = false;
+      fold().dispatchEvent(new Event("toggle"));
+    });
+    expect(fold().open).toBe(false);
   });
 
   test("an active input is operable from the live strip when its creation is outside the window", () => {

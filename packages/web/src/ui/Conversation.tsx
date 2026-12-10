@@ -2,7 +2,8 @@
 // window as conversation items (items.ts) newest at the bottom, the live strip, and the
 // composer at the bottom edge. Scrolls to the end once per window after its tail arrives,
 // stays at the end while it is in view, and keeps the item being read in place across
-// "Load older" and "Load newer". Not a live region: new events are announced by the page's
+// "Load older" and "Load newer". An opened tool fold stays open when a page adds entries at
+// either end of it. Not a live region: new events are announced by the page's
 // one status region.
 
 import { type Ref, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -42,7 +43,13 @@ function Body(props: { text: { body: string | null; preview: boolean } }) {
   );
 }
 
-function ItemView(props: { item: Item }) {
+/** The first and last seqs of an opened fold, as they were when it was last toggled. */
+type Opened = { readonly lo: number; readonly hi: number };
+
+/** Whether `item` is the fold `o` was taken from: it still holds either end. */
+const isFold = (item: Item, o: Opened) => (item.lo <= o.lo && o.lo <= item.hi) || (item.lo <= o.hi && o.hi <= item.hi);
+
+function ItemView(props: { item: Item; open: boolean; onToggle: (open: boolean) => void }) {
   const { item } = props;
   switch (item.kind) {
     case "user":
@@ -76,11 +83,11 @@ function ItemView(props: { item: Item }) {
       return <p className="text-sm">Launch exited: {item.text}</p>;
     case "tools":
       return (
-        <details className="text-sm">
+        <details className="text-sm" open={props.open} onToggle={(e) => props.onToggle(e.currentTarget.open)}>
           <summary>{foldSummary(item)}</summary>
           <ol className="ps-4">
             {item.entries.map((e) => (
-              <li key={e.seq} className="py-1">
+              <li key={e.seq} data-lo={e.seq} data-hi={e.seq} data-entry="" className="py-1">
                 <p className="font-semibold">{e.text.title}</p>
                 <Body text={e.text} />
               </li>
@@ -112,6 +119,15 @@ function ConversationLog(props: {
   const ended = useRef<number | null>(null);
   const seen = useRef<{ window: number; last: number } | null>(null);
   const anchor = useRef<Anchor | null>(null);
+  const [opened, setOpened] = useState<readonly Opened[]>([]);
+  const toggle = (item: Item, open: boolean) =>
+    setOpened((prev) => {
+      const rest = prev.filter((o) => !isFold(item, o));
+      const was = rest.length < prev.length;
+      if (!open) return was ? rest : prev;
+      if (was && prev.some((o) => o.lo === item.lo && o.hi === item.hi)) return prev;
+      return [...rest, { lo: item.lo, hi: item.hi }];
+    });
 
   useEffect(() => {
     const el = end.current;
@@ -194,7 +210,7 @@ function ConversationLog(props: {
           <ol className="flex flex-col gap-3 py-2">
             {items.map((item) => (
               <li key={item.key} data-lo={item.lo} data-hi={item.hi} data-item={item.kind} className="flex min-w-0 flex-col">
-                <ItemView item={item} />
+                <ItemView item={item} open={opened.some((o) => isFold(item, o))} onToggle={(open) => toggle(item, open)} />
               </li>
             ))}
           </ol>

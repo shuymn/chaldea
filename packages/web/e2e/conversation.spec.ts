@@ -1,8 +1,9 @@
 // The conversation's scroll (docs/design/w1-pwa.md §2.5): on open, once its tail has
 // arrived, it shows its end without moving focus (C2); an event arriving while the end is in
 // view keeps it in view, and otherwise the position holds and "Jump to latest" shows (C3);
-// "Load older" keeps the item being read at the same offset (C4). Task reports with a summary
-// are the fixture's items: one CLI call each, every one shown.
+// "Load older" keeps the item being read at the same offset (C4), also inside an expanded tool
+// fold that the older page extends, which stays expanded. Task reports with a summary are the
+// fixture's items: one CLI call each, every one shown.
 
 import type { Page } from "@playwright/test";
 
@@ -30,12 +31,15 @@ const lastInView = (page: Page) =>
     return r.top >= b.top - 1 && r.bottom <= b.bottom + 1;
   });
 
-/** The top offset of the item holding `seq` from the top of the scroll area. */
-const offsetOf = (page: Page, seq: number) =>
-  log(page).evaluate((el, seq) => {
-    const li = [...el.querySelectorAll<HTMLElement>("[data-lo]")].find((x) => Number(x.dataset.lo) <= seq && seq <= Number(x.dataset.hi));
-    return li === undefined ? null : li.getBoundingClientRect().top - el.getBoundingClientRect().top;
-  }, seq);
+/** The top offset of the item (or the fold entry, with `[data-entry]`) holding `seq` from the top of the scroll area. */
+const offsetOf = (page: Page, seq: number, which = "[data-item]") =>
+  log(page).evaluate(
+    (el, [seq, which]) => {
+      const li = [...el.querySelectorAll<HTMLElement>(which)].find((x) => Number(x.dataset.lo) <= seq && seq <= Number(x.dataset.hi));
+      return li === undefined ? null : li.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    },
+    [seq, which] as const,
+  );
 
 test("conversation_scroll", async ({ daemon, page }) => {
   test.setTimeout(120_000);
@@ -88,5 +92,35 @@ test("conversation_scroll", async ({ daemon, page }) => {
   await older.click();
   await expect.poll(async () => Number(await log(page).locator("[data-lo]").first().getAttribute("data-lo"))).toBeLessThan(read);
   const after = (await offsetOf(page, read))!;
+  expect(Math.abs(after - at), `moved from ${at} to ${after}`).toBeLessThanOrEqual(1);
+});
+
+test("fold_load_older", async ({ daemon, page }) => {
+  test.setTimeout(120_000);
+  // One prompt, then 51 subagent tool calls: 102 consecutive tool entries, more than the
+  // first history page holds, so "Load older" adds the fold's earliest entries.
+  const { thread } = await daemon.spawnThread({ prompt: `@fake ${Array(51).fill("subagent").join(" ")}` });
+  const tools = (es: Awaited<ReturnType<Daemon["events"]>>) => es.filter((e) => e.kind === "tool_activity");
+  const es = await daemon.waitEvents(thread, (es) => tools(es).length === 102, 60_000);
+  await openLink(page, await daemon.pairUrl());
+  await clickRow(page, thread);
+  await untilShown(page, es.at(-1)!.seq);
+  const fold = log(page).locator('[data-item="tools"] details');
+  const entries = fold.locator("[data-entry]");
+  await expect(fold).toHaveCount(1);
+  const shown = await entries.count();
+  expect(shown).toBeLessThan(102);
+
+  // Expanded and read from its first entry shown, then "Load older".
+  await fold.locator("summary").click();
+  await log(page).evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  const read = Number(await entries.first().getAttribute("data-lo"));
+  const at = (await offsetOf(page, read, "[data-entry]"))!;
+  await log(page).getByRole("button", { name: "Load older" }).click();
+  await expect.poll(() => entries.count()).toBe(102);
+  expect(await fold.evaluate((d) => (d as HTMLDetailsElement).open), "the fold closed").toBe(true);
+  const after = (await offsetOf(page, read, "[data-entry]"))!;
   expect(Math.abs(after - at), `moved from ${at} to ${after}`).toBeLessThanOrEqual(1);
 });
