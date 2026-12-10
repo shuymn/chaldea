@@ -100,7 +100,11 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
   const host = state.streams.host;
   const agentOf = (thread: string) => (host?.copy?.kind === "host" ? (host.copy.threads[thread]?.info.agent ?? null) : null);
   const shownPane = selected === null ? "list" : pane;
-  const skip = terminal
+  const storageFailed = state.storageFailed && state.generation === undefined;
+  const notice = storageFailed || state.generation === null;
+  const skip = notice
+    ? { href: "#main", text: "Skip to the notice" }
+    : terminal
     ? { href: "#terminal-heading", text: "Skip to the terminal" }
     : selected !== null && shownPane === "thread"
       ? { href: "#conversation-heading", text: "Skip to the conversation" }
@@ -119,7 +123,7 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
           </span>
         )}
       </header>
-      {state.storageFailed && state.generation === undefined ? (
+      {storageFailed ? (
         <main id="main" className="p-3">
           <p className="flex flex-wrap items-center gap-2">
             <span>

@@ -20,6 +20,9 @@ afterEach(cleanup);
 
 const noop = () => {};
 
+/** The element the skip link points at. */
+const skipTarget = () => document.querySelector(screen.getByText(/^Skip to/).getAttribute("href") ?? "");
+
 function live() {
   const sim = seeded();
   sim.server.unknown(threadId(2));
@@ -52,6 +55,7 @@ describe("ui", () => {
     render(<App runner={runner} commands={commands} />);
     await act(() => runner.start());
     expect(screen.getByText(/Browser storage is unavailable/)).toBeTruthy();
+    expect(skipTarget()).not.toBeNull();
     fail = false;
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -59,6 +63,7 @@ describe("ui", () => {
     });
     expect(screen.queryByText(/Browser storage is unavailable/)).toBeNull();
     expect(screen.getByText(/This link is spent or expired/)).toBeTruthy();
+    expect(skipTarget()).not.toBeNull();
     commands.stop();
     runner.stop();
   });
