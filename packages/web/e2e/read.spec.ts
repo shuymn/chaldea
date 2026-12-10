@@ -1,5 +1,6 @@
 // The read path against the daemon: generic rows (W1-8), the restart (W1-3, W1-12), and the
-// 390 × 844 layout (W1-4, and W2-12 for the composer, inputs, banner, and dialogs).
+// 390 × 844 layout (W1-4, and W2-12 for the composer, inputs, banner, and dialogs), across
+// the width and, with `vertical_fit_390`, the height.
 
 import { join } from "node:path";
 
@@ -8,13 +9,16 @@ import type { Page } from "@playwright/test";
 import {
   caughtUpWith,
   clickRow,
+  composer,
   eventRows,
   exitUnconfirmed,
   expect,
   linesHooked,
   openEvents,
+  openInputs,
   openLink,
   openSpawn,
+  openThread,
   selectThread,
   shownSeqs,
   statusOf,
@@ -266,6 +270,89 @@ test("layout_390", async ({ daemon, page }) => {
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(dialog).toBeHidden();
   }
+});
+
+/**
+ * The conversation surface's vertical budget at 390 × 844: the page does not scroll, the
+ * conversation keeps about three lines, and the textarea and Send lie inside the viewport
+ * with every scroll container at its top (nothing needs scrolling to reach them).
+ */
+async function verticalFit(page: Page): Promise<void> {
+  const m = await page.evaluate(() => {
+    window.scrollTo(0, 0);
+    document.querySelector<HTMLElement>(".surface-conversation")!.scrollTop = 0;
+    const scroll = document.querySelector<HTMLElement>(".surface-conversation .conversation-scroll")!;
+    const box = (s: string) => {
+      const r = document.querySelector(s)!.getBoundingClientRect();
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom) };
+    };
+    return {
+      page: document.documentElement.scrollHeight - document.documentElement.clientHeight,
+      conversation: scroll.clientHeight,
+      line: parseFloat(getComputedStyle(scroll).lineHeight),
+      viewport: innerHeight,
+      textarea: box("form[aria-label='Composer'] textarea"),
+      send: box("form[aria-label='Composer'] button[type='submit']"),
+    };
+  });
+  const at = JSON.stringify(m);
+  expect(m.page, `page scroll: ${at}`).toBe(0);
+  expect(m.conversation, `conversation height: ${at}`).toBeGreaterThanOrEqual(3 * m.line);
+  for (const [name, part] of [
+    ["textarea", m.textarea],
+    ["Send", m.send],
+  ] as const) {
+    expect(part.top, `${name} top`).toBeGreaterThanOrEqual(0);
+    expect(part.bottom, `${name} bottom`).toBeLessThanOrEqual(m.viewport);
+  }
+}
+
+const strip = (page: Page) => page.locator("[data-live-strip]");
+
+test("vertical_fit_390 (card)", async ({ daemon, page }, info) => {
+  test.skip(!info.project.name.endsWith("-390"), "the 390 px projects");
+  // A permission card and the turn awaiting it in the banner, and a long input queued behind
+  // it; a long working directory wraps in the banner and the surface header.
+  const cwd = join(daemon.root, "work", "roles-ui-verify-20261211011218");
+  const { thread } = await daemon.spawnThread({ cwd, prompt: "@fake permission-hold" });
+  await daemon.waitEvents(thread, (es) => es.some((e) => e.kind === "approval_requested"));
+  await daemon.chaldea(["send", thread, `${"Create a.txt and b.txt with touch, then delete them with rm. ".repeat(3)}`]);
+  await daemon.waitInputs(thread, (is) => is.some((i) => i.state === "queued"));
+  await openThread(page, daemon, thread);
+  await caughtUpWith(page, daemon, thread);
+  const banner = page.getByRole("region", { name: "Attention" });
+  await expect(banner.locator("[data-card]")).toHaveCount(1);
+  await expect(banner.getByText("Awaiting an approval in the CLI")).toBeVisible();
+  await expect(strip(page).locator("summary")).toHaveText("Inputs: 1 active, 1 done");
+  await expect(strip(page).locator("section")).toBeVisible();
+  await verticalFit(page);
+});
+
+test("vertical_fit_390 (inputs)", async ({ daemon, page }, info) => {
+  test.skip(!info.project.name.endsWith("-390"), "the 390 px projects");
+  test.setTimeout(120_000);
+  // The closed-gate fixture: every later input queues; 20 of them are cancelled while queued.
+  const { thread } = await daemon.spawnThread({ prompt: "first turn" });
+  await daemon.waitInputs(thread, (is) => is[0]?.state === "acked");
+  for (let i = 1; i <= 20; i++) await daemon.chaldea(["send", thread, `queued ${i}`]);
+  const queued = (await daemon.waitInputs(thread, (is) => is.filter((x) => x.state === "queued").length === 20)).filter(
+    (x) => x.state === "queued",
+  );
+  for (const i of queued) await daemon.chaldea(["input", "cancel", i.input_id]);
+  await daemon.waitInputs(thread, (is) => is.filter((x) => x.state === "cancelled").length === 20);
+  await openThread(page, daemon, thread);
+  await caughtUpWith(page, daemon, thread);
+  // 20 completed inputs (the most the strip keeps), the strip opened by hand.
+  await expect(strip(page).locator("summary")).toHaveText("Inputs: 0 active, 20 done");
+  await openInputs(page);
+  await verticalFit(page);
+
+  // An active input opens the strip, and a 40-line draft fills the composer.
+  await daemon.chaldea(["send", thread, "still queued"]);
+  await expect(strip(page).locator("summary")).toHaveText("Inputs: 1 active, 20 done", { timeout: 20_000 });
+  await expect(strip(page).locator("section")).toBeVisible();
+  await composer(page).fill("draft\n".repeat(40));
+  await verticalFit(page);
 });
 
 /**

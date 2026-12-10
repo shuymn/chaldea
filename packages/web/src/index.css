@@ -69,9 +69,15 @@ body {
   min-block-size: 0;
   overflow-y: auto;
 }
-/* The conversation keeps its own place across paging and live events (Conversation.tsx). */
+/* The conversation keeps its own place across paging and live events (Conversation.tsx),
+   and about three lines of a message; when the window is too short for that, the surface
+   scrolls so the composer stays reachable. */
 .conversation-scroll {
   overflow-anchor: none;
+  min-block-size: 4lh;
+}
+.surface-conversation {
+  overflow-y: auto;
 }
 .msg-user {
   max-inline-size: min(100%, 36rem);
@@ -87,6 +93,13 @@ body {
 }
 
 @media (width < 48rem) {
+  /* One screen holds the banner, the strip, the composer, and the conversation between. */
+  .attention {
+    max-block-size: 22dvh;
+  }
+  .live-strip {
+    max-block-size: 18dvh;
+  }
   .layout[data-pane="thread"] > .pane-list,
   .layout[data-pane="list"] > .pane-thread,
   .layout[data-shown="terminal"] .surface-conversation {
@@ -164,6 +177,11 @@ body {
   field-sizing: content;
   min-block-size: 3lh;
   max-block-size: 50vh;
+}
+@media (width < 48rem) {
+  .composer-text {
+    max-block-size: 5lh;
+  }
 }
 /* 48 px coarse targets on the composer and its controls only. */
 @media (pointer: coarse) {
