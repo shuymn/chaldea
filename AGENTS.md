@@ -17,7 +17,7 @@ Canonical design reference: `docs/architecture.md`.
 3. **5 Seams & Boundaries**:
    - **Sync Seam**: Local SQLite is the sole source of truth. Phase 2 Cloudflare Workers DO is strictly a relay/gateway/read-cache.
    - **Ingest & Event Store Seam**: Append-only events; a hook payload or transcript line that reaches durable ingest and cannot be parsed or bound is kept as `raw_unknown`, never dropped (verbatim except hook stdin over 4 MiB, kept truncated with a marker; hook delivery before its commit is best-effort: `docs/design/hook-ingest.md` §2.13, D5).
-   - **Agent Control & Adapter Seam**: `mailbox` is deferred; `spawn --name` is owner only, one live thread per name; input state machine: never auto-resend `unconfirmed`; invalid input is refused with zero bytes written; a resume is refused until the old launch's death is confirmed; worktree ownership: never auto-delete dirty/unpublished checkouts.
+   - **Agent Control & Adapter Seam**: `mailbox` is deferred; `spawn --name` is owner only, one live thread per name; input state machine: never auto-resend `unconfirmed`; invalid input is refused with zero bytes written; a resume is refused until the old launch's death is confirmed; worktree ownership: never auto-delete dirty/unpublished checkouts; support short worktree base paths for Windows MSVC 260-char limits (the per-workspace short-root override is deferred with P-24, `docs/mvp-design.md` §2.6).
    - **Extension & Rescue Seam**: CLI hooks injected per launch (fixed command + env vars for Codex to avoid repeated trust review prompts); Rust single-binary hook emitter (`chaldea hook-emit`). Rescue is an external-agent surface: an agent on the PC intervenes with the existing commands and follows `skills/chaldea-rescue/SKILL.md`. A built-in Rescue UI, A2UI (`surface_update` / `surface_action`), and one-shot JSON hooks (`before_spawn`, `after_close`, `attention`) are deferred (`docs/mvp-design.md` §4 "Deferred"); deferred features get no new stubs, handlers, or commands (the existing `501 not_implemented` inventory routes stay, `docs/mvp-design.md` §2.5).
    - **PTY Seam**: Encapsulate all OS differences (macOS POSIX PTY / Windows ConPTY) inside `crates/pty-runtime` behind `PtyRuntime` trait, with own backends (macOS: rustix PTY + `std::process::Command`/`pre_exec`; Windows: `windows-sys` ConPTY, the child in a kill-on-close job from creation), one shared spawn lock for all process creation, `alacritty_terminal` headless VT responder, process-tree cleanup (Job Object / `setsid`+pgid), and crash-only `--resume` recovery.
 4. **Japanese IME is Mandatory**:
@@ -29,6 +29,6 @@ Canonical design reference: `docs/architecture.md`.
 
 ## Platform & Development Policy
 
-- **Host platforms**: macOS (primary development mainline) and native Windows (required — keep OS-specific code isolated in `crates/pty-runtime`).
+- **Host platforms**: macOS (primary development mainline) and native Windows (required — keep OS-specific code isolated in `crates/pty-runtime` and keep `core` + `FakePty` passing on Windows CI).
 - **Remote platform**: Android, in Phase 2 (read & operate only via single PWA; never a host).
 - **UI features**: Specific screen features (e.g., diff view, desktop split panes, visual theme details) remain reversible until validated by real usage; `docs/design/chaldea.pen` holds wireframes only.
