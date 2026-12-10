@@ -98,11 +98,11 @@ All reversible.
 - **Limits**: history within the read limit is reachable through "Load older" in the conversation and, event by event, through Terminal → Events; evicted storage costs one `chaldea open`; a snapshot can pass 16 MiB (e.g. 250 unresolved 64 KiB inputs, `payload.rs:18`, or a huge thread list); a back/forward return reloads the page (with the daemon down, the last view is lost).
 
 - **Conversation scroll limits** (accepted, not handled):
-  - When the window is at its cap and an event arrives while the owner reads away from the end, the rendered content removed from the front shifts the position by its height (none, one or several items).
-  - "Load older" keeps the reading position when the browser can scroll to the offset it needs. It cannot when the content below the item being read is shorter than the conversation area (a short history, or the item being read is the last one), and the item moves.
-  - When paging at the cap, "Load older" or "Load newer" can change which controls show below the conversation (the detached notice, "Jump to latest") without moving any visible item; the resize that follows can scroll to the end, because the end was last seen in view.
+  - When the window is at its cap and an event arrives while the owner reads away from the end, the rendered content removed from the front shifts the position by its height (none, one or several items), and the first such trim also shows "Load older" above the history, which shifts the item down.
+  - "Load older" keeps the reading position when the browser can scroll to the offset that keeps the item being read where it was. The scroll is clamped, and the item moves, when the content below the item is shorter than the area below it, or when the needed offset is before the start.
+  - When paging at the cap, "Load older" or "Load newer" can show or hide "Jump to latest" below the conversation without moving any visible item; only that resizes the conversation area (the detached notice is inside it), and the resize that follows can scroll to the end, because the end was last seen in view.
   - An event that arrives in the same frame as a scroll away from the end can still pull the view back to the end.
-  - An expanded tool fold closes when a capped update removes both ends of the range it had when it was opened, even if entries in between remain. After the daemon's database is replaced (a new epoch), a fold at the same sequence numbers can show as open.
+  - An expanded tool fold closes when a capped update removes both ends of the range it had when it was opened, even if entries in between remain. After the daemon's database is replaced (a new epoch), a fold that contains either end of a remembered range shows as open.
 - **Answer on an ended attempt**: `docs/design/t2-terminal.md` §2.2 "Ended".
 
 ## 6. Canonical Text

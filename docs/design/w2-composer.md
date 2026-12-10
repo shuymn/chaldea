@@ -119,4 +119,4 @@ No resend (mvp:185); replies never change streamed state.
 - **IME gaps**: CI synthesizes compositions; real IMEs are W2-1; Android, Phase 2.
 - **Token scope**: the owner token permits keys and attach (mvp:257), unused here.
 - **Ready misuse**: the prompt is attributed or `unconfirmed`, not resent (mvp:172).
-- **Limit, banner under 48rem**: entries before a thread's permission card (for example several input gate timeouts) can fill the banner's capped height, so "Answer in terminal" is reached by scrolling inside the banner.
+- **Limit, banner height**: the banner's height is capped at every width (lower under 48rem). The entries that precede a thread's permission card, its own other causes (for example several input gate timeouts) and the entries of threads listed before it, can fill that height, so "Answer in terminal" is reached by scrolling inside the banner.
