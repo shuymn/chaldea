@@ -1,12 +1,11 @@
-// The page: header with the status, the attention banner, the thread list, and the selected
-// thread's conversation and terminal surfaces (docs/design/w1-pwa.md §2.5).
+// The page: header with the status, the thread list, and the selected thread's conversation
+// and terminal surfaces (docs/design/w1-pwa.md §2.5).
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { CommandRunner } from "../commands/runner";
 import type { Runner } from "../sync/runner";
 import type { CredentialView } from "../terminal/attach";
-import { AttentionBanner } from "./AttentionBanner";
 import { cardPort } from "./cardPort";
 import { ConversationSurface } from "./Conversation";
 import { bindOps } from "./ops";
@@ -66,6 +65,15 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
     },
     [runner],
   );
+  const openConversation = useCallback(
+    (thread: string) => {
+      if (runner.getState().selected !== thread) runner.dispatch({ type: "select", thread });
+      setTerminalOf(null);
+      setAnswer(null);
+      setPane("thread");
+    },
+    [runner],
+  );
   const answered = useCallback((seq: number) => setAnswer((a) => (a?.seq === seq ? null : a)), []);
   const selected = state.selected;
   const terminal = selected !== null && terminalOf === selected;
@@ -96,7 +104,7 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
       ? { href: "#terminal-heading", text: "Skip to the terminal" }
       : shownPane === "thread"
         ? { href: "#conversation-heading", text: "Skip to the conversation" }
-        : { href: "#threads-heading", text: "Skip to the threads" };
+        : { href: "#threads", text: "Skip to the threads" };
   return (
     <div className="page">
       <a href={skip.href} className="skip-link">
@@ -131,7 +139,6 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
         </main>
       ) : (
         <>
-          <AttentionBanner state={state} cmds={cmds} ops={ops} onAnswer={answerCard} />
           {host?.error && (
             <p className="px-3 py-2">
               {host.error.message}{" "}
@@ -142,7 +149,14 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
           )}
           <div className="layout" data-pane={shownPane} data-shown={terminal ? "terminal" : "conversation"}>
             <div className="pane-list">
-              <ThreadList state={state} onSelect={select} onVisible={visible} onRetry={retry} />
+              <ThreadList
+                state={state}
+                onSelect={select}
+                onAnswer={answerCard}
+                onDecision={openConversation}
+                onVisible={visible}
+                onRetry={retry}
+              />
               <details className="spawn px-3 py-2">
                 <summary className="font-semibold">+ New thread</summary>
                 <SpawnForm state={state} cmds={cmds} ops={ops} />
@@ -163,6 +177,7 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
                     setTerminalOf(selected);
                     setAnswer(null);
                   }}
+                  onAnswer={(approvalId, button) => answerCard(selected, approvalId, button)}
                   terminalButton={terminalButton}
                   onOlder={onOlder}
                   onNewer={onNewer}

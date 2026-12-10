@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// The page's surfaces through `App` over a live sim: paging, the live strip, and "Answer in
-// terminal". Layout and scroll are checked in a real browser.
+// The page's surfaces through `App` over a live sim: paging, the live strip, and "Answer" from
+// a list row and from the strip. Layout and scroll are checked in a real browser.
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -61,6 +61,11 @@ function mount(sim: Sim) {
       }),
   };
 }
+
+const stripAnswer = () =>
+  within(document.querySelector("[data-live-strip]") as HTMLElement).getByRole("button", { name: "Answer" });
+const rowAnswer = (thread: string) =>
+  within(document.querySelector(`li[data-thread="${thread}"]`) as HTMLElement).getByRole("button", { name: "Answer" });
 
 const backward = (sim: Sim) => [...sim.flights.values()].filter((f) => f.req.stream === threadStream(T) && f.req.dir === "backward").length;
 
@@ -138,14 +143,14 @@ describe("conversation", () => {
 });
 
 describe("terminal surface", () => {
-  test("Answer in terminal shows the terminal surface and hands its card to the view", async () => {
+  test("the strip's Answer shows the terminal surface and hands its card to the view", async () => {
     const sim = running();
     sim.server.approvalRequested(T, A1, "Bash");
     sim.quiesce();
     mount(sim);
     expect(document.querySelector('[data-surface="terminal"]')).toBeNull();
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Answer in terminal" }));
+      fireEvent.click(stripAnswer());
       await Promise.resolve();
     });
     await screen.findByText("view");
@@ -156,13 +161,72 @@ describe("terminal surface", () => {
     expect(document.querySelector(".layout")?.getAttribute("data-shown")).toBe("terminal");
   });
 
+  test("a waiting row's Answer selects its thread, shows the terminal surface, and hands its card to the view", async () => {
+    const sim = running();
+    const other = threadId(1);
+    sim.dispatch({ type: "select", thread: other });
+    sim.quiesce();
+    sim.server.approvalRequested(T, A1, "Bash");
+    sim.dispatch({ type: "visible", threads: [T] });
+    sim.quiesce();
+    mount(sim);
+    expect(document.querySelector(`li[data-thread="${T}"]`)?.getAttribute("data-group")).toBe("waiting");
+    await act(async () => {
+      fireEvent.click(rowAnswer(T));
+      await Promise.resolve();
+    });
+    await screen.findByText("view");
+    expect(sim.state.selected).toBe(T);
+    const surface = document.querySelector('[data-surface="terminal"]') as HTMLElement;
+    expect(within(surface).getByRole("button", { name: "Close terminal" }).getAttribute("aria-expanded")).toBe("true");
+    expect(seen.at(-1)).toMatchObject({ shown: true, answer: { approvalId: A1 } });
+  });
+
+  test("a decision row's Answer opens the conversation, leaving the terminal surface", () => {
+    const sim = running();
+    sim.server.userMessage(T, "go");
+    sim.server.taskSet(T, "blocked", "D-9c2e: Ship it? Options: yes, no.");
+    sim.server.status(T, "turn", "idle");
+    sim.quiesce();
+    mount(sim);
+    act(() => fireEvent.click(screen.getByRole("button", { name: "Terminal" })));
+    expect(document.querySelector('[data-surface="terminal"]')).not.toBeNull();
+    const row = document.querySelector(`li[data-thread="${T}"]`) as HTMLElement;
+    expect(row.querySelector("[data-line]")?.textContent).toBe("D-9c2e: Ship it?");
+    act(() => fireEvent.click(rowAnswer(T)));
+    expect(document.querySelector('[data-surface="terminal"]')).toBeNull();
+    expect(document.querySelector(".layout")?.getAttribute("data-shown")).toBe("conversation");
+    expect(document.querySelector(".layout")?.getAttribute("data-pane")).toBe("thread");
+    expect(seen).toEqual([]);
+  });
+
+  test("an open permission is answerable from the strip when its request is outside the window", async () => {
+    const sim = running();
+    sim.server.approvalRequested(T, A1, "Bash");
+    for (let k = 0; k < 12; k++) sim.server.message(T, 3, `m${k}`);
+    sim.quiesce();
+    expect(sim.state.window?.events.some((e) => e.kind === "approval_requested")).toBe(false);
+    mount(sim);
+    const strip = document.querySelector("[data-live-strip]") as HTMLElement;
+    const first = strip.querySelector("li");
+    expect(first?.getAttribute("data-card")).toBe(A1);
+    expect(first?.querySelector("[data-tool]")?.textContent).toBe("Bash");
+    expect(first?.querySelector("[data-tool-input]")?.textContent).toBe('{"command":"run Bash"}');
+    await act(async () => {
+      fireEvent.click(stripAnswer());
+      await Promise.resolve();
+    });
+    await screen.findByText("view");
+    expect(seen.at(-1)).toMatchObject({ shown: true, answer: { approvalId: A1 } });
+  });
+
   test("leaving the surface unmounts it and drops the answer; focus returns to Terminal", async () => {
     const sim = running();
     sim.server.approvalRequested(T, A1, "Bash");
     sim.quiesce();
     mount(sim);
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Answer in terminal" }));
+      fireEvent.click(stripAnswer());
       await Promise.resolve();
     });
     await screen.findByText("view");
@@ -190,7 +254,7 @@ describe("terminal surface", () => {
     mount(sim);
     fireEvent.click(screen.getByRole("button", { name: "Terminal" }));
     await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Answer in terminal" }));
+      fireEvent.click(stripAnswer());
       fireEvent.click(screen.getByRole("button", { name: "Back to conversation" }));
       await Promise.resolve();
     });
