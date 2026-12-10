@@ -47,8 +47,8 @@ The decoder mirrors `TypedEvent::decode` (`event.rs:216-229`) against the Rust-e
 Three surfaces each scroll by themselves: the list, the selected thread's conversation, and its terminal surface (`docs/design/t2-terminal.md` §2.1). Under 48rem one shows at a time, with back controls; from 48rem the list and one surface; from 75rem the list, the conversation, and the terminal surface as a third column when open. Under 48rem the attention banner, the live strip, and the composer's textarea have smaller maximum heights and each scrolls by itself, and the conversation keeps about three lines; a window too short for all of them scrolls the conversation surface, so Send stays reachable. The conversation and Events show recorded history only: plain text, blobs as preview, never screen text.
 
 - **List**: agent, cwd, axes, attention, closed.
-- **Conversation**: from the window, user and agent messages, task reports with a summary, permission requests, and launch exits, newest at the bottom; consecutive recorded tool entries (hidden kinds between them do not split them) fold into one expandable line counting distinct tool ids. The live strip (the thread's inputs, from its copy, so they work whatever part of the history is shown) and the composer sit below it. It is not a live region.
-- **Scroll**: once per window, after its tail arrives, the conversation shows its end without moving focus; an event arriving while the end is in view keeps it in view, otherwise the position holds and "Jump to latest" shows. "Load older" and "Load newer" keep the item being read at its offset, unless the cap removed it.
+- **Conversation**: the header names the thread and, on one truncated line, `agent · <last segment of cwd>`, with the full path as its title. From the window, user and agent messages, task reports with a summary, permission requests, and launch exits, newest at the bottom; consecutive recorded tool entries (hidden kinds between them do not split them) fold into one expandable line counting distinct tool ids, and a fold the owner expanded stays expanded when a page adds entries at either end. The live strip (the thread's inputs, from its copy, so they work whatever part of the history is shown) and the composer sit below it. It is not a live region.
+- **Scroll**: once per window, after its tail arrives, the conversation shows its end without moving focus; an event arriving while the end is in view keeps it in view, otherwise the position holds and "Jump to latest" shows. "Load older" and "Load newer" keep the item being read (an entry of an expanded fold included) at its offset unless the cap removed it; §5 "Conversation scroll limits" lists the exceptions.
 - **Events**, on the terminal surface (Terminal → Events): every event of the window in `seq` order with the window controls.
 
 ## 3. Decisions
@@ -73,7 +73,7 @@ All reversible.
 | ID | Criterion (EARS) |
 |---|---|
 | W1-1 | When the owner runs `chaldea open` (browser cold and warm), the list shall appear with no fragment left; a spent link in a fresh profile shall ask for a fresh link (PR8-P-4). |
-| W1-2 | While a Claude thread runs, its followed row, its conversation, and Events shall update live. |
+| W1-2 | While a Claude thread runs, its followed row shall update live, and so shall its conversation and Events while they show the attached history window. |
 | W1-3 | When the daemon stops, the page shall keep its content, show offline and the last sync time, and catch up after restart without duplicate or missing rows. |
 | W1-4 | At 390 × 844 CSS px, the list, the conversation, and Events shall show every field and control without horizontal scrolling, and the conversation shall keep about three lines with the textarea and Send in view without scrolling the page. |
 
@@ -99,10 +99,9 @@ All reversible.
 
 - **Conversation scroll limits** (accepted, not handled):
   - A conversation whose tail arrives while its surface is hidden scrolls to the end when the surface is next rendered; a reveal by CSS alone (a window resize across a breakpoint) does not trigger it.
-  - When the window is at its cap and an event arrives while the owner reads away from the end, the trimmed first item shifts the reading position by its height.
-  - "Load older" that merges earlier entries into an expanded tool fold closes that fold.
-  - "Load older" keeps the reading position only when the loaded history is taller than the conversation area; with less, the browser cannot scroll far enough and the item moves.
-  - "Answer in terminal" on a terminal view whose attempt has ended reopens the last screen; the owner presses Redraw (`docs/design/t2-terminal.md` §2.2, "Ended").
+  - When the window is at its cap and an event arrives while the owner reads away from the end, the rendered content removed from the front shifts the position by its height (none, one or several items).
+  - "Load older" keeps the reading position when the browser can scroll to the offset it needs. It cannot when the content below the item being read is shorter than the conversation area (a short history, or the item being read is the last one), and the item moves.
+- **Answer on an ended attempt**: `docs/design/t2-terminal.md` §2.2 "Ended".
 
 ## 6. Canonical Text
 
