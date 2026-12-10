@@ -280,48 +280,84 @@ test("layout_390", async ({ daemon, page }) => {
 
 /**
  * The conversation surface's vertical budget at 390 × 844: the page does not scroll, the
- * conversation keeps about three lines, and the textarea and Send lie inside the viewport
- * with every scroll container at its top (nothing needs scrolling to reach them).
+ * conversation keeps about three lines with its newest item inside its visible box, the
+ * textarea and Send lie inside the viewport, and a card's "Answer in terminal" inside the
+ * banner's visible box, with every other scroll container at its top (nothing needs
+ * scrolling to reach them).
  */
 async function verticalFit(page: Page): Promise<void> {
   const m = await page.evaluate(() => {
     window.scrollTo(0, 0);
-    document.querySelector<HTMLElement>(".surface-conversation")!.scrollTop = 0;
+    for (const s of [".surface-conversation", ".attention", ".live-strip"]) {
+      const el = document.querySelector<HTMLElement>(s);
+      if (el !== null) el.scrollTop = 0;
+    }
     const scroll = document.querySelector<HTMLElement>(".surface-conversation .conversation-scroll")!;
-    const box = (s: string) => {
-      const r = document.querySelector(s)!.getBoundingClientRect();
+    const box = (el: Element | null) => {
+      if (el === null) return null;
+      const r = el.getBoundingClientRect();
       return { top: Math.round(r.top), bottom: Math.round(r.bottom) };
     };
+    const height = (s: string) => {
+      const el = document.querySelector(s);
+      return el === null ? 0 : Math.round(el.getBoundingClientRect().height);
+    };
+    const answer = document.querySelector("section[aria-label='Attention'] [data-card] button");
     return {
       page: document.documentElement.scrollHeight - document.documentElement.clientHeight,
-      conversation: scroll.clientHeight,
+      heights: {
+        banner: height(".attention"),
+        header: height(".surface-conversation > header"),
+        conversation: scroll.clientHeight,
+        strip: height(".live-strip"),
+        composer: height("form[aria-label='Composer']"),
+        textarea: height("form[aria-label='Composer'] textarea"),
+      },
       line: parseFloat(getComputedStyle(scroll).lineHeight),
       viewport: innerHeight,
-      textarea: box("form[aria-label='Composer'] textarea"),
-      send: box("form[aria-label='Composer'] button[type='submit']"),
+      scroll: box(scroll)!,
+      newest: box([...scroll.querySelectorAll("[data-lo]")].at(-1) ?? null),
+      banner: box(document.querySelector(".attention")),
+      answer: box(answer),
+      textarea: box(document.querySelector("form[aria-label='Composer'] textarea"))!,
+      send: box(document.querySelector("form[aria-label='Composer'] button[type='submit']"))!,
     };
   });
   const at = JSON.stringify(m);
   expect(m.page, `page scroll: ${at}`).toBe(0);
-  expect(m.conversation, `conversation height: ${at}`).toBeGreaterThanOrEqual(3 * m.line);
-  for (const [name, part] of [
-    ["textarea", m.textarea],
-    ["Send", m.send],
-  ] as const) {
-    expect(part.top, `${name} top`).toBeGreaterThanOrEqual(0);
-    expect(part.bottom, `${name} bottom`).toBeLessThanOrEqual(m.viewport);
+  expect(m.heights.conversation, `conversation height: ${at}`).toBeGreaterThanOrEqual(3 * m.line);
+  const inside = (name: string, part: { top: number; bottom: number } | null, outer: { top: number; bottom: number }) => {
+    expect(part, `${name}: ${at}`).not.toBeNull();
+    expect(part!.top, `${name} top: ${at}`).toBeGreaterThanOrEqual(outer.top);
+    expect(part!.bottom, `${name} bottom: ${at}`).toBeLessThanOrEqual(outer.bottom);
+  };
+  const viewport = { top: 0, bottom: m.viewport };
+  inside("textarea", m.textarea, viewport);
+  inside("Send", m.send, viewport);
+  if (m.newest !== null) {
+    inside("newest item", m.newest, m.scroll);
+    inside("conversation", m.scroll, viewport);
   }
+  if (m.answer !== null) inside("Answer in terminal", m.answer, m.banner!);
 }
 
 const strip = (page: Page) => page.locator("[data-live-strip]");
 
 test("vertical_fit_390 (card)", async ({ daemon, page }, info) => {
   test.skip(!info.project.name.endsWith("-390"), "the 390 px projects");
-  // A permission card and the turn awaiting it in the banner, and a long input queued behind
-  // it; a long working directory wraps in the banner and the surface header.
-  const cwd = join(daemon.root, "work", "roles-ui-verify-20261211011218");
+  test.setTimeout(120_000);
+  // Everything at once: a working directory of two 120-character components, a permission
+  // card and the turn awaiting it in the banner, 20 cancelled inputs and one queued with the
+  // strip open, and a 40-line draft.
+  const cwd = join(daemon.root, "W".repeat(120), "W".repeat(120));
   const { thread } = await daemon.spawnThread({ cwd, prompt: "@fake permission-hold" });
   await daemon.waitEvents(thread, (es) => es.some((e) => e.kind === "approval_requested"));
+  for (let i = 1; i <= 20; i++) await daemon.chaldea(["send", thread, `queued ${i}`]);
+  const queued = (await daemon.waitInputs(thread, (is) => is.filter((x) => x.state === "queued").length === 20)).filter(
+    (x) => x.state === "queued",
+  );
+  for (const i of queued) await daemon.chaldea(["input", "cancel", i.input_id]);
+  await daemon.waitInputs(thread, (is) => is.filter((x) => x.state === "cancelled").length === 20);
   await daemon.chaldea(["send", thread, `${"Create a.txt and b.txt with touch, then delete them with rm. ".repeat(3)}`]);
   await daemon.waitInputs(thread, (is) => is.some((i) => i.state === "queued"));
   await openThread(page, daemon, thread);
@@ -329,8 +365,9 @@ test("vertical_fit_390 (card)", async ({ daemon, page }, info) => {
   const banner = page.getByRole("region", { name: "Attention" });
   await expect(banner.locator("[data-card]")).toHaveCount(1);
   await expect(banner.getByText("Awaiting an approval in the CLI")).toBeVisible();
-  await expect(strip(page).locator("summary")).toHaveText("Inputs: 1 active, 1 done");
+  await expect(strip(page).locator("summary")).toHaveText("Inputs: 1 active, 20 done");
   await expect(strip(page).locator("section")).toBeVisible();
+  await composer(page).fill("draft\n".repeat(40));
   await verticalFit(page);
 });
 
