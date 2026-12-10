@@ -175,14 +175,24 @@ describe("ui", () => {
     try {
       const sim = live();
       const reports: string[][] = [];
-      render(<ThreadList state={sim.state} onSelect={noop} onVisible={(t) => reports.push(t)} onRetry={noop} />);
+      const { rerender } = render(<ThreadList state={sim.state} onSelect={noop} onVisible={(t) => reports.push(t)} onRetry={noop} />);
       const rows = screen.getAllByRole("listitem");
+      const ids = rows.map((r) => r.dataset.thread).sort();
       io.observe?.(rows.map((target) => ({ target, isIntersecting: true })));
       shown = false;
       io.observe?.(rows.map((target) => ({ target, isIntersecting: false })));
       vi.advanceTimersByTime(SETTLE_MS);
       expect(reports).toHaveLength(1);
-      expect(reports[0]?.sort()).toEqual(rows.map((r) => r.dataset.thread).sort());
+      expect(reports[0]?.sort()).toEqual(ids);
+      // A new host row while hidden rebuilds the observer; a scroll elsewhere still reports
+      // the rows last measured on screen.
+      sim.server.register(99, false);
+      sim.quiesce();
+      rerender(<ThreadList state={sim.state} onSelect={noop} onVisible={(t) => reports.push(t)} onRetry={noop} />);
+      expect(screen.getAllByRole("listitem")).toHaveLength(rows.length + 1);
+      fireEvent.scroll(window);
+      vi.advanceTimersByTime(SETTLE_MS);
+      expect(reports.at(-1)?.sort()).toEqual(ids);
     } finally {
       delete (HTMLElement.prototype as { checkVisibility?: unknown }).checkVisibility;
       vi.useRealTimers();

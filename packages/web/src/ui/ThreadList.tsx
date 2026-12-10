@@ -92,7 +92,8 @@ export function ThreadList(props: {
       }
       restart();
     });
-    visible.current = new Set();
+    const present = new Set(ids.split(" "));
+    visible.current = new Set([...visible.current].filter((t) => present.has(t)));
     for (const li of list.querySelectorAll<HTMLElement>("li[data-thread]")) io.observe(li);
     // Capture: a scroll of the page or of any container scrolls the rows.
     addEventListener("scroll", restart, { capture: true, passive: true });
