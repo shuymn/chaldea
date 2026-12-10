@@ -219,6 +219,12 @@ test("layout_390", async ({ daemon, page }) => {
   await expect(page.locator("[data-window-hi]").getByText(/^unbroken-/).first()).toBeVisible();
   expect(await noScroll(), "horizontal scroll").toEqual({ doc: 0, body: 0 });
   expect(await clipped(page, ".surface-conversation > header > :not(.back-to-list), [data-window-hi] li, form[aria-label='Composer']")).toEqual([]);
+  // The header names the directory by its last segment on one line; the full path is its title.
+  const where = page.locator(".surface-conversation > header p");
+  await expect(where).toHaveText(`claude · a-directory-name-without-any-break-${"x".repeat(120)}`);
+  await expect(where).toHaveAttribute("title", cwd);
+  const lines = await where.evaluate((p) => p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight));
+  expect(lines, "the directory line wraps").toBeLessThanOrEqual(1);
 
   // Events on the terminal surface: every row and its parts, and the window controls.
   await openEvents(page);
@@ -357,7 +363,8 @@ test("vertical_fit_390 (inputs)", async ({ daemon, page }, info) => {
 
 /**
  * Every element under `selector` that is not rendered visible (no box, `visibility:
- * hidden`, transparent), lies outside the viewport, or is narrower than what it holds.
+ * hidden`, transparent), lies outside the viewport, or is narrower than what it holds (unless
+ * it ends in an ellipsis and has a `title`).
  */
 function clipped(page: Page, selector: string): Promise<string[]> {
   return page.evaluate((selector) => {
@@ -373,7 +380,11 @@ function clipped(page: Page, selector: string): Promise<string[]> {
         if (r.width === 0 || r.height === 0) bad.push(`${what}: no box`);
         else if (!el.checkVisibility(visible)) bad.push(`${what}: not visible`);
         else if (r.left < 0 || r.right > innerWidth + 0.5) bad.push(`${what}: ${r.left}..${r.right} of ${innerWidth}`);
-        else if (getComputedStyle(el).display !== "inline" && el.scrollWidth > el.clientWidth + 1) {
+        else if (
+          getComputedStyle(el).display !== "inline" &&
+          el.scrollWidth > el.clientWidth + 1 &&
+          !(getComputedStyle(el).textOverflow === "ellipsis" && el.hasAttribute("title"))
+        ) {
           bad.push(`${what}: ${el.scrollWidth} wide in ${el.clientWidth}`);
         }
       }

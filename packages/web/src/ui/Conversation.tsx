@@ -22,12 +22,13 @@ function when(ts: string): string {
   return Number.isNaN(d.getTime()) ? ts : time.format(d);
 }
 
-/** The thread's heading: `@name`, else the agent; and `agent · cwd`. */
-export function threadTitle(state: State, thread: string): { title: string; sub: string } {
+/** The thread's heading: `@name`, else the agent; `agent · <last segment of cwd>`; and the full cwd. */
+export function threadTitle(state: State, thread: string): { title: string; sub: string; full: string } {
   const host = state.streams[HOST]?.copy;
   const info = host?.kind === "host" ? host.threads[thread]?.info : undefined;
-  if (info === undefined) return { title: "thread", sub: thread };
-  return { title: info.name !== null ? `@${info.name}` : info.agent, sub: `${info.agent} · ${info.cwd}` };
+  if (info === undefined) return { title: "thread", sub: thread, full: thread };
+  const last = info.cwd.split(/[\\/]/).findLast((s) => s !== "") ?? info.cwd;
+  return { title: info.name !== null ? `@${info.name}` : info.agent, sub: `${info.agent} · ${last}`, full: info.cwd };
 }
 
 function Body(props: { text: { body: string | null; preview: boolean } }) {
@@ -242,7 +243,7 @@ export function ConversationSurface(props: {
   onRetry: () => void;
 }) {
   const { state, cmds, thread, ops } = props;
-  const { title, sub } = threadTitle(state, thread);
+  const { title, sub, full } = threadTitle(state, thread);
   return (
     <div className="surface surface-conversation" data-surface="conversation">
       <header className="surface-header flex items-center gap-2 border-b border-neutral-300 px-3 py-2 dark:border-neutral-700">
@@ -250,10 +251,10 @@ export function ConversationSurface(props: {
           <span aria-hidden="true">‹</span>
         </button>
         <div className="me-auto min-w-0">
-          <h2 id="conversation-heading" tabIndex={-1} className="break-all text-lg font-semibold" dir="auto">
+          <h2 id="conversation-heading" tabIndex={-1} className="truncate text-lg font-semibold" dir="auto" title={title}>
             {title}
           </h2>
-          <p className="break-all text-sm" dir="auto">
+          <p className="truncate text-sm" dir="auto" title={full}>
             {sub}
           </p>
         </div>
