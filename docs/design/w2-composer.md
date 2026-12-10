@@ -72,7 +72,7 @@ From the thread's own stream (F1):
 
 No resend (mvp:185); replies never change streamed state.
 
-**Banner**: a `<section aria-label="Attention">` (not a live region) of followed threads whose *valid* copy has causes (mvp:141-147) or `awaiting_approval` turn state, never host "last known" values. Actions match the current input id and state: `input_unconfirmed` → resolve; `input_gate_timeout` → Cancel, Mark ready; `session_start_timeout`, `startup_stall` → Stop; `resume_blocked` → the hint; `awaiting_approval` → none; each open card → its tool, a `tool_input` preview, and "Answer in terminal" (`docs/design/t2-terminal.md` §2.5–§2.6). Entries follow `status_changed`, snapshots, unfollowing.
+**Banner**: a `<section aria-label="Attention">` (not a live region) of followed threads whose *valid* copy has causes (mvp:141-147) or `awaiting_approval` turn state, never host "last known" values. Actions match the current input id and state: `input_unconfirmed` → resolve; `input_gate_timeout` → Cancel, Mark ready; `session_start_timeout`, `startup_stall` → Stop; `resume_blocked` → the hint; `awaiting_approval` → none; each open card → its tool, "Answer in terminal", then a `tool_input` preview (`docs/design/t2-terminal.md` §2.5–§2.6). Each thread is named on one truncated line, `agent · <last segment of cwd>`, with the full path as its title. Entries follow `status_changed`, snapshots, unfollowing.
 
 **Counts**: thread and host.
 

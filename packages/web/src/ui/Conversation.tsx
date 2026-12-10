@@ -28,8 +28,12 @@ export function threadTitle(state: State, thread: string): { title: string; sub:
   const host = state.streams[HOST]?.copy;
   const info = host?.kind === "host" ? host.threads[thread]?.info : undefined;
   if (info === undefined) return { title: "thread", sub: thread, full: thread };
-  const last = info.cwd.split(/[\\/]/).findLast((s) => s !== "") ?? info.cwd;
-  return { title: info.name !== null ? `@${info.name}` : info.agent, sub: `${info.agent} · ${last}`, full: info.cwd };
+  return { title: info.name !== null ? `@${info.name}` : info.agent, sub: `${info.agent} · ${lastSegment(info.cwd)}`, full: info.cwd };
+}
+
+/** The last non-empty segment of a POSIX or Windows path, else the path. */
+export function lastSegment(path: string): string {
+  return path.split(/[\\/]/).findLast((s) => s !== "") ?? path;
 }
 
 function Body(props: { text: { body: string | null; preview: boolean } }) {

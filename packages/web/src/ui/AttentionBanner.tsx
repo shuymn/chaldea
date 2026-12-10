@@ -10,6 +10,7 @@ import { busy, type CmdState } from "../commands/reducer";
 import { HOST, type State, threadCopy } from "../sync/state";
 import { attentionEntries, type Entry } from "./attention";
 import { CommandLine } from "./CommandLine";
+import { lastSegment } from "./Conversation";
 import { InputActions } from "./Inputs";
 import type { Ops } from "./ops";
 import { cardPreview, visible } from "./preview";
@@ -46,11 +47,8 @@ function ThreadEntries(props: {
   const info = host?.kind === "host" ? host.threads[thread]?.info : undefined;
   return (
     <li data-attention-thread={thread} className="py-1">
-      <p className="text-sm">
-        <span className="font-semibold">{info?.agent ?? "thread"}</span>{" "}
-        <span className="break-all" dir="auto">
-          {info?.cwd ?? thread}
-        </span>
+      <p className="truncate text-sm" dir="auto" title={info?.cwd ?? thread}>
+        <span className="font-semibold">{info?.agent ?? "thread"}</span> · {info === undefined ? thread : lastSegment(info.cwd)}
       </p>
       <ul>
         {entries.map((e) => (
