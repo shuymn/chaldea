@@ -73,7 +73,7 @@ From the thread's own stream (F1):
 
 No resend (mvp:185); replies never change streamed state.
 
-**Attention**: in the selected thread's live strip, a `<section aria-label="Attention">` (not a live region) from the thread's *valid* copy only, never host "last known" values: each open card first (its tool, "Answer", then a `tool_input` preview; `docs/design/t2-terminal.md` §2.5–§2.6), then its causes (mvp:141-147), then `awaiting_approval`. Notes carry no input action; the inputs below them do. `session_start_timeout`, `startup_stall`, `input_gate_timeout`, `resume_blocked` → "Actions in terminal" (the terminal surface's Mark ready, Stop, Resume); `input_gate_timeout` with the turn `unknown` → the one-more-Mark-ready hint; `resume_blocked` → the hint; `input_unconfirmed`, `awaiting_approval` → none. Entries follow `status_changed`, snapshots, unfollowing. Other threads' attention shows on their list rows (`docs/design/w1-pwa.md` §2.5).
+**Attention**: in the selected thread's live strip, a `<section aria-label="Attention">` (not a live region) from the thread's *valid* copy only, never host "last known" values: each open card first (its tool, "Answer", then a `tool_input` preview; `docs/design/t2-terminal.md` §2.5–§2.6), then its causes (mvp:141-147), one note per cause, a cause that names an input showing that input's text, then `awaiting_approval` while no card is open. Notes carry no input action; the inputs below them do. `session_start_timeout`, `startup_stall`, `input_gate_timeout`, `resume_blocked` → "Actions in terminal" (the terminal surface's Mark ready, Stop, Resume); `input_gate_timeout` with the turn `unknown` → the one-more-Mark-ready hint; `resume_blocked` → the hint; `input_unconfirmed`, `awaiting_approval` → none. Entries follow `status_changed`, snapshots, unfollowing. Other threads' attention shows on their list rows (`docs/design/w1-pwa.md` §2.5).
 
 **Counts**: thread and host.
 
@@ -120,4 +120,4 @@ No resend (mvp:185); replies never change streamed state.
 - **IME gaps**: CI synthesizes compositions; real IMEs are W2-1; Android, Phase 2.
 - **Token scope**: the owner token permits keys and attach (mvp:257), unused here.
 - **Ready misuse**: the prompt is attributed or `unconfirmed`, not resent (mvp:172).
-- **Limit, strip height**: the live strip's height is capped at every width (lower under 48rem). Open cards come first, so the first card's "Answer" is in view; further cards, notes, and inputs can be reached by scrolling inside the strip.
+- **Limit, strip height**: the live strip's height is capped at every width (lower under 48rem) and scrolls by itself. Open cards come first, and when the thread's first card opens the strip scrolls to its top (focus stays where it was), so that card's "Answer" is in view; further cards, notes, and inputs are reached by scrolling inside the strip.
