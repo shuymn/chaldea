@@ -109,4 +109,17 @@ describe("attention.entries", () => {
     sim.quiesce();
     expect(kinds(sim)).toEqual([]);
   });
+
+  test("awaiting_approval is no entry while a card is open", () => {
+    const sim = seeded();
+    sim.dispatch({ type: "select", thread: T2 });
+    sim.server.launchReserved(T2, "0193cccc-0000-7000-8000-000000000001");
+    sim.server.status(T2, "turn", "awaiting_approval");
+    sim.server.approvalRequested(T2, "0193eeee-0000-7000-8000-000000000001", "Bash");
+    sim.quiesce();
+    expect(kinds(sim)).toEqual(["t2 card"]);
+    sim.server.approvalResolved(T2, "0193eeee-0000-7000-8000-000000000001", "ran");
+    sim.quiesce();
+    expect(kinds(sim)).toEqual(["t2 awaiting_approval"]);
+  });
 });

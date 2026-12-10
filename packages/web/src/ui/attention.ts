@@ -1,6 +1,6 @@
 // One thread's attention entries for its live strip (docs/design/w2-composer.md §2.4,
-// docs/design/t2-terminal.md §2.6): its open approval cards first, then its causes and the
-// `awaiting_approval` turn state, from the thread's own copy only (F1), never a host
+// docs/design/t2-terminal.md §2.6): its open approval cards first, then its causes and, with no
+// open card, the `awaiting_approval` turn state, from the thread's own copy only (F1), never a host
 // "last known" value. They follow the copy: `status_changed`, snapshots, and unfollowing
 // (which drops the copy).
 
@@ -29,6 +29,6 @@ export function threadEntries(s: State, thread: string): Entry[] {
   if (copy === null) return [];
   const out: Entry[] = copy.cards.map((card) => ({ kind: "card", card }));
   for (const cause of copy.attention) out.push({ kind: cause.kind, input: "input_id" in cause ? cause.input_id : null });
-  if (copy.turn === "awaiting_approval") out.push({ kind: "awaiting_approval", input: null });
+  if (copy.turn === "awaiting_approval" && copy.cards.length === 0) out.push({ kind: "awaiting_approval", input: null });
   return out;
 }
