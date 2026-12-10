@@ -48,7 +48,7 @@ Three surfaces each scroll by themselves: the list, the selected thread's conver
 
 - **List**: agent, cwd, axes, attention, closed.
 - **Conversation**: the header names the thread and, on one truncated line, `agent · <last segment of cwd>`, with the full path as its title. From the window, user and agent messages, task reports with a summary, permission requests, and launch exits, newest at the bottom; consecutive recorded tool entries (hidden kinds between them do not split them) fold into one expandable line counting distinct tool ids, and a fold the owner expanded stays expanded when a page adds entries at either end. The live strip (the thread's inputs, from its copy, so they work whatever part of the history is shown) and the composer sit below it. It is not a live region.
-- **Scroll**: once per window, after its tail arrives, the conversation shows its end without moving focus; an event arriving while the end is in view keeps it in view, otherwise the position holds and "Jump to latest" shows. "Load older" and "Load newer" keep the item being read (an entry of an expanded fold included) at its offset unless the cap removed it; §5 "Conversation scroll limits" lists the exceptions.
+- **Scroll**: once per window, after its tail arrives and the conversation is shown, it shows its end without moving focus; an event arriving or the area resizing while the end is in view keeps it in view, otherwise the position holds and "Jump to latest" shows. "Load older" and "Load newer" keep the item being read (an entry of an expanded fold included) at its offset unless the cap removed it; §5 "Conversation scroll limits" lists the exceptions.
 - **Events**, on the terminal surface (Terminal → Events): every event of the window in `seq` order with the window controls.
 
 ## 3. Decisions
@@ -98,7 +98,6 @@ All reversible.
 - **Limits**: history within the read limit is reachable through "Load older" in the conversation and, event by event, through Terminal → Events; evicted storage costs one `chaldea open`; a snapshot can pass 16 MiB (e.g. 250 unresolved 64 KiB inputs, `payload.rs:18`, or a huge thread list); a back/forward return reloads the page (with the daemon down, the last view is lost).
 
 - **Conversation scroll limits** (accepted, not handled):
-  - A conversation whose tail arrives while its surface is hidden scrolls to the end when the surface is next rendered; a reveal by CSS alone (a window resize across a breakpoint) does not trigger it.
   - When the window is at its cap and an event arrives while the owner reads away from the end, the rendered content removed from the front shifts the position by its height (none, one or several items).
   - "Load older" keeps the reading position when the browser can scroll to the offset it needs. It cannot when the content below the item being read is shorter than the conversation area (a short history, or the item being read is the last one), and the item moves.
 - **Answer on an ended attempt**: `docs/design/t2-terminal.md` §2.2 "Ended".

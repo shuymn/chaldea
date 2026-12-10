@@ -1,10 +1,10 @@
 // The conversation surface of the selected thread: a header with "Terminal", the history
 // window as conversation items (items.ts) newest at the bottom, the live strip, and the
-// composer at the bottom edge. Scrolls to the end once per window after its tail arrives,
-// stays at the end while it is in view, and keeps the item being read in place across
-// "Load older" and "Load newer". An opened tool fold stays open when a page adds entries at
-// either end of it. Not a live region: new events are announced by the page's
-// one status region.
+// composer at the bottom edge. Scrolls to the end once per window after its tail arrives
+// and the area is shown, stays at the end while it is in view (also when the area resizes),
+// and keeps the item being read in place across "Load older" and "Load newer". An opened
+// tool fold stays open when a page adds entries at either end of it. Not a live region: new
+// events are announced by the page's one status region.
 
 import { type Ref, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -123,6 +123,8 @@ function ConversationLog(props: {
   const ended = useRef<number | null>(null);
   const seen = useRef<{ window: number; last: number } | null>(null);
   const anchor = useRef<Anchor | null>(null);
+  const current = useRef(w);
+  current.current = w;
   const [opened, setOpened] = useState<readonly Opened[]>([]);
   const toggle = (item: Item, open: boolean) =>
     setOpened((prev) => {
@@ -150,6 +152,27 @@ function ConversationLog(props: {
     return () => io.disconnect();
   }, []);
 
+  /** The first scroll to the end of window `win`, once its tail is in and the area has a height. */
+  const firstEnd = (el: HTMLElement, win: NonNullable<typeof w>) => {
+    if (win.events.length === 0 || win.pending?.purpose === "tail" || el.clientHeight === 0) return;
+    ended.current = win.id;
+    el.scrollTop = el.scrollHeight;
+    atEndNow.current = true;
+  };
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (el === null || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      const win = current.current;
+      if (win === null) return;
+      if (ended.current !== win.id) firstEnd(el, win);
+      else if (atEndNow.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el === null || w === null) return;
@@ -164,11 +187,8 @@ function ConversationLog(props: {
     }
     anchor.current = null;
     if (ended.current !== w.id) {
-      // A hidden surface measures nothing: the scroll waits until it is shown.
-      if (w.events.length === 0 || w.pending?.purpose === "tail" || el.clientHeight === 0) return;
-      ended.current = w.id;
-      el.scrollTop = el.scrollHeight;
-      atEndNow.current = true;
+      // A hidden surface measures nothing: the scroll waits until it is shown (a resize).
+      firstEnd(el, w);
       return;
     }
     if (before?.window === w.id && last > before.last && w.attached && atEndNow.current) el.scrollTop = el.scrollHeight;

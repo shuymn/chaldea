@@ -1,14 +1,15 @@
 // The conversation's scroll (docs/design/w1-pwa.md §2.5): on open, once its tail has
-// arrived, it shows its end without moving focus (C2); an event arriving while the end is in
-// view keeps it in view, and otherwise the position holds and "Jump to latest" shows (C3);
-// "Load older" keeps the item being read at the same offset (C4), also inside an expanded tool
-// fold that the older page extends, which stays expanded. Task reports with a summary are the
-// fixture's items: one CLI call each, every one shown.
+// arrived, it shows its end without moving focus (C2), also when the tail arrived while it was
+// hidden and a resize alone reveals it; an event arriving while the end is in view keeps it in
+// view, so does the composer growing, and otherwise the position holds and "Jump to latest"
+// shows (C3); "Load older" keeps the item being read at the same offset (C4), also inside an
+// expanded tool fold that the older page extends, which stays expanded. Task reports with a
+// summary are the fixture's items: one CLI call each, every one shown.
 
 import type { Page } from "@playwright/test";
 
 import { clickRow, composer, type Daemon, expect, openGate, openLink, statusOf, test, untilShown } from "./harness";
-import { holdRequests } from "./terminal";
+import { enterTerminal, holdRequests } from "./terminal";
 
 const log = (page: Page) => page.locator("[data-window-hi]");
 
@@ -124,3 +125,43 @@ test("fold_load_older", async ({ daemon, page }) => {
   const after = (await offsetOf(page, read, "[data-entry]"))!;
   expect(Math.abs(after - at), `moved from ${at} to ${after}`).toBeLessThanOrEqual(1);
 });
+
+test("reveal_after_hidden_tail", async ({ daemon, page }, info) => {
+  test.skip(info.project.name.endsWith("-390"), "sets its own widths");
+  test.setTimeout(120_000);
+  // Between 48rem and 75rem the terminal surface hides the conversation; from 75rem both show.
+  await page.setViewportSize({ width: 1000, height: 800 });
+  const thread = await openGate(daemon);
+  const head = await reports(daemon, thread, 40);
+  const tail = await holdRequests(page, /\/api\/events\?.*before_seq=/);
+  await openLink(page, await daemon.pairUrl());
+  await clickRow(page, thread);
+  await tail.requested;
+  await enterTerminal(page);
+  await expect(log(page)).toBeHidden();
+  tail.release();
+  await untilShown(page, head);
+
+  // Revealed by the width alone, the end shows by the next frames (any later render would
+  // scroll it there too, so this is checked before one can come).
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await frames(page);
+  expect(await lastInView(page), "the last item is not in view after the reveal").toBe(true);
+});
+
+test("end_kept_on_resize", async ({ daemon, page }) => {
+  test.setTimeout(120_000);
+  const thread = await openGate(daemon);
+  const head = await reports(daemon, thread, 40);
+  await openLink(page, await daemon.pairUrl());
+  await clickRow(page, thread);
+  await untilShown(page, head);
+  await expect.poll(() => lastInView(page), { message: "the last item is not in view after open" }).toBe(true);
+  // A draft that grows the composer shrinks the conversation from below: the end stays in view.
+  await composer(page).fill("draft\n".repeat(40));
+  await frames(page);
+  expect(await lastInView(page), "the end left the view as the composer grew").toBe(true);
+});
+
+/** Waits two animation frames: resize observations are delivered by then. */
+const frames = (page: Page) => page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
