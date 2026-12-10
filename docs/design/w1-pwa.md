@@ -4,7 +4,7 @@
 
 ## 1. Scope
 
-**Adds** `packages/web` (React, Vite, Tailwind), decoder, PWA handler, pairing, sync, list, timeline, JS CI, a `chaldea open` check. **Leaves** commands to W2, the terminal to T2, blobs and surfaces to Deferred (mvp:447).
+**Adds** `packages/web` (React, Vite, Tailwind), decoder, PWA handler, pairing, sync, list, conversation, Events, JS CI, a `chaldea open` check. **Leaves** commands to W2, the terminal to T2, blobs and A2UI surfaces to Deferred (mvp:447).
 
 ## 2. Contracts
 
@@ -28,7 +28,7 @@ IndexedDB holds `{ generation (UUID), token }`. A 401 deletes it only when the s
 
 A pure reducer `(State, Action) → (State, Effect[])` holds sync state.
 
-- **Followed set** (= subscriptions, http:474): `host`, the selected thread, up to 64 open threads, visible first in list order, recomputed when scrolling settles, evicting hidden ones only for newly visible ones. Unfollowing drops the copy, aging its requests.
+- **Followed set** (= subscriptions, http:474): `host`, the selected thread, up to 64 open threads, visible first in list order, recomputed when scrolling settles (while the list itself is hidden, its last rows on screen count as visible), evicting hidden ones only for newly visible ones. Unfollowing drops the copy, aging its requests.
 - **F1 both ways** (formal-specs:325): host owns membership and `closed`; a valid thread copy owns axes and attention; initial `task_state` comes from registration. Unfollowed rows label host values "last known" or "unavailable".
 - **Rules**: formal-specs §7.1, §7.4 (:224-240, :339). A thread 404 removes copy, selection, and row for the epoch; a `host` 404 is an error.
 - **Socket**: every `open` makes earlier requests older, resets announced heads, subscribes the full set, and makes streams and pending history due; callbacks bind to it. `hello` sets the socket's epoch only; heads count in the held epoch, merged by max for followed ids, omissions ignored (http D15). Only a current successful forward response sets the epoch; a backward resync waits for a later forward issue.
@@ -38,13 +38,18 @@ A pure reducer `(State, Action) → (State, Effect[])` holds sync state.
 
 ### 2.4 History Window
 
-The displayed thread has one contiguous window (2,000 events, 16 MiB) at or below the cursor, filled by backward reads; selection loads the newest page once the cursor is known. Attached (ending at the cursor), live events append and the oldest drop past the cap. "Older" reads before the first retained seq; past the cap the newest drop, detaching it. "Newer" reads `n = min(limit, cursor − last)` events (`before_seq = last + n + 1`), reattaching at the current cursor; "Jump to latest" reloads the tail. A bound snapshot resets an attached window to the new tail and keeps a detached one; `CursorAhead` discards and reloads it, aging its history requests; an epoch switch drops it.
+The displayed thread has one contiguous window (2,000 events, 16 MiB) at or below the cursor, filled by backward reads; selection loads the newest page once the cursor is known. Attached (ending at the cursor), live events append and the oldest drop past the cap. "Older" ("Load older" in the conversation) reads before the first retained seq; past the cap the newest drop, detaching it. "Newer" ("Load newer") reads `n = min(limit, cursor − last)` events (`before_seq = last + n + 1`), reattaching at the current cursor; "Jump to latest" reloads the tail of a detached window. A bound snapshot resets an attached window to the new tail and keeps a detached one; `CursorAhead` discards and reloads it, aging its history requests; an epoch switch drops it.
 
 ### 2.5 Rendering
 
 The decoder mirrors `TypedEvent::decode` (`event.rs:216-229`) against the Rust-exported `SCHEMA_VERSION`; each generic case renders as "unknown event" without failing a page (mvp:58). Validators are Ajv 2020 standalone code (no `eval`) with explicit formats.
 
-The list shows agent, cwd, axes, attention, closed; the timeline, events in `seq` order as plain text, blobs as preview, never screen text.
+Three surfaces each scroll by themselves: the list, the selected thread's conversation, and its terminal surface (`docs/design/t2-terminal.md` §2.1). Under 48rem one shows at a time, with back controls; from 48rem the list and one surface; from 75rem the list, the conversation, and the terminal surface as a third column when open. Under 48rem the attention banner, the live strip, and the composer's textarea have smaller maximum heights and each scrolls by itself, and the conversation keeps about three lines; a window too short for all of them scrolls the conversation surface, so Send stays reachable. The conversation and Events show recorded history only: plain text, blobs as preview, never screen text.
+
+- **List**: agent, cwd, axes, attention, closed.
+- **Conversation**: the header names the thread and, on one truncated line, `agent · <last segment of cwd>`, with the full path as its title. From the window, user and agent messages, task reports with a summary, permission requests, and launch exits, newest at the bottom; consecutive recorded tool entries (hidden kinds between them do not split them) fold into one expandable line counting distinct tool ids, and a fold the owner expanded stays expanded when a page adds entries at either end. The live strip (the thread's inputs, from its copy, so they work whatever part of the history is shown) and the composer sit below it. It is not a live region.
+- **Scroll**: once per window, after its tail arrives, the conversation shows its end without moving focus; an event arriving while the end is in view keeps it in view, otherwise the position holds and "Jump to latest" shows. "Load older" and "Load newer" keep the item being read (an entry of an expanded fold included) at its offset unless the cap removed it; §5 "Conversation scroll limits" lists the exceptions.
+- **Events**, on the terminal surface (Terminal → Events): every event of the window in `seq` order with the window controls.
 
 ## 3. Decisions
 
@@ -68,9 +73,9 @@ All reversible.
 | ID | Criterion (EARS) |
 |---|---|
 | W1-1 | When the owner runs `chaldea open` (browser cold and warm), the list shall appear with no fragment left; a spent link in a fresh profile shall ask for a fresh link (PR8-P-4). |
-| W1-2 | While a Claude thread runs, its followed row and attached timeline shall update live. |
+| W1-2 | While a Claude thread runs, its followed row shall update live, and so shall its conversation and Events while they show the attached history window. |
 | W1-3 | When the daemon stops, the page shall keep its content, show offline and the last sync time, and catch up after restart without duplicate or missing rows. |
-| W1-4 | At 390 × 844 CSS px, list and timeline shall show every field and control without horizontal scrolling. |
+| W1-4 | At 390 × 844 CSS px, the list, the conversation, and Events shall show every field and control without horizontal scrolling, and the conversation shall keep about three lines with the textarea and Send in view without scrolling the page. |
 
 **Plan layer** (each test fails on revert).
 
@@ -90,7 +95,16 @@ All reversible.
 - **Screen as state** (invariant 1): no action carries screen data; W1 never uses `/screen` or attach.
 - **Limit, one OS account**: same-origin script could read the token; the MVP trusts the account.
 - **Epochs**: a restored database keeping tokens and epoch shows only through `CursorAhead`.
-- **Limits**: history within the read limit is one action away; evicted storage costs one `chaldea open`; a snapshot can pass 16 MiB (e.g. 250 unresolved 64 KiB inputs, `payload.rs:18`, or a huge thread list); a back/forward return reloads the page (with the daemon down, the last view is lost).
+- **Limits**: history within the read limit is reachable through "Load older" in the conversation and, event by event, through Terminal → Events; evicted storage costs one `chaldea open`; a snapshot can pass 16 MiB (e.g. 250 unresolved 64 KiB inputs, `payload.rs:18`, or a huge thread list); a back/forward return reloads the page (with the daemon down, the last view is lost).
+
+- **Conversation scroll limits** (accepted, not handled):
+  - When the window is at its cap and an event arrives while the owner reads away from the end, the rendered content removed from the front shifts the position by its height (none, one or several items), and a trim of a window that started at the first event also shows "Load older" above the history, which shifts the item down.
+  - "Load older" keeps the reading position when the browser can scroll to the offset that keeps the item being read where it was. The scroll is clamped, and the item moves, when the content below the item is shorter than the area below it, or when the needed offset is before the start.
+  - A conversation whose tail arrives while its surface is hidden scrolls to the end when the surface is next rendered; a reveal by CSS alone (a window resize across a breakpoint) does not trigger it.
+  - When the conversation's area shrinks (the composer or the input list grows, the banner appears), the end can leave the view; scrolling or "Jump to latest" returns to it.
+  - The end counts as in view until the end marker's observer reports that it left (at the earliest the frame after the scroll), so an event that arrives in between can still pull the view back to the end.
+  - An expanded tool fold closes when a capped update removes both ends of the range it had when it was opened, even if entries in between remain. After the daemon's database is replaced (a new epoch), a fold that contains either end of a remembered range shows as open.
+- **Answer on an ended attempt**: `docs/design/t2-terminal.md` §2.2 "Ended".
 
 ## 6. Canonical Text
 

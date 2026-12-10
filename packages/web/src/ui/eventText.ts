@@ -4,6 +4,7 @@
 import { decode } from "@chaldea/contracts";
 import type { Content } from "@chaldea/contracts/generated/Content";
 import type { EventEnvelope } from "@chaldea/contracts/generated/EventEnvelope";
+import type { TypedEvent } from "@chaldea/contracts/generated/TypedEvent";
 
 export interface EventText {
   readonly title: string;
@@ -40,7 +41,10 @@ export function eventText(e: EventEnvelope): EventText {
   if (d.outcome !== "typed") {
     return plain("unknown event", e.kind);
   }
-  const ev = d.event;
+  return typedText(d.event);
+}
+
+export function typedText(ev: TypedEvent): EventText {
   switch (ev.kind) {
     case "user_message":
       return withContent("user", ev.payload.prompt);

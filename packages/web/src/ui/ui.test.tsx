@@ -20,6 +20,8 @@ afterEach(cleanup);
 
 const noop = () => {};
 
+const skipTarget = () => document.querySelector(screen.getByText(/^Skip to/).getAttribute("href") ?? "");
+
 function live() {
   const sim = seeded();
   sim.server.unknown(threadId(2));
@@ -52,6 +54,7 @@ describe("ui", () => {
     render(<App runner={runner} commands={commands} />);
     await act(() => runner.start());
     expect(screen.getByText(/Browser storage is unavailable/)).toBeTruthy();
+    expect(skipTarget()).not.toBeNull();
     fail = false;
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -59,6 +62,7 @@ describe("ui", () => {
     });
     expect(screen.queryByText(/Browser storage is unavailable/)).toBeNull();
     expect(screen.getByText(/This link is spent or expired/)).toBeTruthy();
+    expect(skipTarget()).not.toBeNull();
     commands.stop();
     runner.stop();
   });
@@ -150,6 +154,49 @@ describe("ui", () => {
       expect(reports).toHaveLength(1);
       expect(reports[0]?.sort()).toEqual(rows.map((r) => r.dataset.thread).sort());
     } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test("hiding the list (one surface under 48rem) keeps the rows last reported on screen", () => {
+    vi.useFakeTimers();
+    type Observe = (entries: { target: Element; isIntersecting: boolean }[]) => void;
+    const io: { observe: Observe | null } = { observe: null };
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: Observe) {
+          io.observe = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    let shown = true;
+    // jsdom has no layout: the list's own visibility is stubbed.
+    Object.defineProperty(HTMLElement.prototype, "checkVisibility", { configurable: true, value: () => shown });
+    try {
+      const sim = live();
+      const reports: string[][] = [];
+      const { rerender } = render(<ThreadList state={sim.state} onSelect={noop} onVisible={(t) => reports.push(t)} onRetry={noop} />);
+      const rows = screen.getAllByRole("listitem");
+      const ids = rows.map((r) => r.dataset.thread).sort();
+      io.observe?.(rows.map((target) => ({ target, isIntersecting: true })));
+      shown = false;
+      io.observe?.(rows.map((target) => ({ target, isIntersecting: false })));
+      vi.advanceTimersByTime(SETTLE_MS);
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.sort()).toEqual(ids);
+      sim.server.register(99, false);
+      sim.quiesce();
+      rerender(<ThreadList state={sim.state} onSelect={noop} onVisible={(t) => reports.push(t)} onRetry={noop} />);
+      expect(screen.getAllByRole("listitem")).toHaveLength(rows.length + 1);
+      fireEvent.scroll(window);
+      vi.advanceTimersByTime(SETTLE_MS);
+      expect(reports.at(-1)?.sort()).toEqual(ids);
+    } finally {
+      delete (HTMLElement.prototype as { checkVisibility?: unknown }).checkVisibility;
       vi.useRealTimers();
       vi.unstubAllGlobals();
     }

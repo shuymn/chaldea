@@ -7,7 +7,7 @@ import type { Page, WebSocketRoute } from "@playwright/test";
 
 import type { ScreenRead } from "../src/terminal/ghostty";
 import type { Daemon } from "./daemon";
-import { echoOf, expect } from "./harness";
+import { echoOf, enterTerminal, expect } from "./harness";
 import type { Reports, Stream } from "./reports";
 
 /** A thread whose CLI ran `@fake <words>` (its first prompt), each word known and written. */
@@ -107,8 +107,10 @@ export const continueButton = (page: Page) => view(page).getByRole("button", { n
 /** The selected thread's terminal button ("Open terminal" / "Close terminal"). */
 export const terminalButton = (page: Page) => page.getByRole("button", { name: /^(Open|Close) terminal$/ });
 
-/** Opens the selected thread's terminal and waits until the view is attached. */
+export { enterTerminal, terminalSurface } from "./harness";
+
 export async function openTerminal(page: Page): Promise<void> {
+  await enterTerminal(page);
   await terminalButton(page).click();
   await expect(view(page)).toHaveAttribute("data-phase", "live", { timeout: 20_000 });
 }

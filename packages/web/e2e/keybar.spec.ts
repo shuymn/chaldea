@@ -16,7 +16,7 @@
 import type { Page, Route } from "@playwright/test";
 
 import type { Daemon } from "./daemon";
-import { commandPosts, composer, echoOf, expect, openGate, openThread, REPLY_MS, SILENCE_MS, test } from "./harness";
+import { commandPosts, composer, echoOf, expect, openEvents, openGate, openThread, REPLY_MS, SILENCE_MS, test } from "./harness";
 import type { Reports, Stream } from "./reports";
 import {
   attachTap,
@@ -380,8 +380,25 @@ test("refused_key_repeat_toolbar", async ({ daemon, reports, page }) => {
   await expect.poll(() => typedText(tap.inputs())).toBe("\r");
 });
 
+test("answer_left_while_loading", async ({ daemon, reports, page }) => {
+  const hold = await holdRequests(page, /\/assets\/TerminalView-.*\.js$/);
+  const { thread, card } = await carded(daemon, reports, "permission-hold");
+  await openThread(page, daemon, thread);
+  await banner(page).locator(`[data-card="${card}"]`).getByRole("button", { name: "Answer in terminal" }).click();
+  await hold.requested;
+  await page.getByRole("button", { name: "Back to conversation" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-surface="terminal"]')).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Terminal", exact: true })).toBeFocused();
+  hold.release();
+  await openTerminal(page);
+  await expect(barMode(page)).toHaveAttribute("data-bar-mode", "choose");
+  await expect(boundCard(page)).toHaveCount(0);
+});
+
 for (const activation of ["pointer", "script"] as const) {
-  test(`answer_delayed_load (${activation})`, async ({ daemon, reports, page, browserName }) => {
+  test(`answer_delayed_load (${activation})`, async ({ daemon, reports, page, browserName }, info) => {
+    test.skip(info.project.name.endsWith("-390"), "the composer and the terminal show together from 75rem only");
     // The terminal chunk held after "Answer in terminal"; meanwhile the owner composes in the
     // composer. When the view goes live, focus stays there. `script` activates Answer without
     // moving focus from the composer, mid-composition (an assistive tool, another device).
@@ -465,6 +482,9 @@ async function overlap(page: Page, daemon: Daemon, reports: Reports) {
   await bound(page, daemon, thread, card);
   await page.keyboard.press("Enter");
   await expect.poll(() => answers(echo)).toEqual(["\r"]);
+  // Events open below the bar: the bar's own changes during a held press then never clamp the
+  // surface's scroll under the pointer.
+  await openEvents(page);
   // Records the clicks that reach the key `1`, so each case shows its old gesture did click it.
   await page.evaluate(() => {
     // Each one's `aria-disabled` as the click lands: the key was operable then, so only the guard

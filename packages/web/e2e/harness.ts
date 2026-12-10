@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { test as base, expect, type Page, type WebSocketRoute } from "@playwright/test";
+import { test as base, expect, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 
 import { READ_TIMEOUT_MS } from "../src/http";
 
@@ -82,17 +82,35 @@ export const hasFragment = (page: Page) => page.evaluate(() => location.hash !==
 /** The status the header shows (`data-status`). */
 export const statusOf = (page: Page) => page.locator("[data-status]");
 
-/** The `#<seq>` of every timeline row, in page order. */
+export const eventRows = (page: Page) => page.locator("[data-events] ol > li");
+
+export const terminalSurface = (page: Page) => page.locator('[data-surface="terminal"]');
+
+export async function enterTerminal(page: Page): Promise<void> {
+  if ((await terminalSurface(page).count()) === 0) await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await expect(terminalSurface(page)).toBeVisible();
+}
+
+async function openDetails(details: Locator): Promise<void> {
+  if (!(await details.evaluate((d) => (d as HTMLDetailsElement).open))) await details.locator("summary").click();
+}
+
+export async function openEvents(page: Page): Promise<void> {
+  await enterTerminal(page);
+  const events = page.locator("[data-events]");
+  await openDetails(events);
+  await expect(events.getByRole("heading", { name: /./ }).first()).toBeVisible();
+}
+
 export async function shownSeqs(page: Page): Promise<number[]> {
-  const texts = await page.locator("main ol > li p:first-child > span:first-child").allTextContents();
+  const texts = await eventRows(page).locator("p:first-child > span:first-child").allTextContents();
   return texts.map((t) => Number(t.replace(/^#/, "")));
 }
 
-/** Waits until the timeline's last row is `#<seq>`. */
+export const windowHi = (page: Page) => page.locator("[data-window-hi]");
+
 export async function untilShown(page: Page, seq: number): Promise<void> {
-  await expect(page.locator("main ol > li").last().locator("span").first()).toHaveText(`#${seq}`, {
-    timeout: 20_000,
-  });
+  await expect(windowHi(page)).toHaveAttribute("data-window-hi", String(seq), { timeout: 20_000 });
 }
 
 /** Pairs `page` and selects `thread`; resolves once the page is live and the thread caught up. */
@@ -128,6 +146,7 @@ export async function selectThread(page: Page, thread: string, ms = 20_000): Pro
  */
 export async function clickRow(page: Page, thread: string, by = deadline(20_000)): Promise<void> {
   const row = page.locator(`li[data-thread="${thread}"] button`).first();
+  await showList(page);
   for (let t = left(by); t > 0; t = left(by)) {
     await row.click({ timeout: t });
     const wait = Math.min(1_000, left(by));
@@ -142,11 +161,31 @@ export async function clickRow(page: Page, thread: string, by = deadline(20_000)
   throw new Error("the thread's row never became selected by its deadline");
 }
 
+export async function showList(page: Page): Promise<void> {
+  if (await page.locator(".pane-list").isVisible()) return;
+  const toConversation = page.getByRole("button", { name: "Back to conversation" });
+  if (await toConversation.isVisible()) await toConversation.click();
+  await page.getByRole("button", { name: "Back to threads" }).click();
+  await expect(page.locator(".pane-list")).toBeVisible();
+}
+
+export async function openInputs(page: Page): Promise<void> {
+  const strip = page.locator("[data-live-strip] > details");
+  await openDetails(strip);
+  await expect(strip.locator("section")).toBeVisible();
+}
+
+export async function openSpawn(page: Page): Promise<void> {
+  await showList(page);
+  await openDetails(page.locator("details.spawn"));
+  await expect(page.getByRole("button", { name: "Start thread" })).toBeVisible();
+}
+
 /** The composer's hint when sending is not locked (Composer.tsx). */
 const READY_HINT = "Enter sends on a desktop pointer";
 
 /**
- * `thread` is the selected row, its timeline's last row is at least `#<seq>`, and its mounted
+ * `thread` is the selected row, its history window ends at `#<seq>` or later, and its mounted
  * composer shows the ready hint (the page is live with a current copy of the thread, no lock
  * hint), read in one check: the state a send, ready, or input command needs at the gesture.
  * A gesture made earlier is refused with a notice, and typing into a just-mounted composer
@@ -177,7 +216,6 @@ function readyState(page: Page, thread: string) {
     const li = document.querySelector(`li[data-thread="${thread}"]`);
     const box = document.querySelector('form[aria-label="Composer"] textarea');
     const hintId = box?.getAttribute("aria-describedby")?.split(" ")[0] ?? "";
-    const seqs = document.querySelectorAll("main ol > li p:first-child > span:first-child");
     return {
       rows: document.querySelectorAll("li[data-thread]").length,
       row: li !== null,
@@ -186,7 +224,7 @@ function readyState(page: Page, thread: string) {
       composer: box !== null,
       hint: hintId === "" ? null : (document.getElementById(hintId)?.textContent ?? null),
       status: document.querySelector("[data-status]")?.textContent ?? null,
-      lastShown: seqs[seqs.length - 1]?.textContent ?? null,
+      windowHi: document.querySelector("[data-window-hi]")?.getAttribute("data-window-hi") ?? null,
       pathname: location.pathname,
       visibility: document.visibilityState,
     };
@@ -200,8 +238,7 @@ function caughtUpPoll(page: Page, thread: string, seq: number, ms: number): Prom
         page.evaluate(
           ({ thread, seq, hint }) => {
             const row = document.querySelector(`li[data-thread="${thread}"] button`);
-            const seqs = document.querySelectorAll("main ol > li p:first-child > span:first-child");
-            const last = Number(seqs[seqs.length - 1]?.textContent?.replace(/^#/, "") ?? 0);
+            const last = Number(document.querySelector("[data-window-hi]")?.getAttribute("data-window-hi") ?? 0);
             const box = document.querySelector('form[aria-label="Composer"] textarea');
             // The textarea's own hint: the first element its `aria-describedby` names.
             const hintId = box?.getAttribute("aria-describedby")?.split(" ")[0] ?? "";
@@ -281,10 +318,12 @@ export const exitUnconfirmed =
     return i?.state === "unconfirmed" && i.reason === "launch_exited" && stopped;
   };
 
-/** Waits until the timeline's last row is at least `#<seq>`. */
 export async function shownAtLeast(page: Page, seq: number): Promise<void> {
   await expect
-    .poll(async () => (await shownSeqs(page)).at(-1) ?? 0, { timeout: 20_000, message: `timeline never reached #${seq}` })
+    .poll(async () => Number((await windowHi(page).getAttribute("data-window-hi")) ?? 0), {
+      timeout: 20_000,
+      message: `the history window never reached #${seq}`,
+    })
     .toBeGreaterThanOrEqual(seq);
 }
 

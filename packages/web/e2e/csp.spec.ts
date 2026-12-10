@@ -9,8 +9,8 @@ import { fileURLToPath } from "node:url";
 
 import type { Page } from "@playwright/test";
 
-import { caughtUpWith, expect, inputsOf, openLink, REPLY_MS, selectThread, statusOf, test } from "./harness";
-import { openTerminal } from "./terminal";
+import { caughtUpWith, eventRows, expect, inputsOf, openEvents, openLink, REPLY_MS, selectThread, statusOf, test, windowHi } from "./harness";
+import { enterTerminal, openTerminal } from "./terminal";
 
 declare global {
   interface Window {
@@ -40,8 +40,10 @@ test("csp_clean", async ({ daemon, page }) => {
   const { thread } = await daemon.spawnThread({ prompt });
   await openLink(page, await daemon.pairUrl());
   await selectThread(page, thread);
+  await expect(windowHi(page).getByText(prompt).first()).toBeVisible();
   // Typed rows: the page decoded the events with the validators under this CSP.
-  const timeline = page.locator("main ol");
+  await openEvents(page);
+  const timeline = eventRows(page);
   await expect(timeline.getByText("thread registered").or(timeline.getByText("launch reserved")).first()).toBeVisible();
   await expect(timeline.getByText(prompt).first()).toBeVisible();
   await expect(statusOf(page)).toHaveText("live");
@@ -69,9 +71,11 @@ test("csp_clean", async ({ daemon, page }) => {
   // every write and the composer is ready.
   await caughtUpWith(page, daemon, thread, (xs) => inputsOf(xs)[1]?.state === "queued");
   // The composer, a command, and a native dialog under the same CSP (W2-12).
+  await page.getByRole("button", { name: "Back to conversation" }).click();
   await page.getByLabel("Message", { exact: true }).fill("CSP の送信 🎌");
   await page.getByRole("form", { name: "Composer" }).getByRole("button", { name: "Send", exact: true }).click();
   await expect(page.locator(`[data-slot="send:${thread}"]`)).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
+  await enterTerminal(page);
   await page.getByRole("region", { name: "Thread actions" }).getByRole("button", { name: "Stop" }).click();
   const dialog = page.getByRole("dialog", { name: "Stop this launch?" });
   await expect(dialog).toBeVisible();
