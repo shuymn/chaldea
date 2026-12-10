@@ -24,10 +24,15 @@ async function carded(daemon: Daemon, reports: Parameters<typeof drawn>[1]) {
   return { thread, echo, card };
 }
 
-/** Opens the Mark ready dialog once the page shows `card`, and checks it lists that card. */
-async function askReady(page: Page, card: string) {
+/**
+ * Opens the Mark ready dialog once the page shows `card`, and checks it lists that card. With
+ * the terminal surface open under 75rem the conversation, and its strip, is not on screen: there
+ * the card can only be present (`onScreen` false).
+ */
+async function askReady(page: Page, card: string, onScreen: boolean) {
   // The dialog pins the cards the page holds when it opens: wait until the card is shown.
-  await expect(stripCard(page, card)).toHaveCount(1);
+  if (onScreen) await expect(stripCard(page, card)).toBeVisible();
+  else await expect(stripCard(page, card)).toHaveCount(1);
   await enterTerminal(page);
   await actions(page).getByRole("button", { name: "Mark ready" }).click();
   await expect(dialog(page)).toBeVisible();
@@ -35,7 +40,7 @@ async function askReady(page: Page, card: string) {
   await expect(dialog(page).getByRole("list", { name: "Open cards" }).locator(`[data-card="${card}"]`)).toContainText("Bash");
 }
 
-test("dismiss_confirm", async ({ daemon, reports, page }) => {
+test("dismiss_confirm", async ({ daemon, reports, page }, info) => {
   test.setTimeout(120_000);
   const { thread, echo, card } = await carded(daemon, reports);
   const readies = commandPosts(page, "ready");
@@ -45,7 +50,7 @@ test("dismiss_confirm", async ({ daemon, reports, page }) => {
   await operating(page);
   await page.keyboard.press("Control+c");
   await expect.poll(() => echo.events.some((e) => e.event === "dialog_answered"), { message: "the dialog never closed" }).toBe(true);
-  await askReady(page, card);
+  await askReady(page, card, !info.project.name.endsWith("-390"));
   await dialog(page).getByRole("button", { name: "Mark ready" }).click();
   await expect(commandLine(page, `ready:${thread}`)).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
   expect(readies).toHaveLength(1);
@@ -66,7 +71,7 @@ test("dismiss_cancel", async ({ daemon, reports, page }) => {
   const { thread, card } = await carded(daemon, reports);
   const readies = commandPosts(page, "ready");
   await openThread(page, daemon, thread);
-  await askReady(page, card);
+  await askReady(page, card, true);
   await dialog(page).getByRole("button", { name: "Cancel" }).click();
   await expect(dialog(page)).toBeHidden();
   await page.waitForTimeout(SILENCE_MS);

@@ -11,7 +11,7 @@
 import type { Browser, Page, Request, Route } from "@playwright/test";
 
 import { COMPOSITION_WINDOW_MS } from "../src/ui/keys";
-import { clickRow, composer, Daemon, deadline, echoOf, expect, openGate, openLink, openThread, REPLY_MS, SILENCE_MS, selectThread, showList, test } from "./harness";
+import { clickRow, composer, Daemon, deadline, echoOf, expect, openGate, openLink, openThread, REPLY_MS, SILENCE_MS, selectThread, test } from "./harness";
 import {
   attachTap,
   continueButton,
@@ -336,16 +336,18 @@ test("lost_reply_redraw", async ({ daemon, reports, page }) => {
   await expect.poll(() => received(echo)).toMatch(/y$/);
 });
 
-test("late_ticket", async ({ daemon, reports, page }, info) => {
+test("late_ticket", async ({ daemon, page }, info) => {
   const a = await openGate(daemon);
+  // Under 48rem another thread is reachable only by leaving the terminal surface, which ends the
+  // attempt by itself: there the case is leaving; on the desktop projects it is selecting B.
   const narrow = info.project.name.endsWith("-390");
-  const b = narrow ? (await drawn(daemon, reports, "permission-hold")).thread : await openGate(daemon);
-  if (narrow) await daemon.waitEvents(b, (es) => es.some((e) => e.kind === "approval_requested"));
+  const b = narrow ? null : await openGate(daemon);
   const { held, asked } = await holdAttachTickets(page);
   const tap = await attachTap(page);
   await openThread(page, daemon, a);
   // Taken before the click, so before the ticket fetch and its own 10 s timeout (src/http.ts)
-  // start: the switch and its abort come within 8 s of it, so the abort is the switch's.
+  // start: the switch (or the leaving) and its abort come within 8 s of it, so the abort is
+  // the switch's.
   const by = deadline(8_000);
   await enterTerminal(page);
   await terminalButton(page).click();
@@ -362,13 +364,12 @@ test("late_ticket", async ({ daemon, reports, page }, info) => {
     failedAt = performance.now();
   });
   expect(ticket.existingResponse() === null && ticket.failure() === null, "the ticket request ended before the switch").toBe(true);
-  if (narrow) {
-    // Under 48rem the list shows only after leaving the terminal surface.
-    await showList(page);
-    await page.locator(`li[data-thread="${b}"]`).getByRole("button", { name: "Answer" }).click();
-    await expect(page.locator(`li[data-thread="${b}"] [aria-current]`)).toHaveCount(1);
+  if (b === null) {
+    await page.getByRole("button", { name: "Back to conversation" }).click();
+    await expect(page.locator('[data-surface="terminal"]')).toHaveCount(0);
   } else {
     await clickRow(page, b, by);
+    await expect(page.locator(`li[data-thread="${b}"] [aria-current]`)).toHaveCount(1);
   }
   // Chromium reports `net::ERR_ABORTED`, WebKit `cancelled`.
   await expect.poll(() => failed, { message: "the switch never aborted the ticket request" }).toEqual([expect.stringMatching(/abort|cancel/i)]);
@@ -376,6 +377,7 @@ test("late_ticket", async ({ daemon, reports, page }, info) => {
   await held[0]!.continue().catch(() => {});
   await page.waitForTimeout(SILENCE_MS);
   expect(tap.opened()).toBe(0);
+  expect(held, "another attach ticket was asked for").toHaveLength(1);
 });
 
 /** A second, separately paired page (its own storage: its own generation). */
