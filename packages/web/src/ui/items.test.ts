@@ -1,6 +1,7 @@
 // `toItems` (C5): what the conversation shows for each event kind, and how recorded tool
 // entries fold.
 
+import { decode } from "@chaldea/contracts";
 import type { EventEnvelope } from "@chaldea/contracts/generated/EventEnvelope";
 import { describe, expect, test } from "vitest";
 
@@ -35,7 +36,7 @@ const user = (seq: number, t: string) => ev(seq, "user_message", { prompt: text(
 const assistant = (seq: number, t: string) => ev(seq, "assistant_message", { text: text(t), turn_ref: null });
 const tool = (seq: number, name: string, id: string | null, phase = "started") =>
   ev(seq, "tool_activity", { phase, tool_name: name, tool_use_id: id, turn_ref: null, input: text(`in ${seq}`), output: null });
-const hidden = (seq: number) => ev(seq, "status_changed", { field: "turn_state", from: "idle", to: "running", cause: "hook" });
+const hidden = (seq: number) => ev(seq, "status_changed", { field: "turn_state", from: "idle", to: "running", cause: "prompt_submitted" });
 
 /** Each item as `kind lo-hi` plus what it shows. */
 const shape = (items: Item[]) =>
@@ -87,12 +88,17 @@ describe("toItems", () => {
   });
 
   test("consecutive tool entries fold into one item across hidden kinds; a shown kind splits them", () => {
+    const between = [
+      hidden(2),
+      ev(5, "input_state_changed", { input_id: "0193dddd-0000-7000-8000-000000000001", from: "queued", to: "sending", reason: { kind: "gate_opened" }, sent_after_seq: null, by: null }),
+    ];
+    expect(between.map((e) => decode(e).outcome)).toEqual(["typed", "typed"]);
     const items = toItems([
       tool(1, "Bash", "a"),
-      hidden(2),
+      between[0]!,
       tool(3, "Bash", "a", "completed"),
       tool(4, "Read", "b"),
-      ev(5, "input_state_changed", { input_id: "0193dddd-0000-7000-8000-000000000001", from: "queued", to: "sending", reason: { kind: "gate_open" }, sent_after_seq: null, by: null }),
+      between[1]!,
       tool(6, "Edit", "c"),
       tool(7, "Write", "d"),
       user(8, "next"),
