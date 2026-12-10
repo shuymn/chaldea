@@ -46,7 +46,7 @@ function Row(props: {
         className="block w-full px-3 py-2 text-start hover:bg-neutral-100 aria-[current=true]:bg-neutral-200 dark:hover:bg-neutral-800 dark:aria-[current=true]:bg-neutral-700"
       >
         <span className="flex flex-wrap items-baseline gap-x-2">
-          <span className="font-semibold" dir="auto" title={info.name === null ? info.cwd : undefined}>
+          <span className="break-all font-semibold" dir="auto" title={info.name === null ? info.cwd : undefined}>
             {info.name !== null ? `@${info.name}` : sub}
           </span>
           {line.chip !== null && (
@@ -167,7 +167,7 @@ export function ThreadList(props: {
   }, [ids]);
 
   return (
-    <nav ref={navRef} id="threads" tabIndex={-1} aria-label="Threads" className="min-w-0">
+    <nav ref={navRef} id="threads" aria-label="Threads" className="min-w-0">
       {rows.length === 0 ? (
         <p className="px-3 py-2">No threads yet.</p>
       ) : (

@@ -512,9 +512,12 @@ async function overlap(page: Page, daemon: Daemon, reports: Reports) {
     await expect(cause(page)).toHaveText("Approval open — choose a card");
     return b;
   };
-  /** The strip's "Answer" for `b`, activated without moving focus (another device, an assistive tool). */
+  /**
+   * The strip's "Answer" for `b`, activated by script without moving focus (another device, an
+   * assistive tool). Under 75rem the terminal surface hides the strip, so it is found by CSS.
+   */
   const answerB = async (b: string) => {
-    await stripAnswer(page, b).evaluate((x: HTMLButtonElement) => x.click());
+    await page.locator(`[data-live-strip] [data-card="${b}"] button`).evaluate((x: HTMLButtonElement) => x.click());
     await expect(boundCard(page)).toHaveAttribute("data-bound-card", b);
   };
   /** "Use raw terminal keys" from the keyboard. */
