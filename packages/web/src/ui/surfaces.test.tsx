@@ -54,6 +54,7 @@ function mount(sim: Sim) {
   const commands = { ...h.runner, subscribe: () => () => {} } as unknown as CommandRunner;
   render(<App runner={runner} commands={commands} />);
   return {
+    h,
     settle: () =>
       act(() => {
         sim.quiesce();
@@ -188,7 +189,8 @@ describe("terminal surface", () => {
     sim.server.taskSet(T, "blocked", "D-9c2e: Ship it? Options: yes, no.");
     sim.server.status(T, "turn", "idle");
     sim.quiesce();
-    mount(sim);
+    const { h } = mount(sim);
+    act(() => h.runner.dispatch({ type: "edit", thread: T, text: "a draft" }));
     act(() => fireEvent.click(screen.getByRole("button", { name: "Terminal" })));
     expect(document.querySelector('[data-surface="terminal"]')).not.toBeNull();
     const row = document.querySelector(`li[data-thread="${T}"]`) as HTMLElement;
@@ -198,6 +200,8 @@ describe("terminal surface", () => {
     expect(document.querySelector(".layout")?.getAttribute("data-shown")).toBe("conversation");
     expect(document.querySelector(".layout")?.getAttribute("data-pane")).toBe("thread");
     expect(seen).toEqual([]);
+    expect(h.posts).toEqual([]);
+    expect(h.state().drafts[T]?.text).toBe("a draft");
   });
 
   test("an open permission is answerable from the strip when its request is outside the window", async () => {

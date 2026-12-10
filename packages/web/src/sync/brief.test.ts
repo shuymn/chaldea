@@ -82,4 +82,65 @@ describe("brief", () => {
     expect(copy?.inputs).toEqual([]);
     expect(copy?.done).toEqual([]);
   });
+
+  /** A thread past the replay bound whose last events are a prompt, a blocked report and a message. */
+  function reported(recent: number): Sim {
+    const sim = new Sim(TEST_CONFIG, { ...MODEL_CONFIG, recent });
+    sim.server.register(1, false);
+    sim.server.register(2, false);
+    sim.server.inputCreated(T, I, "a prompt");
+    sim.server.inputState(T, I, "cancelled", { kind: "cancelled" });
+    for (let k = 0; k < 8; k++) sim.server.message(T, 2, `m${k}`);
+    sim.server.userMessage(T, "go");
+    sim.server.taskSet(T, "blocked", "D-0a1b: Ship it? Options: yes, no.");
+    sim.server.message(T, 4, "done");
+    return sim;
+  }
+
+  test("a snapshot whose recent events come out of order seeds the brief in seq order", () => {
+    const sim = reported(20);
+    const answer = sim.server.answer.bind(sim.server);
+    sim.server.answer = (q) => {
+      const a = answer(q);
+      if (a.status === 200 && a.body.mode === "snapshot" && a.body.snapshot.stream === "thread") {
+        a.body.snapshot.recent_events = [...a.body.snapshot.recent_events].reverse();
+      }
+      return a;
+    };
+    sim.boot();
+    sim.dispatch({ type: "select", thread: T });
+    sim.quiesce();
+    expect(brief(sim)).toMatchObject({ text: "done", taskSeq: head(sim) - 2, promptSeq: head(sim) - 3 });
+  });
+
+  test("a live stream and a snapshot of the same events give equal briefs", () => {
+    const live = new Sim(TEST_CONFIG, { ...MODEL_CONFIG, recent: 20 });
+    live.server.register(1, false);
+    live.server.register(2, false);
+    live.boot();
+    live.dispatch({ type: "select", thread: T });
+    live.quiesce();
+    // One event at a time, so the copy applies each from the stream.
+    const steps = [
+      () => live.server.inputCreated(T, I, "a prompt"),
+      () => live.server.inputState(T, I, "cancelled", { kind: "cancelled" }),
+      ...Array.from({ length: 8 }, (_, k) => () => live.server.message(T, 2, `m${k}`)),
+      () => live.server.userMessage(T, "go"),
+      () => live.server.taskSet(T, "blocked", "D-0a1b: Ship it? Options: yes, no."),
+      () => live.server.message(T, 4, "done"),
+    ];
+    for (const step of steps) {
+      step();
+      live.quiesce();
+    }
+    const snap = reported(20);
+    snap.boot();
+    snap.dispatch({ type: "select", thread: T });
+    snap.quiesce();
+    // The snapshot's copy: a live replay keeps the cancelled input in `done`.
+    expect(threadCopy(live.state, T)?.done).toHaveLength(1);
+    expect(threadCopy(snap.state, T)?.done).toEqual([]);
+    expect(brief(snap)).toEqual(brief(live));
+    expect(brief(live)?.text).toBe("done");
+  });
 });
