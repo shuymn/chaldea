@@ -219,23 +219,26 @@ impl IntakeProbe for SupervisorProbe {
         if let Some(at) = committed_at {
             let mut st = sl.state();
             for (o, m) in marks {
-                st.log.insert(*o, *m, at);
+                st.log.insert(*o, m.clone(), at);
                 // A card's basis is its own; whether the card is open is the store's, never
                 // this observer's order against another hook's. The card's own resolution
                 // drops it here by card id, and a key whose store read finds the card closed
                 // drops it too; a turn boundary leaves it alone (a key for that card is
                 // refused by the store's check).
-                match *m {
+                match m {
                     TurnMark::Card {
                         approval_id,
                         human_at,
                     } => {
-                        st.cards.insert(approval_id, human_at);
+                        st.cards.insert(*approval_id, *human_at);
                     }
                     TurnMark::Resolved { approval_id } => {
-                        st.cards.remove(&approval_id);
+                        st.cards.remove(approval_id);
                     }
-                    TurnMark::Start | TurnMark::End { .. } | TurnMark::Aside | TurnMark::Other => {}
+                    TurnMark::Start { .. }
+                    | TurnMark::End { .. }
+                    | TurnMark::Aside
+                    | TurnMark::Other => {}
                 }
             }
         }

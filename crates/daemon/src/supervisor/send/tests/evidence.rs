@@ -325,10 +325,12 @@ async fn settle_running() {
         .unwrap()
     );
     rig.hook(&live, "Stop", &json!({})).await;
-    let marks: Vec<_> = sl.state().log.0.values().map(|(m, _)| *m).collect();
-    assert_eq!(
-        marks.last(),
-        Some(&crate::hook::TurnMark::End { settle: false }),
+    let marks: Vec<_> = sl.state().log.0.values().map(|(m, _)| m.clone()).collect();
+    assert!(
+        matches!(
+            marks.last(),
+            Some(crate::hook::TurnMark::End { settle: false, .. })
+        ),
         "the facts showed the unit running"
     );
     complete.send(()).unwrap();
@@ -695,8 +697,7 @@ async fn stop_after_outcome_unknown() {
             .0
             .values()
             .next_back()
-            .map(|(m, _)| *m)
-            == Some(crate::hook::TurnMark::End { settle: true })
+            .is_some_and(|(m, _)| matches!(m, crate::hook::TurnMark::End { settle: true, .. }))
     })
     .await;
     advance(&rig, &live, SETTLE).await;

@@ -16,7 +16,7 @@ use super::turn_order::turn;
 use super::{Live, SRig};
 use crate::hook::{IntakeGuard, IntakeProbe, TurnMark};
 use crate::supervisor::send::probe::SupervisorProbe;
-use crate::supervisor::send::{SETTLE, TurnLog};
+use crate::supervisor::send::{Candidate, SETTLE, TurnLog};
 
 const STEP: Duration = Duration::from_millis(300);
 
@@ -78,7 +78,7 @@ async fn settles_past_subagent_tool_hooks() {
     let tail: Vec<_> = log.0.values().rev().take(3).collect();
     assert_eq!(tail[0].0, TurnMark::Aside);
     assert_eq!(tail[1].0, TurnMark::Aside);
-    assert_eq!(tail[2].0, TurnMark::End { settle: true });
+    assert!(matches!(tail[2].0, TurnMark::End { settle: true, .. }));
     assert!(tail[2].1 < tail[1].1 && tail[1].1 < tail[0].1);
     advance(&rig, &live, SETTLE - STEP * 2 - Duration::from_millis(1)).await;
     assert_eq!(count(&rig, &live, "stop_settled"), 0);
@@ -311,23 +311,51 @@ async fn idle_completion() {
 fn candidate_over_aside() {
     let t0 = Instant::now();
     let at = |k: u64| t0 + Duration::from_millis(k);
-    let end = TurnMark::End { settle: true };
+    let end = TurnMark::End {
+        settle: true,
+        turn: None,
+    };
     let log = |marks: &[(u64, TurnMark)]| {
         let mut l = TurnLog::default();
-        for &(o, m) in marks {
-            l.insert(o, m, at(o));
+        for (o, m) in marks {
+            l.insert(*o, m.clone(), at(*o));
         }
         l
     };
-    let s = TurnMark::Start;
+    let found = |o: u64| {
+        Some(Candidate {
+            ordinal: o,
+            at: at(o),
+            anchor: None,
+        })
+    };
+    let s = TurnMark::Start {
+        turn: None,
+        anchor: None,
+    };
     let a = TurnMark::Aside;
-    assert_eq!(log(&[(1, s), (2, end)]).candidate(2), Some((2, at(2))));
     assert_eq!(
-        log(&[(1, s), (2, end), (3, a), (4, a)]).candidate(4),
-        Some((2, at(2)))
+        log(&[(1, s.clone()), (2, end.clone())]).candidate(2),
+        found(2)
     );
     assert_eq!(
-        log(&[(1, s), (2, end), (3, a), (4, TurnMark::Other)]).candidate(4),
+        log(&[
+            (1, s.clone()),
+            (2, end.clone()),
+            (3, a.clone()),
+            (4, a.clone())
+        ])
+        .candidate(4),
+        found(2)
+    );
+    assert_eq!(
+        log(&[
+            (1, s.clone()),
+            (2, end.clone()),
+            (3, a.clone()),
+            (4, TurnMark::Other)
+        ])
+        .candidate(4),
         None
     );
     let card = TurnMark::Card {
@@ -335,18 +363,30 @@ fn candidate_over_aside() {
         human_at: None,
     };
     assert_eq!(
-        log(&[(1, s), (2, end), (3, a), (4, card)]).candidate(4),
+        log(&[(1, s.clone()), (2, end.clone()), (3, a.clone()), (4, card)]).candidate(4),
         None
     );
     // Interior and trailing gaps.
-    assert_eq!(log(&[(1, s), (2, end), (4, a)]).candidate(4), None);
-    assert_eq!(log(&[(1, s), (2, end), (3, a)]).candidate(4), None);
+    assert_eq!(
+        log(&[(1, s.clone()), (2, end.clone()), (4, a.clone())]).candidate(4),
+        None
+    );
+    assert_eq!(
+        log(&[(1, s.clone()), (2, end.clone()), (3, a.clone())]).candidate(4),
+        None
+    );
     // An entry above `latest`, and the end itself above it.
-    assert_eq!(log(&[(1, s), (2, end), (3, a)]).candidate(2), None);
-    assert_eq!(log(&[(1, s), (2, end)]).candidate(1), None);
+    assert_eq!(
+        log(&[(1, s.clone()), (2, end.clone()), (3, a.clone())]).candidate(2),
+        None
+    );
+    assert_eq!(log(&[(1, s.clone()), (2, end)]).candidate(1), None);
     // Asides alone, and asides over an end that may not settle.
-    assert_eq!(log(&[(1, s), (2, a)]).candidate(2), None);
-    let no = TurnMark::End { settle: false };
+    assert_eq!(log(&[(1, s.clone()), (2, a.clone())]).candidate(2), None);
+    let no = TurnMark::End {
+        settle: false,
+        turn: None,
+    };
     assert_eq!(log(&[(1, s), (2, no), (3, a)]).candidate(3), None);
 }
 

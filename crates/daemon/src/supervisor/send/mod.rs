@@ -189,56 +189,108 @@ pub(crate) struct Fired {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct TurnLog(pub BTreeMap<u64, (TurnMark, Instant)>);
 
+/// A settle candidate (send §2.4 step 2): the `Stop`'s ordinal and commit instant, and the
+/// anchor its run's opener carries when the run holds more than one start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Candidate {
+    pub ordinal: u64,
+    pub at: Instant,
+    pub anchor: Option<[u64; 2]>,
+}
+
 impl TurnLog {
     /// Inserts a mark, then drops the entries below the boundary under the current turn's
-    /// start.
+    /// start: the lowest of the starts under the highest `Start` that carry its present turn
+    /// id with no `End` between, anchored or not (an opener can commit after the starts above
+    /// it).
     pub(crate) fn insert(&mut self, ordinal: u64, mark: TurnMark, at: Instant) {
         self.0.entry(ordinal).or_insert((mark, at));
         let start = self
             .0
             .iter()
             .rev()
-            .find(|(_, (m, _))| *m == TurnMark::Start)
+            .find(|(_, (m, _))| matches!(m, TurnMark::Start { .. }))
             .map(|(o, _)| *o);
-        if let Some(t) = start
-            && let Some(b) = self
-                .0
-                .range(..t)
-                .rev()
-                .find(|(_, (m, _))| m.is_boundary())
-                .map(|(o, _)| *o)
+        let Some(top) = start else {
+            return;
+        };
+        let lowest = self.same_turn(top).last().map_or(top, |(o, _)| *o);
+        if let Some(b) = self
+            .0
+            .range(..lowest)
+            .rev()
+            .find(|(_, (m, _))| m.is_boundary())
+            .map(|(o, _)| *o)
         {
             self.0 = self.0.split_off(&b);
         }
     }
 
+    /// The starts below the `Start` at `top`, highest first, that follow it with no `End`
+    /// between and carry its present turn id, with their anchors.
+    fn same_turn(&self, top: u64) -> Vec<(u64, Option<[u64; 2]>)> {
+        let Some((TurnMark::Start { turn: Some(id), .. }, _)) = self.0.get(&top) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (o, (m, _)) in self.0.range(..top).rev() {
+            match m {
+                TurnMark::Start {
+                    turn: Some(t),
+                    anchor,
+                } if t == id => out.push((*o, *anchor)),
+                m if m.is_boundary() => break,
+                _ => {}
+            }
+        }
+        out
+    }
+
     /// The settle candidate: the highest entry that is not `Aside`, when it is
     /// `End { settle: true }`, every ordinal above it up to `latest` is an `Aside` entry and
     /// none is above `latest`, the boundary below it is a `Start`, and the boundary below
-    /// that start is an `End` or none. Returns its ordinal and commit instant.
-    pub(crate) fn candidate(&self, latest: u64) -> Option<(u64, Instant)> {
+    /// that start's run is an `End` or none. A run of more than one start ("Joined starts")
+    /// needs an anchored opener and the `Stop` carrying the run's turn id.
+    pub(crate) fn candidate(&self, latest: u64) -> Option<Candidate> {
         let mut entries = self.0.iter().rev();
         let mut want = latest;
-        let (s, at) = loop {
-            let (&o, &(mark, at)) = entries.next()?;
+        let (s, at, stop) = loop {
+            let (&o, (mark, at)) = entries.next()?;
             if o != want {
                 return None;
             }
-            if mark != TurnMark::Aside {
-                if o == u64::MAX || mark != (TurnMark::End { settle: true }) {
+            if *mark != TurnMark::Aside {
+                let TurnMark::End { settle: true, turn } = mark else {
+                    return None;
+                };
+                if o == u64::MAX {
                     return None;
                 }
-                break (o, at);
+                break (o, *at, turn);
             }
             want = want.checked_sub(1)?;
         };
-        let mut below = entries.filter(|(_, (m, _))| m.is_boundary());
-        let (_, (start, _)) = below.next()?;
-        if *start != TurnMark::Start {
+        let (&top, (start, _)) = entries.find(|(_, (m, _))| m.is_boundary())?;
+        let TurnMark::Start { turn, .. } = start else {
             return None;
-        }
-        match below.next() {
-            None | Some((_, (TurnMark::End { .. }, _))) => Some((s, at)),
+        };
+        let run = self.same_turn(top);
+        let (opener, anchor) = match run.last() {
+            None => (top, None),
+            Some(&(o, Some(a))) if turn.is_some() && stop == turn => (o, Some(a)),
+            Some(_) => return None,
+        };
+        match self
+            .0
+            .range(..opener)
+            .rev()
+            .find(|(_, (m, _))| m.is_boundary())
+        {
+            None | Some((_, (TurnMark::End { .. }, _))) => Some(Candidate {
+                ordinal: s,
+                at,
+                anchor,
+            }),
             Some(_) => None,
         }
     }
