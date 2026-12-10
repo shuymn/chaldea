@@ -1,8 +1,8 @@
 // The attention banner (docs/design/w2-composer.md §2.4): a `<section aria-label="Attention">`,
 // not a live region, listing attention.ts's entries with the actions that match each one's
 // current input and state. `awaiting_approval` has no action; each open card (T2,
-// docs/design/t2-terminal.md §2.6) shows its tool, a `tool_input` preview, and "Answer in
-// terminal", which selects the thread, opens its view, and binds the key bar to the card.
+// docs/design/t2-terminal.md §2.6) shows its tool, "Answer in terminal" (which selects the
+// thread, opens its view, and binds the key bar to the card), then a `tool_input` preview.
 
 import { hintLaunch, readyLaunch, slots, stopLaunch } from "../commands/controls";
 import { hintText } from "../commands/messages";
@@ -66,14 +66,14 @@ function ThreadEntries(props: {
                 <span className="font-semibold" data-tool="">
                   {visible(e.card.toolName)}
                 </span>
-                <code className="break-all text-sm" dir="auto" data-tool-input="">
-                  {cardPreview(e.card.preview)}
-                </code>
                 {onAnswer !== undefined && (
                   <button type="button" className="control" onClick={(ev) => onAnswer(thread, e.card.approvalId, ev.currentTarget)}>
                     Answer in terminal
                   </button>
                 )}
+                <code className="break-all text-sm" dir="auto" data-tool-input="">
+                  {cardPreview(e.card.preview)}
+                </code>
               </>
             )}
             {e.input !== null && (
