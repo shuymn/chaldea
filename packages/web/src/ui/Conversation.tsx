@@ -170,7 +170,15 @@ function ConversationLog(props: {
       else if (atEndNow.current) el.scrollTop = el.scrollHeight;
     });
     ro.observe(el);
-    return () => ro.disconnect();
+    // Scroll events run before resize observations in a frame; the end observer reports later.
+    const onScroll = () => {
+      atEndNow.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+    };
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      ro.disconnect();
+      el.removeEventListener("scroll", onScroll);
+    };
   }, []);
 
   useLayoutEffect(() => {
