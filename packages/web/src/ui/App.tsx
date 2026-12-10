@@ -1,36 +1,53 @@
-// The page: header with the status, the attention banner, the thread list with the
-// new-thread form, and the selected thread's actions, inputs, composer, terminal disclosure,
-// and timeline (docs/design/w1-pwa.md, docs/design/w2-composer.md,
-// docs/design/t2-terminal.md).
+// The page: header with the status, the attention banner, and three surfaces that each
+// scroll by themselves: the thread list with the new-thread form, the selected thread's
+// conversation (live strip and composer at its bottom edge), and its terminal surface
+// (thread actions, terminal disclosure, Events). Under 48rem one surface shows; from 48rem
+// the list and one surface; from 75rem the list, the conversation, and the terminal surface
+// when open (docs/design/w1-pwa.md §2.5, docs/design/w2-composer.md,
+// docs/design/t2-terminal.md §2.1).
 
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { CommandRunner } from "../commands/runner";
 import type { Runner } from "../sync/runner";
 import type { CredentialView } from "../terminal/attach";
 import { AttentionBanner } from "./AttentionBanner";
 import { cardPort } from "./cardPort";
-import { Composer } from "./Composer";
-import { Inputs } from "./Inputs";
+import { ConversationSurface } from "./Conversation";
 import { bindOps } from "./ops";
 import { SpawnForm } from "./SpawnForm";
 import { StatusBar } from "./StatusBar";
-import { type AnswerTarget, TerminalDisclosure } from "./TerminalDisclosure";
-import { ThreadActions } from "./ThreadActions";
+import type { AnswerTarget } from "./TerminalDisclosure";
+import { TerminalSurface } from "./TerminalSurface";
 import { ThreadList } from "./ThreadList";
-import { Timeline } from "./Timeline";
 
 export function App(props: { runner: Runner; commands: CommandRunner }) {
   const { runner, commands } = props;
   const state = useSyncExternalStore(runner.subscribe, runner.getState);
   const cmds = useSyncExternalStore(commands.subscribe, commands.getState);
   const ops = useMemo(() => bindOps(commands), [commands]);
-  const select = useCallback((thread: string) => runner.dispatch({ type: "select", thread }), [runner]);
+  // Under 48rem: the list, or the selected thread's surface.
+  const [pane, setPane] = useState<"list" | "thread">("list");
+  // The thread whose terminal surface is open; another selection shows its conversation.
+  const [terminalOf, setTerminalOf] = useState<string | null>(null);
+  const terminalButton = useRef<HTMLButtonElement>(null);
+  const terminalSurface = useRef<HTMLDivElement>(null);
+  const refocus = useRef(false);
+  const select = useCallback(
+    (thread: string) => {
+      runner.dispatch({ type: "select", thread });
+      setPane("thread");
+    },
+    [runner],
+  );
   const retry = useCallback(() => runner.dispatch({ type: "retry" }), [runner]);
   const visible = useCallback(
     (threads: string[]) => runner.dispatch({ type: "visible", threads }),
     [runner],
   );
+  const onOlder = useCallback(() => runner.dispatch({ type: "older" }), [runner]);
+  const onNewer = useCallback(() => runner.dispatch({ type: "newer" }), [runner]);
+  const onLatest = useCallback(() => runner.dispatch({ type: "latest" }), [runner]);
   // The terminal sees the credential only: W1's generation rules, never the reducers.
   const credential = useMemo<CredentialView>(
     () => ({
@@ -42,13 +59,15 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
     [runner],
   );
   // "Answer in terminal": the click's generation is recorded here; another followed thread is
-  // selected first, since its disclosure mounts only for the selected thread.
+  // selected first and its terminal surface shown, since the disclosure mounts only there.
   const [answer, setAnswer] = useState<AnswerTarget | null>(null);
   const answerSeq = useRef(0);
   const answerCard = useCallback(
     (thread: string, approvalId: string, button: HTMLButtonElement) => {
       const s = runner.getState();
       if (s.selected !== thread) runner.dispatch({ type: "select", thread });
+      setTerminalOf(thread);
+      setPane("thread");
       answerSeq.current += 1;
       const at = document.activeElement;
       const from = at === button || at === null || at === document.body ? button : null;
@@ -58,13 +77,35 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
   );
   const answered = useCallback((seq: number) => setAnswer((a) => (a?.seq === seq ? null : a)), []);
   const selected = state.selected;
+  const terminal = selected !== null && terminalOf === selected;
+  // A pending answer belongs to the selection it was given for.
+  useEffect(() => {
+    setAnswer((a) => (a !== null && a.thread !== selected ? null : a));
+  }, [selected]);
+  const leaveTerminal = useCallback(() => {
+    const at = document.activeElement;
+    refocus.current = at !== null && (terminalSurface.current?.contains(at) ?? false);
+    setTerminalOf(null);
+    setAnswer(null);
+  }, []);
+  useEffect(() => {
+    if (terminal || !refocus.current) return;
+    refocus.current = false;
+    terminalButton.current?.focus();
+  }, [terminal]);
   const cards = useMemo(() => (selected === null ? null : cardPort(runner, commands, selected)), [runner, commands, selected]);
   const host = state.streams.host;
   const agentOf = (thread: string) => (host?.copy?.kind === "host" ? (host.copy.threads[thread]?.info.agent ?? null) : null);
+  const shownPane = selected === null ? "list" : pane;
+  const skip = terminal
+    ? { href: "#terminal-heading", text: "Skip to the terminal" }
+    : selected !== null && shownPane === "thread"
+      ? { href: "#conversation-heading", text: "Skip to the conversation" }
+      : { href: "#threads-heading", text: "Skip to the threads" };
   return (
     <div className="page">
-      <a href="#main" className="skip-link">
-        Skip to the timeline
+      <a href={skip.href} className="skip-link">
+        {skip.text}
       </a>
       <header className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-neutral-300 px-3 py-2 dark:border-neutral-700">
         <h1 className="text-xl font-bold">Chaldea</h1>
@@ -96,45 +137,66 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
       ) : (
         <>
           <AttentionBanner state={state} cmds={cmds} ops={ops} onAnswer={answerCard} />
-          <div className="layout">
-            {host?.error && (
-              <p className="px-3 py-2">
-                {host.error.message}{" "}
-                <button type="button" className="control" onClick={retry}>
-                  Retry
-                </button>
-              </p>
-            )}
-            <div className="min-w-0">
+          {host?.error && (
+            <p className="px-3 py-2">
+              {host.error.message}{" "}
+              <button type="button" className="control" onClick={retry}>
+                Retry
+              </button>
+            </p>
+          )}
+          <div className="layout" data-pane={shownPane} data-surface={terminal ? "terminal" : "conversation"}>
+            <div className="pane-list">
               <ThreadList state={state} onSelect={select} onVisible={visible} onRetry={retry} />
-              <SpawnForm state={state} cmds={cmds} ops={ops} />
+              <details className="spawn px-3 py-2">
+                <summary className="font-semibold">+ New thread</summary>
+                <SpawnForm state={state} cmds={cmds} ops={ops} />
+              </details>
             </div>
-            <main id="main" tabIndex={-1} className="min-w-0">
-              {state.selected !== null && (
-                // Keyed by thread: a switch resets the composer's IME flag and timestamp.
-                <div key={state.selected} className="pt-2">
-                  <ThreadActions state={state} cmds={cmds} thread={state.selected} ops={ops} />
-                  <Inputs state={state} cmds={cmds} thread={state.selected} ops={ops} />
-                  <Composer state={state} cmds={cmds} thread={state.selected} ops={ops} />
-                  {cards !== null && (
-                    <TerminalDisclosure
-                      thread={state.selected}
-                      codex={agentOf(state.selected) === "codex"}
-                      credential={credential}
-                      cards={cards}
-                      answer={answer}
-                      onAnswered={answered}
-                    />
-                  )}
-                </div>
+            <main id="main" className="pane-thread">
+              {selected === null ? (
+                <p className="p-3">Select a thread to read its conversation.</p>
+              ) : (
+                // Keyed by thread: a switch resets the composer's IME flag and timestamp and
+                // the conversation's scroll.
+                <ConversationSurface
+                  key={selected}
+                  state={state}
+                  cmds={cmds}
+                  thread={selected}
+                  ops={ops}
+                  onBack={() => setPane("list")}
+                  onTerminal={() => {
+                    setTerminalOf(selected);
+                    setAnswer(null);
+                  }}
+                  terminalButton={terminalButton}
+                  onOlder={onOlder}
+                  onNewer={onNewer}
+                  onLatest={onLatest}
+                  onRetry={retry}
+                />
               )}
-              <Timeline
-                state={state}
-                onOlder={() => runner.dispatch({ type: "older" })}
-                onNewer={() => runner.dispatch({ type: "newer" })}
-                onLatest={() => runner.dispatch({ type: "latest" })}
-                onRetry={retry}
-              />
+              {terminal && cards !== null && (
+                <TerminalSurface
+                  key={selected}
+                  surfaceRef={terminalSurface}
+                  state={state}
+                  cmds={cmds}
+                  thread={selected}
+                  ops={ops}
+                  codex={agentOf(selected) === "codex"}
+                  credential={credential}
+                  cards={cards}
+                  answer={answer}
+                  onAnswered={answered}
+                  onBack={leaveTerminal}
+                  onOlder={onOlder}
+                  onNewer={onNewer}
+                  onLatest={onLatest}
+                  onRetry={retry}
+                />
+              )}
             </main>
           </div>
         </>

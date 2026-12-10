@@ -18,22 +18,103 @@ body {
   color: CanvasText;
 }
 
-/* Content stays clear of notches and system bars (viewport-fit=cover). */
+/* Content stays clear of notches and system bars (viewport-fit=cover). The page is one
+   screen tall; the list, the conversation, and the terminal surface each scroll inside. */
 .page {
+  display: flex;
+  flex-direction: column;
+  block-size: 100dvh;
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   padding-left: env(safe-area-inset-left, 0px);
   padding-right: env(safe-area-inset-right, 0px);
 }
+.page > * {
+  flex: none;
+}
+.attention {
+  max-block-size: 40dvh;
+  overflow-y: auto;
+}
 
 .layout {
+  flex: 1 1 0;
+  min-block-size: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
 }
-@media (min-width: 48rem) {
+.pane-list {
+  min-block-size: 0;
+  overflow-y: auto;
+}
+.pane-thread {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-block-size: 0;
+}
+.surface {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  min-inline-size: 0;
+}
+.surface-header {
+  flex: none;
+}
+.surface-scroll,
+.conversation-scroll {
+  flex: 1 1 0;
+  min-block-size: 0;
+  overflow-y: auto;
+}
+/* The conversation keeps its own place across paging and live events (Conversation.tsx). */
+.conversation-scroll {
+  overflow-anchor: none;
+}
+.msg-user {
+  max-inline-size: min(100%, 36rem);
+}
+.live-strip {
+  flex: none;
+  max-block-size: 30dvh;
+  overflow-y: auto;
+}
+.composer {
+  flex: none;
+  padding-top: 0.5rem;
+}
+
+@media (width < 48rem) {
+  .layout[data-pane="thread"] > .pane-list,
+  .layout[data-pane="list"] > .pane-thread,
+  .layout[data-surface="terminal"] .surface-conversation {
+    display: none;
+  }
+}
+@media (width >= 48rem) {
   .layout {
     grid-template-columns: minmax(16rem, 22rem) minmax(0, 1fr);
-    align-items: start;
+  }
+  .pane-list {
+    border-inline-end: 1px solid rgb(163 163 163 / 0.5);
+  }
+  .back-to-list {
+    display: none;
+  }
+}
+@media (48rem <= width < 75rem) {
+  .layout[data-surface="terminal"] .surface-conversation {
+    display: none;
+  }
+}
+@media (width >= 75rem) {
+  .layout[data-surface="terminal"] > .pane-thread {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .surface-terminal {
+    border-inline-start: 1px solid rgb(163 163 163 / 0.5);
   }
 }
 
