@@ -1,0 +1,34 @@
+{
+  "fact": {
+    "card_evidence": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "date",
+        "description": "Show current date and time"
+      },
+      "tool_use_id": "toolu_018bmcbhZkyqpXDSYK684msp"
+    }
+  },
+  "events": [
+    {
+      "kind": "tool_activity",
+      "phase": "completed",
+      "tool_name": "Bash",
+      "tool_use_id": "toolu_018bmcbhZkyqpXDSYK684msp",
+      "turn_ref": "df5d3d0b-ce09-4192-a9b0-5b7072eb9db8",
+      "input": {
+        "command": "date",
+        "description": "Show current date and time"
+      },
+      "output": {
+        "stdout": "Fri Dec 11 07:52:42 JST 2026",
+        "stderr": "",
+        "interrupted": false,
+        "isImage": false,
+        "noOutputExpected": false
+      }
+    }
+  ],
+  "subagent_tool": false,
+  "route": "interpret"
+}

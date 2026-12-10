@@ -28,7 +28,7 @@ use crate::supervisor::send::{ACK_WINDOW, Decoders, HookFact};
 use crate::supervisor::tests::support::hook::Hook;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/claude");
-const VERSIONS: [&str; 2] = ["2.1.331", "2.1.333"];
+const VERSIONS: [&str; 3] = ["2.1.331", "2.1.333", "2.1.341"];
 
 /// Every captured hook of every version, by case and file name (case names are unique
 /// across versions).
@@ -124,12 +124,16 @@ fn fixture_hygiene() {
         &chaldea_core::launch::CLAUDE_HOOK_EVENTS,
         &corpus(),
         |at, f| {
-            // Only a subagent's completion, which Claude generated, has no sent text:
-            // `sent` is `null`, and the body is the one captured.
+            // A prompt the daemon did not send has no sent text: a completion Claude
+            // generated, or a prompt typed in the terminal. `sent` is `null`, and the body is
+            // the one captured.
             let p = f.json["prompt"].as_str().unwrap();
             let sha = crate::store::sha256_hex(p.as_bytes());
             assert!(
-                GENERATED_SHA256.contains(&(at, sha.as_str())),
+                GENERATED_SHA256
+                    .iter()
+                    .chain(&TYPED_SHA256)
+                    .any(|&(c, h)| c == at && h == sha),
                 "{at}: {p:?}"
             );
         },
@@ -139,10 +143,13 @@ fn fixture_hygiene() {
 /// Every prompt the captures sent, by case: synthetic instructions and the corpus of the
 /// README, written here independently of the fixtures.
 /// The SHA-256 of each generated prompt the captures hold, by case and event: the
-/// `<task-notification>` of `subagent`'s completion (1,016 bytes) and of
-/// `subagent-idle-completion`'s (875 bytes), and the `<agent-message>` of
-/// `background-subagent`'s (539 bytes).
-const GENERATED_SHA256: [(&str, &str); 3] = [
+/// `<task-notification>` of `subagent`'s completion (1,016 bytes), of
+/// `subagent-idle-completion`'s (875 bytes), of `mid-turn-task-notification`'s (365 bytes),
+/// of `mid-turn-shell-notification`'s (365 bytes), and of
+/// `queued-notification-after-stop`'s (370 bytes); the `<agent-message>` of
+/// `background-subagent`'s (539 bytes), of `mid-turn-agent-message`'s (588 bytes), and of
+/// `queued-agent-message-after-stop`'s (629 bytes).
+const GENERATED_SHA256: [(&str, &str); 8] = [
     (
         "subagent/UserPromptSubmit",
         "10809841b79e9eec15e8f50bc7c3f2a9999f6b99dd433b8a0d5c2f2a78cc72f4",
@@ -155,7 +162,46 @@ const GENERATED_SHA256: [(&str, &str); 3] = [
         "background-subagent/UserPromptSubmit",
         "74de301ca8d6550dc54fa28e8b47a59697cb69b08b0a0308fb77a6576ed9a936",
     ),
+    (
+        "mid-turn-task-notification/UserPromptSubmit",
+        "0cd898bef89c9e8f1915984af5ad655684579a55a664de2738d7113906b32606",
+    ),
+    (
+        "mid-turn-shell-notification/UserPromptSubmit",
+        "d46919e2646dcfa0559bd39a97e2c6b84519cae02ae294827d9d606770e66db2",
+    ),
+    (
+        "queued-notification-after-stop/UserPromptSubmit",
+        "9999516cecc61a67b019fd320afc76b64f4a75e57b41af11fa5115edfbf46211",
+    ),
+    (
+        "mid-turn-agent-message/UserPromptSubmit",
+        "7f262b07bfe34b700d56b9c05a15ac79464e8cd805c704e9d272380b7358da35",
+    ),
+    (
+        "queued-agent-message-after-stop/UserPromptSubmit",
+        "05a7776e083ee71471f54117fc7aff06aabe1d86af111adb69b4019da43ee9ff",
+    ),
 ];
+
+/// The SHA-256 of each prompt the captures typed in the terminal (`chaldea key`), by case
+/// and event: `say pong too` in `mid-turn-typed`, `run date once` in `mid-turn-queued-typed`.
+const TYPED_SHA256: [(&str, &str); 2] = [
+    (
+        "mid-turn-typed/UserPromptSubmit",
+        "1ff200c8a447d365f8b5969193e7aa07962993703d09291a588b0741d3d22e99",
+    ),
+    (
+        "mid-turn-queued-typed/UserPromptSubmit",
+        "da54b85029d373b8b7700a545d2a02760aa4f47a739650a2467d71ac51d9ca5e",
+    ),
+];
+
+/// The prompt that opened `mid-turn-task-notification` and `mid-turn-shell-notification`.
+const MID_TURN_SHELL: &str = "Capture test, follow exactly. 1) Start `sleep 10` with the Bash \
+     tool using run_in_background: true. 2) Then run `sleep 5` in the foreground with Bash, as \
+     8 separate Bash calls one after another (not in parallel, not combined). 3) Then reply \
+     with the single word done. Do nothing else.\n";
 
 fn corpus() -> Vec<(&'static str, String)> {
     let lit = |c: &'static str, t: &str| (c, t.to_owned());
@@ -196,6 +242,42 @@ fn corpus() -> Vec<(&'static str, String)> {
              your turn by replying with the single word started. Do not wait for it.",
         ),
         lit("send-during-subagent", "Reply with exactly the word pong."),
+        ("mid-turn-task-notification", MID_TURN_SHELL.to_owned()),
+        ("mid-turn-shell-notification", MID_TURN_SHELL.to_owned()),
+        lit(
+            "mid-turn-agent-message",
+            "Capture test, follow exactly. 1) Use the Agent tool with run_in_background: true \
+             and subagent_type general-purpose, telling the subagent only: \"Run `date` once \
+             with Bash, then finish.\" 2) Then run `sleep 5` in the foreground with Bash, as 8 \
+             separate Bash calls one after another (not in parallel, not combined). 3) Then \
+             reply with the single word done. Do nothing else.\n",
+        ),
+        lit(
+            "mid-turn-typed",
+            "Capture test, follow exactly. 1) Run `sleep 5` in the foreground with Bash, as 8 \
+             separate Bash calls one after another (not in parallel, not combined). 2) Then \
+             reply with the single word done. Do nothing else.\n",
+        ),
+        lit(
+            "mid-turn-queued-typed",
+            "Capture test, follow exactly. 1) Run `sleep 3` once in the foreground with Bash. \
+             2) Then, with no further tool calls, write a plain-text essay of about 400 words \
+             on the history of the pencil as your final answer.\n",
+        ),
+        lit(
+            "queued-notification-after-stop",
+            "Capture test, follow exactly. 1) Start `sleep 6` with the Bash tool using \
+             run_in_background: true. 2) Then, with no further tool calls, write a plain-text \
+             essay of about 600 words on the history of the pencil as your final answer.\n",
+        ),
+        lit(
+            "queued-agent-message-after-stop",
+            "Capture test, follow exactly. 1) Use the Agent tool with run_in_background: true \
+             and subagent_type general-purpose, telling the subagent only: \"Run `sleep 5` \
+             once with Bash, then finish.\" 2) Then, with no further tool calls, write a \
+             plain-text essay of about 600 words on the history of the pencil as your final \
+             answer.\n",
+        ),
     ]
 }
 

@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "Capture test, follow exactly. 1) Run `sleep 5` in the foreground with Bash, as 8 separate Bash calls one after another (not in parallel, not combined). 2) Then reply with the single word done. Do nothing else."
+    }
+  },
+  "events": [],
+  "sent": "Capture test, follow exactly. 1) Run `sleep 5` in the foreground with Bash, as 8 separate Bash calls one after another (not in parallel, not combined). 2) Then reply with the single word done. Do nothing else.\n",
+  "expected_prompt": "Capture test, follow exactly. 1) Run `sleep 5` in the foreground with Bash, as 8 separate Bash calls one after another (not in parallel, not combined). 2) Then reply with the single word done. Do nothing else.",
+  "route": "interpret"
+}
