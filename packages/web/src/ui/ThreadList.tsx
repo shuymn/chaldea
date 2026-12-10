@@ -46,7 +46,7 @@ function Row(props: {
         className="block w-full px-3 py-2 text-start hover:bg-neutral-100 aria-[current=true]:bg-neutral-200 dark:hover:bg-neutral-800 dark:aria-[current=true]:bg-neutral-700"
       >
         <span className="flex flex-wrap items-baseline gap-x-2">
-          <span className="font-semibold" dir="auto">
+          <span className="font-semibold" dir="auto" title={info.name === null ? info.cwd : undefined}>
             {info.name !== null ? `@${info.name}` : sub}
           </span>
           {line.chip !== null && (
@@ -64,9 +64,11 @@ function Row(props: {
         <span className="block break-words text-sm" dir="auto" data-line="">
           {line.line}
         </span>
-        <span className="block truncate text-sm" dir="auto" title={info.cwd}>
-          {sub}
-        </span>
+        {info.name !== null && (
+          <span className="block truncate text-sm" dir="auto" title={info.cwd}>
+            {sub}
+          </span>
+        )}
         {view.retrying && <span className="block text-sm italic">reads failing, retrying</span>}
       </button>
       {answer !== null && (

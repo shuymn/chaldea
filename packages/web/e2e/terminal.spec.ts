@@ -11,7 +11,7 @@
 import type { Browser, Page, Request, Route } from "@playwright/test";
 
 import { COMPOSITION_WINDOW_MS } from "../src/ui/keys";
-import { clickRow, composer, Daemon, deadline, echoOf, expect, openGate, openLink, openThread, REPLY_MS, SILENCE_MS, selectThread, test } from "./harness";
+import { clickRow, composer, Daemon, deadline, echoOf, expect, openGate, openLink, openThread, REPLY_MS, SILENCE_MS, selectThread, showList, test } from "./harness";
 import {
   attachTap,
   continueButton,
@@ -363,7 +363,9 @@ test("late_ticket", async ({ daemon, reports, page }, info) => {
   });
   expect(ticket.existingResponse() === null && ticket.failure() === null, "the ticket request ended before the switch").toBe(true);
   if (narrow) {
-    await page.getByRole("region", { name: "Attention" }).getByRole("button", { name: "Answer in terminal" }).click();
+    // Under 48rem the list shows only after leaving the terminal surface.
+    await showList(page);
+    await page.locator(`li[data-thread="${b}"]`).getByRole("button", { name: "Answer" }).click();
     await expect(page.locator(`li[data-thread="${b}"] [aria-current]`)).toHaveCount(1);
   } else {
     await clickRow(page, b, by);

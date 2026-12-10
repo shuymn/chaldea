@@ -13,7 +13,7 @@ import { commandLine, commandPosts, expect, openThread, REPLY_MS, SILENCE_MS, te
 import { drawn, enterTerminal, openTerminal, operating } from "./terminal";
 
 const actions = (page: Page) => page.getByRole("region", { name: "Thread actions" });
-const banner = (page: Page) => page.getByRole("region", { name: "Attention" });
+const stripCard = (page: Page, card: string) => page.locator(`[data-live-strip] [data-card="${card}"]`);
 const dialog = (page: Page) => page.getByRole("dialog", { name: "Mark the CLI ready?" });
 
 /** A thread whose CLI holds a permission dialog, and its one open card. */
@@ -27,7 +27,7 @@ async function carded(daemon: Daemon, reports: Parameters<typeof drawn>[1]) {
 /** Opens the Mark ready dialog once the page shows `card`, and checks it lists that card. */
 async function askReady(page: Page, card: string) {
   // The dialog pins the cards the page holds when it opens: wait until the card is shown.
-  await expect(banner(page).locator(`[data-card="${card}"]`)).toBeVisible();
+  await expect(stripCard(page, card)).toHaveCount(1);
   await enterTerminal(page);
   await actions(page).getByRole("button", { name: "Mark ready" }).click();
   await expect(dialog(page)).toBeVisible();
@@ -58,7 +58,7 @@ test("dismiss_confirm", async ({ daemon, reports, page }) => {
     es.some((e) => e.kind === "approval_resolved" && e.payload.approval_id === card && e.payload.outcome === "superseded"),
   ).toBe(true);
   // The card leaves the page with its stream's `approval_resolved`.
-  await expect(banner(page).locator(`[data-card="${card}"]`)).toHaveCount(0);
+  await expect(stripCard(page, card)).toHaveCount(0);
 });
 
 test("dismiss_cancel", async ({ daemon, reports, page }) => {
@@ -73,5 +73,6 @@ test("dismiss_cancel", async ({ daemon, reports, page }) => {
   expect(readies).toEqual([]);
   const es = await daemon.events(thread);
   expect(es.some((e) => e.kind === "approval_resolved")).toBe(false);
-  await expect(banner(page).locator(`[data-card="${card}"]`)).toBeVisible();
+  await page.getByRole("button", { name: "Back to conversation" }).click();
+  await expect(stripCard(page, card)).toBeVisible();
 });

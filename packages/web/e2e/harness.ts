@@ -138,8 +138,8 @@ export async function selectThread(page: Page, thread: string, ms = 20_000): Pro
 
 /**
  * Clicks `thread`'s row until it is the selected one, by `by`; each click is capped by the
- * time left. A banner that mounts above the list between the click's mousedown and mouseup
- * moves the row from under the pointer: the click reaches no row, yet Playwright's click
+ * time left. A row that changes group between the click's mousedown and mouseup moves from
+ * under the pointer: the click reaches no row, yet Playwright's click
  * resolves (it checks the hit target on the first qualifying pointer event only). Selecting
  * the selected row again keeps the selection and its timeline (the dispatch still runs the
  * sync scheduler, src/sync/reducer.ts), so a retry is safe.
