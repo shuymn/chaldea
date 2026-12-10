@@ -105,10 +105,10 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
   const skip = notice
     ? { href: "#main", text: "Skip to the notice" }
     : terminal
-    ? { href: "#terminal-heading", text: "Skip to the terminal" }
-    : selected !== null && shownPane === "thread"
-      ? { href: "#conversation-heading", text: "Skip to the conversation" }
-      : { href: "#threads-heading", text: "Skip to the threads" };
+      ? { href: "#terminal-heading", text: "Skip to the terminal" }
+      : selected !== null && shownPane === "thread"
+        ? { href: "#conversation-heading", text: "Skip to the conversation" }
+        : { href: "#threads-heading", text: "Skip to the threads" };
   return (
     <div className="page">
       <a href={skip.href} className="skip-link">
