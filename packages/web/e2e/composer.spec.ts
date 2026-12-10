@@ -27,6 +27,7 @@ import {
   statusOf,
   test,
 } from "./harness";
+import { enterTerminal } from "./terminal";
 
 const sendSlot = (thread: string) => `send:${thread}`;
 
@@ -167,7 +168,7 @@ test("offline_locks", async ({ daemon, page }) => {
   await daemon.stop();
   await expect(statusOf(page)).toHaveText("offline", { timeout: 20_000 });
   await expect(sendButton(page)).toBeDisabled();
-  await expect(page.getByRole("button", { name: "Start thread" })).toBeDisabled();
+  await expect(page.locator("details.spawn").getByRole("button", { name: "Start thread", includeHidden: true })).toBeDisabled();
   await composer(page).press("Control+Enter");
   await composer(page).press("Enter");
   // The reducer refused them with a notice, posting nothing.
@@ -217,7 +218,9 @@ test("catch_up_after_hello", async ({ daemon, page }) => {
   await expect(sendButton(page)).toBeDisabled();
   await expect(page.getByText("Commands wait until this thread is caught up.")).toBeVisible();
   // Stop uses the latest valid copy.
+  await enterTerminal(page);
   await expect(page.getByRole("region", { name: "Thread actions" }).getByRole("button", { name: "Stop" })).toBeEnabled();
+  await page.getByRole("button", { name: "Back to conversation" }).click();
   await reads.release();
   await expect(sendButton(page)).toBeEnabled({ timeout: 20_000 });
 
@@ -227,6 +230,7 @@ test("catch_up_after_hello", async ({ daemon, page }) => {
   tap.drop();
   await expect.poll(() => reads.held.length, { timeout: 20_000 }).toBeGreaterThan(0);
   await expect(sendButton(page)).toBeDisabled();
+  await enterTerminal(page);
   await page.getByRole("region", { name: "Thread actions" }).getByRole("button", { name: "Stop" }).click();
   await page.getByRole("dialog", { name: "Stop this launch?" }).getByRole("button", { name: "Stop" }).click();
   await expect(commandLine(page, `launch:${thread}`)).toContainText("stopped, death confirmed", { timeout: 45_000 });

@@ -15,11 +15,13 @@ import {
   inputsOf,
   linesHooked,
   openLink,
+  openSpawn,
   REPLY_MS,
   selectThread,
   statusOf,
   test,
 } from "./harness";
+import { enterTerminal } from "./terminal";
 
 const SPENT = "This link is spent or expired";
 
@@ -85,7 +87,7 @@ test("request_policy", async ({ daemon, page }) => {
 
   await openLink(page, await daemon.pairUrl());
   await selectThread(page, thread);
-  await expect(page.locator("main ol").getByText("policy check").first()).toBeVisible();
+  await expect(page.locator("[data-window-hi]").getByText("policy check").first()).toBeVisible();
   await expect(statusOf(page)).toHaveText("live");
   // Every command the page has, through its own controls (W2-12).
   test.setTimeout(150_000);
@@ -106,6 +108,7 @@ test("request_policy", async ({ daemon, page }) => {
   await daemon.waitInputs(thread, (is) => is[1]?.state === "cancelled");
   await caughtUpWith(page, daemon, thread);
   // ready, stop, resume.
+  await enterTerminal(page);
   await actions.getByRole("button", { name: "Mark ready" }).click();
   await page.getByRole("dialog", { name: "Mark the CLI ready?" }).getByRole("button", { name: "Mark ready" }).click();
   await expect(line(`ready:${thread}`)).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
@@ -120,6 +123,7 @@ test("request_policy", async ({ daemon, page }) => {
     return second != null && es.some((e) => e.kind === "readiness_observed" && e.launch_id === second);
   });
   // input_resolve on an unconfirmed input (two lines, `sent`, then a stop).
+  await page.getByRole("button", { name: "Back to conversation" }).click();
   await sendText("line one\nline two");
   const sentOne = inputsOf(await daemon.waitEvents(thread, linesHooked(2), 25_000))[2]!;
   await daemon.chaldea(["stop", thread]);
@@ -127,6 +131,7 @@ test("request_policy", async ({ daemon, page }) => {
   await row(sentOne.id).getByRole("button", { name: "Dismiss" }).click();
   await daemon.waitInputs(thread, (is) => is[2]?.state === "dismissed");
   // spawn from the form.
+  await openSpawn(page);
   await page.getByLabel("Working directory (absolute path)").fill(join(daemon.root));
   await page.getByRole("button", { name: "Start thread" }).click();
   await expect(line("spawn")).toHaveAttribute("data-phase", "settled", { timeout: 45_000 });

@@ -18,6 +18,7 @@ import {
   drawn,
   type Frame,
   holdRequests,
+  enterTerminal,
   latchOf,
   openTerminal,
   operate,
@@ -103,6 +104,7 @@ for (const failing of ["chunk", "wasm"] as const) {
     });
     const thread = await openGate(daemon);
     await openThread(page, daemon, thread);
+    await enterTerminal(page);
     await terminalButton(page).click();
     await expect(page.getByText("The terminal could not load.")).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole("button", { name: "Reload" })).toBeVisible();
@@ -343,6 +345,7 @@ test("late_ticket", async ({ daemon, page }) => {
   // Taken before the click, so before the ticket fetch and its own 10 s timeout (src/http.ts)
   // start: the switch and its abort come within 8 s of it, so the abort is the switch's.
   const by = deadline(8_000);
+  await enterTerminal(page);
   await terminalButton(page).click();
   await asked;
   await expect(view(page)).toHaveAttribute("data-phase", "connecting");
@@ -458,7 +461,7 @@ test("layout_390", async ({ daemon, reports, page }, info) => {
   await expect(picker).toBeVisible();
   const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
   expect(fits, "the page scrolls horizontally").toBe(true);
-  for (const c of [terminalButton(page), operate(page), redrawButton(page), composer(page), picker]) {
+  for (const c of [terminalButton(page), operate(page), redrawButton(page), picker]) {
     await c.scrollIntoViewIfNeeded();
     const b = (await c.boundingBox())!;
     expect(b.x).toBeGreaterThanOrEqual(0);
@@ -539,12 +542,14 @@ test("terminal_ime_enter", async ({ daemon, reports, page }) => {
   await expect.poll(() => received(echo)).toContain(want);
 });
 
-test("terminal_ime_enter_delayed_load", async ({ daemon, page, browserName }) => {
+test("terminal_ime_enter_delayed_load", async ({ daemon, page, browserName }, info) => {
+  test.skip(info.project.name.endsWith("-390"), "the composer and the terminal show together from 75rem only");
   // The terminal chunk held while the composer has an active composition: when it loads, the
   // composition goes on and focus stays in the composer.
   const hold = await holdRequests(page, /\/assets\/TerminalView-.*\.js$/);
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
+  await enterTerminal(page);
   await terminalButton(page).click();
   await hold.requested;
   await composer(page).focus();
@@ -691,6 +696,7 @@ for (const held of ["chunk", "wasm"] as const) {
     const hold = await holdRequests(page, held === "chunk" ? /\/assets\/TerminalView-.*\.js$/ : /\/assets\/ghostty-vt-.*\.wasm$/);
     const thread = await openGate(daemon);
     await openThread(page, daemon, thread);
+    await enterTerminal(page);
     await terminalButton(page).click();
     await hold.requested;
     // Re-pairing in another tab while the view loads: the open gesture's generation is retired.
@@ -719,6 +725,7 @@ test("close_while_loading", async ({ daemon, page }) => {
   const hold = await holdRequests(page, /\/assets\/TerminalView-.*\.js$/);
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
+  await enterTerminal(page);
   const button = terminalButton(page);
   await button.click();
   await hold.requested;
@@ -820,6 +827,7 @@ test("wasm_redirect_refused", async ({ daemon, page, browserName }) => {
   );
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
+  await enterTerminal(page);
   await terminalButton(page).click();
   await expect(view(page).locator("[data-terminal-status]")).toHaveText("The terminal could not load.", { timeout: 20_000 });
   expect(followed).toEqual([]);
@@ -833,7 +841,7 @@ test("composition_focus_reset", async ({ daemon, page }) => {
   await page.locator(".terminal-mount textarea").evaluate((ta) => {
     ta.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
   });
-  await composer(page).focus();
+  await page.getByRole("button", { name: "Back to conversation" }).focus();
   await tapTerminal(page);
   // Back in the terminal, Enter is a plain key again: both guards were reset.
   await page.keyboard.press("Enter");
@@ -922,6 +930,7 @@ test("close_before_ticket", async ({ daemon, page }) => {
   const tap = await attachTap(page);
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
+  await enterTerminal(page);
   await terminalButton(page).click();
   await asked;
   await terminalButton(page).click();

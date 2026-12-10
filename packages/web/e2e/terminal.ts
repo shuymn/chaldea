@@ -107,8 +107,18 @@ export const continueButton = (page: Page) => view(page).getByRole("button", { n
 /** The selected thread's terminal button ("Open terminal" / "Close terminal"). */
 export const terminalButton = (page: Page) => page.getByRole("button", { name: /^(Open|Close) terminal$/ });
 
-/** Opens the selected thread's terminal and waits until the view is attached. */
+/** The selected thread's terminal surface (thread actions, the terminal disclosure, Events). */
+export const terminalSurface = (page: Page) => page.locator('[data-surface="terminal"]');
+
+/** Shows the selected thread's terminal surface through the conversation's "Terminal" button. */
+export async function enterTerminal(page: Page): Promise<void> {
+  if ((await terminalSurface(page).count()) === 0) await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await expect(terminalSurface(page)).toBeVisible();
+}
+
+/** Enters the terminal surface, opens the selected thread's terminal, and waits until the view is attached. */
 export async function openTerminal(page: Page): Promise<void> {
+  await enterTerminal(page);
   await terminalButton(page).click();
   await expect(view(page)).toHaveAttribute("data-phase", "live", { timeout: 20_000 });
 }

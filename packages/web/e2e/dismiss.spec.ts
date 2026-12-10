@@ -10,7 +10,7 @@ import type { Page } from "@playwright/test";
 
 import type { Daemon } from "./daemon";
 import { commandLine, commandPosts, expect, openThread, REPLY_MS, SILENCE_MS, test } from "./harness";
-import { drawn, openTerminal, operating } from "./terminal";
+import { drawn, enterTerminal, openTerminal, operating } from "./terminal";
 
 const actions = (page: Page) => page.getByRole("region", { name: "Thread actions" });
 const banner = (page: Page) => page.getByRole("region", { name: "Attention" });
@@ -28,6 +28,7 @@ async function carded(daemon: Daemon, reports: Parameters<typeof drawn>[1]) {
 async function askReady(page: Page, card: string) {
   // The dialog pins the cards the page holds when it opens: wait until the card is shown.
   await expect(banner(page).locator(`[data-card="${card}"]`)).toBeVisible();
+  await enterTerminal(page);
   await actions(page).getByRole("button", { name: "Mark ready" }).click();
   await expect(dialog(page)).toBeVisible();
   await expect(dialog(page)).toContainText("Confirming closes these permission cards in Chaldea only.");

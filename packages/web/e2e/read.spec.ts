@@ -5,7 +5,23 @@ import { join } from "node:path";
 
 import type { Page } from "@playwright/test";
 
-import { caughtUpWith, clickRow, exitUnconfirmed, expect, linesHooked, openLink, selectThread, shownSeqs, statusOf, test, untilShown } from "./harness";
+import {
+  caughtUpWith,
+  clickRow,
+  eventRows,
+  exitUnconfirmed,
+  expect,
+  linesHooked,
+  openEvents,
+  openLink,
+  openSpawn,
+  selectThread,
+  shownSeqs,
+  statusOf,
+  test,
+  untilShown,
+} from "./harness";
+import { enterTerminal } from "./terminal";
 
 test("generic_rows", async ({ daemon, page }) => {
   const { thread } = await daemon.spawnThread({ prompt: "typed neighbour" });
@@ -38,7 +54,8 @@ test("generic_rows", async ({ daemon, page }) => {
   await openLink(page, await daemon.pairUrl());
   await clickRow(page, thread);
   await untilShown(page, events.at(-1)!.seq);
-  const row = (seq: number) => page.locator("main ol > li").filter({ has: page.getByText(`#${seq}`, { exact: true }) });
+  await openEvents(page);
+  const row = (seq: number) => eventRows(page).filter({ has: page.getByText(`#${seq}`, { exact: true }) });
   for (const [seq, kind] of [
     [unknownKind, "artifact_diff"],
     [newerSchema, "session_bound"],
@@ -49,7 +66,7 @@ test("generic_rows", async ({ daemon, page }) => {
   }
   await expect(row(typed[0]!).locator("span.font-semibold")).toHaveText("launch reserved");
   await expect(row(typed[1]!).locator("span.font-semibold")).toHaveText("user");
-  await expect(page.locator("main ol > li")).toHaveCount(events.length);
+  await expect(eventRows(page)).toHaveCount(events.length);
   // The page kept the stream: no failure, no retry.
   await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
   await expect(statusOf(page)).toHaveText("live");
@@ -97,6 +114,7 @@ test("offline_then_catch_up", async ({ daemon, page }) => {
   await clickRow(page, thread);
   await untilShown(page, head);
   await expect(statusOf(page)).toHaveText("live");
+  await openEvents(page);
   const shown = await shownSeqs(page);
   const lo = shown[0]!;
   expect(lo).toBeGreaterThan(1);
@@ -147,7 +165,7 @@ test("offline_then_catch_up", async ({ daemon, page }) => {
   // History before the window still loads, one page of up to 100 events per "Older". How
   // many events the sends produced depends on how fast FakeCli took them, so the number of
   // pages does too.
-  const firstRow = page.locator("main ol > li").first().locator("span").first();
+  const firstRow = eventRows(page).first().locator("span").first();
   for (let first = lo; first > 1; ) {
     await page.getByRole("button", { name: "Older", exact: true }).click();
     first = Math.max(1, first - 100);
@@ -163,7 +181,8 @@ function range(from: number, to: number): number[] {
 
 test("layout_390", async ({ daemon, page }) => {
   test.setTimeout(120_000);
-  // Long unbroken text in every field the list and the timeline show, and a closed row.
+  // Long unbroken text in every field the list, the conversation, and Events show, and a
+  // closed row. Under 48rem each surface shows alone, so each is checked while shown.
   const cwd = join(daemon.root, `a-directory-name-without-any-break-${"x".repeat(120)}`);
   const { thread } = await daemon.spawnThread({ cwd, prompt: `unbroken-${"y".repeat(300)}` });
   await daemon.waitEvents(thread, (es) => es.some((e) => e.kind === "user_message"));
@@ -172,39 +191,49 @@ test("layout_390", async ({ daemon, page }) => {
   await daemon.chaldea(["close", closed]);
   await openLink(page, await daemon.pairUrl());
   await expect(page.locator(`li[data-thread="${closed}"]`).getByText("closed", { exact: true })).toBeVisible();
-  await clickRow(page, thread);
-  await expect(page.locator("main ol").getByText(/^unbroken-/).first()).toBeVisible();
   await expect(statusOf(page)).toHaveText("live");
+  const noScroll = () =>
+    page.evaluate(() => ({
+      doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      body: document.body.scrollWidth - document.body.clientWidth,
+    }));
 
-  const overflow = await page.evaluate(() => ({
-    doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    body: document.body.scrollWidth - document.body.clientWidth,
-  }));
-  expect(overflow, "horizontal scroll").toEqual({ doc: 0, body: 0 });
-
-  // Every field of the list rows and of the timeline, present.
+  // The list: every field of the rows, present, and the new-thread form.
   const row = page.locator(`li[data-thread="${thread}"]`);
   await expect(row.getByText("claude", { exact: true })).toHaveCount(1);
   await expect(row.getByText(cwd)).toHaveCount(1);
   await expect(row.getByText(/ · task /)).toHaveCount(1);
+  await openSpawn(page);
+  expect(await noScroll(), "horizontal scroll").toEqual({ doc: 0, body: 0 });
+  // Each of them, and each of their parts, is rendered visible (not `visibility: hidden`,
+  // not transparent), lies inside the viewport, and shows its whole content: no box past
+  // either edge, no block narrower than what it holds.
+  expect(await clipped(page, "[data-status], li[data-thread], details.spawn")).toEqual([]);
+
+  // The conversation: header, messages, composer.
+  await clickRow(page, thread);
+  await expect(page.locator("[data-window-hi]").getByText(/^unbroken-/).first()).toBeVisible();
+  expect(await noScroll(), "horizontal scroll").toEqual({ doc: 0, body: 0 });
+  expect(await clipped(page, ".surface-conversation > header > :not(.back-to-list), [data-window-hi] li, form[aria-label='Composer']")).toEqual([]);
+
+  // Events on the terminal surface: every row and its parts, and the window controls.
+  await openEvents(page);
+  const events = page.locator("[data-events]");
   for (const name of ["Older", "Newer", "Jump to latest"]) {
-    await expect(page.getByRole("button", { name, exact: true })).toHaveCount(1);
+    await expect(events.getByRole("button", { name, exact: true })).toHaveCount(1);
   }
-  const rows = page.locator("main ol > li");
+  const rows = eventRows(page);
   const n = await rows.count();
   expect(n).toBeGreaterThan(0);
   for (const part of ["p:first-child > span:first-child", "time", "span.font-semibold"]) {
     await expect(rows.locator(part), part).toHaveCount(n);
   }
+  expect(await noScroll(), "horizontal scroll").toEqual({ doc: 0, body: 0 });
+  expect(await clipped(page, ".surface-terminal > header, #timeline-heading, [data-events] [role='group'], [data-events] ol > li")).toEqual([]);
 
-  // Each of them, and each of their parts, is rendered visible (not `visibility: hidden`,
-  // not transparent), lies inside the viewport, and shows its whole content: no box past
-  // either edge, no block narrower than what it holds.
-  expect(await clipped(page, "[data-status], li[data-thread], #timeline-heading, [role='group'], main ol > li")).toEqual([]);
-
-  // W2-12: the composer, the inputs, the attention banner, and both dialogs fit too. An
-  // input goes `unconfirmed` (two lines, `sent`, then a stop), and a resumed launch makes
-  // Stop and Mark ready available.
+  // W2-12: the composer, the inputs, the attention banner, the thread actions, and both
+  // dialogs fit too. An input goes `unconfirmed` (two lines, `sent`, then a stop), and a
+  // resumed launch makes Stop and Mark ready available.
   const { thread: busy } = await daemon.spawnThread({ cwd: join(daemon.root, `busy-${"w".repeat(120)}`) });
   await daemon.waitEvents(busy, (es) => es.some((e) => e.kind === "readiness_observed"));
   await daemon.chaldea(["send", busy, `first-line-${"v".repeat(200)}\nsecond line`]);
@@ -218,11 +247,14 @@ test("layout_390", async ({ daemon, page }) => {
   );
   await expect(page.getByRole("region", { name: "Attention" })).toBeVisible();
   await page.getByLabel("Message", { exact: true }).fill(`unbroken-draft-${"u".repeat(300)}`);
+  await expect(page.locator("[data-live-strip] section[aria-labelledby='inputs-heading']")).toBeVisible();
+  expect(await noScroll(), "horizontal scroll").toEqual({ doc: 0, body: 0 });
+  expect(await clipped(page, "section[aria-label='Attention'], [data-live-strip], form[aria-label='Composer']")).toEqual([]);
+  await enterTerminal(page);
   const actions = page.getByRole("region", { name: "Thread actions" });
   await expect(actions.getByRole("button", { name: "Mark ready" })).toBeEnabled({ timeout: 20_000 });
-  const parts = "section[aria-label='Attention'], section[aria-label='Thread actions'], section[aria-labelledby='inputs-heading'], form[aria-label='Composer']";
-  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
-  expect(await clipped(page, parts)).toEqual([]);
+  expect(await noScroll(), "horizontal scroll").toEqual({ doc: 0, body: 0 });
+  expect(await clipped(page, "section[aria-label='Thread actions']")).toEqual([]);
   for (const [button, name] of [
     ["Mark ready", "Mark the CLI ready?"],
     ["Stop", "Stop this launch?"],
