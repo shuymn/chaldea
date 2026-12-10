@@ -48,7 +48,7 @@ Three surfaces each scroll by themselves: the list, the selected thread's conver
 
 - **List**: agent, cwd, axes, attention, closed.
 - **Conversation**: the header names the thread and, on one truncated line, `agent · <last segment of cwd>`, with the full path as its title. From the window, user and agent messages, task reports with a summary, permission requests, and launch exits, newest at the bottom; consecutive recorded tool entries (hidden kinds between them do not split them) fold into one expandable line counting distinct tool ids, and a fold the owner expanded stays expanded when a page adds entries at either end. The live strip (the thread's inputs, from its copy, so they work whatever part of the history is shown) and the composer sit below it. It is not a live region.
-- **Scroll**: once per window, after its tail arrives and the conversation is shown, it shows its end without moving focus; an event arriving or the area resizing while the end is in view keeps it in view, otherwise the position holds and "Jump to latest" shows. "Load older" and "Load newer" keep the item being read (an entry of an expanded fold included) at its offset unless the cap removed it; §5 "Conversation scroll limits" lists the exceptions.
+- **Scroll**: once per window, after its tail arrives, the conversation shows its end without moving focus; an event arriving while the end is in view keeps it in view, otherwise the position holds and "Jump to latest" shows. "Load older" and "Load newer" keep the item being read (an entry of an expanded fold included) at its offset unless the cap removed it; §5 "Conversation scroll limits" lists the exceptions.
 - **Events**, on the terminal surface (Terminal → Events): every event of the window in `seq` order with the window controls.
 
 ## 3. Decisions
@@ -100,8 +100,9 @@ All reversible.
 - **Conversation scroll limits** (accepted, not handled):
   - When the window is at its cap and an event arrives while the owner reads away from the end, the rendered content removed from the front shifts the position by its height (none, one or several items), and a trim of a window that started at the first event also shows "Load older" above the history, which shifts the item down.
   - "Load older" keeps the reading position when the browser can scroll to the offset that keeps the item being read where it was. The scroll is clamped, and the item moves, when the content below the item is shorter than the area below it, or when the needed offset is before the start.
-  - When paging at the cap, "Load older" or "Load newer" can show or hide "Jump to latest" below the conversation without moving any visible item; only that resizes the conversation area (the detached notice is inside it), and the resize that follows can scroll to the end, because the end was last seen in view.
-  - An event that arrives in the same frame as a scroll away from the end can still pull the view back to the end.
+  - A conversation whose tail arrives while its surface is hidden scrolls to the end when the surface is next rendered; a reveal by CSS alone (a window resize across a breakpoint) does not trigger it.
+  - When the conversation's area shrinks (the composer or the input list grows, the banner appears), the end can leave the view; scrolling or "Jump to latest" returns to it.
+  - The end counts as in view until the end marker's observer reports that it left (at the earliest the frame after the scroll), so an event that arrives in between can still pull the view back to the end.
   - An expanded tool fold closes when a capped update removes both ends of the range it had when it was opened, even if entries in between remain. After the daemon's database is replaced (a new epoch), a fold that contains either end of a remembered range shows as open.
 - **Answer on an ended attempt**: `docs/design/t2-terminal.md` §2.2 "Ended".
 
