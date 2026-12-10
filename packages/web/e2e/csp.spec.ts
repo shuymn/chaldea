@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import type { Page } from "@playwright/test";
 
-import { caughtUpWith, eventRows, expect, inputsOf, openEvents, openLink, REPLY_MS, selectThread, statusOf, test } from "./harness";
+import { caughtUpWith, eventRows, expect, inputsOf, openEvents, openLink, REPLY_MS, selectThread, statusOf, test, windowHi } from "./harness";
 import { enterTerminal, openTerminal } from "./terminal";
 
 declare global {
@@ -40,7 +40,7 @@ test("csp_clean", async ({ daemon, page }) => {
   const { thread } = await daemon.spawnThread({ prompt });
   await openLink(page, await daemon.pairUrl());
   await selectThread(page, thread);
-  await expect(page.locator("[data-window-hi]").getByText(prompt).first()).toBeVisible();
+  await expect(windowHi(page).getByText(prompt).first()).toBeVisible();
   // Typed rows: the page decoded the events with the validators under this CSP.
   await openEvents(page);
   const timeline = eventRows(page);

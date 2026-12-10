@@ -175,7 +175,6 @@ test("offline_locks", async ({ daemon, page }) => {
   await expect(page.locator("[data-last-command]")).toContainText("Send: not sent — the page is not live.");
   expect(posts).toEqual([]);
   expect(await composer(page).inputValue()).toMatch(/^kept while offline/);
-  // The new-thread form, opened (from the list under 48rem), is locked too.
   await openSpawn(page);
   await expect(page.getByRole("button", { name: "Start thread" })).toBeDisabled();
 });

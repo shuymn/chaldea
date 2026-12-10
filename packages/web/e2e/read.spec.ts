@@ -1,6 +1,5 @@
 // The read path against the daemon: generic rows (W1-8), the restart (W1-3, W1-12), and the
-// 390 × 844 layout (W1-4, and W2-12 for the composer, inputs, banner, and dialogs), across
-// the width and, with `vertical_fit_390`, the height.
+// 390 × 844 layout (W1-4, W2-12).
 
 import { join } from "node:path";
 
@@ -10,6 +9,7 @@ import {
   caughtUpWith,
   clickRow,
   composer,
+  type Daemon,
   eventRows,
   exitUnconfirmed,
   expect,
@@ -24,6 +24,7 @@ import {
   statusOf,
   test,
   untilShown,
+  windowHi,
 } from "./harness";
 import { enterTerminal } from "./terminal";
 
@@ -185,8 +186,6 @@ function range(from: number, to: number): number[] {
 
 test("layout_390", async ({ daemon, page }) => {
   test.setTimeout(120_000);
-  // Long unbroken text in every field the list, the conversation, and Events show, and a
-  // closed row. Under 48rem each surface shows alone, so each is checked while shown.
   const cwd = join(daemon.root, `a-directory-name-without-any-break-${"x".repeat(120)}`);
   const { thread } = await daemon.spawnThread({ cwd, prompt: `unbroken-${"y".repeat(300)}` });
   await daemon.waitEvents(thread, (es) => es.some((e) => e.kind === "user_message"));
@@ -202,31 +201,24 @@ test("layout_390", async ({ daemon, page }) => {
       body: document.body.scrollWidth - document.body.clientWidth,
     }));
 
-  // The list: every field of the rows, present, and the new-thread form.
   const row = page.locator(`li[data-thread="${thread}"]`);
   await expect(row.getByText("claude", { exact: true })).toHaveCount(1);
   await expect(row.getByText(cwd)).toHaveCount(1);
   await expect(row.getByText(/ · task /)).toHaveCount(1);
   await openSpawn(page);
   expect(await noScroll(), "horizontal scroll").toEqual({ doc: 0, body: 0 });
-  // Each of them, and each of their parts, is rendered visible (not `visibility: hidden`,
-  // not transparent), lies inside the viewport, and shows its whole content: no box past
-  // either edge, no block narrower than what it holds.
   expect(await clipped(page, "[data-status], li[data-thread], details.spawn")).toEqual([]);
 
-  // The conversation: header, messages, composer.
   await clickRow(page, thread);
-  await expect(page.locator("[data-window-hi]").getByText(/^unbroken-/).first()).toBeVisible();
+  await expect(windowHi(page).getByText(/^unbroken-/).first()).toBeVisible();
   expect(await noScroll(), "horizontal scroll").toEqual({ doc: 0, body: 0 });
   expect(await clipped(page, ".surface-conversation > header > :not(.back-to-list), [data-window-hi] li, form[aria-label='Composer']")).toEqual([]);
-  // The header names the directory by its last segment on one line; the full path is its title.
   const where = page.locator(".surface-conversation > header p");
   await expect(where).toHaveText(`claude · a-directory-name-without-any-break-${"x".repeat(120)}`);
   await expect(where).toHaveAttribute("title", cwd);
   const lines = await where.evaluate((p) => p.getBoundingClientRect().height / parseFloat(getComputedStyle(p).lineHeight));
   expect(lines, "the directory line wraps").toBeLessThanOrEqual(1);
 
-  // Events on the terminal surface: every row and its parts, and the window controls.
   await openEvents(page);
   const events = page.locator("[data-events]");
   for (const name of ["Older", "Newer", "Jump to latest"]) {
@@ -241,9 +233,6 @@ test("layout_390", async ({ daemon, page }) => {
   expect(await noScroll(), "horizontal scroll").toEqual({ doc: 0, body: 0 });
   expect(await clipped(page, ".surface-terminal > header, #timeline-heading, [data-events] [role='group'], [data-events] ol > li")).toEqual([]);
 
-  // W2-12: the composer, the inputs, the attention banner, the thread actions, and both
-  // dialogs fit too. An input goes `unconfirmed` (two lines, `sent`, then a stop), and a
-  // resumed launch makes Stop and Mark ready available.
   const { thread: busy } = await daemon.spawnThread({ cwd: join(daemon.root, `busy-${"w".repeat(120)}`) });
   await daemon.waitEvents(busy, (es) => es.some((e) => e.kind === "readiness_observed"));
   await daemon.chaldea(["send", busy, `first-line-${"v".repeat(200)}\nsecond line`]);
@@ -278,13 +267,6 @@ test("layout_390", async ({ daemon, page }) => {
   }
 });
 
-/**
- * The conversation surface's vertical budget at 390 × 844: the page does not scroll, the
- * conversation keeps about three lines with its newest item inside its visible box, the
- * textarea and Send lie inside the viewport, and a card's "Answer in terminal" inside the
- * banner's visible box, with every other scroll container at its top (nothing needs
- * scrolling to reach them).
- */
 async function verticalFit(page: Page): Promise<void> {
   const m = await page.evaluate(() => {
     window.scrollTo(0, 0);
@@ -343,21 +325,22 @@ async function verticalFit(page: Page): Promise<void> {
 
 const strip = (page: Page) => page.locator("[data-live-strip]");
 
-test("vertical_fit_390 (card)", async ({ daemon, page }, info) => {
-  test.skip(!info.project.name.endsWith("-390"), "the 390 px projects");
-  test.setTimeout(120_000);
-  // Everything at once: a working directory of two 120-character components, a permission
-  // card and the turn awaiting it in the banner, 20 cancelled inputs and one queued with the
-  // strip open, and a 40-line draft.
-  const cwd = join(daemon.root, "W".repeat(120), "W".repeat(120));
-  const { thread } = await daemon.spawnThread({ cwd, prompt: "@fake permission-hold" });
-  await daemon.waitEvents(thread, (es) => es.some((e) => e.kind === "approval_requested"));
+async function cancelQueued(daemon: Daemon, thread: string): Promise<void> {
   for (let i = 1; i <= 20; i++) await daemon.chaldea(["send", thread, `queued ${i}`]);
   const queued = (await daemon.waitInputs(thread, (is) => is.filter((x) => x.state === "queued").length === 20)).filter(
     (x) => x.state === "queued",
   );
   for (const i of queued) await daemon.chaldea(["input", "cancel", i.input_id]);
   await daemon.waitInputs(thread, (is) => is.filter((x) => x.state === "cancelled").length === 20);
+}
+
+test("vertical_fit_390 (card)", async ({ daemon, page }, info) => {
+  test.skip(!info.project.name.endsWith("-390"), "the 390 px projects");
+  test.setTimeout(120_000);
+  const cwd = join(daemon.root, "W".repeat(120), "W".repeat(120));
+  const { thread } = await daemon.spawnThread({ cwd, prompt: "@fake permission-hold" });
+  await daemon.waitEvents(thread, (es) => es.some((e) => e.kind === "approval_requested"));
+  await cancelQueued(daemon, thread);
   await daemon.chaldea(["send", thread, `${"Create a.txt and b.txt with touch, then delete them with rm. ".repeat(3)}`]);
   await daemon.waitInputs(thread, (is) => is.some((i) => i.state === "queued"));
   await openThread(page, daemon, thread);
@@ -375,23 +358,15 @@ test("vertical_fit_390 (card)", async ({ daemon, page }, info) => {
 test("vertical_fit_390 (inputs)", async ({ daemon, page }, info) => {
   test.skip(!info.project.name.endsWith("-390"), "the 390 px projects");
   test.setTimeout(120_000);
-  // The closed-gate fixture: every later input queues; 20 of them are cancelled while queued.
   const { thread } = await daemon.spawnThread({ prompt: "first turn" });
   await daemon.waitInputs(thread, (is) => is[0]?.state === "acked");
-  for (let i = 1; i <= 20; i++) await daemon.chaldea(["send", thread, `queued ${i}`]);
-  const queued = (await daemon.waitInputs(thread, (is) => is.filter((x) => x.state === "queued").length === 20)).filter(
-    (x) => x.state === "queued",
-  );
-  for (const i of queued) await daemon.chaldea(["input", "cancel", i.input_id]);
-  await daemon.waitInputs(thread, (is) => is.filter((x) => x.state === "cancelled").length === 20);
+  await cancelQueued(daemon, thread);
   await openThread(page, daemon, thread);
   await caughtUpWith(page, daemon, thread);
-  // 20 completed inputs (the most the strip keeps), the strip opened by hand.
   await expect(strip(page).locator("summary")).toHaveText("Inputs: 0 active, 20 done");
   await openInputs(page);
   await verticalFit(page);
 
-  // An active input opens the strip, and a 40-line draft fills the composer.
   await daemon.chaldea(["send", thread, "still queued"]);
   await expect(strip(page).locator("summary")).toHaveText("Inputs: 1 active, 20 done", { timeout: 20_000 });
   await expect(strip(page).locator("section")).toBeVisible();
@@ -399,11 +374,6 @@ test("vertical_fit_390 (inputs)", async ({ daemon, page }, info) => {
   await verticalFit(page);
 });
 
-/**
- * Every element under `selector` that is not rendered visible (no box, `visibility:
- * hidden`, transparent), lies outside the viewport, or is narrower than what it holds (unless
- * it ends in an ellipsis and has a `title`).
- */
 function clipped(page: Page, selector: string): Promise<string[]> {
   return page.evaluate((selector) => {
     // Both spellings of the options: the current ones and the older ones WebKit may read.

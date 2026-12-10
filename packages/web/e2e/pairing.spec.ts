@@ -20,6 +20,7 @@ import {
   selectThread,
   statusOf,
   test,
+  windowHi,
 } from "./harness";
 import { enterTerminal } from "./terminal";
 
@@ -87,7 +88,7 @@ test("request_policy", async ({ daemon, page }) => {
 
   await openLink(page, await daemon.pairUrl());
   await selectThread(page, thread);
-  await expect(page.locator("[data-window-hi]").getByText("policy check").first()).toBeVisible();
+  await expect(windowHi(page).getByText("policy check").first()).toBeVisible();
   await expect(statusOf(page)).toHaveText("live");
   // Every command the page has, through its own controls (W2-12).
   test.setTimeout(150_000);

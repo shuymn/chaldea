@@ -338,8 +338,6 @@ test("lost_reply_redraw", async ({ daemon, reports, page }) => {
 
 test("late_ticket", async ({ daemon, reports, page }, info) => {
   const a = await openGate(daemon);
-  // Under 48rem the list is hidden behind the terminal surface, so the switch goes through
-  // the banner: "Answer in terminal" on B's card selects B directly.
   const narrow = info.project.name.endsWith("-390");
   const b = narrow ? (await drawn(daemon, reports, "permission-hold")).thread : await openGate(daemon);
   if (narrow) await daemon.waitEvents(b, (es) => es.some((e) => e.kind === "approval_requested"));
@@ -373,7 +371,6 @@ test("late_ticket", async ({ daemon, reports, page }, info) => {
   // Chromium reports `net::ERR_ABORTED`, WebKit `cancelled`.
   await expect.poll(() => failed, { message: "the switch never aborted the ticket request" }).toEqual([expect.stringMatching(/abort|cancel/i)]);
   expect(failedAt < by, "the ticket request failed after the switch's deadline").toBe(true);
-  // A's ticket answers late; B's (the banner's Answer opens B's view) stays held.
   await held[0]!.continue().catch(() => {});
   await page.waitForTimeout(SILENCE_MS);
   expect(tap.opened()).toBe(0);

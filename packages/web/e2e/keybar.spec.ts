@@ -381,8 +381,6 @@ test("refused_key_repeat_toolbar", async ({ daemon, reports, page }) => {
 });
 
 test("answer_left_while_loading", async ({ daemon, reports, page }) => {
-  // "Answer in terminal", then the terminal surface left while its chunk is held: the answer
-  // goes with the surface. An ordinary open afterwards binds no card and the bar asks for one.
   const hold = await holdRequests(page, /\/assets\/TerminalView-.*\.js$/);
   const { thread, card } = await carded(daemon, reports, "permission-hold");
   await openThread(page, daemon, thread);
@@ -484,8 +482,8 @@ async function overlap(page: Page, daemon: Daemon, reports: Reports) {
   await bound(page, daemon, thread, card);
   await page.keyboard.press("Enter");
   await expect.poll(() => answers(echo)).toEqual(["\r"]);
-  // Events open below the bar, as the timeline sat below it before the surfaces: the bar's own
-  // changes during a held press then never clamp the surface's scroll under the pointer.
+  // Events open below the bar: the bar's own changes during a held press then never clamp the
+  // surface's scroll under the pointer.
   await openEvents(page);
   // Records the clicks that reach the key `1`, so each case shows its old gesture did click it.
   await page.evaluate(() => {

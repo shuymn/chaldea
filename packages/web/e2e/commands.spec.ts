@@ -50,7 +50,6 @@ async function closedGate(daemon: Daemon): Promise<string> {
   return thread;
 }
 
-/** The thread actions, on the terminal surface (`enterTerminal` first). */
 const actions = (page: Page) => page.getByRole("region", { name: "Thread actions" });
 const banner = (page: Page) => page.getByRole("region", { name: "Attention" });
 const inputRow = (page: Page, id: string) => page.locator(`section[aria-labelledby="inputs-heading"] li[data-input="${id}"]`);
@@ -523,7 +522,6 @@ test("dialog_keyboard", async ({ daemon, page, browserName }) => {
     }
     await expect(target).toBeFocused();
   };
-  // From the thread row, by keyboard only: the row, the conversation's "Terminal", then Stop.
   await showList(page);
   await page.locator(`li[data-thread="${thread}"] button`).first().focus();
   await page.keyboard.press("Enter");

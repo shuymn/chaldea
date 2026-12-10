@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { test as base, expect, type Page, type WebSocketRoute } from "@playwright/test";
+import { test as base, expect, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 
 import { READ_TIMEOUT_MS } from "../src/http";
 
@@ -82,29 +82,33 @@ export const hasFragment = (page: Page) => page.evaluate(() => location.hash !==
 /** The status the header shows (`data-status`). */
 export const statusOf = (page: Page) => page.locator("[data-status]");
 
-/** The rows of the timeline under Events, on the terminal surface. */
 export const eventRows = (page: Page) => page.locator("[data-events] ol > li");
 
-/** Shows the terminal surface (its "Terminal" button) and opens its Events. */
+export const terminalSurface = (page: Page) => page.locator('[data-surface="terminal"]');
+
+export async function enterTerminal(page: Page): Promise<void> {
+  if ((await terminalSurface(page).count()) === 0) await page.getByRole("button", { name: "Terminal", exact: true }).click();
+  await expect(terminalSurface(page)).toBeVisible();
+}
+
+async function openDetails(details: Locator): Promise<void> {
+  if (!(await details.evaluate((d) => (d as HTMLDetailsElement).open))) await details.locator("summary").click();
+}
+
 export async function openEvents(page: Page): Promise<void> {
-  if ((await page.locator('[data-surface="terminal"]').count()) === 0) {
-    await page.getByRole("button", { name: "Terminal", exact: true }).click();
-  }
+  await enterTerminal(page);
   const events = page.locator("[data-events]");
-  if (!(await events.evaluate((d) => (d as HTMLDetailsElement).open))) await events.locator("summary").click();
+  await openDetails(events);
   await expect(events.getByRole("heading", { name: /./ }).first()).toBeVisible();
 }
 
-/** The `#<seq>` of every row under Events, in page order (`openEvents` first). */
 export async function shownSeqs(page: Page): Promise<number[]> {
   const texts = await eventRows(page).locator("p:first-child > span:first-child").allTextContents();
   return texts.map((t) => Number(t.replace(/^#/, "")));
 }
 
-/** The last event seq the conversation's history window holds (0 before any). */
 export const windowHi = (page: Page) => page.locator("[data-window-hi]");
 
-/** Waits until the history window ends at `#<seq>`. */
 export async function untilShown(page: Page, seq: number): Promise<void> {
   await expect(windowHi(page)).toHaveAttribute("data-window-hi", String(seq), { timeout: 20_000 });
 }
@@ -157,10 +161,6 @@ export async function clickRow(page: Page, thread: string, by = deadline(20_000)
   throw new Error("the thread's row never became selected by its deadline");
 }
 
-/**
- * Under 48rem one surface shows at a time: goes back from the terminal surface and the
- * conversation to the list when it is hidden.
- */
 export async function showList(page: Page): Promise<void> {
   if (await page.locator(".pane-list").isVisible()) return;
   const toConversation = page.getByRole("button", { name: "Back to conversation" });
@@ -169,18 +169,15 @@ export async function showList(page: Page): Promise<void> {
   await expect(page.locator(".pane-list")).toBeVisible();
 }
 
-/** Opens the live strip's inputs (closed while no input is active). */
 export async function openInputs(page: Page): Promise<void> {
   const strip = page.locator("[data-live-strip] > details");
-  if (!(await strip.evaluate((d) => (d as HTMLDetailsElement).open))) await strip.locator("summary").click();
+  await openDetails(strip);
   await expect(strip.locator("section")).toBeVisible();
 }
 
-/** Shows the list and opens its new-thread form. */
 export async function openSpawn(page: Page): Promise<void> {
   await showList(page);
-  const spawn = page.locator("details.spawn");
-  if (!(await spawn.evaluate((d) => (d as HTMLDetailsElement).open))) await spawn.locator("summary").click();
+  await openDetails(page.locator("details.spawn"));
   await expect(page.getByRole("button", { name: "Start thread" })).toBeVisible();
 }
 
@@ -321,7 +318,6 @@ export const exitUnconfirmed =
     return i?.state === "unconfirmed" && i.reason === "launch_exited" && stopped;
   };
 
-/** Waits until the history window ends at `#<seq>` or later. */
 export async function shownAtLeast(page: Page, seq: number): Promise<void> {
   await expect
     .poll(async () => Number((await windowHi(page).getAttribute("data-window-hi")) ?? 0), {
