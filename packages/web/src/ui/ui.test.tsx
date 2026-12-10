@@ -8,9 +8,10 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import type { CredentialStore } from "../auth/credential";
 import { threadId } from "../sync/model/server";
 import { seeded } from "../sync/ops";
+import { MODEL_CONFIG, Sim } from "../sync/sim";
 import { CommandRunner } from "../commands/runner";
 import { Runner } from "../sync/runner";
-import { threadStream } from "../sync/state";
+import { DEFAULT_CONFIG, threadCopy, threadStream } from "../sync/state";
 import { App } from "./App";
 import { StatusBar } from "./StatusBar";
 import { SETTLE_MS, ThreadList } from "./ThreadList";
@@ -184,6 +185,25 @@ describe("ui", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  test("a blocked report followed by more than a snapshot's recent events, with no prompt, still waits", () => {
+    const sim = new Sim(DEFAULT_CONFIG, { ...MODEL_CONFIG, recent: 50 });
+    const id = threadId(2);
+    sim.server.register(1, false);
+    sim.server.register(2, false);
+    sim.server.taskSet(id, "blocked", "D-0a1b: Ship it? Options: yes, no.");
+    for (let k = 0; k < 60; k++) sim.server.message(id, 2, `w${k}`);
+    sim.boot();
+    sim.dispatch({ type: "select", thread: id });
+    sim.quiesce();
+    expect(threadCopy(sim.state, id)?.brief).toMatchObject({ taskSeq: 0, promptSeq: 0 });
+    render(<ThreadList state={sim.state} {...handlers} onVisible={noop} />);
+    const row = document.querySelector<HTMLElement>(`li[data-thread="${id}"]`)!;
+    expect(row.closest("[data-group-list]")?.querySelector("h2")?.textContent).toBe("Waiting for you · 1");
+    expect(row.querySelector("[data-chip]")?.textContent).toBe("decision");
+    expect(row.querySelector("[data-line]")?.textContent).toBe("Decision pending");
+    expect(within(row).getByRole("button", { name: "Answer" })).toBeTruthy();
   });
 
   test("a background stream error is visible on its row, with a retry", () => {

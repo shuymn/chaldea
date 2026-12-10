@@ -44,11 +44,12 @@ export interface RowLine {
 
 const label = (s: string) => s.replaceAll("_", " ");
 
+/** Neither seq known (both 0): a snapshot's recent events held neither the report nor a later prompt. */
 export function pendingDecision(f: RowFacts): boolean {
   const c = f.copy;
-  return (
-    c !== null && f.task === "blocked" && f.turn !== "running" && c.activeInputs === 0 && c.brief.taskSeq > c.brief.promptSeq
-  );
+  if (c === null || f.task !== "blocked" || f.turn === "running" || c.activeInputs > 0) return false;
+  const { taskSeq, promptSeq } = c.brief;
+  return taskSeq > promptSeq || (taskSeq === 0 && promptSeq === 0);
 }
 
 export function groupOf(f: RowFacts): RowLine {
