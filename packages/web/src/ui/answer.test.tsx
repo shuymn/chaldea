@@ -194,3 +194,32 @@ describe("strip notes", () => {
     expect([...region.querySelectorAll("li")].map((li) => li.getAttribute("data-card"))).toEqual([A1, A2]);
   });
 });
+
+describe("strip scroll", () => {
+  test("the first open permission brings the strip to its top without moving focus; a second leaves it", () => {
+    const sim = seeded();
+    sim.server.status(T2, "process", "running");
+    sim.server.launchReserved(T2, L1);
+    sim.dispatch({ type: "select", thread: T2 });
+    sim.server.inputCreated(T2, "0193dddd-0000-7000-8000-000000000001", "a queued prompt");
+    sim.quiesce();
+    const strip = () => (
+      <LiveStrip state={sim.state} cmds={initialCmdState()} thread={T2} ops={{} as Ops} onAnswer={() => {}} onTerminal={() => {}} />
+    );
+    const view = render(strip());
+    const el = document.querySelector<HTMLElement>("[data-live-strip]")!;
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    cancel.focus();
+    el.scrollTop = 80;
+    sim.server.approvalRequested(T2, A1, "Bash");
+    sim.quiesce();
+    view.rerender(strip());
+    expect(el.scrollTop).toBe(0);
+    expect(document.activeElement).toBe(cancel);
+    el.scrollTop = 80;
+    sim.server.approvalRequested(T2, "0193eeee-0000-7000-8000-000000000002", "Bash");
+    sim.quiesce();
+    view.rerender(strip());
+    expect(el.scrollTop).toBe(80);
+  });
+});

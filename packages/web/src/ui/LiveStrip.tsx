@@ -3,7 +3,7 @@
 // never hides them), then its attention notes, then its inputs. A launch note leads to the
 // terminal surface, where the launch controls are. Not a live region.
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { hintLaunch } from "../commands/controls";
 import { hintText } from "../commands/messages";
@@ -36,6 +36,12 @@ export function LiveStrip(props: {
   const done = copy?.done.length ?? 0;
   const [open, setOpen] = useState(active > 0);
   useEffect(() => setOpen(active > 0), [active > 0]);
+  const strip = useRef<HTMLDivElement>(null);
+  const carded = (copy?.cards.length ?? 0) > 0;
+  // A first permission is inserted above whatever the owner scrolled to.
+  useLayoutEffect(() => {
+    if (carded && strip.current !== null) strip.current.scrollTop = 0;
+  }, [carded]);
   if (entries.length === 0 && active === 0 && done === 0) return null;
   const hint = hintLaunch(state, thread);
   // A turn that ended with no hook leaves it `unknown`; its `Stop` may not settle, so the
@@ -46,7 +52,7 @@ export function LiveStrip(props: {
     return i === undefined ? null : i.preview.length > 60 ? `${i.preview.slice(0, 60)}…` : i.preview;
   };
   return (
-    <div className="live-strip border-t border-neutral-300 dark:border-neutral-700" data-live-strip="">
+    <div ref={strip} className="live-strip border-t border-neutral-300 dark:border-neutral-700" data-live-strip="">
       {entries.length > 0 && (
         <section aria-label="Attention" className="px-3 py-1">
           <ul>
