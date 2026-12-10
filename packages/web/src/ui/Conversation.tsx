@@ -120,8 +120,6 @@ function ConversationLog(props: {
   const ended = useRef<number | null>(null);
   const seen = useRef<{ window: number; last: number } | null>(null);
   const anchor = useRef<Anchor | null>(null);
-  const current = useRef(w);
-  current.current = w;
   const [opened, setOpened] = useState<readonly Opened[]>([]);
   const toggle = (item: Item, open: boolean) =>
     setOpened((prev) => {
@@ -148,34 +146,6 @@ function ConversationLog(props: {
     return () => io.disconnect();
   }, []);
 
-  const firstEnd = (el: HTMLElement, win: NonNullable<typeof w>) => {
-    if (win.events.length === 0 || win.pending?.purpose === "tail" || el.clientHeight === 0) return;
-    ended.current = win.id;
-    el.scrollTop = el.scrollHeight;
-    atEndNow.current = true;
-  };
-
-  useEffect(() => {
-    const el = scroller.current;
-    if (el === null || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => {
-      const win = current.current;
-      if (win === null) return;
-      if (ended.current !== win.id) firstEnd(el, win);
-      else if (atEndNow.current) el.scrollTop = el.scrollHeight;
-    });
-    ro.observe(el);
-    // Scroll events run before resize observations in a frame; the end observer reports later.
-    const onScroll = () => {
-      atEndNow.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
-    };
-    el.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      ro.disconnect();
-      el.removeEventListener("scroll", onScroll);
-    };
-  }, []);
-
   useLayoutEffect(() => {
     const el = scroller.current;
     if (el === null || w === null) return;
@@ -190,8 +160,11 @@ function ConversationLog(props: {
     }
     anchor.current = null;
     if (ended.current !== w.id) {
-      // A hidden surface measures nothing: the scroll waits until it is shown (a resize).
-      firstEnd(el, w);
+      // A hidden surface measures nothing: the scroll waits until it is shown.
+      if (w.events.length === 0 || w.pending?.purpose === "tail" || el.clientHeight === 0) return;
+      ended.current = w.id;
+      el.scrollTop = el.scrollHeight;
+      atEndNow.current = true;
       return;
     }
     if (before?.window === w.id && last > before.last && w.attached && atEndNow.current) el.scrollTop = el.scrollHeight;

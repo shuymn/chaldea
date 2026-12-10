@@ -4,7 +4,7 @@
 import type { Page } from "@playwright/test";
 
 import { clickRow, composer, type Daemon, expect, openGate, openLink, statusOf, test, untilShown, windowHi } from "./harness";
-import { enterTerminal, holdRequests } from "./terminal";
+import { holdRequests } from "./terminal";
 
 async function reports(daemon: Daemon, thread: string, n: number, from = 0): Promise<number> {
   for (let i = from; i < from + n; i++) {
@@ -107,41 +107,3 @@ test("fold_load_older", async ({ daemon, page }) => {
   const after = (await offsetOf(page, read, "[data-entry]"))!;
   expect(Math.abs(after - at), `moved from ${at} to ${after}`).toBeLessThanOrEqual(1);
 });
-
-test("reveal_after_hidden_tail", async ({ daemon, page }, info) => {
-  test.skip(info.project.name.endsWith("-390"), "sets its own widths");
-  test.setTimeout(120_000);
-  await page.setViewportSize({ width: 1000, height: 800 });
-  const thread = await openGate(daemon);
-  const head = await reports(daemon, thread, 40);
-  const tail = await holdRequests(page, /\/api\/events\?.*before_seq=/);
-  await openLink(page, await daemon.pairUrl());
-  await clickRow(page, thread);
-  await tail.requested;
-  await enterTerminal(page);
-  await expect(windowHi(page)).toBeHidden();
-  tail.release();
-  await untilShown(page, head);
-
-  // Revealed by the width alone, the end shows by the next frames (any later render would
-  // scroll it there too, so this is checked before one can come).
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await frames(page);
-  expect(await lastInView(page), "the last item is not in view after the reveal").toBe(true);
-});
-
-test("end_kept_on_resize", async ({ daemon, page }) => {
-  test.setTimeout(120_000);
-  const thread = await openGate(daemon);
-  const head = await reports(daemon, thread, 40);
-  await openLink(page, await daemon.pairUrl());
-  await clickRow(page, thread);
-  await untilShown(page, head);
-  await expect.poll(() => lastInView(page), { message: "the last item is not in view after open" }).toBe(true);
-  await composer(page).fill("draft\n".repeat(40));
-  await frames(page);
-  expect(await lastInView(page), "the end left the view as the composer grew").toBe(true);
-});
-
-/** Waits two animation frames: resize observations are delivered by then. */
-const frames = (page: Page) => page.evaluate(() => new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
