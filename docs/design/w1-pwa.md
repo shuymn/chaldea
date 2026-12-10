@@ -100,6 +100,9 @@ All reversible.
 - **Conversation scroll limits** (accepted, not handled):
   - When the window is at its cap and an event arrives while the owner reads away from the end, the rendered content removed from the front shifts the position by its height (none, one or several items).
   - "Load older" keeps the reading position when the browser can scroll to the offset it needs. It cannot when the content below the item being read is shorter than the conversation area (a short history, or the item being read is the last one), and the item moves.
+  - When paging at the cap, "Load older" or "Load newer" can change which controls show below the conversation (the detached notice, "Jump to latest") without moving any visible item; the resize that follows can scroll to the end, because the end was last seen in view.
+  - An event that arrives in the same frame as a scroll away from the end can still pull the view back to the end.
+  - An expanded tool fold closes when a capped update removes both ends of the range it had when it was opened, even if entries in between remain. After the daemon's database is replaced (a new epoch), a fold at the same sequence numbers can show as open.
 - **Answer on an ended attempt**: `docs/design/t2-terminal.md` §2.2 "Ended".
 
 ## 6. Canonical Text
