@@ -100,7 +100,7 @@ The agent (`skills/chaldea-rescue/SKILL.md`) uses only the CLI. It reads alone (
 | ID | Criterion (EARS) |
 |---|---|
 | T2-1 | When Claude stalls on its trust prompt, the view shall show it legibly and the key bar clear it (P-12). |
-| T2-2 | When Claude requests an approval, the live strip and the thread's list row shall preview it and a card key answer it; a superseded card shall disable (P-16). |
+| T2-2 | When Claude requests an approval, the thread's list row shall preview its first open card and the selected thread's live strip each open card, and a card key shall answer it; a superseded card shall disable (P-16). |
 | T2-3 | While composing Japanese in the view, the commit shall arrive once and the confirming Enter not at all. |
 | T2-4 | When asked for a named action, an external agent shall run only it, pinned; a replacement launch gets nothing. |
 
