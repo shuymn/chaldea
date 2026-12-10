@@ -4988,6 +4988,5135 @@
           ]
         }
       ]
+    },
+    {
+      "type": "frame",
+      "id": "rM5sbK",
+      "x": 0,
+      "y": 2100,
+      "name": "R0 Notes: roles-first screens",
+      "width": 560,
+      "fill": "#11141A",
+      "cornerRadius": 12,
+      "stroke": "#232936",
+      "strokeWidth": 1,
+      "strokeAlignment": "inner",
+      "layout": "vertical",
+      "gap": 18,
+      "padding": 24,
+      "children": [
+        {
+          "type": "text",
+          "id": "r47Oqs",
+          "name": "Text",
+          "fill": "#E6E9EF",
+          "content": "Roles-first screens",
+          "textGrowth": "fixed-width",
+          "width": "fill_container",
+          "lineHeight": 1.45,
+          "fontFamily": "Inter",
+          "fontSize": 18,
+          "fontWeight": "700"
+        },
+        {
+          "type": "text",
+          "id": "rcIHqm",
+          "name": "Text",
+          "fill": "#9AA3B2",
+          "content": "Main path only: list, conversation, answer. The terminal is for when a thread is stuck. Phone and desktop share the same parts. Frames R1 to R5 are the current screens; frames 01 to 04 are earlier wireframes and do not describe them.",
+          "textGrowth": "fixed-width",
+          "width": "fill_container",
+          "lineHeight": 1.6,
+          "fontFamily": "Inter",
+          "fontSize": 12.5
+        },
+        {
+          "type": "frame",
+          "id": "rroJRA",
+          "name": "Note block",
+          "width": "fill_container",
+          "layout": "vertical",
+          "gap": 6,
+          "children": [
+            {
+              "type": "text",
+              "id": "rayQi9",
+              "name": "Text",
+              "fill": "#E6E9EF",
+              "content": "Kept (3)",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.45,
+              "fontFamily": "Inter",
+              "fontSize": 13,
+              "fontWeight": "700"
+            },
+            {
+              "type": "text",
+              "id": "rlQmA8",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "・Composer (textarea with the IME guard): unchanged inside, fixed to the bottom of the screen.",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.6,
+              "fontFamily": "Inter",
+              "fontSize": 12.5
+            },
+            {
+              "type": "text",
+              "id": "rzDetU",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "・Terminal view and key bar: unchanged inside, opened from the conversation when a thread is stuck. Permissions are answered here.",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.6,
+              "fontFamily": "Inter",
+              "fontSize": 12.5
+            },
+            {
+              "type": "text",
+              "id": "rePA04",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "・Pairing and browser storage notices: unchanged.",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.6,
+              "fontFamily": "Inter",
+              "fontSize": 12.5
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rzCzY5",
+          "name": "Note block",
+          "width": "fill_container",
+          "layout": "vertical",
+          "gap": 6,
+          "children": [
+            {
+              "type": "text",
+              "id": "rHrTR0",
+              "name": "Text",
+              "fill": "#E6E9EF",
+              "content": "Changed (6)",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.45,
+              "fontFamily": "Inter",
+              "fontSize": 13,
+              "fontWeight": "700"
+            },
+            {
+              "type": "text",
+              "id": "r3xHsn",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "・Thread list: the name leads, and the three raw state axes give way to three groups: waiting for you, working, quiet. A thread waits for you while it has an open permission, an attention cause, or a decision reported after its last prompt. A row shows the latest recorded report, message or permission, or only its state.",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.6,
+              "fontFamily": "Inter",
+              "fontSize": 12.5
+            },
+            {
+              "type": "text",
+              "id": "rDgE7x",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "・Attention banner: folded into the waiting group, so nothing pushes rows down from above.",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.6,
+              "fontFamily": "Inter",
+              "fontSize": 12.5
+            },
+            {
+              "type": "text",
+              "id": "rEPU1M",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "・Input state list: a small mark on your own message in the conversation (delivered, unconfirmed).",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.6,
+              "fontFamily": "Inter",
+              "fontSize": 12.5
+            },
+            {
+              "type": "text",
+              "id": "r6zwo7",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "・Stop, ready and the other thread actions: moved next to the terminal view, which opens from the conversation header.",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.6,
+              "fontFamily": "Inter",
+              "fontSize": 12.5
+            },
+            {
+              "type": "text",
+              "id": "rYrBUU",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "・Connection status: small by default, a band only when something is wrong.",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.6,
+              "fontFamily": "Inter",
+              "fontSize": 12.5
+            },
+            {
+              "type": "text",
+              "id": "rgkVE0",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "・New thread form: opened from a button at the end of the list.",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.6,
+              "fontFamily": "Inter",
+              "fontSize": 12.5
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rAPWAY",
+          "name": "Note block",
+          "width": "fill_container",
+          "layout": "vertical",
+          "gap": 6,
+          "children": [
+            {
+              "type": "text",
+              "id": "reGCcX",
+              "name": "Text",
+              "fill": "#E6E9EF",
+              "content": "Removed from the main screen (1)",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.45,
+              "fontFamily": "Inter",
+              "fontSize": 13,
+              "fontWeight": "700"
+            },
+            {
+              "type": "text",
+              "id": "rGzqsr",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "・Timeline of raw events: replaced by the conversation. Raw events stay reachable from Events, next to the terminal view.",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.6,
+              "fontFamily": "Inter",
+              "fontSize": 12.5
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rLYQEz",
+          "name": "Note block",
+          "width": "fill_container",
+          "layout": "vertical",
+          "gap": 6,
+          "children": [
+            {
+              "type": "text",
+              "id": "rIwgoY",
+              "name": "Text",
+              "fill": "#E6E9EF",
+              "content": "Added",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.45,
+              "fontFamily": "Inter",
+              "fontSize": 13,
+              "fontWeight": "700"
+            },
+            {
+              "type": "text",
+              "id": "rURiKZ",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "・Conversation: your messages, the agent's messages, and decision and permission cards, newest at the bottom and in view on open. Recorded tool activity folds into one line. Older messages load on scroll.",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.6,
+              "fontFamily": "Inter",
+              "fontSize": 12.5
+            },
+            {
+              "type": "text",
+              "id": "rp5HlS",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "・Decision card: the question and options a role reported. Choosing an option fills the reply with its id and the option; sending the reply answers it. A report that does not follow the format shows as text, and the reply is typed by hand.",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.6,
+              "fontFamily": "Inter",
+              "fontSize": 12.5
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rWK4Hp",
+          "name": "Note block",
+          "width": "fill_container",
+          "layout": "vertical",
+          "gap": 6,
+          "children": [
+            {
+              "type": "text",
+              "id": "r9Mwjx",
+              "name": "Text",
+              "fill": "#E6E9EF",
+              "content": "Decisions",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.45,
+              "fontFamily": "Inter",
+              "fontSize": 13,
+              "fontWeight": "700"
+            },
+            {
+              "type": "text",
+              "id": "raQO8X",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "・Permissions are answered with the agent's own keys in the terminal view (mvp-design D1). The labels of the choices exist only on the terminal screen, so buttons in the conversation could not name them.",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.6,
+              "fontFamily": "Inter",
+              "fontSize": 12.5
+            },
+            {
+              "type": "text",
+              "id": "rs4yCH",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "・Threads without a name are listed with the named ones. Folding them away would hide a worker's permission request.",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.6,
+              "fontFamily": "Inter",
+              "fontSize": 12.5
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rLAZUs",
+          "name": "Note block",
+          "width": "fill_container",
+          "layout": "vertical",
+          "gap": 6,
+          "children": [
+            {
+              "type": "text",
+              "id": "rPooaQ",
+              "name": "Text",
+              "fill": "#E6E9EF",
+              "content": "Not drawn",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.45,
+              "fontFamily": "Inter",
+              "fontSize": 13,
+              "fontWeight": "700"
+            },
+            {
+              "type": "text",
+              "id": "rP8dgR",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "・Notifications, diff view, settings.",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.6,
+              "fontFamily": "Inter",
+              "fontSize": 12.5
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "frame",
+      "id": "rZwWNg",
+      "x": 640,
+      "y": 2100,
+      "name": "R1 Roles: who is waiting for you (390x844)",
+      "clip": true,
+      "width": 390,
+      "height": 844,
+      "fill": "#0C0E12",
+      "cornerRadius": 24,
+      "stroke": "#232936",
+      "strokeWidth": 1,
+      "strokeAlignment": "inner",
+      "layout": "vertical",
+      "children": [
+        {
+          "type": "frame",
+          "id": "r6Qcgg",
+          "name": "App header",
+          "width": "fill_container",
+          "fill": "#11141A",
+          "stroke": "#232936",
+          "strokeWidth": {
+            "bottom": 1
+          },
+          "strokeAlignment": "inner",
+          "padding": [
+            14,
+            14
+          ],
+          "justifyContent": "space_between",
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "text",
+              "id": "rukd31",
+              "name": "Text",
+              "fill": "#E6E9EF",
+              "content": "Chaldea",
+              "lineHeight": 1.45,
+              "fontFamily": "Inter",
+              "fontSize": 16,
+              "fontWeight": "700"
+            },
+            {
+              "type": "frame",
+              "id": "rbvHjT",
+              "name": "Connection",
+              "gap": 6,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "ellipse",
+                  "id": "rUnbDz",
+                  "name": "Dot",
+                  "fill": "#22C55E",
+                  "width": 6,
+                  "height": 6
+                },
+                {
+                  "type": "text",
+                  "id": "rD2rE9",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "connected",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 11.5
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rfAB6Y",
+          "name": "Roles list",
+          "clip": true,
+          "width": "fill_container",
+          "height": "fill_container",
+          "layout": "vertical",
+          "children": [
+            {
+              "type": "frame",
+              "id": "rTAeT5",
+              "name": "Section label",
+              "width": "fill_container",
+              "padding": [
+                14,
+                14,
+                6,
+                14
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rMrNZg",
+                  "name": "Text",
+                  "fill": "#F59E0B",
+                  "content": "WAITING FOR YOU · 2",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 10.5,
+                  "fontWeight": "700"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "r07T57",
+              "name": "Waiting list",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 8,
+              "padding": [
+                0,
+                12,
+                4,
+                12
+              ],
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "rNtGcG",
+                  "name": "Waiting card",
+                  "width": "fill_container",
+                  "fill": "#161A22",
+                  "cornerRadius": 10,
+                  "stroke": "#594119",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "gap": 6,
+                  "padding": 12,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "rlSmBG",
+                      "name": "Card top",
+                      "width": "fill_container",
+                      "justifyContent": "space_between",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "rVX5xE",
+                          "name": "Card who",
+                          "gap": 8,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "rU0o65",
+                              "name": "Dot",
+                              "fill": "#F59E0B",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "text",
+                              "id": "r3kEfJ",
+                              "name": "Text",
+                              "fill": "#E6E9EF",
+                              "content": "@orchestrator",
+                              "lineHeight": 1.45,
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "rfnzQV",
+                              "name": "Pill",
+                              "fill": "#261E10",
+                              "cornerRadius": 10,
+                              "stroke": "#594119",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "padding": [
+                                2,
+                                8
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "rZli8k",
+                                  "name": "Text",
+                                  "fill": "#F59E0B",
+                                  "content": "decision",
+                                  "lineHeight": 1.45,
+                                  "fontFamily": "Inter",
+                                  "fontSize": 10.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "r4Os9m",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "12 min",
+                          "lineHeight": 1.45,
+                          "fontFamily": "JetBrains Mono",
+                          "fontSize": 11.5
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "rMMtG6",
+                      "name": "Text",
+                      "fill": "#E6E9EF",
+                      "content": "D-9c2e: 画面の下書きを承認しますか？",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 13
+                    },
+                    {
+                      "type": "frame",
+                      "id": "r4U0O0",
+                      "name": "Card foot",
+                      "width": "fill_container",
+                      "justifyContent": "space_between",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "r2yfs5",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "claude · ~/work/app",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 11.5
+                        },
+                        {
+                          "type": "text",
+                          "id": "r80yqo",
+                          "name": "Text",
+                          "fill": "#F59E0B",
+                          "content": "Answer ›",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 12,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "r2TRA5",
+                  "name": "Waiting card",
+                  "width": "fill_container",
+                  "fill": "#161A22",
+                  "cornerRadius": 10,
+                  "stroke": "#594119",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "layout": "vertical",
+                  "gap": 6,
+                  "padding": 12,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "rNtOTo",
+                      "name": "Card top",
+                      "width": "fill_container",
+                      "justifyContent": "space_between",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "rJyd2N",
+                          "name": "Card who",
+                          "gap": 8,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "ellipse",
+                              "id": "rB3bvX",
+                              "name": "Dot",
+                              "fill": "#F59E0B",
+                              "width": 8,
+                              "height": 8
+                            },
+                            {
+                              "type": "text",
+                              "id": "r6Mf8D",
+                              "name": "Text",
+                              "fill": "#E6E9EF",
+                              "content": "@reviewer",
+                              "lineHeight": 1.45,
+                              "fontFamily": "Inter",
+                              "fontSize": 14,
+                              "fontWeight": "600"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "rUVyLr",
+                              "name": "Pill",
+                              "fill": "#261E10",
+                              "cornerRadius": 10,
+                              "stroke": "#594119",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "padding": [
+                                2,
+                                8
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "rZe5UC",
+                                  "name": "Text",
+                                  "fill": "#F59E0B",
+                                  "content": "permission",
+                                  "lineHeight": 1.45,
+                                  "fontFamily": "Inter",
+                                  "fontSize": 10.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "r8daqU",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "3 min",
+                          "lineHeight": 1.45,
+                          "fontFamily": "JetBrains Mono",
+                          "fontSize": 11.5
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "rJ9INU",
+                      "name": "Text",
+                      "fill": "#E6E9EF",
+                      "content": "Bash: rm -rf target/tmp",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 13
+                    },
+                    {
+                      "type": "frame",
+                      "id": "raQQwt",
+                      "name": "Card foot",
+                      "width": "fill_container",
+                      "justifyContent": "space_between",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rDHPBm",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "claude · ~/work/api",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 11.5
+                        },
+                        {
+                          "type": "text",
+                          "id": "rcuyg4",
+                          "name": "Text",
+                          "fill": "#F59E0B",
+                          "content": "Answer ›",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 12,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rjfYnd",
+              "name": "Section label",
+              "width": "fill_container",
+              "padding": [
+                14,
+                14,
+                6,
+                14
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "riMxra",
+                  "name": "Text",
+                  "fill": "#646E80",
+                  "content": "WORKING · 2",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 10.5,
+                  "fontWeight": "700"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rqJyDa",
+              "name": "Role row",
+              "width": "fill_container",
+              "stroke": "#232936",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "gap": 10,
+              "padding": [
+                10,
+                14
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "ellipse",
+                  "id": "rWPoag",
+                  "name": "Dot",
+                  "fill": "#22C55E",
+                  "width": 8,
+                  "height": 8
+                },
+                {
+                  "type": "frame",
+                  "id": "rMHOHM",
+                  "name": "Row body",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 2,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "rvIUU9",
+                      "name": "Row top",
+                      "width": "fill_container",
+                      "justifyContent": "space_between",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rx5UMr",
+                          "name": "Text",
+                          "fill": "#E6E9EF",
+                          "content": "@docs-writer",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 13.5,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "rGKKN5",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "now",
+                          "lineHeight": 1.45,
+                          "fontFamily": "JetBrains Mono",
+                          "fontSize": 11.5
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "rge2Ap",
+                      "name": "Text",
+                      "fill": "#9AA3B2",
+                      "content": "README の導入を書き直しています",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 12.5
+                    },
+                    {
+                      "type": "text",
+                      "id": "rBNK2O",
+                      "name": "Text",
+                      "fill": "#646E80",
+                      "content": "codex · ~/work/docs",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 11
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rs1HJB",
+              "name": "Role row",
+              "width": "fill_container",
+              "stroke": "#232936",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "gap": 10,
+              "padding": [
+                10,
+                14
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "ellipse",
+                  "id": "rglE3B",
+                  "name": "Dot",
+                  "fill": "#22C55E",
+                  "width": 8,
+                  "height": 8
+                },
+                {
+                  "type": "frame",
+                  "id": "rQ9Igb",
+                  "name": "Row body",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 2,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "rySJWe",
+                      "name": "Row top",
+                      "width": "fill_container",
+                      "justifyContent": "space_between",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rBKVNN",
+                          "name": "Text",
+                          "fill": "#E6E9EF",
+                          "content": "claude · ~/work/parser",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 13.5,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "r5D78f",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "1 min",
+                          "lineHeight": 1.45,
+                          "fontFamily": "JetBrains Mono",
+                          "fontSize": 11.5
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "rW4uFG",
+                      "name": "Text",
+                      "fill": "#9AA3B2",
+                      "content": "テストを実行中: cargo test -p parser",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 12.5
+                    },
+                    {
+                      "type": "text",
+                      "id": "r5MH5f",
+                      "name": "Text",
+                      "fill": "#646E80",
+                      "content": "no name",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 11
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "r9u6BQ",
+              "name": "Section label",
+              "width": "fill_container",
+              "padding": [
+                14,
+                14,
+                6,
+                14
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rTwCTQ",
+                  "name": "Text",
+                  "fill": "#646E80",
+                  "content": "QUIET · 2",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 10.5,
+                  "fontWeight": "700"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rtcQlq",
+              "name": "Role row",
+              "width": "fill_container",
+              "stroke": "#232936",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "gap": 10,
+              "padding": [
+                10,
+                14
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "ellipse",
+                  "id": "rCJb2r",
+                  "name": "Dot",
+                  "fill": "#646E80",
+                  "width": 8,
+                  "height": 8
+                },
+                {
+                  "type": "frame",
+                  "id": "rqK38R",
+                  "name": "Row body",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 2,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "rw50JT",
+                      "name": "Row top",
+                      "width": "fill_container",
+                      "justifyContent": "space_between",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rS4Vdv",
+                          "name": "Text",
+                          "fill": "#E6E9EF",
+                          "content": "@verifier",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 13.5,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "rbwBKi",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "2 h",
+                          "lineHeight": 1.45,
+                          "fontFamily": "JetBrains Mono",
+                          "fontSize": 11.5
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "rPz6rd",
+                      "name": "Text",
+                      "fill": "#9AA3B2",
+                      "content": "Done: Windows での動作を確認、すべて合格",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 12.5
+                    },
+                    {
+                      "type": "text",
+                      "id": "rhJ3ga",
+                      "name": "Text",
+                      "fill": "#646E80",
+                      "content": "claude · ~/work/api",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 11
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rF9KdF",
+              "name": "Role row",
+              "width": "fill_container",
+              "stroke": "#232936",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "gap": 10,
+              "padding": [
+                10,
+                14
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "ellipse",
+                  "id": "rKHHbE",
+                  "name": "Dot",
+                  "fill": "#646E80",
+                  "width": 8,
+                  "height": 8
+                },
+                {
+                  "type": "frame",
+                  "id": "rJ1bpu",
+                  "name": "Row body",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 2,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "rNY9Mn",
+                      "name": "Row top",
+                      "width": "fill_container",
+                      "justifyContent": "space_between",
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "r31sng",
+                          "name": "Text",
+                          "fill": "#E6E9EF",
+                          "content": "@release",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 13.5,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "rWECBL",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "yesterday",
+                          "lineHeight": 1.45,
+                          "fontFamily": "JetBrains Mono",
+                          "fontSize": 11.5
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "rCHCST",
+                      "name": "Text",
+                      "fill": "#9AA3B2",
+                      "content": "v0.3.0 のタグを切りました。次の指示を待っています",
+                      "textGrowth": "fixed-width",
+                      "width": "fill_container",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 12.5
+                    },
+                    {
+                      "type": "text",
+                      "id": "rjhhRd",
+                      "name": "Text",
+                      "fill": "#646E80",
+                      "content": "claude · ~/work/app",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 11
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rF1Hyy",
+          "name": "New thread",
+          "width": "fill_container",
+          "stroke": "#232936",
+          "strokeWidth": {
+            "top": 1
+          },
+          "strokeAlignment": "inner",
+          "padding": [
+            10,
+            14
+          ],
+          "justifyContent": "center",
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "text",
+              "id": "rXuMB8",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "+ New thread",
+              "lineHeight": 1.45,
+              "fontFamily": "Inter",
+              "fontSize": 12.5,
+              "fontWeight": "500"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "frame",
+      "id": "rlWq5b",
+      "x": 1090,
+      "y": 2100,
+      "name": "R2 Conversation: working (390x844)",
+      "clip": true,
+      "width": 390,
+      "height": 844,
+      "fill": "#0C0E12",
+      "cornerRadius": 24,
+      "stroke": "#232936",
+      "strokeWidth": 1,
+      "strokeAlignment": "inner",
+      "layout": "vertical",
+      "children": [
+        {
+          "type": "frame",
+          "id": "r0qJ6j",
+          "name": "Thread header",
+          "width": "fill_container",
+          "fill": "#11141A",
+          "stroke": "#232936",
+          "strokeWidth": {
+            "bottom": 1
+          },
+          "strokeAlignment": "inner",
+          "padding": [
+            10,
+            14
+          ],
+          "justifyContent": "space_between",
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "frame",
+              "id": "rvsQpJ",
+              "name": "Header left",
+              "gap": 12,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "ryV0o5",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "‹",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 20
+                },
+                {
+                  "type": "frame",
+                  "id": "reCPb4",
+                  "name": "Header title",
+                  "layout": "vertical",
+                  "gap": 1,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rKXepp",
+                      "name": "Text",
+                      "fill": "#E6E9EF",
+                      "content": "@orchestrator",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 15,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "text",
+                      "id": "rJCr11",
+                      "name": "Text",
+                      "fill": "#646E80",
+                      "content": "claude · ~/work/app",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 11.5
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rZCemL",
+              "name": "Header right",
+              "gap": 14,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "rCwn5u",
+                  "name": "Status",
+                  "gap": 6,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "ellipse",
+                      "id": "rYB30A",
+                      "name": "Dot",
+                      "fill": "#22C55E",
+                      "width": 7,
+                      "height": 7
+                    },
+                    {
+                      "type": "text",
+                      "id": "rto3eu",
+                      "name": "Text",
+                      "fill": "#22C55E",
+                      "content": "working",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 11.5,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "rduiu8",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "⋯",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 18
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "r5TYeh",
+          "name": "Conversation (newest at the bottom)",
+          "clip": true,
+          "width": "fill_container",
+          "height": "fill_container",
+          "layout": "vertical",
+          "gap": 12,
+          "padding": [
+            14,
+            14
+          ],
+          "children": [
+            {
+              "type": "frame",
+              "id": "rMcQ68",
+              "name": "Divider",
+              "width": "fill_container",
+              "justifyContent": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "r8g3QQ",
+                  "name": "Text",
+                  "fill": "#646E80",
+                  "content": "Today",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 10.5,
+                  "fontWeight": "600"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rwwlCK",
+              "name": "User message",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 3,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "rfMFcL",
+                  "name": "Bubble row",
+                  "width": "fill_container",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "r6Gwh1",
+                      "name": "Spacer",
+                      "width": "fill_container"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "rP025g",
+                      "name": "Bubble",
+                      "width": 190,
+                      "fill": "#1D222D",
+                      "cornerRadius": 12,
+                      "padding": [
+                        8,
+                        12
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rLQqNU",
+                          "name": "Text",
+                          "fill": "#E6E9EF",
+                          "content": "orchestrator, continue",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "lineHeight": 1.5,
+                          "fontFamily": "Inter",
+                          "fontSize": 13.5
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "ro9tIY",
+                  "name": "Meta row",
+                  "width": "fill_container",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "r0Zfr5",
+                      "name": "Spacer",
+                      "width": "fill_container"
+                    },
+                    {
+                      "type": "text",
+                      "id": "rNyfjU",
+                      "name": "Text",
+                      "fill": "#646E80",
+                      "content": "22:58 · delivered",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 10.5
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "r4F47A",
+              "name": "Activity (collapsed)",
+              "width": "fill_container",
+              "fill": "#11141A",
+              "cornerRadius": 8,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "gap": 8,
+              "padding": [
+                6,
+                10
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rjDAxR",
+                  "name": "Text",
+                  "fill": "#646E80",
+                  "content": "▸",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 11.5
+                },
+                {
+                  "type": "text",
+                  "id": "rfLrJW",
+                  "name": "Text",
+                  "fill": "#646E80",
+                  "content": "9 tool calls · Bash, Read, Edit · 2 min",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 11.5
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rsUSZ7",
+              "name": "Assistant message",
+              "width": "fill_container",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "r4eGoH",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "ビルドは成功していて、新しい版で動いています。ブラウザで開く操作だけお願いします。",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "lineHeight": 1.55,
+                  "fontFamily": "Inter",
+                  "fontSize": 13.5
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rfI8od",
+              "name": "Task chip",
+              "width": "fill_container",
+              "gap": 8,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "ellipse",
+                  "id": "r2czYi",
+                  "name": "Dot",
+                  "fill": "#646E80",
+                  "width": 6,
+                  "height": 6
+                },
+                {
+                  "type": "text",
+                  "id": "rhklcl",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "Done: 新しい版に更新済み",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 11.5
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rGBtdR",
+              "name": "User message",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 3,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "rVkK1I",
+                  "name": "Bubble row",
+                  "width": "fill_container",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "rjr0wZ",
+                      "name": "Spacer",
+                      "width": "fill_container"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "roe2cv",
+                      "name": "Bubble",
+                      "width": 180,
+                      "fill": "#1D222D",
+                      "cornerRadius": 12,
+                      "padding": [
+                        8,
+                        12
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rl2vaK",
+                          "name": "Text",
+                          "fill": "#E6E9EF",
+                          "content": "送信テスト by human",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "lineHeight": 1.5,
+                          "fontFamily": "Inter",
+                          "fontSize": 13.5
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "rAcqpb",
+                  "name": "Meta row",
+                  "width": "fill_container",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "rimQRc",
+                      "name": "Spacer",
+                      "width": "fill_container"
+                    },
+                    {
+                      "type": "text",
+                      "id": "rt4Dpz",
+                      "name": "Text",
+                      "fill": "#646E80",
+                      "content": "23:31 · delivered",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 10.5
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "r0e1Md",
+              "name": "Assistant message",
+              "width": "fill_container",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rj453N",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "届きました。日本語も崩れていません。",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "lineHeight": 1.55,
+                  "fontFamily": "Inter",
+                  "fontSize": 13.5
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rwwNx9",
+              "name": "User message",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 3,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "rfsTTY",
+                  "name": "Bubble row",
+                  "width": "fill_container",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "rSuFKd",
+                      "name": "Spacer",
+                      "width": "fill_container"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "rMUebQ",
+                      "name": "Bubble",
+                      "width": 250,
+                      "fill": "#1D222D",
+                      "cornerRadius": 12,
+                      "padding": [
+                        8,
+                        12
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "r15G1M",
+                          "name": "Text",
+                          "fill": "#E6E9EF",
+                          "content": "試した結果を渡します。画面全体を下書きしてください。",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "lineHeight": 1.5,
+                          "fontFamily": "Inter",
+                          "fontSize": 13.5
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "rPXYme",
+                  "name": "Meta row",
+                  "width": "fill_container",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "ryVPW6",
+                      "name": "Spacer",
+                      "width": "fill_container"
+                    },
+                    {
+                      "type": "text",
+                      "id": "rJGHBJ",
+                      "name": "Text",
+                      "fill": "#646E80",
+                      "content": "23:52 · delivered",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 10.5
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rYuajx",
+              "name": "Activity (collapsed)",
+              "width": "fill_container",
+              "fill": "#11141A",
+              "cornerRadius": 8,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "gap": 8,
+              "padding": [
+                6,
+                10
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rcA0bN",
+                  "name": "Text",
+                  "fill": "#646E80",
+                  "content": "▸",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 11.5
+                },
+                {
+                  "type": "text",
+                  "id": "rDrGvU",
+                  "name": "Text",
+                  "fill": "#646E80",
+                  "content": "14 tool calls · Read, Bash, Write · 6 min",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 11.5
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rDfKC8",
+              "name": "Live line",
+              "width": "fill_container",
+              "gap": 8,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "ellipse",
+                  "id": "rE8O48",
+                  "name": "Dot",
+                  "fill": "#22C55E",
+                  "width": 7,
+                  "height": 7
+                },
+                {
+                  "type": "text",
+                  "id": "rSiJNa",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "working · Write docs/design/chaldea.pen",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 11.5
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "r6bIu6",
+          "name": "Composer",
+          "width": "fill_container",
+          "fill": "#11141A",
+          "stroke": "#232936",
+          "strokeWidth": {
+            "top": 1
+          },
+          "strokeAlignment": "inner",
+          "gap": 8,
+          "padding": [
+            10,
+            12,
+            14,
+            12
+          ],
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "frame",
+              "id": "rINaSI",
+              "name": "Textarea",
+              "width": "fill_container",
+              "height": 38,
+              "fill": "#0C0E12",
+              "cornerRadius": 10,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "padding": [
+                8,
+                12
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rEHDhu",
+                  "name": "Text",
+                  "fill": "#646E80",
+                  "content": "Message @orchestrator…",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "lineHeight": 1.5,
+                  "fontFamily": "Inter",
+                  "fontSize": 13.5
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rTBZP4",
+              "name": "Send",
+              "fill": "#3B82F6",
+              "cornerRadius": 10,
+              "padding": [
+                9,
+                14
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rWs2k8",
+                  "name": "Text",
+                  "fill": "#FFFFFF",
+                  "content": "Send",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 13,
+                  "fontWeight": "600"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "frame",
+      "id": "rkBTOn",
+      "x": 1540,
+      "y": 2100,
+      "name": "R3 Conversation: answer a decision (390x844)",
+      "clip": true,
+      "width": 390,
+      "height": 844,
+      "fill": "#0C0E12",
+      "cornerRadius": 24,
+      "stroke": "#232936",
+      "strokeWidth": 1,
+      "strokeAlignment": "inner",
+      "layout": "vertical",
+      "children": [
+        {
+          "type": "frame",
+          "id": "r9kz7s",
+          "name": "Thread header",
+          "width": "fill_container",
+          "fill": "#11141A",
+          "stroke": "#232936",
+          "strokeWidth": {
+            "bottom": 1
+          },
+          "strokeAlignment": "inner",
+          "padding": [
+            10,
+            14
+          ],
+          "justifyContent": "space_between",
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "frame",
+              "id": "rM8MaU",
+              "name": "Header left",
+              "gap": 12,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rZGw39",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "‹",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 20
+                },
+                {
+                  "type": "frame",
+                  "id": "rrSUvA",
+                  "name": "Header title",
+                  "layout": "vertical",
+                  "gap": 1,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rjRN4E",
+                      "name": "Text",
+                      "fill": "#E6E9EF",
+                      "content": "@orchestrator",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 15,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "text",
+                      "id": "rrQzQw",
+                      "name": "Text",
+                      "fill": "#646E80",
+                      "content": "claude · ~/work/app",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 11.5
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "r3M9Y4",
+              "name": "Header right",
+              "gap": 14,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "rD2Ql7",
+                  "name": "Status",
+                  "gap": 6,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "ellipse",
+                      "id": "rxRCyu",
+                      "name": "Dot",
+                      "fill": "#F59E0B",
+                      "width": 7,
+                      "height": 7
+                    },
+                    {
+                      "type": "text",
+                      "id": "rpcFYs",
+                      "name": "Text",
+                      "fill": "#F59E0B",
+                      "content": "waiting for you",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 11.5,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "rH9gYq",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "⋯",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 18
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rdukgD",
+          "name": "Conversation (newest at the bottom)",
+          "clip": true,
+          "width": "fill_container",
+          "height": "fill_container",
+          "layout": "vertical",
+          "gap": 12,
+          "padding": [
+            14,
+            14
+          ],
+          "children": [
+            {
+              "type": "frame",
+              "id": "rKG121",
+              "name": "Divider",
+              "width": "fill_container",
+              "justifyContent": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rBWzxt",
+                  "name": "Text",
+                  "fill": "#646E80",
+                  "content": "Today",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 10.5,
+                  "fontWeight": "600"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rcJQeh",
+              "name": "User message",
+              "width": "fill_container",
+              "layout": "vertical",
+              "gap": 3,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "rX69ZD",
+                  "name": "Bubble row",
+                  "width": "fill_container",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "rvuxLx",
+                      "name": "Spacer",
+                      "width": "fill_container"
+                    },
+                    {
+                      "type": "frame",
+                      "id": "rAp6eB",
+                      "name": "Bubble",
+                      "width": 250,
+                      "fill": "#1D222D",
+                      "cornerRadius": 12,
+                      "padding": [
+                        8,
+                        12
+                      ],
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rfCzrN",
+                          "name": "Text",
+                          "fill": "#E6E9EF",
+                          "content": "試した結果を渡します。画面全体を下書きしてください。",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "lineHeight": 1.5,
+                          "fontFamily": "Inter",
+                          "fontSize": 13.5
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "rnddpH",
+                  "name": "Meta row",
+                  "width": "fill_container",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "rk4SHC",
+                      "name": "Spacer",
+                      "width": "fill_container"
+                    },
+                    {
+                      "type": "text",
+                      "id": "rCWWIF",
+                      "name": "Text",
+                      "fill": "#646E80",
+                      "content": "23:52 · delivered",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 10.5
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rVMEsh",
+              "name": "Activity (collapsed)",
+              "width": "fill_container",
+              "fill": "#11141A",
+              "cornerRadius": 8,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "gap": 8,
+              "padding": [
+                6,
+                10
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "riH9TZ",
+                  "name": "Text",
+                  "fill": "#646E80",
+                  "content": "▸",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 11.5
+                },
+                {
+                  "type": "text",
+                  "id": "rpJumr",
+                  "name": "Text",
+                  "fill": "#646E80",
+                  "content": "31 tool calls · Read, Bash, Write · 18 min",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 11.5
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rXpmpv",
+              "name": "Assistant message",
+              "width": "fill_container",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rruOI6",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "下書きを docs/design/chaldea.pen に置きました。一覧、会話、答える画面、救済の端末の 4 つです。",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "lineHeight": 1.55,
+                  "fontFamily": "Inter",
+                  "fontSize": 13.5
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rlZeGU",
+              "name": "Decision card",
+              "width": "fill_container",
+              "fill": "#261E10",
+              "cornerRadius": 10,
+              "stroke": "#594119",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "gap": 8,
+              "padding": 12,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "rS1wWt",
+                  "name": "Decision top",
+                  "gap": 8,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "rByz8I",
+                      "name": "Pill",
+                      "fill": "#261E10",
+                      "cornerRadius": 10,
+                      "stroke": "#594119",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        2,
+                        8
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rDdZIW",
+                          "name": "Text",
+                          "fill": "#F59E0B",
+                          "content": "decision",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 10.5,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "rEMFHi",
+                      "name": "Text",
+                      "fill": "#F59E0B",
+                      "content": "D-9c2e",
+                      "lineHeight": 1.45,
+                      "fontFamily": "JetBrains Mono",
+                      "fontSize": 11.5
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "ruwzuH",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "画面の下書きを承認しますか？",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 14,
+                  "fontWeight": "600"
+                },
+                {
+                  "type": "text",
+                  "id": "rPWj5n",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "approve: この下書きに合わせて画面を作る\nrevise: 直す点を返信に書く",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "lineHeight": 1.55,
+                  "fontFamily": "Inter",
+                  "fontSize": 12.5
+                },
+                {
+                  "type": "frame",
+                  "id": "rZ0yNG",
+                  "name": "Options",
+                  "gap": 8,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "r9QGTJ",
+                      "name": "Button",
+                      "fill": "#3B82F6",
+                      "cornerRadius": 8,
+                      "padding": [
+                        7,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rJLGgR",
+                          "name": "Text",
+                          "fill": "#FFFFFF",
+                          "content": "approve",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 12.5,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "rSrFhL",
+                      "name": "Button",
+                      "fill": "#161A22",
+                      "cornerRadius": 8,
+                      "stroke": "#232936",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        7,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rBif6C",
+                          "name": "Text",
+                          "fill": "#E6E9EF",
+                          "content": "revise",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 12.5,
+                          "fontWeight": "500"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "rbQs0H",
+                  "name": "Text",
+                  "fill": "#646E80",
+                  "content": "Tapping an option fills the reply below. Edit it, then send.",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 11
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rS7TtT",
+          "name": "Composer",
+          "width": "fill_container",
+          "fill": "#11141A",
+          "stroke": "#232936",
+          "strokeWidth": {
+            "top": 1
+          },
+          "strokeAlignment": "inner",
+          "gap": 8,
+          "padding": [
+            10,
+            12,
+            14,
+            12
+          ],
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "frame",
+              "id": "rbBcEk",
+              "name": "Textarea",
+              "width": "fill_container",
+              "height": 38,
+              "fill": "#0C0E12",
+              "cornerRadius": 10,
+              "stroke": "#3B82F6",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "padding": [
+                8,
+                12
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "r2JQ3u",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "D-9c2e: approve",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "lineHeight": 1.5,
+                  "fontFamily": "Inter",
+                  "fontSize": 13.5
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rFMktj",
+              "name": "Send",
+              "fill": "#3B82F6",
+              "cornerRadius": 10,
+              "padding": [
+                9,
+                14
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rr6EaN",
+                  "name": "Text",
+                  "fill": "#FFFFFF",
+                  "content": "Send",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 13,
+                  "fontWeight": "600"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "frame",
+      "id": "rKMGFE",
+      "x": 1990,
+      "y": 2100,
+      "name": "R4 Terminal: answer a permission (390x844)",
+      "clip": true,
+      "width": 390,
+      "height": 844,
+      "fill": "#0C0E12",
+      "cornerRadius": 24,
+      "stroke": "#232936",
+      "strokeWidth": 1,
+      "strokeAlignment": "inner",
+      "layout": "vertical",
+      "children": [
+        {
+          "type": "frame",
+          "id": "rVKRXY",
+          "name": "Thread header",
+          "width": "fill_container",
+          "fill": "#11141A",
+          "stroke": "#232936",
+          "strokeWidth": {
+            "bottom": 1
+          },
+          "strokeAlignment": "inner",
+          "padding": [
+            10,
+            14
+          ],
+          "justifyContent": "space_between",
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "frame",
+              "id": "rvt46d",
+              "name": "Header left",
+              "gap": 12,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rshQwK",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "‹",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 20
+                },
+                {
+                  "type": "frame",
+                  "id": "rS1uKg",
+                  "name": "Header title",
+                  "layout": "vertical",
+                  "gap": 1,
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rXLmFu",
+                      "name": "Text",
+                      "fill": "#E6E9EF",
+                      "content": "@reviewer",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 15,
+                      "fontWeight": "600"
+                    },
+                    {
+                      "type": "text",
+                      "id": "rYiyIb",
+                      "name": "Text",
+                      "fill": "#646E80",
+                      "content": "claude · ~/work/api",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 11.5
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rnKxZM",
+              "name": "Header right",
+              "gap": 14,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "rOzXli",
+                  "name": "Status",
+                  "gap": 6,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "ellipse",
+                      "id": "rXR1Ll",
+                      "name": "Dot",
+                      "fill": "#F59E0B",
+                      "width": 7,
+                      "height": 7
+                    },
+                    {
+                      "type": "text",
+                      "id": "rhZcy7",
+                      "name": "Text",
+                      "fill": "#F59E0B",
+                      "content": "waiting for you",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 11.5,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "r0jiXg",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "⋯",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 18
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rh9yhZ",
+          "name": "Permission wrap",
+          "width": "fill_container",
+          "padding": [
+            12,
+            12
+          ],
+          "children": [
+            {
+              "type": "frame",
+              "id": "rLkbIF",
+              "name": "Permission card",
+              "width": "fill_container",
+              "fill": "#261E10",
+              "cornerRadius": 10,
+              "stroke": "#594119",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "layout": "vertical",
+              "gap": 8,
+              "padding": 12,
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "rqbCJ9",
+                  "name": "Permission top",
+                  "gap": 8,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "rEXMtP",
+                      "name": "Pill",
+                      "fill": "#261E10",
+                      "cornerRadius": 10,
+                      "stroke": "#594119",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        2,
+                        8
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rx3lxm",
+                          "name": "Text",
+                          "fill": "#F59E0B",
+                          "content": "permission",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 10.5,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "rdkTx6",
+                      "name": "Text",
+                      "fill": "#F59E0B",
+                      "content": "Bash",
+                      "lineHeight": 1.45,
+                      "fontFamily": "JetBrains Mono",
+                      "fontSize": 11.5
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "rZ9JGb",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "rm -rf target/tmp",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 12.5
+                },
+                {
+                  "type": "frame",
+                  "id": "rJvr3s",
+                  "name": "Options",
+                  "gap": 8,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "r58Y78",
+                      "name": "Button",
+                      "fill": "#3B82F6",
+                      "cornerRadius": 8,
+                      "padding": [
+                        7,
+                        14
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "r8xXjQ",
+                          "name": "Text",
+                          "fill": "#FFFFFF",
+                          "content": "Open keypad",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 12.5,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "r74fId",
+                  "name": "Text",
+                  "fill": "#646E80",
+                  "content": "Answered with the agent's own keys in the terminal.",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 11
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rYYZBi",
+          "name": "Terminal note",
+          "width": "fill_container",
+          "fill": "#261E10",
+          "stroke": "#594119",
+          "strokeWidth": {
+            "bottom": 1
+          },
+          "strokeAlignment": "inner",
+          "padding": [
+            8,
+            14
+          ],
+          "children": [
+            {
+              "type": "text",
+              "id": "r1UwB4",
+              "name": "Text",
+              "fill": "#F59E0B",
+              "content": "Opens on the live screen. Read earlier messages in the conversation.",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.45,
+              "fontFamily": "Inter",
+              "fontSize": 11.5
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "r6v6AB",
+          "name": "Terminal (live screen)",
+          "clip": true,
+          "width": "fill_container",
+          "height": "fill_container",
+          "fill": "#111318",
+          "layout": "vertical",
+          "gap": 2,
+          "padding": 12,
+          "children": [
+            {
+              "type": "text",
+              "id": "r8sEau",
+              "name": "Text",
+              "fill": "#E6E9EF",
+              "content": "● Bash(rm -rf target/tmp)",
+              "lineHeight": 1.45,
+              "fontFamily": "JetBrains Mono",
+              "fontSize": 11.5
+            },
+            {
+              "type": "text",
+              "id": "rztLwc",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "  Remove the temporary build output",
+              "lineHeight": 1.45,
+              "fontFamily": "JetBrains Mono",
+              "fontSize": 11.5
+            },
+            {
+              "type": "text",
+              "id": "r3pVmF",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": " ",
+              "lineHeight": 1.45,
+              "fontFamily": "JetBrains Mono",
+              "fontSize": 11.5
+            },
+            {
+              "type": "text",
+              "id": "rL4Pw1",
+              "name": "Text",
+              "fill": "#E6E9EF",
+              "content": "Do you want to proceed?",
+              "lineHeight": 1.45,
+              "fontFamily": "JetBrains Mono",
+              "fontSize": 11.5
+            },
+            {
+              "type": "text",
+              "id": "rqkUqP",
+              "name": "Text",
+              "fill": "#3B82F6",
+              "content": "❯ 1. Yes",
+              "lineHeight": 1.45,
+              "fontFamily": "JetBrains Mono",
+              "fontSize": 11.5
+            },
+            {
+              "type": "text",
+              "id": "rDoVtt",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "  2. Yes, and don't ask again for rm in this folder",
+              "lineHeight": 1.45,
+              "fontFamily": "JetBrains Mono",
+              "fontSize": 11.5
+            },
+            {
+              "type": "text",
+              "id": "rO5RSB",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "  3. No, and tell Claude what to do differently (esc)",
+              "lineHeight": 1.45,
+              "fontFamily": "JetBrains Mono",
+              "fontSize": 11.5
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rQJh1p",
+          "name": "Key target",
+          "width": "fill_container",
+          "fill": "#11141A",
+          "stroke": "#232936",
+          "strokeWidth": {
+            "top": 1
+          },
+          "strokeAlignment": "inner",
+          "gap": 10,
+          "padding": [
+            8,
+            12,
+            0,
+            12
+          ],
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "text",
+              "id": "rlyGQD",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "Keys answer @reviewer's open permission: Bash",
+              "textGrowth": "fixed-width",
+              "width": "fill_container",
+              "lineHeight": 1.45,
+              "fontFamily": "Inter",
+              "fontSize": 11.5
+            },
+            {
+              "type": "frame",
+              "id": "rcQkuX",
+              "name": "Operate",
+              "gap": 6,
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rFFeEY",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "Operate",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 11.5
+                },
+                {
+                  "type": "frame",
+                  "id": "rLdJ8G",
+                  "name": "Pill",
+                  "fill": "#161A22",
+                  "cornerRadius": 10,
+                  "stroke": "#232936",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "padding": [
+                    2,
+                    8
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rhLrjP",
+                      "name": "Text",
+                      "fill": "#22C55E",
+                      "content": "on",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 10.5,
+                      "fontWeight": "600"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "ry05kd",
+          "name": "Key bar",
+          "width": "fill_container",
+          "fill": "#11141A",
+          "gap": 6,
+          "padding": [
+            8,
+            12,
+            6,
+            12
+          ],
+          "children": [
+            {
+              "type": "frame",
+              "id": "rU6apr",
+              "name": "Key",
+              "width": "fill_container",
+              "height": 40,
+              "fill": "#161A22",
+              "cornerRadius": 8,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rV2k91",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "1",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 12.5,
+                  "fontWeight": "600"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rj5wJ6",
+              "name": "Key",
+              "width": "fill_container",
+              "height": 40,
+              "fill": "#161A22",
+              "cornerRadius": 8,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "r9byEm",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "2",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 12.5,
+                  "fontWeight": "600"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "r1tZhg",
+              "name": "Key",
+              "width": "fill_container",
+              "height": 40,
+              "fill": "#161A22",
+              "cornerRadius": 8,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rKz3vS",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "3",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 12.5,
+                  "fontWeight": "600"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rRgMcm",
+              "name": "Key",
+              "width": "fill_container",
+              "height": 40,
+              "fill": "#161A22",
+              "cornerRadius": 8,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rZjp3S",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "Esc",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 12.5,
+                  "fontWeight": "600"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "riVho4",
+              "name": "Key",
+              "width": "fill_container",
+              "height": 40,
+              "fill": "#161A22",
+              "cornerRadius": 8,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "ryttIM",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "↑",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 12.5,
+                  "fontWeight": "600"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rlXLr1",
+              "name": "Key",
+              "width": "fill_container",
+              "height": 40,
+              "fill": "#161A22",
+              "cornerRadius": 8,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "ryPmTR",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "↓",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 12.5,
+                  "fontWeight": "600"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "r3psY3",
+              "name": "Key",
+              "width": "fill_container",
+              "height": 40,
+              "fill": "#161A22",
+              "cornerRadius": 8,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rhWfwD",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "Enter",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 12.5,
+                  "fontWeight": "600"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rpaXGu",
+          "name": "Terminal actions",
+          "width": "fill_container",
+          "fill": "#11141A",
+          "gap": 8,
+          "padding": [
+            6,
+            12,
+            14,
+            12
+          ],
+          "alignItems": "center",
+          "children": [
+            {
+              "type": "frame",
+              "id": "r0FknU",
+              "name": "Button",
+              "fill": "#161A22",
+              "cornerRadius": 8,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "padding": [
+                7,
+                14
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rvk9o0",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "Redraw",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 12.5,
+                  "fontWeight": "500"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rm0mLm",
+              "name": "Button",
+              "fill": "#161A22",
+              "cornerRadius": 8,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "padding": [
+                7,
+                14
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rL96M1",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "Mark ready",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 12.5,
+                  "fontWeight": "500"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rkQAvD",
+              "name": "Button",
+              "fill": "#161A22",
+              "cornerRadius": 8,
+              "stroke": "#232936",
+              "strokeWidth": 1,
+              "strokeAlignment": "inner",
+              "padding": [
+                7,
+                14
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rWajB2",
+                  "name": "Text",
+                  "fill": "#F43F5E",
+                  "content": "Stop",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 12.5,
+                  "fontWeight": "500"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rDpGGk",
+              "name": "Spacer",
+              "width": "fill_container"
+            },
+            {
+              "type": "text",
+              "id": "rmKKBb",
+              "name": "Text",
+              "fill": "#9AA3B2",
+              "content": "Events ›",
+              "lineHeight": 1.45,
+              "fontFamily": "Inter",
+              "fontSize": 12
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "frame",
+      "id": "rU8LQL",
+      "x": 0,
+      "y": 3040,
+      "name": "R5 Desktop: list, conversation, terminal panel (1440x900)",
+      "clip": true,
+      "width": 1440,
+      "height": 900,
+      "fill": "#0C0E12",
+      "stroke": "#232936",
+      "strokeWidth": 1,
+      "strokeAlignment": "inner",
+      "children": [
+        {
+          "type": "frame",
+          "id": "r54w7b",
+          "name": "Sidebar: roles",
+          "width": 340,
+          "height": "fill_container",
+          "fill": "#0C0E12",
+          "stroke": "#232936",
+          "strokeWidth": {
+            "right": 1
+          },
+          "strokeAlignment": "inner",
+          "layout": "vertical",
+          "children": [
+            {
+              "type": "frame",
+              "id": "rVaE0r",
+              "name": "App header",
+              "width": "fill_container",
+              "fill": "#11141A",
+              "stroke": "#232936",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "padding": [
+                14,
+                14
+              ],
+              "justifyContent": "space_between",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "ra5zIn",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "Chaldea",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 16,
+                  "fontWeight": "700"
+                },
+                {
+                  "type": "frame",
+                  "id": "rMRd69",
+                  "name": "Connection",
+                  "gap": 6,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "ellipse",
+                      "id": "rCl2h4",
+                      "name": "Dot",
+                      "fill": "#22C55E",
+                      "width": 6,
+                      "height": 6
+                    },
+                    {
+                      "type": "text",
+                      "id": "rqE9rT",
+                      "name": "Text",
+                      "fill": "#9AA3B2",
+                      "content": "connected",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 11.5
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rlDUPa",
+              "name": "Sidebar list",
+              "clip": true,
+              "width": "fill_container",
+              "height": "fill_container",
+              "layout": "vertical",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "rl9zQy",
+                  "name": "Section label",
+                  "width": "fill_container",
+                  "padding": [
+                    14,
+                    14,
+                    6,
+                    14
+                  ],
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rFlD8C",
+                      "name": "Text",
+                      "fill": "#F59E0B",
+                      "content": "WAITING FOR YOU · 2",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 10.5,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "r6hTar",
+                  "name": "Waiting list",
+                  "width": "fill_container",
+                  "layout": "vertical",
+                  "gap": 8,
+                  "padding": [
+                    0,
+                    12,
+                    4,
+                    12
+                  ],
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "ruheaW",
+                      "name": "Waiting card",
+                      "width": "fill_container",
+                      "fill": "#161A22",
+                      "cornerRadius": 10,
+                      "stroke": "#594119",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "layout": "vertical",
+                      "gap": 6,
+                      "padding": 12,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "rENTAy",
+                          "name": "Card top",
+                          "width": "fill_container",
+                          "justifyContent": "space_between",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "rdlLxl",
+                              "name": "Card who",
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "ellipse",
+                                  "id": "ra1LMn",
+                                  "name": "Dot",
+                                  "fill": "#F59E0B",
+                                  "width": 8,
+                                  "height": 8
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "rNvjRr",
+                                  "name": "Text",
+                                  "fill": "#E6E9EF",
+                                  "content": "@orchestrator",
+                                  "lineHeight": 1.45,
+                                  "fontFamily": "Inter",
+                                  "fontSize": 14,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "rQJRV5",
+                                  "name": "Pill",
+                                  "fill": "#261E10",
+                                  "cornerRadius": 10,
+                                  "stroke": "#594119",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    8
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "riJQWE",
+                                      "name": "Text",
+                                      "fill": "#F59E0B",
+                                      "content": "decision",
+                                      "lineHeight": 1.45,
+                                      "fontFamily": "Inter",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "600"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "rmKXu8",
+                              "name": "Text",
+                              "fill": "#646E80",
+                              "content": "12 min",
+                              "lineHeight": 1.45,
+                              "fontFamily": "JetBrains Mono",
+                              "fontSize": 11.5
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "rEl0YV",
+                          "name": "Text",
+                          "fill": "#E6E9EF",
+                          "content": "D-9c2e: 画面の下書きを承認しますか？",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 13
+                        },
+                        {
+                          "type": "frame",
+                          "id": "r7NMmD",
+                          "name": "Card foot",
+                          "width": "fill_container",
+                          "justifyContent": "space_between",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "rNomlq",
+                              "name": "Text",
+                              "fill": "#646E80",
+                              "content": "claude · ~/work/app",
+                              "lineHeight": 1.45,
+                              "fontFamily": "Inter",
+                              "fontSize": 11.5
+                            },
+                            {
+                              "type": "text",
+                              "id": "rWDRpm",
+                              "name": "Text",
+                              "fill": "#F59E0B",
+                              "content": "Answer ›",
+                              "lineHeight": 1.45,
+                              "fontFamily": "Inter",
+                              "fontSize": 12,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "raXRMw",
+                      "name": "Waiting card",
+                      "width": "fill_container",
+                      "fill": "#161A22",
+                      "cornerRadius": 10,
+                      "stroke": "#594119",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "layout": "vertical",
+                      "gap": 6,
+                      "padding": 12,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "rlLidS",
+                          "name": "Card top",
+                          "width": "fill_container",
+                          "justifyContent": "space_between",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "rerS9a",
+                              "name": "Card who",
+                              "gap": 8,
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "ellipse",
+                                  "id": "r4dWtA",
+                                  "name": "Dot",
+                                  "fill": "#F59E0B",
+                                  "width": 8,
+                                  "height": 8
+                                },
+                                {
+                                  "type": "text",
+                                  "id": "rb5boy",
+                                  "name": "Text",
+                                  "fill": "#E6E9EF",
+                                  "content": "@reviewer",
+                                  "lineHeight": 1.45,
+                                  "fontFamily": "Inter",
+                                  "fontSize": 14,
+                                  "fontWeight": "600"
+                                },
+                                {
+                                  "type": "frame",
+                                  "id": "r1QoNm",
+                                  "name": "Pill",
+                                  "fill": "#261E10",
+                                  "cornerRadius": 10,
+                                  "stroke": "#594119",
+                                  "strokeWidth": 1,
+                                  "strokeAlignment": "inner",
+                                  "padding": [
+                                    2,
+                                    8
+                                  ],
+                                  "alignItems": "center",
+                                  "children": [
+                                    {
+                                      "type": "text",
+                                      "id": "rEfYH4",
+                                      "name": "Text",
+                                      "fill": "#F59E0B",
+                                      "content": "permission",
+                                      "lineHeight": 1.45,
+                                      "fontFamily": "Inter",
+                                      "fontSize": 10.5,
+                                      "fontWeight": "600"
+                                    }
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "rDg14S",
+                              "name": "Text",
+                              "fill": "#646E80",
+                              "content": "3 min",
+                              "lineHeight": 1.45,
+                              "fontFamily": "JetBrains Mono",
+                              "fontSize": 11.5
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "rCepvj",
+                          "name": "Text",
+                          "fill": "#E6E9EF",
+                          "content": "Bash: rm -rf target/tmp",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 13
+                        },
+                        {
+                          "type": "frame",
+                          "id": "rCxg7G",
+                          "name": "Card foot",
+                          "width": "fill_container",
+                          "justifyContent": "space_between",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "rRDbvz",
+                              "name": "Text",
+                              "fill": "#646E80",
+                              "content": "claude · ~/work/api",
+                              "lineHeight": 1.45,
+                              "fontFamily": "Inter",
+                              "fontSize": 11.5
+                            },
+                            {
+                              "type": "text",
+                              "id": "rcUGUP",
+                              "name": "Text",
+                              "fill": "#F59E0B",
+                              "content": "Answer ›",
+                              "lineHeight": 1.45,
+                              "fontFamily": "Inter",
+                              "fontSize": 12,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "rNGYsB",
+                  "name": "Section label",
+                  "width": "fill_container",
+                  "padding": [
+                    14,
+                    14,
+                    6,
+                    14
+                  ],
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rpuhkk",
+                      "name": "Text",
+                      "fill": "#646E80",
+                      "content": "WORKING · 2",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 10.5,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "ryyIVD",
+                  "name": "Role row",
+                  "width": "fill_container",
+                  "stroke": "#232936",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "strokeAlignment": "inner",
+                  "gap": 10,
+                  "padding": [
+                    10,
+                    14
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "ellipse",
+                      "id": "rEehJe",
+                      "name": "Dot",
+                      "fill": "#22C55E",
+                      "width": 8,
+                      "height": 8
+                    },
+                    {
+                      "type": "frame",
+                      "id": "rhcnVj",
+                      "name": "Row body",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "rYZtqy",
+                          "name": "Row top",
+                          "width": "fill_container",
+                          "justifyContent": "space_between",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "rciWUA",
+                              "name": "Text",
+                              "fill": "#E6E9EF",
+                              "content": "@docs-writer",
+                              "lineHeight": 1.45,
+                              "fontFamily": "Inter",
+                              "fontSize": 13.5,
+                              "fontWeight": "600"
+                            },
+                            {
+                              "type": "text",
+                              "id": "rXvHf1",
+                              "name": "Text",
+                              "fill": "#646E80",
+                              "content": "now",
+                              "lineHeight": 1.45,
+                              "fontFamily": "JetBrains Mono",
+                              "fontSize": 11.5
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "rfDbh1",
+                          "name": "Text",
+                          "fill": "#9AA3B2",
+                          "content": "README の導入を書き直しています",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 12.5
+                        },
+                        {
+                          "type": "text",
+                          "id": "r2n7Ju",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "codex · ~/work/docs",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 11
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "r9KZJH",
+                  "name": "Role row",
+                  "width": "fill_container",
+                  "stroke": "#232936",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "strokeAlignment": "inner",
+                  "gap": 10,
+                  "padding": [
+                    10,
+                    14
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "ellipse",
+                      "id": "rANjOg",
+                      "name": "Dot",
+                      "fill": "#22C55E",
+                      "width": 8,
+                      "height": 8
+                    },
+                    {
+                      "type": "frame",
+                      "id": "rdJTar",
+                      "name": "Row body",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "rMCkj1",
+                          "name": "Row top",
+                          "width": "fill_container",
+                          "justifyContent": "space_between",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "r7u6co",
+                              "name": "Text",
+                              "fill": "#E6E9EF",
+                              "content": "claude · ~/work/parser",
+                              "lineHeight": 1.45,
+                              "fontFamily": "Inter",
+                              "fontSize": 13.5,
+                              "fontWeight": "600"
+                            },
+                            {
+                              "type": "text",
+                              "id": "rz3YFD",
+                              "name": "Text",
+                              "fill": "#646E80",
+                              "content": "1 min",
+                              "lineHeight": 1.45,
+                              "fontFamily": "JetBrains Mono",
+                              "fontSize": 11.5
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "r5eo4U",
+                          "name": "Text",
+                          "fill": "#9AA3B2",
+                          "content": "テストを実行中: cargo test -p parser",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 12.5
+                        },
+                        {
+                          "type": "text",
+                          "id": "rydAHS",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "no name",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 11
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "rMR137",
+                  "name": "Section label",
+                  "width": "fill_container",
+                  "padding": [
+                    14,
+                    14,
+                    6,
+                    14
+                  ],
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rtxwLs",
+                      "name": "Text",
+                      "fill": "#646E80",
+                      "content": "QUIET · 2",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 10.5,
+                      "fontWeight": "700"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "rtGaPc",
+                  "name": "Role row",
+                  "width": "fill_container",
+                  "stroke": "#232936",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "strokeAlignment": "inner",
+                  "gap": 10,
+                  "padding": [
+                    10,
+                    14
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "ellipse",
+                      "id": "rh3lGz",
+                      "name": "Dot",
+                      "fill": "#646E80",
+                      "width": 8,
+                      "height": 8
+                    },
+                    {
+                      "type": "frame",
+                      "id": "rBvoth",
+                      "name": "Row body",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "rTvJMK",
+                          "name": "Row top",
+                          "width": "fill_container",
+                          "justifyContent": "space_between",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "rGHz4B",
+                              "name": "Text",
+                              "fill": "#E6E9EF",
+                              "content": "@verifier",
+                              "lineHeight": 1.45,
+                              "fontFamily": "Inter",
+                              "fontSize": 13.5,
+                              "fontWeight": "600"
+                            },
+                            {
+                              "type": "text",
+                              "id": "rvxSgp",
+                              "name": "Text",
+                              "fill": "#646E80",
+                              "content": "2 h",
+                              "lineHeight": 1.45,
+                              "fontFamily": "JetBrains Mono",
+                              "fontSize": 11.5
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "r02sYU",
+                          "name": "Text",
+                          "fill": "#9AA3B2",
+                          "content": "Done: Windows での動作を確認、すべて合格",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 12.5
+                        },
+                        {
+                          "type": "text",
+                          "id": "rszFtK",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "claude · ~/work/api",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 11
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "r11Kp6",
+                  "name": "Role row",
+                  "width": "fill_container",
+                  "stroke": "#232936",
+                  "strokeWidth": {
+                    "bottom": 1
+                  },
+                  "strokeAlignment": "inner",
+                  "gap": 10,
+                  "padding": [
+                    10,
+                    14
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "ellipse",
+                      "id": "r5rTvZ",
+                      "name": "Dot",
+                      "fill": "#646E80",
+                      "width": 8,
+                      "height": 8
+                    },
+                    {
+                      "type": "frame",
+                      "id": "rSB9U0",
+                      "name": "Row body",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 2,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "rE8rSz",
+                          "name": "Row top",
+                          "width": "fill_container",
+                          "justifyContent": "space_between",
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "rD0n0P",
+                              "name": "Text",
+                              "fill": "#E6E9EF",
+                              "content": "@release",
+                              "lineHeight": 1.45,
+                              "fontFamily": "Inter",
+                              "fontSize": 13.5,
+                              "fontWeight": "600"
+                            },
+                            {
+                              "type": "text",
+                              "id": "rS6lfs",
+                              "name": "Text",
+                              "fill": "#646E80",
+                              "content": "yesterday",
+                              "lineHeight": 1.45,
+                              "fontFamily": "JetBrains Mono",
+                              "fontSize": 11.5
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "roZn2P",
+                          "name": "Text",
+                          "fill": "#9AA3B2",
+                          "content": "v0.3.0 のタグを切りました。次の指示を待っています",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 12.5
+                        },
+                        {
+                          "type": "text",
+                          "id": "r2Txqk",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "claude · ~/work/app",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 11
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "r88jdS",
+              "name": "New thread",
+              "width": "fill_container",
+              "stroke": "#232936",
+              "strokeWidth": {
+                "top": 1
+              },
+              "strokeAlignment": "inner",
+              "padding": [
+                10,
+                14
+              ],
+              "justifyContent": "center",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "r27ezF",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "+ New thread",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 12.5,
+                  "fontWeight": "500"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rJENG6",
+          "name": "Conversation pane",
+          "width": "fill_container",
+          "height": "fill_container",
+          "layout": "vertical",
+          "children": [
+            {
+              "type": "frame",
+              "id": "rpnqEl",
+              "name": "Thread header",
+              "width": "fill_container",
+              "fill": "#11141A",
+              "stroke": "#232936",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "padding": [
+                10,
+                14
+              ],
+              "justifyContent": "space_between",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "rz6lq1",
+                  "name": "Header left",
+                  "gap": 12,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "rqABOo",
+                      "name": "Header title",
+                      "layout": "vertical",
+                      "gap": 1,
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "r4fbKf",
+                          "name": "Text",
+                          "fill": "#E6E9EF",
+                          "content": "@reviewer",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 15,
+                          "fontWeight": "600"
+                        },
+                        {
+                          "type": "text",
+                          "id": "roAoC6",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "claude · ~/work/api",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 11.5
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "rPdbid",
+                  "name": "Header right",
+                  "gap": 14,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "rCJtjo",
+                      "name": "Status",
+                      "gap": 6,
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "ellipse",
+                          "id": "rZQJRv",
+                          "name": "Dot",
+                          "fill": "#F59E0B",
+                          "width": 7,
+                          "height": 7
+                        },
+                        {
+                          "type": "text",
+                          "id": "rZsoWz",
+                          "name": "Text",
+                          "fill": "#F59E0B",
+                          "content": "waiting for you",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 11.5,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "text",
+                      "id": "rvz2PL",
+                      "name": "Text",
+                      "fill": "#9AA3B2",
+                      "content": "⋯",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 18
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rgY1MF",
+              "name": "Conversation column wrap",
+              "clip": true,
+              "width": "fill_container",
+              "height": "fill_container",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "rpsFa5",
+                  "name": "Gutter",
+                  "width": "fill_container"
+                },
+                {
+                  "type": "frame",
+                  "id": "raUM8M",
+                  "name": "Conversation column",
+                  "width": 600,
+                  "height": "fill_container",
+                  "layout": "vertical",
+                  "gap": 14,
+                  "padding": [
+                    18,
+                    0
+                  ],
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "r57Q74",
+                      "name": "Divider",
+                      "width": "fill_container",
+                      "justifyContent": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rpcT7A",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "Today",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 10.5,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "rLC5e9",
+                      "name": "User message",
+                      "width": "fill_container",
+                      "layout": "vertical",
+                      "gap": 3,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "rl8mk0",
+                          "name": "Bubble row",
+                          "width": "fill_container",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "rlQDJh",
+                              "name": "Spacer",
+                              "width": "fill_container"
+                            },
+                            {
+                              "type": "frame",
+                              "id": "r7rktq",
+                              "name": "Bubble",
+                              "width": 250,
+                              "fill": "#1D222D",
+                              "cornerRadius": 12,
+                              "padding": [
+                                8,
+                                12
+                              ],
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "rj9Wiv",
+                                  "name": "Text",
+                                  "fill": "#E6E9EF",
+                                  "content": "一時ファイルを片付けてからレビューを続けてください。",
+                                  "textGrowth": "fixed-width",
+                                  "width": "fill_container",
+                                  "lineHeight": 1.5,
+                                  "fontFamily": "Inter",
+                                  "fontSize": 13.5
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "rbs4OS",
+                          "name": "Meta row",
+                          "width": "fill_container",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "r4u6ZH",
+                              "name": "Spacer",
+                              "width": "fill_container"
+                            },
+                            {
+                              "type": "text",
+                              "id": "rMfr5h",
+                              "name": "Text",
+                              "fill": "#646E80",
+                              "content": "23:40 · delivered",
+                              "lineHeight": 1.45,
+                              "fontFamily": "Inter",
+                              "fontSize": 10.5
+                            }
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "rB7R1N",
+                      "name": "Activity (collapsed)",
+                      "width": "fill_container",
+                      "fill": "#11141A",
+                      "cornerRadius": 8,
+                      "stroke": "#232936",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "gap": 8,
+                      "padding": [
+                        6,
+                        10
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "r7fh5k",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "▸",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 11.5
+                        },
+                        {
+                          "type": "text",
+                          "id": "rnSEgf",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "4 tool calls · Read, Bash · 1 min",
+                          "lineHeight": 1.45,
+                          "fontFamily": "JetBrains Mono",
+                          "fontSize": 11.5
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "r9gwTF",
+                      "name": "Assistant message",
+                      "width": "fill_container",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "ryZJ8I",
+                          "name": "Text",
+                          "fill": "#E6E9EF",
+                          "content": "target/tmp に古いビルドの出力が残っています。消してから続けます。",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "lineHeight": 1.55,
+                          "fontFamily": "Inter",
+                          "fontSize": 13.5
+                        }
+                      ]
+                    },
+                    {
+                      "type": "frame",
+                      "id": "rsCrd6",
+                      "name": "Permission card",
+                      "width": "fill_container",
+                      "fill": "#261E10",
+                      "cornerRadius": 10,
+                      "stroke": "#594119",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "layout": "vertical",
+                      "gap": 8,
+                      "padding": 12,
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "rEgunS",
+                          "name": "Permission top",
+                          "gap": 8,
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "rD6jtV",
+                              "name": "Pill",
+                              "fill": "#261E10",
+                              "cornerRadius": 10,
+                              "stroke": "#594119",
+                              "strokeWidth": 1,
+                              "strokeAlignment": "inner",
+                              "padding": [
+                                2,
+                                8
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "ruXRVF",
+                                  "name": "Text",
+                                  "fill": "#F59E0B",
+                                  "content": "permission",
+                                  "lineHeight": 1.45,
+                                  "fontFamily": "Inter",
+                                  "fontSize": 10.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            },
+                            {
+                              "type": "text",
+                              "id": "r9sMFe",
+                              "name": "Text",
+                              "fill": "#F59E0B",
+                              "content": "Bash",
+                              "lineHeight": 1.45,
+                              "fontFamily": "JetBrains Mono",
+                              "fontSize": 11.5
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "rxTWRy",
+                          "name": "Text",
+                          "fill": "#E6E9EF",
+                          "content": "rm -rf target/tmp",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "lineHeight": 1.45,
+                          "fontFamily": "JetBrains Mono",
+                          "fontSize": 12.5
+                        },
+                        {
+                          "type": "frame",
+                          "id": "ruEb00",
+                          "name": "Options",
+                          "gap": 8,
+                          "children": [
+                            {
+                              "type": "frame",
+                              "id": "r513sU",
+                              "name": "Button",
+                              "fill": "#3B82F6",
+                              "cornerRadius": 8,
+                              "padding": [
+                                7,
+                                14
+                              ],
+                              "alignItems": "center",
+                              "children": [
+                                {
+                                  "type": "text",
+                                  "id": "rvKeKC",
+                                  "name": "Text",
+                                  "fill": "#FFFFFF",
+                                  "content": "Open keypad",
+                                  "lineHeight": 1.45,
+                                  "fontFamily": "Inter",
+                                  "fontSize": 12.5,
+                                  "fontWeight": "600"
+                                }
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "text",
+                          "id": "rUaqWS",
+                          "name": "Text",
+                          "fill": "#646E80",
+                          "content": "Answered with the agent's own keys in the terminal.",
+                          "textGrowth": "fixed-width",
+                          "width": "fill_container",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 11
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "rBGxhT",
+                  "name": "Gutter",
+                  "width": "fill_container"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rvnYoF",
+              "name": "Composer wrap",
+              "width": "fill_container",
+              "fill": "#11141A",
+              "stroke": "#232936",
+              "strokeWidth": {
+                "top": 1
+              },
+              "strokeAlignment": "inner",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "rzHDyh",
+                  "name": "Gutter",
+                  "width": "fill_container"
+                },
+                {
+                  "type": "frame",
+                  "id": "rfVUsE",
+                  "name": "Composer column",
+                  "width": 624,
+                  "children": [
+                    {
+                      "type": "frame",
+                      "id": "r5nLAQ",
+                      "name": "Composer",
+                      "width": "fill_container",
+                      "fill": "#11141A",
+                      "stroke": "#232936",
+                      "strokeWidth": {
+                        "top": 1
+                      },
+                      "strokeAlignment": "inner",
+                      "gap": 8,
+                      "padding": [
+                        10,
+                        12,
+                        14,
+                        12
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "frame",
+                          "id": "rUMiIf",
+                          "name": "Textarea",
+                          "width": "fill_container",
+                          "height": 38,
+                          "fill": "#0C0E12",
+                          "cornerRadius": 10,
+                          "stroke": "#232936",
+                          "strokeWidth": 1,
+                          "strokeAlignment": "inner",
+                          "padding": [
+                            8,
+                            12
+                          ],
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "rIX0bt",
+                              "name": "Text",
+                              "fill": "#646E80",
+                              "content": "Message @reviewer…",
+                              "textGrowth": "fixed-width",
+                              "width": "fill_container",
+                              "lineHeight": 1.5,
+                              "fontFamily": "Inter",
+                              "fontSize": 13.5
+                            }
+                          ]
+                        },
+                        {
+                          "type": "frame",
+                          "id": "r1L1SI",
+                          "name": "Send",
+                          "fill": "#3B82F6",
+                          "cornerRadius": 10,
+                          "padding": [
+                            9,
+                            14
+                          ],
+                          "alignItems": "center",
+                          "children": [
+                            {
+                              "type": "text",
+                              "id": "rs6BGt",
+                              "name": "Text",
+                              "fill": "#FFFFFF",
+                              "content": "Send",
+                              "lineHeight": 1.45,
+                              "fontFamily": "Inter",
+                              "fontSize": 13,
+                              "fontWeight": "600"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "rpgjE9",
+                  "name": "Gutter",
+                  "width": "fill_container"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "rpAawq",
+          "name": "Terminal panel (closed by default, opened from the header)",
+          "width": 420,
+          "height": "fill_container",
+          "fill": "#0C0E12",
+          "stroke": "#232936",
+          "strokeWidth": {
+            "left": 1
+          },
+          "strokeAlignment": "inner",
+          "layout": "vertical",
+          "children": [
+            {
+              "type": "frame",
+              "id": "rkZquV",
+              "name": "Terminal header",
+              "width": "fill_container",
+              "fill": "#11141A",
+              "stroke": "#232936",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "padding": [
+                12,
+                14
+              ],
+              "justifyContent": "space_between",
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rq95rj",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "Terminal · @reviewer",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 13.5,
+                  "fontWeight": "600"
+                },
+                {
+                  "type": "text",
+                  "id": "rh6b1z",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "✕",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 13
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rZzawb",
+              "name": "Terminal note",
+              "width": "fill_container",
+              "fill": "#261E10",
+              "stroke": "#594119",
+              "strokeWidth": {
+                "bottom": 1
+              },
+              "strokeAlignment": "inner",
+              "padding": [
+                8,
+                14
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rEy4UG",
+                  "name": "Text",
+                  "fill": "#F59E0B",
+                  "content": "Opens on the live screen. Read earlier messages in the conversation.",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 11.5
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rPeSTV",
+              "name": "Terminal (live screen)",
+              "clip": true,
+              "width": "fill_container",
+              "height": "fill_container",
+              "fill": "#111318",
+              "layout": "vertical",
+              "gap": 2,
+              "padding": 12,
+              "children": [
+                {
+                  "type": "text",
+                  "id": "rJEcAk",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "● Bash(rm -rf target/tmp)",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 11.5
+                },
+                {
+                  "type": "text",
+                  "id": "rYrZJS",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "  Remove the temporary build output",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 11.5
+                },
+                {
+                  "type": "text",
+                  "id": "rWDDm1",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": " ",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 11.5
+                },
+                {
+                  "type": "text",
+                  "id": "r7XcyZ",
+                  "name": "Text",
+                  "fill": "#E6E9EF",
+                  "content": "Do you want to proceed?",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 11.5
+                },
+                {
+                  "type": "text",
+                  "id": "rwOiGd",
+                  "name": "Text",
+                  "fill": "#3B82F6",
+                  "content": "❯ 1. Yes",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 11.5
+                },
+                {
+                  "type": "text",
+                  "id": "rFev09",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "  2. Yes, and don't ask again for rm in this folder",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 11.5
+                },
+                {
+                  "type": "text",
+                  "id": "rmpozm",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "  3. No, and tell Claude what to do differently (esc)",
+                  "lineHeight": 1.45,
+                  "fontFamily": "JetBrains Mono",
+                  "fontSize": 11.5
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rs7hz8",
+              "name": "Key target",
+              "width": "fill_container",
+              "fill": "#11141A",
+              "stroke": "#232936",
+              "strokeWidth": {
+                "top": 1
+              },
+              "strokeAlignment": "inner",
+              "gap": 10,
+              "padding": [
+                8,
+                12,
+                0,
+                12
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "text",
+                  "id": "r9iXfV",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "Keys answer @reviewer's open permission: Bash",
+                  "textGrowth": "fixed-width",
+                  "width": "fill_container",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 11.5
+                },
+                {
+                  "type": "frame",
+                  "id": "rWsYb9",
+                  "name": "Operate",
+                  "gap": 6,
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rubc2w",
+                      "name": "Text",
+                      "fill": "#9AA3B2",
+                      "content": "Operate",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 11.5
+                    },
+                    {
+                      "type": "frame",
+                      "id": "rESYjp",
+                      "name": "Pill",
+                      "fill": "#161A22",
+                      "cornerRadius": 10,
+                      "stroke": "#232936",
+                      "strokeWidth": 1,
+                      "strokeAlignment": "inner",
+                      "padding": [
+                        2,
+                        8
+                      ],
+                      "alignItems": "center",
+                      "children": [
+                        {
+                          "type": "text",
+                          "id": "rs6PfK",
+                          "name": "Text",
+                          "fill": "#22C55E",
+                          "content": "on",
+                          "lineHeight": 1.45,
+                          "fontFamily": "Inter",
+                          "fontSize": 10.5,
+                          "fontWeight": "600"
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "rh6xQq",
+              "name": "Key bar",
+              "width": "fill_container",
+              "fill": "#11141A",
+              "gap": 6,
+              "padding": [
+                8,
+                12,
+                6,
+                12
+              ],
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "rxsPwU",
+                  "name": "Key",
+                  "width": "fill_container",
+                  "height": 40,
+                  "fill": "#161A22",
+                  "cornerRadius": 8,
+                  "stroke": "#232936",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "justifyContent": "center",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rTDWTr",
+                      "name": "Text",
+                      "fill": "#E6E9EF",
+                      "content": "1",
+                      "lineHeight": 1.45,
+                      "fontFamily": "JetBrains Mono",
+                      "fontSize": 12.5,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "rAW6rX",
+                  "name": "Key",
+                  "width": "fill_container",
+                  "height": 40,
+                  "fill": "#161A22",
+                  "cornerRadius": 8,
+                  "stroke": "#232936",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "justifyContent": "center",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rJjEeF",
+                      "name": "Text",
+                      "fill": "#E6E9EF",
+                      "content": "2",
+                      "lineHeight": 1.45,
+                      "fontFamily": "JetBrains Mono",
+                      "fontSize": 12.5,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "ranjAl",
+                  "name": "Key",
+                  "width": "fill_container",
+                  "height": 40,
+                  "fill": "#161A22",
+                  "cornerRadius": 8,
+                  "stroke": "#232936",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "justifyContent": "center",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rdkmZv",
+                      "name": "Text",
+                      "fill": "#E6E9EF",
+                      "content": "3",
+                      "lineHeight": 1.45,
+                      "fontFamily": "JetBrains Mono",
+                      "fontSize": 12.5,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "rvljWD",
+                  "name": "Key",
+                  "width": "fill_container",
+                  "height": 40,
+                  "fill": "#161A22",
+                  "cornerRadius": 8,
+                  "stroke": "#232936",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "justifyContent": "center",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rjAUoF",
+                      "name": "Text",
+                      "fill": "#E6E9EF",
+                      "content": "Esc",
+                      "lineHeight": 1.45,
+                      "fontFamily": "JetBrains Mono",
+                      "fontSize": 12.5,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "rga3zW",
+                  "name": "Key",
+                  "width": "fill_container",
+                  "height": 40,
+                  "fill": "#161A22",
+                  "cornerRadius": 8,
+                  "stroke": "#232936",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "justifyContent": "center",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "r8SOIR",
+                      "name": "Text",
+                      "fill": "#E6E9EF",
+                      "content": "↑",
+                      "lineHeight": 1.45,
+                      "fontFamily": "JetBrains Mono",
+                      "fontSize": 12.5,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "rWekvJ",
+                  "name": "Key",
+                  "width": "fill_container",
+                  "height": 40,
+                  "fill": "#161A22",
+                  "cornerRadius": 8,
+                  "stroke": "#232936",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "justifyContent": "center",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rFDdT8",
+                      "name": "Text",
+                      "fill": "#E6E9EF",
+                      "content": "↓",
+                      "lineHeight": 1.45,
+                      "fontFamily": "JetBrains Mono",
+                      "fontSize": 12.5,
+                      "fontWeight": "600"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "reY41f",
+                  "name": "Key",
+                  "width": "fill_container",
+                  "height": 40,
+                  "fill": "#161A22",
+                  "cornerRadius": 8,
+                  "stroke": "#232936",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "justifyContent": "center",
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rnEr8S",
+                      "name": "Text",
+                      "fill": "#E6E9EF",
+                      "content": "Enter",
+                      "lineHeight": 1.45,
+                      "fontFamily": "JetBrains Mono",
+                      "fontSize": 12.5,
+                      "fontWeight": "600"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "r2hTLy",
+              "name": "Terminal actions",
+              "width": "fill_container",
+              "fill": "#11141A",
+              "gap": 8,
+              "padding": [
+                6,
+                12,
+                14,
+                12
+              ],
+              "alignItems": "center",
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "rYdbQf",
+                  "name": "Button",
+                  "fill": "#161A22",
+                  "cornerRadius": 8,
+                  "stroke": "#232936",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "padding": [
+                    7,
+                    14
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rc1Tru",
+                      "name": "Text",
+                      "fill": "#E6E9EF",
+                      "content": "Redraw",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 12.5,
+                      "fontWeight": "500"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "ruZANl",
+                  "name": "Button",
+                  "fill": "#161A22",
+                  "cornerRadius": 8,
+                  "stroke": "#232936",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "padding": [
+                    7,
+                    14
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rimaF6",
+                      "name": "Text",
+                      "fill": "#E6E9EF",
+                      "content": "Mark ready",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 12.5,
+                      "fontWeight": "500"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "rOugSt",
+                  "name": "Button",
+                  "fill": "#161A22",
+                  "cornerRadius": 8,
+                  "stroke": "#232936",
+                  "strokeWidth": 1,
+                  "strokeAlignment": "inner",
+                  "padding": [
+                    7,
+                    14
+                  ],
+                  "alignItems": "center",
+                  "children": [
+                    {
+                      "type": "text",
+                      "id": "rLJkhf",
+                      "name": "Text",
+                      "fill": "#F43F5E",
+                      "content": "Stop",
+                      "lineHeight": 1.45,
+                      "fontFamily": "Inter",
+                      "fontSize": 12.5,
+                      "fontWeight": "500"
+                    }
+                  ]
+                },
+                {
+                  "type": "frame",
+                  "id": "rrDeam",
+                  "name": "Spacer",
+                  "width": "fill_container"
+                },
+                {
+                  "type": "text",
+                  "id": "rkcbfN",
+                  "name": "Text",
+                  "fill": "#9AA3B2",
+                  "content": "Events ›",
+                  "lineHeight": 1.45,
+                  "fontFamily": "Inter",
+                  "fontSize": 12
+                }
+              ]
+            }
+          ]
+        }
+      ]
     }
   ],
   "fileToken": "58172e51-5442-4587-a1c8-3d64b4c9000d"
