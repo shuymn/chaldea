@@ -1,9 +1,4 @@
 // @vitest-environment jsdom
-// The live strip's cards and "Answer" (docs/design/t2-terminal.md §2.6, §6.0 "Loading",
-// "Card mode"; T2-13 `card_banner`'s unit half): each open card shows its tool and a
-// `tool_input` preview from the thread's own copy; "Answer" opens the view through the
-// disclosure's own gesture, with the credential generation its click saw, and hands the card
-// to the view.
 
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -38,7 +33,7 @@ const T2 = threadId(2);
 const L1 = "0193cccc-0000-7000-8000-000000000001";
 const A1 = "0193eeee-0000-7000-8000-000000000001";
 
-describe("card_banner (unit)", () => {
+describe("strip cards", () => {
   test("an open card is the strip's first entry with its tool, Answer, and input preview; resolving removes it", () => {
     const sim = seeded();
     sim.server.status(T2, "process", "running");
@@ -70,7 +65,7 @@ describe("card_banner (unit)", () => {
   });
 });
 
-describe("Answer in terminal (disclosure)", () => {
+describe("Answer (disclosure)", () => {
   const credential = (gen: string): CredentialView => ({
     generation: () => gen,
     token: () => "tok",

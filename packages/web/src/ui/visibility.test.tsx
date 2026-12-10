@@ -72,7 +72,7 @@ describe("command visibility", () => {
     expect(announced()).toBe(shown());
   });
 
-  test("a background banner Ready's result is visible and announced", () => {
+  test("a background thread's Ready result is visible and announced", () => {
     const sim = live();
     let s = step(initialCmdState(), { type: "context", ctx: context(sim.state) });
     const view = render(<StatusBar state={sim.state} cmds={s} />);
@@ -263,8 +263,8 @@ describe("command visibility", () => {
     sim.server.status(T2, "turn", "awaiting_approval");
     sim.quiesce();
     render(<LiveStrip state={sim.state} cmds={initialCmdState()} thread={T2} ops={{} as Ops} onAnswer={() => {}} onTerminal={() => {}} />);
-    const banner = screen.getByRole("region", { name: "Attention" });
-    const entry = banner.querySelector('[data-cause="awaiting_approval"]');
+    const attention = screen.getByRole("region", { name: "Attention" });
+    const entry = attention.querySelector('[data-cause="awaiting_approval"]');
     expect(entry?.textContent).toBe("Awaiting an approval in the CLI");
     expect(entry?.querySelectorAll("button")).toHaveLength(0);
   });

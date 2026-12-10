@@ -4,7 +4,7 @@
 // `card_arrival_choose` (a card arriving stops the bar; focus and the one Tab stop stay), and
 // the activation guard: `press_retarget` and `press_overlap` (a press begun under one binding
 // never acts under the next: pointer, touch, Space, Enter repeat, and click-only activation);
-// T2-13 `card_banner` and `answer_delayed_load` (a delayed view never takes focus from the
+// T2-13 `card_row_answer` and `answer_delayed_load` (a delayed view never takes focus from the
 // composer); T2-10 `notdone_retry`, `lost_card_reply_redraw` (a card request's reply lost
 // across a Redraw), and `refused_key_repeat_toolbar` (a refused bar key's repeats write
 // nothing). The bar binds to a card only by a pick or "Answer" (a list row or the live strip). FakeCli's
@@ -248,7 +248,7 @@ test("raw_keys_escape", async ({ daemon, reports, page }) => {
   expect(writes.every((e) => e.payload.origin === "attach")).toBe(true);
 });
 
-test("card_banner", async ({ daemon, reports, page }) => {
+test("card_row_answer", async ({ daemon, reports, page }) => {
   // The card is on another thread than the selected one: its list row answers it.
   const other = (await drawn(daemon, reports, "cjk")).thread;
   const { thread, echo, card } = await carded(daemon, reports, "permission");
