@@ -447,6 +447,8 @@ async fn settle(sup: &Arc<Supervisor>, sl: &Arc<SendLaunch>, view: &View, now: I
         if l.readiness.is_some_and(|m| m.seq > s_seq) {
             return Ok(());
         }
+        #[cfg(test)]
+        super::run_hook(&me.hooks.settle_checked);
         let key = IdempotencyKey(format!("settle:{launch}:{ordinal}"));
         readiness_in(
             tx,

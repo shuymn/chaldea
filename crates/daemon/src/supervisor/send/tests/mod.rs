@@ -11,6 +11,7 @@ mod flow;
 pub(crate) mod gate;
 mod human;
 mod interval;
+mod joined;
 mod lease;
 mod orphan_card;
 mod outcomes;
@@ -269,6 +270,7 @@ impl SRig {
             &h.after_submit,
             &h.record_job,
             &h.settle_job,
+            &h.settle_checked,
             &h.open_job,
             &h.open_after_flags,
             &h.after_written_read,

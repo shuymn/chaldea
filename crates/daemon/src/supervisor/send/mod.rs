@@ -351,6 +351,9 @@ pub(crate) struct SendHooks {
     pub after_human_record: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs inside the settle job (on the store writer).
     pub settle_job: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// Runs inside the settle job after its checks, before it appends the readiness (on the
+    /// store writer).
+    pub settle_checked: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs in a dismissal's effect before its fresh read of the target and the set.
     pub ready_before_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs in a `ready` effect before it submits its job, after a dismissal decided whether

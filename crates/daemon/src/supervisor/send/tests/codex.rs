@@ -318,6 +318,39 @@ async fn main_path() {
     rig.stop().await;
 }
 
+/// C1 D20 (R3): Codex's decoder reads no turn id, so two consecutive starts of a send-opened
+/// turn with the same payload `turn_id` stay apart, and the turn's `Stop` settles nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn same_turn_id_starts_stay_apart() {
+    let rig = mvp_rig().await;
+    let live = plain_turn(&rig).await;
+    let text = fixture("send-ja", "UserPromptSubmit-1").meta["sent"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let id = rig.send(&live, &text).await;
+    rig.until_input(id, InputState::Sent).await;
+    post(&rig, &live, "send-ja", "UserPromptSubmit-1").await;
+    assert_eq!(rig.input(id).state, InputState::Acked);
+    post(&rig, &live, "send-ja", "UserPromptSubmit-1").await;
+    let starts: Vec<_> = rig
+        .sl(&live)
+        .state()
+        .log
+        .0
+        .values()
+        .filter_map(|(m, _)| match m {
+            crate::hook::TurnMark::Start { turn, .. } => Some(turn.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts, [None, None]);
+    post(&rig, &live, "send-ja", "Stop-1").await;
+    advance(&rig, &live, SETTLE).await;
+    assert_eq!(count(&rig, &live, "stop_settled"), 1, "only plain-turn's");
+    rig.stop().await;
+}
+
 /// X1-6: after a stop, `resume --prompt` launches `codex resume` with the previous session
 /// and `-- <prompt>`; the captured `resume` hooks bind the new launch to that session and ack
 /// the new positional input.
