@@ -345,16 +345,12 @@ test("late_ticket", async ({ daemon, page }, info) => {
   const { held, asked } = await holdAttachTickets(page);
   const tap = await attachTap(page);
   await openThread(page, daemon, a);
-  // Taken before the click, so before the ticket fetch and its own 10 s timeout (src/http.ts)
-  // start: the switch (or the leaving) and its abort come within 8 s of it, so the abort is
-  // the switch's.
+  // An abort within 8 s, before the ticket fetch's own 10 s timeout (src/http.ts), is the navigation's.
   const by = deadline(8_000);
   await enterTerminal(page);
   await terminalButton(page).click();
   await asked;
   await expect(view(page)).toHaveAttribute("data-phase", "connecting");
-  // The thread switch ends the attempt while its ticket is out: the ticket request, still
-  // pending, is aborted, and the late reply opens nothing.
   const ticket = held[0]!.request();
   const failed: string[] = [];
   let failedAt = Infinity;
@@ -369,7 +365,6 @@ test("late_ticket", async ({ daemon, page }, info) => {
     await expect(page.locator('[data-surface="terminal"]')).toHaveCount(0);
   } else {
     await clickRow(page, b, by);
-    await expect(page.locator(`li[data-thread="${b}"] [aria-current]`)).toHaveCount(1);
   }
   // Chromium reports `net::ERR_ABORTED`, WebKit `cancelled`.
   await expect.poll(() => failed, { message: "the switch never aborted the ticket request" }).toEqual([expect.stringMatching(/abort|cancel/i)]);

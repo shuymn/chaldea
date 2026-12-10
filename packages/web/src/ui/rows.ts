@@ -1,13 +1,9 @@
-// A list row's group and one-line reason. A thread without its own copy is grouped from the
-// host's values and never waits; one with a copy waits while it has an open card, an
-// `awaiting_approval` turn, an attention cause, or a pending decision.
-
 import type { AttentionCause } from "@chaldea/contracts/generated/AttentionCause";
 import type { ProcessState } from "@chaldea/contracts/generated/ProcessState";
 import type { TaskState } from "@chaldea/contracts/generated/TaskState";
 import type { TurnState } from "@chaldea/contracts/generated/TurnState";
 
-import { type Brief, type CardView, type HostRow, NO_BRIEF, rowView, type State, threadCopy } from "../sync/state";
+import { type Brief, type CardView, type HostRow, NO_BRIEF, type RowView, type State, threadCopy } from "../sync/state";
 import { TITLE } from "./attention";
 import { parseDecision } from "./decision";
 import { cardPreview, visible } from "./preview";
@@ -21,7 +17,6 @@ export interface RowFacts {
   readonly process: ProcessState;
   readonly turn: TurnState;
   readonly task: TaskState;
-  /** Null when the page holds no copy of the thread's stream. */
   readonly copy: {
     readonly cards: readonly CardView[];
     readonly attention: readonly AttentionCause[];
@@ -36,7 +31,6 @@ export interface RowLine {
   readonly group: Group;
   readonly chip: Chip;
   readonly line: string;
-  /** Set when the line is the brief's: the time of its event. */
   readonly at: string | null;
   /** "Answer": bind the terminal's key bar to this card, or open the conversation. */
   readonly answer: { readonly kind: "permission"; readonly approvalId: string } | { readonly kind: "decision" } | null;
@@ -44,7 +38,6 @@ export interface RowLine {
 
 const label = (s: string) => s.replaceAll("_", " ");
 
-/** Neither seq known (both 0): a snapshot's recent events held neither the report nor a later prompt. */
 export function pendingDecision(f: RowFacts): boolean {
   const c = f.copy;
   if (c === null || f.task !== "blocked" || f.turn === "running" || c.activeInputs > 0) return false;
@@ -90,8 +83,7 @@ export function groupOf(f: RowFacts): RowLine {
   return told(f.turn === "running" || c.activeInputs > 0 ? "working" : "quiet");
 }
 
-export function rowFacts(s: State, row: HostRow): RowFacts {
-  const view = rowView(s, row);
+export function rowFacts(s: State, row: HostRow, view: RowView): RowFacts {
   const copy = threadCopy(s, row.info.thread_id);
   return {
     closed: row.info.closed,

@@ -1,11 +1,3 @@
-// The thread list: one group per `rows.ts` group, each row once, with its name, one line saying
-// why it is in its group, and "Answer" on a waiting permission or decision. A row without a
-// valid thread copy is labelled "last known" or "unavailable" (F1); a followed row whose
-// stream failed shows the failure and a retry. The rows on screen (IntersectionObserver over
-// the row nodes themselves, so a row that changes group stays observed) are reported once
-// scrolling settles: no scroll event and no visibility change for 250 ms; while the list
-// itself is hidden, the last rows stand.
-
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
 import { listRows, type RowView, rowView, type State } from "../sync/state";
@@ -108,7 +100,10 @@ export function ThreadList(props: {
   onRetry: () => void;
 }) {
   const { state, onVisible } = props;
-  const rows = listRows(state).map((r) => ({ view: rowView(state, r), line: groupOf(rowFacts(state, r)) }));
+  const rows = listRows(state).map((r) => {
+    const view = rowView(state, r);
+    return { view, line: groupOf(rowFacts(state, r, view)) };
+  });
   const navRef = useRef<HTMLElement>(null);
   const io = useRef<IntersectionObserver | null>(null);
   const nodes = useRef(new Set<HTMLLIElement>());
@@ -117,8 +112,6 @@ export function ThreadList(props: {
   const report = useRef(onVisible);
   report.current = onVisible;
   const ids = rows.map((r) => r.view.info.thread_id).join(" ");
-  // A row that changes group is a new node: read the focused control from the DOM being
-  // replaced, and give the new row's matching control the focus that fell to the body.
   const focused = useRef<{ thread: string; answer: boolean } | null>(null);
   const at = typeof document === "undefined" ? null : document.activeElement;
   const from = at instanceof HTMLElement && navRef.current?.contains(at) ? at.closest<HTMLElement>("li[data-thread]") : null;
@@ -189,7 +182,6 @@ export function ThreadList(props: {
         GROUPS.map((g) => {
           const members = rows.filter((r) => r.line.group === g);
           if (members.length === 0) return null;
-          members.sort((a, b) => Number(a.view.info.closed) - Number(b.view.info.closed));
           return (
             <div key={g} data-group-list={g}>
               <h2 className="px-3 pt-3 pb-1 text-sm font-semibold">

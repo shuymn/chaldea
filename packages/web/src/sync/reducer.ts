@@ -971,14 +971,14 @@ function applyEvent(copy: Copy, e: EventEnvelope): Copy {
     }
     return { kind: "host", cursor: e.seq, threads, rawUnknown: copy.rawUnknown + raw } satisfies HostCopy;
   }
-  if (d.outcome !== "typed") return { ...copy, cursor: e.seq, rawUnknown: copy.rawUnknown + raw };
-  const ev = d.event;
   const next: ThreadCopy = {
     ...copy,
     cursor: e.seq,
     rawUnknown: copy.rawUnknown + raw,
-    brief: briefAfter(copy.brief, e, ev),
+    brief: d.outcome === "typed" ? briefAfter(copy.brief, e, d.event) : copy.brief,
   };
+  if (d.outcome !== "typed") return next;
+  const ev = d.event;
   switch (ev.kind) {
     case "status_changed": {
       const p = ev.payload;
@@ -1066,9 +1066,9 @@ function briefAfter(b: Brief, e: EventEnvelope, ev: TypedEvent): Brief {
   }
 }
 
-function seedBrief(events: readonly EventEnvelope[]): Brief {
+function seedBrief(events: readonly EventEnvelope[], asOf: number): Brief {
   let b = NO_BRIEF;
-  for (const e of [...events].sort((x, y) => x.seq - y.seq)) {
+  for (const e of events.filter((x) => x.seq <= asOf).sort((x, y) => x.seq - y.seq)) {
     const d = decode(e);
     if (d.outcome === "typed") b = briefAfter(b, e, d.event);
   }
@@ -1121,7 +1121,7 @@ function snapshotCopy(body: Extract<EventsResponse, { mode: "snapshot" }>): Copy
     done: [],
     rawUnknown: snap.raw_unknown_count,
     cards: snap.open_approvals.map(cardOf),
-    brief: seedBrief(snap.recent_events.filter((e) => e.seq <= body.as_of_seq)),
+    brief: seedBrief(snap.recent_events, body.as_of_seq),
   };
 }
 

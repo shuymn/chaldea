@@ -11,6 +11,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { initialCmdState } from "../commands/reducer";
 import { threadId } from "../sync/model/server";
 import { seeded } from "../sync/ops";
+import { threadCopy } from "../sync/state";
 import type { CredentialView, DisclosureIntent } from "../terminal/attach";
 import type { AnswerRequest, CardPort } from "../terminal/keys";
 import { threadEntries } from "./attention";
@@ -46,7 +47,7 @@ describe("card_banner (unit)", () => {
     sim.server.status(T2, "attention", [{ kind: "startup_stall" }]);
     sim.server.approvalRequested(T2, A1, "Bash");
     sim.quiesce();
-    expect(threadEntries(sim.state, T2).map((e) => e.kind)).toEqual(["card", "startup_stall"]);
+    expect(threadEntries(threadCopy(sim.state, T2)).map((e) => e.kind)).toEqual(["card", "startup_stall"]);
     const answers: string[] = [];
     const strip = (onAnswer: (a: string) => void) => (
       <LiveStrip state={sim.state} cmds={initialCmdState()} thread={T2} ops={{} as Ops} onAnswer={onAnswer} onTerminal={() => {}} />

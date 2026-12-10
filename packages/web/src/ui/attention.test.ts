@@ -7,6 +7,7 @@ import { describe, expect, test } from "vitest";
 import { threadId } from "../sync/model/server";
 import { seeded } from "../sync/ops";
 import { MODEL_CONFIG, Sim, TEST_CONFIG } from "../sync/sim";
+import { threadCopy } from "../sync/state";
 import { threadEntries } from "./attention";
 
 const T1 = threadId(1);
@@ -14,8 +15,8 @@ const T2 = threadId(2);
 const I1 = "0193dddd-0000-7000-8000-000000000001";
 
 const kinds = (sim: Sim) => [
-  ...threadEntries(sim.state, T1).map((e) => `t1 ${e.kind}`),
-  ...threadEntries(sim.state, T2).map((e) => `t2 ${e.kind}`),
+  ...threadEntries(threadCopy(sim.state, T1)).map((e) => `t1 ${e.kind}`),
+  ...threadEntries(threadCopy(sim.state, T2)).map((e) => `t2 ${e.kind}`),
 ];
 
 describe("attention.entries", () => {
@@ -71,16 +72,16 @@ describe("attention.entries", () => {
     ] as const;
     sim.server.status(T1, "attention", [...both]);
     sim.quiesce();
-    expect(threadEntries(sim.state, T1)).toEqual([
+    expect(threadEntries(threadCopy(sim.state, T1))).toEqual([
       { kind: "input_gate_timeout", input: I1 },
       { kind: "input_gate_timeout", input: I2 },
     ]);
     sim.server.status(T1, "attention", [both[1]]);
     sim.quiesce();
-    expect(threadEntries(sim.state, T1)).toEqual([{ kind: "input_gate_timeout", input: I2 }]);
+    expect(threadEntries(threadCopy(sim.state, T1))).toEqual([{ kind: "input_gate_timeout", input: I2 }]);
     sim.server.status(T1, "attention", []);
     sim.quiesce();
-    expect(threadEntries(sim.state, T1)).toEqual([]);
+    expect(threadEntries(threadCopy(sim.state, T1))).toEqual([]);
   });
 
   test("a snapshot replaces the entries", () => {
