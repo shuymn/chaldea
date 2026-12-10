@@ -171,6 +171,12 @@ describe("terminal surface", () => {
     expect(document.querySelectorAll('[data-surface="conversation"]')).toHaveLength(1);
     expect(document.querySelectorAll('[data-surface="terminal"]')).toHaveLength(0);
     expect(document.querySelector("[data-window-hi]")?.getAttribute("data-window-hi")).toBe(String(sim.state.window?.events.at(-1)?.seq));
+    // Back to the first thread: its conversation, not the terminal surface it had open.
+    act(() => fireEvent.click(document.querySelector(`li[data-thread="${T}"] button`)!));
+    settle();
+    expect(document.querySelector(".layout")?.getAttribute("data-shown")).toBe("conversation");
+    expect(document.querySelectorAll('[data-surface="terminal"]')).toHaveLength(0);
+    expect(document.querySelectorAll('[data-surface="conversation"]')).toHaveLength(1);
   });
 
   test("the terminal surface names the thread with its axes and holds Events", () => {

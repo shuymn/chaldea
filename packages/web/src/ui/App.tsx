@@ -78,10 +78,11 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
   const answered = useCallback((seq: number) => setAnswer((a) => (a?.seq === seq ? null : a)), []);
   const selected = state.selected;
   const terminal = selected !== null && terminalOf === selected;
-  // A pending answer belongs to the selection it was given for; a new selection (a row, or a
-  // spawn's) shows its thread.
+  // A pending answer and an open terminal surface belong to the selection they were given
+  // for; a new selection (a row, or a spawn's) shows its thread's conversation.
   useEffect(() => {
     setAnswer((a) => (a !== null && a.thread !== selected ? null : a));
+    setTerminalOf((t) => (t === selected ? t : null));
     if (selected !== null) setPane("thread");
   }, [selected]);
   const leaveTerminal = useCallback(() => {
