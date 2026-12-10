@@ -3,9 +3,6 @@
   "extends": [
     "github>shuymn/github-actions#main"
   ],
-  "mise": {
-    "enabled": false
-  },
   "schedule": [
     "on monday"
   ],
