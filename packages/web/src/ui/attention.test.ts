@@ -58,6 +58,31 @@ describe("attention.entries", () => {
     expect(kinds(sim)).toEqual(["t1 input_gate_timeout"]);
   });
 
+  test("two causes of one kind are two entries, each naming its input, until the last clears", () => {
+    const sim = seeded();
+    const I2 = "0193dddd-0000-7000-8000-000000000002";
+    sim.dispatch({ type: "select", thread: T1 });
+    sim.quiesce();
+    sim.server.inputCreated(T1, I1, "x");
+    sim.server.inputCreated(T1, I2, "y");
+    const both = [
+      { kind: "input_gate_timeout", input_id: I1 },
+      { kind: "input_gate_timeout", input_id: I2 },
+    ] as const;
+    sim.server.status(T1, "attention", [...both]);
+    sim.quiesce();
+    expect(threadEntries(sim.state, T1)).toEqual([
+      { kind: "input_gate_timeout", input: I1 },
+      { kind: "input_gate_timeout", input: I2 },
+    ]);
+    sim.server.status(T1, "attention", [both[1]]);
+    sim.quiesce();
+    expect(threadEntries(sim.state, T1)).toEqual([{ kind: "input_gate_timeout", input: I2 }]);
+    sim.server.status(T1, "attention", []);
+    sim.quiesce();
+    expect(threadEntries(sim.state, T1)).toEqual([]);
+  });
+
   test("a snapshot replaces the entries", () => {
     const sim = seeded();
     sim.dispatch({ type: "select", thread: T1 });

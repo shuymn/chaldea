@@ -9,7 +9,8 @@ import type { AttentionCause } from "@chaldea/contracts/generated/AttentionCause
 import { type CardView, type State, threadCopy } from "../sync/state";
 
 export type Entry =
-  | { readonly kind: AttentionCause["kind"] | "awaiting_approval" }
+  /** `input`: the input a cause names, when it names one. */
+  | { readonly kind: AttentionCause["kind"] | "awaiting_approval"; readonly input: string | null }
   /** One open card: "Answer" binds the key bar to it. */
   | { readonly kind: "card"; readonly card: CardView };
 
@@ -27,7 +28,7 @@ export function threadEntries(s: State, thread: string): Entry[] {
   const copy = threadCopy(s, thread);
   if (copy === null) return [];
   const out: Entry[] = copy.cards.map((card) => ({ kind: "card", card }));
-  for (const cause of copy.attention) out.push({ kind: cause.kind });
-  if (copy.turn === "awaiting_approval") out.push({ kind: "awaiting_approval" });
+  for (const cause of copy.attention) out.push({ kind: cause.kind, input: "input_id" in cause ? cause.input_id : null });
+  if (copy.turn === "awaiting_approval") out.push({ kind: "awaiting_approval", input: null });
   return out;
 }

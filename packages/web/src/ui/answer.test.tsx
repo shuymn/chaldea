@@ -134,3 +134,63 @@ describe("Answer in terminal (disclosure)", () => {
     expect(seen).toEqual([]);
   });
 });
+
+describe("strip notes", () => {
+  const I1 = "0193dddd-0000-7000-8000-000000000001";
+  const I2 = "0193dddd-0000-7000-8000-000000000002";
+  const A2 = "0193eeee-0000-7000-8000-000000000002";
+
+  function timedOut() {
+    const sim = seeded();
+    sim.server.status(T2, "process", "running");
+    sim.server.launchReserved(T2, L1);
+    sim.dispatch({ type: "select", thread: T2 });
+    sim.server.inputCreated(T2, I1, "first prompt");
+    sim.server.inputCreated(T2, I2, "second prompt");
+    sim.server.status(T2, "attention", [
+      { kind: "input_gate_timeout", input_id: I1 },
+      { kind: "input_gate_timeout", input_id: I2 },
+    ]);
+    return sim;
+  }
+  const strip = (sim: ReturnType<typeof seeded>) => (
+    <LiveStrip state={sim.state} cmds={initialCmdState()} thread={T2} ops={{} as Ops} onAnswer={() => {}} onTerminal={() => {}} />
+  );
+
+  test("two timeouts of one kind are two notes, each naming its prompt, with no duplicate key", () => {
+    const sim = timedOut();
+    sim.quiesce();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      render(strip(sim));
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
+    const notes = [...document.querySelectorAll('[data-cause="input_gate_timeout"]')];
+    expect(notes.map((n) => [n.getAttribute("data-input"), n.querySelector("[data-input-preview]")?.textContent])).toEqual([
+      [I1, "first prompt"],
+      [I2, "second prompt"],
+    ]);
+  });
+
+  test("one card and two timeouts, then both clear while a second card opens: two cards and no note", () => {
+    const sim = timedOut();
+    sim.server.approvalRequested(T2, A1, "Bash");
+    sim.quiesce();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const view = render(strip(sim));
+      expect(document.querySelectorAll('[data-cause="input_gate_timeout"]')).toHaveLength(2);
+      sim.server.status(T2, "attention", []);
+      sim.server.approvalRequested(T2, A2, "Bash");
+      sim.quiesce();
+      view.rerender(strip(sim));
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
+    const region = screen.getByRole("region", { name: "Attention" });
+    expect([...region.querySelectorAll("li")].map((li) => li.getAttribute("data-card"))).toEqual([A1, A2]);
+  });
+});

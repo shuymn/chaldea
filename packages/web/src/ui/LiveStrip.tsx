@@ -41,6 +41,10 @@ export function LiveStrip(props: {
   // A turn that ended with no hook leaves it `unknown`; its `Stop` may not settle, so the
   // queued input can need one more Mark ready (SB14, docs/design/esc-orphan-card.md §2).
   const turnUnknown = copy?.turn === "unknown";
+  const named = (id: string | null) => {
+    const i = id === null ? undefined : [...(copy?.inputs ?? []), ...(copy?.done ?? [])].find((x) => x.id === id);
+    return i === undefined ? null : i.preview.length > 60 ? `${i.preview.slice(0, 60)}…` : i.preview;
+  };
   return (
     <div className="live-strip border-t border-neutral-300 dark:border-neutral-700" data-live-strip="">
       {entries.length > 0 && (
@@ -48,12 +52,18 @@ export function LiveStrip(props: {
           <ul>
             {entries.map((e) => (
               <li
-                key={e.kind === "card" ? `card:${e.card.approvalId}` : e.kind}
+                key={e.kind === "card" ? `card:${e.card.approvalId}` : `${e.kind}:${e.input ?? ""}`}
                 data-cause={e.kind}
                 data-card={e.kind === "card" ? e.card.approvalId : undefined}
+                data-input={e.kind !== "card" && e.input !== null ? e.input : undefined}
                 className="flex flex-wrap items-center gap-2 py-1"
               >
                 <span>{TITLE[e.kind]}</span>
+                {e.kind !== "card" && named(e.input) !== null && (
+                  <span className="break-all text-sm" dir="auto" data-input-preview="">
+                    {named(e.input)}
+                  </span>
+                )}
                 {e.kind === "card" && (
                   <>
                     <span className="font-semibold" data-tool="">
