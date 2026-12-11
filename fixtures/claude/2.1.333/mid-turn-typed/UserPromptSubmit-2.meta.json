@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "say pong too"
+    }
+  },
+  "events": [],
+  "sent": null,
+  "expected_prompt": "say pong too",
+  "route": "interpret"
+}

@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "<task-notification>\n<task-id>bz4do9c7m</task-id>\n<tool-use-id>toolu_01LkNQNAAu6WVMbkiZrEtwLn</tool-use-id>\n<output-file>/work/tmp/claude/-work-mt-ws/50cc45f2-db38-4f21-abcf-8c51485da104/tasks/bz4do9c7m.output</output-file>\n<status>completed</status>\n<summary>Background command \"Sleep for six seconds in background\" completed (exit code 0)</summary>\n</task-notification>"
+    }
+  },
+  "events": [],
+  "sent": null,
+  "expected_prompt": "<task-notification>\n<task-id>bz4do9c7m</task-id>\n<tool-use-id>toolu_01LkNQNAAu6WVMbkiZrEtwLn</tool-use-id>\n<output-file>/work/tmp/claude/-work-mt-ws/50cc45f2-db38-4f21-abcf-8c51485da104/tasks/bz4do9c7m.output</output-file>\n<status>completed</status>\n<summary>Background command \"Sleep for six seconds in background\" completed (exit code 0)</summary>\n</task-notification>",
+  "route": "interpret"
+}

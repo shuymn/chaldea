@@ -11,6 +11,7 @@ mod flow;
 pub(crate) mod gate;
 mod human;
 mod interval;
+mod joined;
 mod lease;
 mod orphan_card;
 mod outcomes;
@@ -269,6 +270,7 @@ impl SRig {
             &h.after_submit,
             &h.record_job,
             &h.settle_job,
+            &h.settle_checked,
             &h.open_job,
             &h.open_after_flags,
             &h.after_written_read,
@@ -469,29 +471,13 @@ impl SRig {
         live: &Live,
         bytes: &[u8],
     ) -> tokio::sync::oneshot::Receiver<super::KeyReport> {
-        let sl = self.sl(live);
-        let e = self.sup.entry(live.l).unwrap();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let not_after = self.sup.real(self.sup.now() + Duration::from_secs(60));
-        let unit = chaldea_pty_runtime::WriteUnit::bytes(
-            chaldea_pty_runtime::WriteOrigin::Attach,
-            bytes.to_vec(),
+        let (submit, rx) = attach_submission(
+            self.sup.clone(),
+            self.sup.entry(live.l).unwrap(),
+            self.sl(live),
+            bytes,
         );
-        e.with_session(
-            &self.sup,
-            self.sup.now() + Duration::from_secs(5),
-            move |s| {
-                sl.submit_human(
-                    s,
-                    unit,
-                    chaldea_pty_runtime::Guard::until(not_after),
-                    Some(tx),
-                )
-            },
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        submit.await.unwrap().unwrap();
         rx
     }
 
@@ -621,4 +607,42 @@ impl Drop for Left {
             r.swap_remove(i);
         }
     }
+}
+
+/// An `Attach` unit of `bytes` for `sl`, as [`SRig::attach`] submits it: its guard's deadline
+/// is taken now, the session's when the returned future first runs.
+pub(crate) fn attach_submission(
+    sup: Arc<crate::supervisor::Supervisor>,
+    entry: Arc<crate::supervisor::live::LiveLaunch>,
+    sl: Arc<SendLaunch>,
+    bytes: &[u8],
+) -> (
+    impl std::future::Future<
+        Output = Result<
+            Result<chaldea_pty_runtime::WriteTicket, chaldea_pty_runtime::SubmitError>,
+            crate::supervisor::live::SessionError,
+        >,
+    > + Send
+    + 'static,
+    tokio::sync::oneshot::Receiver<super::KeyReport>,
+) {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let not_after = sup.real(sup.now() + Duration::from_secs(60));
+    let unit = chaldea_pty_runtime::WriteUnit::bytes(
+        chaldea_pty_runtime::WriteOrigin::Attach,
+        bytes.to_vec(),
+    );
+    let submit = async move {
+        entry
+            .with_session(&sup, sup.now() + Duration::from_secs(5), move |s| {
+                sl.submit_human(
+                    s,
+                    unit,
+                    chaldea_pty_runtime::Guard::until(not_after),
+                    Some(tx),
+                )
+            })
+            .await
+    };
+    (submit, rx)
 }

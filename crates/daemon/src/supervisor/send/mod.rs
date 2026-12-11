@@ -189,56 +189,89 @@ pub(crate) struct Fired {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct TurnLog(pub BTreeMap<u64, (TurnMark, Instant)>);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Candidate {
+    pub ordinal: u64,
+    pub at: Instant,
+    pub anchor: Option<[u64; 2]>,
+}
+
 impl TurnLog {
-    /// Inserts a mark, then drops the entries below the boundary under the current turn's
-    /// start.
     pub(crate) fn insert(&mut self, ordinal: u64, mark: TurnMark, at: Instant) {
         self.0.entry(ordinal).or_insert((mark, at));
         let start = self
             .0
             .iter()
             .rev()
-            .find(|(_, (m, _))| *m == TurnMark::Start)
+            .find(|(_, (m, _))| matches!(m, TurnMark::Start { .. }))
             .map(|(o, _)| *o);
-        if let Some(t) = start
-            && let Some(b) = self
-                .0
-                .range(..t)
-                .rev()
-                .find(|(_, (m, _))| m.is_boundary())
-                .map(|(o, _)| *o)
+        let Some(top) = start else {
+            return;
+        };
+        let lowest = self.same_turn(top).map_or(top, |(o, _)| o);
+        if let Some(b) = self
+            .0
+            .range(..lowest)
+            .rev()
+            .find(|(_, (m, _))| m.is_boundary())
+            .map(|(o, _)| *o)
         {
             self.0 = self.0.split_off(&b);
         }
     }
 
-    /// The settle candidate: the highest entry that is not `Aside`, when it is
-    /// `End { settle: true }`, every ordinal above it up to `latest` is an `Aside` entry and
-    /// none is above `latest`, the boundary below it is a `Start`, and the boundary below
-    /// that start is an `End` or none. Returns its ordinal and commit instant.
-    pub(crate) fn candidate(&self, latest: u64) -> Option<(u64, Instant)> {
+    fn same_turn(&self, top: u64) -> Option<(u64, Option<[u64; 2]>)> {
+        let Some((TurnMark::Start { turn: Some(id), .. }, _)) = self.0.get(&top) else {
+            return None;
+        };
+        let mut lowest = None;
+        for (o, (m, _)) in self.0.range(..top).rev() {
+            match m {
+                TurnMark::Start {
+                    turn: Some(t),
+                    anchor,
+                } if t == id => lowest = Some((*o, *anchor)),
+                m if m.is_boundary() => break,
+                _ => {}
+            }
+        }
+        lowest
+    }
+
+    pub(crate) fn candidate(&self, latest: u64) -> Option<Candidate> {
         let mut entries = self.0.iter().rev();
         let mut want = latest;
-        let (s, at) = loop {
-            let (&o, &(mark, at)) = entries.next()?;
+        let (s, at, stop) = loop {
+            let (&o, (mark, at)) = entries.next()?;
             if o != want {
                 return None;
             }
-            if mark != TurnMark::Aside {
-                if o == u64::MAX || mark != (TurnMark::End { settle: true }) {
-                    return None;
-                }
-                break (o, at);
+            match mark {
+                TurnMark::Aside => want = want.checked_sub(1)?,
+                TurnMark::End { settle: true, turn } if o != u64::MAX => break (o, *at, turn),
+                _ => return None,
             }
-            want = want.checked_sub(1)?;
         };
-        let mut below = entries.filter(|(_, (m, _))| m.is_boundary());
-        let (_, (start, _)) = below.next()?;
-        if *start != TurnMark::Start {
+        let (&top, (start, _)) = entries.find(|(_, (m, _))| m.is_boundary())?;
+        let TurnMark::Start { turn, .. } = start else {
             return None;
-        }
-        match below.next() {
-            None | Some((_, (TurnMark::End { .. }, _))) => Some((s, at)),
+        };
+        let (opener, anchor) = match self.same_turn(top) {
+            None => (top, None),
+            Some((o, Some(a))) if stop == turn => (o, Some(a)),
+            Some(_) => return None,
+        };
+        match self
+            .0
+            .range(..opener)
+            .rev()
+            .find(|(_, (m, _))| m.is_boundary())
+        {
+            None | Some((_, (TurnMark::End { .. }, _))) => Some(Candidate {
+                ordinal: s,
+                at,
+                anchor,
+            }),
             Some(_) => None,
         }
     }
@@ -299,6 +332,7 @@ pub(crate) struct SendHooks {
     pub after_human_record: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs inside the settle job (on the store writer).
     pub settle_job: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    pub settle_checked: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs in a dismissal's effect before its fresh read of the target and the set.
     pub ready_before_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs in a `ready` effect before it submits its job, after a dismissal decided whether

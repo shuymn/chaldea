@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chaldea_core::adapter::HostOs;
 use chaldea_core::ids::{Agent, ApprovalId, InputId};
@@ -28,7 +28,7 @@ use crate::supervisor::send::{ACK_WINDOW, Decoders, HookFact};
 use crate::supervisor::tests::support::hook::Hook;
 
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/claude");
-const VERSIONS: [&str; 2] = ["2.1.331", "2.1.333"];
+const VERSIONS: [&str; 3] = ["2.1.331", "2.1.333", "2.1.341"];
 
 /// Every captured hook of every version, by case and file name (case names are unique
 /// across versions).
@@ -124,25 +124,16 @@ fn fixture_hygiene() {
         &chaldea_core::launch::CLAUDE_HOOK_EVENTS,
         &corpus(),
         |at, f| {
-            // Only a subagent's completion, which Claude generated, has no sent text:
-            // `sent` is `null`, and the body is the one captured.
             let p = f.json["prompt"].as_str().unwrap();
             let sha = crate::store::sha256_hex(p.as_bytes());
-            assert!(
-                GENERATED_SHA256.contains(&(at, sha.as_str())),
-                "{at}: {p:?}"
-            );
+            assert!(UNSENT_SHA256.contains(&(at, sha.as_str())), "{at}: {p:?}");
         },
     );
 }
 
-/// Every prompt the captures sent, by case: synthetic instructions and the corpus of the
-/// README, written here independently of the fixtures.
-/// The SHA-256 of each generated prompt the captures hold, by case and event: the
-/// `<task-notification>` of `subagent`'s completion (1,016 bytes) and of
-/// `subagent-idle-completion`'s (875 bytes), and the `<agent-message>` of
-/// `background-subagent`'s (539 bytes).
-const GENERATED_SHA256: [(&str, &str); 3] = [
+/// The SHA-256 of each prompt the captures hold that the daemon did not send, by case and
+/// event: a completion Claude generated, or a prompt typed with `chaldea key`.
+const UNSENT_SHA256: [(&str, &str); 10] = [
     (
         "subagent/UserPromptSubmit",
         "10809841b79e9eec15e8f50bc7c3f2a9999f6b99dd433b8a0d5c2f2a78cc72f4",
@@ -155,8 +146,44 @@ const GENERATED_SHA256: [(&str, &str); 3] = [
         "background-subagent/UserPromptSubmit",
         "74de301ca8d6550dc54fa28e8b47a59697cb69b08b0a0308fb77a6576ed9a936",
     ),
+    (
+        "mid-turn-task-notification/UserPromptSubmit",
+        "0cd898bef89c9e8f1915984af5ad655684579a55a664de2738d7113906b32606",
+    ),
+    (
+        "mid-turn-shell-notification/UserPromptSubmit",
+        "d46919e2646dcfa0559bd39a97e2c6b84519cae02ae294827d9d606770e66db2",
+    ),
+    (
+        "queued-notification-after-stop/UserPromptSubmit",
+        "9999516cecc61a67b019fd320afc76b64f4a75e57b41af11fa5115edfbf46211",
+    ),
+    (
+        "mid-turn-agent-message/UserPromptSubmit",
+        "7f262b07bfe34b700d56b9c05a15ac79464e8cd805c704e9d272380b7358da35",
+    ),
+    (
+        "queued-agent-message-after-stop/UserPromptSubmit",
+        "05a7776e083ee71471f54117fc7aff06aabe1d86af111adb69b4019da43ee9ff",
+    ),
+    (
+        "mid-turn-typed/UserPromptSubmit",
+        "1ff200c8a447d365f8b5969193e7aa07962993703d09291a588b0741d3d22e99",
+    ),
+    (
+        "mid-turn-queued-typed/UserPromptSubmit",
+        "da54b85029d373b8b7700a545d2a02760aa4f47a739650a2467d71ac51d9ca5e",
+    ),
 ];
 
+/// The prompt that opened `mid-turn-task-notification` and `mid-turn-shell-notification`.
+const MID_TURN_SHELL: &str = "Capture test, follow exactly. 1) Start `sleep 10` with the Bash \
+     tool using run_in_background: true. 2) Then run `sleep 5` in the foreground with Bash, as \
+     8 separate Bash calls one after another (not in parallel, not combined). 3) Then reply \
+     with the single word done. Do nothing else.\n";
+
+/// Every prompt the captures sent, by case: synthetic instructions and the corpus of the
+/// README, written here independently of the fixtures.
 fn corpus() -> Vec<(&'static str, String)> {
     let lit = |c: &'static str, t: &str| (c, t.to_owned());
     vec![
@@ -196,6 +223,42 @@ fn corpus() -> Vec<(&'static str, String)> {
              your turn by replying with the single word started. Do not wait for it.",
         ),
         lit("send-during-subagent", "Reply with exactly the word pong."),
+        lit("mid-turn-task-notification", MID_TURN_SHELL),
+        lit("mid-turn-shell-notification", MID_TURN_SHELL),
+        lit(
+            "mid-turn-agent-message",
+            "Capture test, follow exactly. 1) Use the Agent tool with run_in_background: true \
+             and subagent_type general-purpose, telling the subagent only: \"Run `date` once \
+             with Bash, then finish.\" 2) Then run `sleep 5` in the foreground with Bash, as 8 \
+             separate Bash calls one after another (not in parallel, not combined). 3) Then \
+             reply with the single word done. Do nothing else.\n",
+        ),
+        lit(
+            "mid-turn-typed",
+            "Capture test, follow exactly. 1) Run `sleep 5` in the foreground with Bash, as 8 \
+             separate Bash calls one after another (not in parallel, not combined). 2) Then \
+             reply with the single word done. Do nothing else.\n",
+        ),
+        lit(
+            "mid-turn-queued-typed",
+            "Capture test, follow exactly. 1) Run `sleep 3` once in the foreground with Bash. \
+             2) Then, with no further tool calls, write a plain-text essay of about 400 words \
+             on the history of the pencil as your final answer.\n",
+        ),
+        lit(
+            "queued-notification-after-stop",
+            "Capture test, follow exactly. 1) Start `sleep 6` with the Bash tool using \
+             run_in_background: true. 2) Then, with no further tool calls, write a plain-text \
+             essay of about 600 words on the history of the pencil as your final answer.\n",
+        ),
+        lit(
+            "queued-agent-message-after-stop",
+            "Capture test, follow exactly. 1) Use the Agent tool with run_in_background: true \
+             and subagent_type general-purpose, telling the subagent only: \"Run `sleep 5` \
+             once with Bash, then finish.\" 2) Then, with no further tool calls, write a \
+             plain-text essay of about 600 words on the history of the pencil as your final \
+             answer.\n",
+        ),
     ]
 }
 
@@ -269,6 +332,47 @@ pub(super) async fn bound(rig: &SRig) -> Live {
     )
     .await;
     live
+}
+
+/// A bound Claude launch through `ClaudeDecoder`, the clock stopped.
+pub(super) async fn settle_rig() -> (SRig, Live) {
+    let rig = claude_rig().await;
+    let live = bound(&rig).await;
+    rig.clock.stop();
+    (rig, live)
+}
+
+/// Posts the captured hook `<case>/<file>` as `live`'s.
+pub(super) async fn hook(rig: &SRig, live: &Live, case: &str, file: &str) {
+    post(rig, live, &own(rig, live, &fixture(case, file))).await;
+}
+
+/// Posts the captured hook `<case>/<file>` with `edit` applied to its body; returns the body.
+pub(super) async fn hook_edited(
+    rig: &SRig,
+    live: &Live,
+    case: &str,
+    file: &str,
+    edit: impl FnOnce(&mut Value),
+) -> Value {
+    let mut f = fixture(case, file);
+    edit(&mut f.json);
+    post(rig, live, &own(rig, live, &f)).await;
+    f.json
+}
+
+/// Waits until `id`'s ack window started, ticks at its end, and waits until `id` is
+/// `unconfirmed`; returns the window's start.
+pub(super) async fn expire_ack_window(rig: &SRig, live: &Live, id: InputId) -> Instant {
+    let sl = rig.sl(live);
+    rig.until("the window started", || {
+        sl.state().sent_at.contains_key(&id)
+    })
+    .await;
+    let t0 = sl.state().sent_at[&id];
+    tick_at(rig, live, t0 + ACK_WINDOW).await;
+    rig.until_input(id, InputState::Unconfirmed).await;
+    t0
 }
 
 /// The `raw_unknown` reasons of `live`'s thread, in order.
@@ -635,14 +739,7 @@ async fn unacked_is_unconfirmed() {
     let id = rig.send(&live, "nobody hears").await;
     rig.until_input(id, InputState::Sent).await;
     rig.clock.stop();
-    let sl = rig.sl(&live);
-    rig.until("the window started", || {
-        sl.state().sent_at.contains_key(&id)
-    })
-    .await;
-    let t0 = sl.state().sent_at[&id];
-    tick_at(&rig, &live, t0 + ACK_WINDOW).await;
-    rig.until_input(id, InputState::Unconfirmed).await;
+    let t0 = expire_ack_window(&rig, &live, id).await;
     assert!(
         rig.thread(live.t)
             .state

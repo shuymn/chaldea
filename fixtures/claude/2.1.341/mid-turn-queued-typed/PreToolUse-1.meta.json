@@ -1,0 +1,19 @@
+{
+  "fact": "other",
+  "events": [
+    {
+      "kind": "tool_activity",
+      "phase": "started",
+      "tool_name": "Bash",
+      "tool_use_id": "toolu_018bmcbhZkyqpXDSYK684msp",
+      "turn_ref": "df5d3d0b-ce09-4192-a9b0-5b7072eb9db8",
+      "input": {
+        "command": "date",
+        "description": "Show current date and time"
+      },
+      "output": null
+    }
+  ],
+  "subagent_tool": false,
+  "route": "interpret"
+}
