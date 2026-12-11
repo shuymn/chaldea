@@ -13,8 +13,6 @@
   "platformAutomerge": false,
   "prConcurrentLimit": 5,
   "prHourlyLimit": 2,
-  "separateMinorPatch": false,
-  "separateMultipleMinor": false,
   "lockFileMaintenance": {
     "enabled": true,
     "automerge": false,
