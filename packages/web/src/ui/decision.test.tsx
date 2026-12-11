@@ -138,6 +138,8 @@ describe("decision.card", () => {
     const { h } = mount(sim);
     expect(card()?.dataset.decision).toBe("D-9c2e");
     expect(within(card()!).getByText("画面の下書きを承認しますか？")).toBeTruthy();
+    expect(within(card()!).getByText("approve: この下書きに合わせて画面を作る")).toBeTruthy();
+    expect(within(card()!).getByText("revise: 直す点を返信に書く")).toBeTruthy();
     expect(within(card()!).getAllByRole("button").map((b) => b.textContent)).toEqual(["approve", "revise"]);
     act(() => fireEvent.click(option("approve")));
     expect(box().value).toBe("D-9c2e: approve");
