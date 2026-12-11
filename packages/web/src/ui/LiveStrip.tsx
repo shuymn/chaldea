@@ -45,9 +45,9 @@ export function LiveStrip(props: {
     return i === undefined ? null : i.preview.length > 60 ? `${i.preview.slice(0, 60)}…` : i.preview;
   };
   return (
-    <div ref={strip} className="live-strip border-t border-neutral-300 dark:border-neutral-700" data-live-strip="">
+    <div ref={strip} className="live-strip" data-live-strip="">
       {entries.length > 0 && (
-        <section aria-label="Attention" className="px-3 py-1">
+        <section aria-label="Attention" className="attention">
           <ul>
             {entries.map((e) => {
               const preview = e.kind === "card" ? null : named(e.input);
@@ -57,9 +57,8 @@ export function LiveStrip(props: {
                   data-cause={e.kind}
                   data-card={e.kind === "card" ? e.card.approvalId : undefined}
                   data-input={e.kind !== "card" && e.input !== null ? e.input : undefined}
-                  className="flex flex-wrap items-center gap-2 py-1"
                 >
-                  <span>{TITLE[e.kind]}</span>
+                  <span className="attention-title">{TITLE[e.kind]}</span>
                   {preview !== null && (
                     <span className="break-all text-sm" dir="auto" data-input-preview="">
                       {preview}
@@ -67,13 +66,13 @@ export function LiveStrip(props: {
                   )}
                   {e.kind === "card" && (
                     <>
-                      <span className="font-semibold" data-tool="">
+                      <span className="attention-tool font-semibold" data-tool="">
                         {visible(e.card.toolName)}
                       </span>
-                      <button type="button" className="control" onClick={(ev) => props.onAnswer(e.card.approvalId, ev.currentTarget)}>
+                      <button type="button" className="control control-primary" onClick={(ev) => props.onAnswer(e.card.approvalId, ev.currentTarget)}>
                         Answer
                       </button>
-                      <code className="break-all text-sm" dir="auto" data-tool-input="">
+                      <code className="attention-preview break-all" dir="auto" data-tool-input="">
                         {cardPreview(e.card.preview)}
                       </code>
                     </>
@@ -99,7 +98,7 @@ export function LiveStrip(props: {
       )}
       {active + done > 0 && (
         <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-          <summary className="px-3 py-1 text-sm">
+          <summary className="strip-summary">
             Inputs: {active} active, {done} done
           </summary>
           <Inputs state={state} cmds={cmds} thread={thread} ops={ops} />

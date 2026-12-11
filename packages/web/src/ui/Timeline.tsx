@@ -83,7 +83,7 @@ export function Timeline(props: {
           {w.events.map((e) => {
             const t = eventText(e);
             return (
-              <li key={e.seq} className="border-b border-neutral-300 py-2 dark:border-neutral-700">
+              <li key={e.seq} className="event-row py-2">
                 <p className="flex flex-wrap gap-x-2 text-sm">
                   <span>#{e.seq}</span>
                   <time dateTime={e.occurred_at}>{when(e.occurred_at)}</time>

@@ -107,11 +107,11 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
       <a href={skip.href} className="skip-link">
         {skip.text}
       </a>
-      <header className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-neutral-300 px-3 py-2 dark:border-neutral-700">
+      <header className="app-header flex flex-wrap items-center gap-x-4 gap-y-1">
         <h1 className="text-xl font-bold">Chaldea</h1>
         <StatusBar state={state} cmds={cmds} />
         {host?.copy?.kind === "host" && (
-          <span className="text-sm" data-raw-unknown="host">
+          <span data-raw-unknown="host">
             host raw_unknown count: {host.copy.rawUnknown}
           </span>
         )}
@@ -154,8 +154,8 @@ export function App(props: { runner: Runner; commands: CommandRunner }) {
                 onVisible={visible}
                 onRetry={retry}
               />
-              <details className="spawn px-3 py-2">
-                <summary className="font-semibold">+ New thread</summary>
+              <details className="spawn">
+                <summary>+ New thread</summary>
                 <SpawnForm state={state} cmds={cmds} ops={ops} />
               </details>
             </div>

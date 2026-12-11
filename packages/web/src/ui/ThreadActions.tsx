@@ -102,12 +102,12 @@ export function ThreadActions(props: { state: State; cmds: CmdState; thread: str
   const resume = resumeLaunch(state, thread);
   const hint = hintLaunch(state, thread);
   return (
-    <section aria-label="Thread actions" className="flex flex-col gap-2 px-3 pb-2">
+    <section aria-label="Thread actions" className="thread-actions">
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" className="control" disabled={ready === null || busy(cmds, slots.ready(thread))} onClick={() => ask("ready")}>
           Mark ready
         </button>
-        <button type="button" className="control" disabled={stop === null || busy(cmds, slots.launch(thread))} onClick={() => ask("stop")}>
+        <button type="button" className="control control-danger" disabled={stop === null || busy(cmds, slots.launch(thread))} onClick={() => ask("stop")}>
           Stop
         </button>
         {hint === null && (
@@ -120,9 +120,9 @@ export function ThreadActions(props: { state: State; cmds: CmdState; thread: str
             Resume
           </button>
         )}
-        {copy !== null && <span className="text-sm">raw_unknown count: {copy.rawUnknown}</span>}
+        {copy !== null && <span className="thread-actions-note">raw_unknown count: {copy.rawUnknown}</span>}
       </div>
-      {hint !== null && <p className="hint break-words text-sm">{hintText(thread, hint)}</p>}
+      {hint !== null && <p className="hint thread-actions-note break-words">{hintText(thread, hint)}</p>}
       <CommandLine state={state} cmds={cmds} slot={slots.ready(thread)} ops={ops} />
       <CommandLine state={state} cmds={cmds} slot={slots.launch(thread)} ops={ops} />
       {dialogs}

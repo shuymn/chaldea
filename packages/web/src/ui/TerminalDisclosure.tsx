@@ -93,10 +93,10 @@ export function TerminalDisclosure(props: {
     setBind({ approvalId: answer.approvalId, from: answer.from });
   });
   return (
-    <div className="px-3 pb-3">
+    <div className="terminal-disclosure">
       <button
         type="button"
-        className="control font-semibold"
+        className="control control-primary font-semibold"
         aria-expanded={open}
         aria-controls={panel}
         onClick={() => show(!open, props.credential.generation())}
