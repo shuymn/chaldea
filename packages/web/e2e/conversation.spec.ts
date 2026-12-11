@@ -1,9 +1,25 @@
 // The conversation's scroll (docs/design/w1-pwa.md §2.5): the end on open and on arrivals,
-// "Jump to latest", and the reading position across "Load older".
+// "Jump to latest", and the reading position across "Load older"; the pending decision's
+// option fill (docs/design/w2-composer.md §2.1).
 
 import type { Page } from "@playwright/test";
 
-import { clickRow, composer, type Daemon, expect, openGate, openLink, statusOf, test, untilShown, windowHi } from "./harness";
+import {
+  clickRow,
+  commandLine,
+  composer,
+  type Daemon,
+  expect,
+  openGate,
+  openLink,
+  openThread,
+  REPLY_MS,
+  sendButton,
+  statusOf,
+  test,
+  untilShown,
+  windowHi,
+} from "./harness";
 import { holdRequests } from "./terminal";
 
 async function reports(daemon: Daemon, thread: string, n: number, from = 0): Promise<number> {
@@ -106,4 +122,23 @@ test("fold_load_older", async ({ daemon, page }) => {
   expect(await fold.evaluate((d) => (d as HTMLDetailsElement).open), "the fold closed").toBe(true);
   const after = (await offsetOf(page, read, "[data-entry]"))!;
   expect(Math.abs(after - at), `moved from ${at} to ${after}`).toBeLessThanOrEqual(1);
+});
+
+test("decision_fill", async ({ daemon, page }) => {
+  test.setTimeout(120_000);
+  const thread = await openGate(daemon);
+  const summary = "D-9c2e: 画面の下書きを承認しますか？ Options: approve: この下書きに合わせて画面を作る, revise: 直す点を返信に書く.";
+  await daemon.chaldea(["task", "set", "--thread", thread, "--summary", summary, "blocked"]);
+  await openThread(page, daemon, thread);
+  const card = windowHi(page).locator('[data-decision="D-9c2e"]');
+  await expect(card).toBeVisible();
+  await expect(card.getByText("画面の下書きを承認しますか？")).toBeVisible();
+  await card.getByRole("button", { name: "approve" }).click();
+  await expect(composer(page)).toHaveValue("D-9c2e: approve");
+  expect(await daemon.inputs(thread)).toEqual([]);
+  await sendButton(page).click();
+  await expect(commandLine(page, `send:${thread}`)).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
+  const [input] = await daemon.waitInputs(thread, (is) => is.length === 1);
+  expect(input!.text).toBe("D-9c2e: approve");
+  expect(input!.origin).toBe("pwa");
 });
