@@ -326,7 +326,7 @@ pub fn diagnose(pid: u32) -> String {
     {
         let pid = pid.to_string();
         let mut out = bounded_output(
-            Command::new("ps").args(["-o", "pid,ppid,stat,wchan,etime,command", "-p", &pid]),
+            Command::new("/bin/ps").args(["-o", "pid,ppid,stat,wchan,etime,comm", "-p", &pid]),
             Duration::from_secs(3),
         );
         #[cfg(target_os = "macos")]
