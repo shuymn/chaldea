@@ -431,14 +431,10 @@ impl HookAdapter for SupervisorHooks {
                     .attributable
                     .then(|| a.matched.as_ref().map(|x| x.input_id))
                     .flatten();
-                let anchor = acked.zip(facts).and_then(|(id, f)| {
-                    let dispatched = f
-                        .inflight
-                        .as_ref()
-                        .is_some_and(|d| d.input_id == id && d.written && d.position.is_some());
-                    (dispatched && !f.human_running)
-                        .then(|| [f.at(OriginClass::Input), f.at(OriginClass::Human)])
-                });
+                let turn = decoder.turn_id(hook);
+                let anchor = facts
+                    .filter(|f| turn.is_some() && acked.is_some() && !f.human_running)
+                    .map(|f| [f.at(OriginClass::Input), f.at(OriginClass::Human)]);
                 ev.push_full(
                     "prompt",
                     TypedEvent::UserMessage(UserMessage {
@@ -465,10 +461,7 @@ impl HookAdapter for SupervisorHooks {
                     ev.apply("prompt", &StateInput::PromptSubmitted);
                     ev.close_cards(tx, thread)?;
                 }
-                TurnMark::Start {
-                    turn: decoder.turn_id(hook),
-                    anchor,
-                }
+                TurnMark::Start { turn, anchor }
             }
             HookFact::Stop => {
                 if !stale {

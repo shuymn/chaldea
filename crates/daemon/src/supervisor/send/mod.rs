@@ -214,7 +214,7 @@ impl TurnLog {
         let Some(top) = start else {
             return;
         };
-        let lowest = self.same_turn(top).last().map_or(top, |(o, _)| *o);
+        let lowest = self.same_turn(top).map_or(top, |(o, _)| o);
         if let Some(b) = self
             .0
             .range(..lowest)
@@ -226,24 +226,24 @@ impl TurnLog {
         }
     }
 
-    /// The starts below the `Start` at `top`, highest first, that follow it with no `End`
-    /// between and carry its present turn id, with their anchors.
-    fn same_turn(&self, top: u64) -> Vec<(u64, Option<[u64; 2]>)> {
+    /// The lowest start below the `Start` at `top` that follows it with no other boundary
+    /// between, through starts that carry its present turn id, with its anchor.
+    fn same_turn(&self, top: u64) -> Option<(u64, Option<[u64; 2]>)> {
         let Some((TurnMark::Start { turn: Some(id), .. }, _)) = self.0.get(&top) else {
-            return Vec::new();
+            return None;
         };
-        let mut out = Vec::new();
+        let mut lowest = None;
         for (o, (m, _)) in self.0.range(..top).rev() {
             match m {
                 TurnMark::Start {
                     turn: Some(t),
                     anchor,
-                } if t == id => out.push((*o, *anchor)),
+                } if t == id => lowest = Some((*o, *anchor)),
                 m if m.is_boundary() => break,
                 _ => {}
             }
         }
-        out
+        lowest
     }
 
     /// The settle candidate: the highest entry that is not `Aside`, when it is
@@ -274,10 +274,9 @@ impl TurnLog {
         let TurnMark::Start { turn, .. } = start else {
             return None;
         };
-        let run = self.same_turn(top);
-        let (opener, anchor) = match run.last() {
+        let (opener, anchor) = match self.same_turn(top) {
             None => (top, None),
-            Some(&(o, Some(a))) if turn.is_some() && stop == turn => (o, Some(a)),
+            Some((o, Some(a))) if turn.is_some() && stop == turn => (o, Some(a)),
             Some(_) => return None,
         };
         match self

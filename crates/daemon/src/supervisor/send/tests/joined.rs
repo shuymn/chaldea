@@ -193,6 +193,35 @@ async fn joined_prompt_settles() {
     }
 }
 
+/// The anchor is the opener's `[input, human]` writer positions at its intake: here the human
+/// one is nonzero, from a typed turn that settled before the send.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn anchor_is_the_openers_positions() {
+    use chaldea_pty_runtime::OriginClass;
+    let (rig, live) = rig().await;
+    type_line(&rig, &live, "hi").await;
+    rig.hook(
+        &live,
+        "UserPromptSubmit",
+        &json!({ "prompt": "hi", "prompt_id": "typed" }),
+    )
+    .await;
+    rig.hook(&live, "Stop", &json!({ "prompt_id": "typed" }))
+        .await;
+    advance(&rig, &live, SETTLE).await;
+    assert_eq!(count(&rig, &live, "stop_settled"), 1);
+    open(&rig, &live, NOTIFIED).await;
+    let at = rig.last_started(&live);
+    let human = at[OriginClass::Human.index()];
+    assert_ne!(human, 0);
+    let anchor = match starts(&rig, &live).last() {
+        Some(TurnMark::Start { anchor, .. }) => *anchor,
+        other => panic!("no start: {other:?}"),
+    };
+    assert_eq!(anchor, Some([at[OriginClass::Input.index()], human]));
+    rig.stop().await;
+}
+
 /// C1-16: a run of three starts with one turn id settles on its `Stop`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn three_joined_starts_settle() {
@@ -244,20 +273,18 @@ async fn opener_before_its_record_settles() {
     rig.stop().await;
 }
 
-/// SB14: a start with another turn id between a send's start and the `Stop` stays apart, so
-/// the `Stop` (an earlier turn's, late) settles nothing.
+/// SB14: a start with another turn id after a send's anchored start stays apart, so the
+/// `Stop` carrying that newer id ends a turn whose start followed a start with no end seen, and
+/// settles nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn other_turn_id_holds() {
     let (rig, live) = rig().await;
     open(&rig, &live, NOTIFIED).await;
-    hook(
-        &rig,
-        &live,
-        "subagent-idle-completion",
-        "UserPromptSubmit-1",
-    )
-    .await;
-    hook(&rig, &live, NOTIFIED, "Stop-1").await;
+    assert!(opener_anchor(&rig, &live).is_some());
+    let other = "subagent-idle-completion";
+    hook(&rig, &live, other, "UserPromptSubmit-1").await;
+    let newer = fixture(other, "UserPromptSubmit-1").json["prompt_id"].clone();
+    hook_edited(&rig, &live, NOTIFIED, "Stop-1", |j| j["prompt_id"] = newer).await;
     assert_eq!(candidate(&rig, &live), None);
     advance(&rig, &live, SETTLE).await;
     assert_eq!(count(&rig, &live, "stop_settled"), 0);
@@ -650,14 +677,14 @@ async fn limit_send_start_taken_in_before_opener_settles() {
     rig.stop().await;
 }
 
-/// C1 D20 (C4): a turn id is a non-empty `prompt_id` string of at most 128 bytes; with the
-/// same invalid value on both starts and the `Stop`, the starts stay apart, and a 128-byte id
-/// joins them.
+/// C1 D20 (C4): a turn id is a non-empty `prompt_id` string of at most 128 bytes (64 two-byte
+/// characters pass; one more ASCII byte does not); with the same invalid value on both starts
+/// and the `Stop`, the starts stay apart, and a 128-byte id joins them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn turn_id_bounds() {
-    use crate::supervisor::send::claude::{TURN_ID_BYTES, turn_id};
-    let long = "a".repeat(TURN_ID_BYTES);
-    let over = "a".repeat(TURN_ID_BYTES + 1);
+    use crate::supervisor::send::claude::turn_id;
+    let long = "\u{e9}".repeat(64);
+    let over = format!("{long}a");
     assert_eq!(
         turn_id(&json!({ "prompt_id": long.clone() })).as_deref(),
         Some(long.as_str())
