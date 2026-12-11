@@ -9,43 +9,17 @@ use chaldea_core::input::InputState;
 use chaldea_core::state::TurnState;
 use serde_json::{Value, json};
 
-use super::claude::{bound, claude_rig, fixture, own, post};
-use super::evidence::{advance, count};
+use super::claude::{fixture, hook, hook_edited, own, post, settle_rig};
+use super::evidence::{advance, count, settled_by};
 use super::flow::parts;
+use super::joined::log_of;
 use super::turn_order::turn;
 use super::{Live, SRig};
 use crate::hook::{IntakeGuard, IntakeProbe, TurnMark};
 use crate::supervisor::send::probe::SupervisorProbe;
-use crate::supervisor::send::{Candidate, SETTLE, TurnLog};
+use crate::supervisor::send::{Candidate, SETTLE};
 
 const STEP: Duration = Duration::from_millis(300);
-
-/// A bound Claude launch through `ClaudeDecoder`, the clock stopped.
-async fn settle_rig() -> (SRig, Live) {
-    let rig = claude_rig().await;
-    let live = bound(&rig).await;
-    rig.clock.stop();
-    (rig, live)
-}
-
-/// Posts the captured hook `<case>/<file>` as `live`'s.
-async fn hook(rig: &SRig, live: &Live, case: &str, file: &str) {
-    post(rig, live, &own(rig, live, &fixture(case, file))).await;
-}
-
-/// Posts the captured hook `<case>/<file>` with `edit` applied to its body; returns the body.
-async fn hook_edited(
-    rig: &SRig,
-    live: &Live,
-    case: &str,
-    file: &str,
-    edit: impl FnOnce(&mut Value),
-) -> Value {
-    let mut f = fixture(case, file);
-    edit(&mut f.json);
-    post(rig, live, &own(rig, live, &f)).await;
-    f.json
-}
 
 /// The captured turn of `background-subagent` up to its `Stop`: its start, the Agent call's
 /// `PreToolUse` and `PostToolUse`, and the `Stop`.
@@ -86,10 +60,10 @@ async fn settles_past_subagent_tool_hooks() {
     advance(&rig, &live, Duration::from_millis(1)).await;
     assert_eq!(count(&rig, &live, "stop_settled"), 1);
     assert_eq!(turn(&rig, &live), TurnState::Idle);
-    let key = chaldea_core::ids::IdempotencyKey(format!("settle:{}:{stop_ordinal}", live.l));
-    let t = chaldea_core::ids::StreamId::Thread(live.t);
-    let keyed = rig.srv.store.read(move |r| r.event_by_key(t, &key));
-    assert!(keyed.is_some(), "no settle keyed by the Stop's ordinal");
+    assert!(
+        settled_by(&rig, &live, stop_ordinal),
+        "no settle keyed by the Stop's ordinal"
+    );
     let id = rig.send(&live, "pong").await;
     rig.until_input(id, InputState::Sent).await;
     assert_eq!(
@@ -315,13 +289,7 @@ fn candidate_over_aside() {
         settle: true,
         turn: None,
     };
-    let log = |marks: &[(u64, TurnMark)]| {
-        let mut l = TurnLog::default();
-        for (o, m) in marks {
-            l.insert(*o, m.clone(), at(*o));
-        }
-        l
-    };
+    let log = |marks: &[(u64, TurnMark)]| log_of(t0, marks);
     let found = |o: u64| {
         Some(Candidate {
             ordinal: o,

@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chaldea_core::adapter::HostOs;
 use chaldea_core::ids::{Agent, ApprovalId, InputId};
@@ -124,32 +124,16 @@ fn fixture_hygiene() {
         &chaldea_core::launch::CLAUDE_HOOK_EVENTS,
         &corpus(),
         |at, f| {
-            // A prompt the daemon did not send has no sent text: a completion Claude
-            // generated, or a prompt typed in the terminal. `sent` is `null`, and the body is
-            // the one captured.
             let p = f.json["prompt"].as_str().unwrap();
             let sha = crate::store::sha256_hex(p.as_bytes());
-            assert!(
-                GENERATED_SHA256
-                    .iter()
-                    .chain(&TYPED_SHA256)
-                    .any(|&(c, h)| c == at && h == sha),
-                "{at}: {p:?}"
-            );
+            assert!(UNSENT_SHA256.contains(&(at, sha.as_str())), "{at}: {p:?}");
         },
     );
 }
 
-/// Every prompt the captures sent, by case: synthetic instructions and the corpus of the
-/// README, written here independently of the fixtures.
-/// The SHA-256 of each generated prompt the captures hold, by case and event: the
-/// `<task-notification>` of `subagent`'s completion (1,016 bytes), of
-/// `subagent-idle-completion`'s (875 bytes), of `mid-turn-task-notification`'s (365 bytes),
-/// of `mid-turn-shell-notification`'s (365 bytes), and of
-/// `queued-notification-after-stop`'s (370 bytes); the `<agent-message>` of
-/// `background-subagent`'s (539 bytes), of `mid-turn-agent-message`'s (588 bytes), and of
-/// `queued-agent-message-after-stop`'s (629 bytes).
-const GENERATED_SHA256: [(&str, &str); 8] = [
+/// The SHA-256 of each prompt the captures hold that the daemon did not send, by case and
+/// event: a completion Claude generated, or a prompt typed with `chaldea key`.
+const UNSENT_SHA256: [(&str, &str); 10] = [
     (
         "subagent/UserPromptSubmit",
         "10809841b79e9eec15e8f50bc7c3f2a9999f6b99dd433b8a0d5c2f2a78cc72f4",
@@ -182,11 +166,6 @@ const GENERATED_SHA256: [(&str, &str); 8] = [
         "queued-agent-message-after-stop/UserPromptSubmit",
         "05a7776e083ee71471f54117fc7aff06aabe1d86af111adb69b4019da43ee9ff",
     ),
-];
-
-/// The SHA-256 of each prompt the captures typed in the terminal (`chaldea key`), by case
-/// and event: `say pong too` in `mid-turn-typed`, `run date once` in `mid-turn-queued-typed`.
-const TYPED_SHA256: [(&str, &str); 2] = [
     (
         "mid-turn-typed/UserPromptSubmit",
         "1ff200c8a447d365f8b5969193e7aa07962993703d09291a588b0741d3d22e99",
@@ -203,6 +182,8 @@ const MID_TURN_SHELL: &str = "Capture test, follow exactly. 1) Start `sleep 10` 
      8 separate Bash calls one after another (not in parallel, not combined). 3) Then reply \
      with the single word done. Do nothing else.\n";
 
+/// Every prompt the captures sent, by case: synthetic instructions and the corpus of the
+/// README, written here independently of the fixtures.
 fn corpus() -> Vec<(&'static str, String)> {
     let lit = |c: &'static str, t: &str| (c, t.to_owned());
     vec![
@@ -242,8 +223,8 @@ fn corpus() -> Vec<(&'static str, String)> {
              your turn by replying with the single word started. Do not wait for it.",
         ),
         lit("send-during-subagent", "Reply with exactly the word pong."),
-        ("mid-turn-task-notification", MID_TURN_SHELL.to_owned()),
-        ("mid-turn-shell-notification", MID_TURN_SHELL.to_owned()),
+        lit("mid-turn-task-notification", MID_TURN_SHELL),
+        lit("mid-turn-shell-notification", MID_TURN_SHELL),
         lit(
             "mid-turn-agent-message",
             "Capture test, follow exactly. 1) Use the Agent tool with run_in_background: true \
@@ -351,6 +332,47 @@ pub(super) async fn bound(rig: &SRig) -> Live {
     )
     .await;
     live
+}
+
+/// A bound Claude launch through `ClaudeDecoder`, the clock stopped.
+pub(super) async fn settle_rig() -> (SRig, Live) {
+    let rig = claude_rig().await;
+    let live = bound(&rig).await;
+    rig.clock.stop();
+    (rig, live)
+}
+
+/// Posts the captured hook `<case>/<file>` as `live`'s.
+pub(super) async fn hook(rig: &SRig, live: &Live, case: &str, file: &str) {
+    post(rig, live, &own(rig, live, &fixture(case, file))).await;
+}
+
+/// Posts the captured hook `<case>/<file>` with `edit` applied to its body; returns the body.
+pub(super) async fn hook_edited(
+    rig: &SRig,
+    live: &Live,
+    case: &str,
+    file: &str,
+    edit: impl FnOnce(&mut Value),
+) -> Value {
+    let mut f = fixture(case, file);
+    edit(&mut f.json);
+    post(rig, live, &own(rig, live, &f)).await;
+    f.json
+}
+
+/// Waits until `id`'s ack window started, ticks at its end, and waits until `id` is
+/// `unconfirmed`; returns the window's start.
+pub(super) async fn expire_ack_window(rig: &SRig, live: &Live, id: InputId) -> Instant {
+    let sl = rig.sl(live);
+    rig.until("the window started", || {
+        sl.state().sent_at.contains_key(&id)
+    })
+    .await;
+    let t0 = sl.state().sent_at[&id];
+    tick_at(rig, live, t0 + ACK_WINDOW).await;
+    rig.until_input(id, InputState::Unconfirmed).await;
+    t0
 }
 
 /// The `raw_unknown` reasons of `live`'s thread, in order.
@@ -717,14 +739,7 @@ async fn unacked_is_unconfirmed() {
     let id = rig.send(&live, "nobody hears").await;
     rig.until_input(id, InputState::Sent).await;
     rig.clock.stop();
-    let sl = rig.sl(&live);
-    rig.until("the window started", || {
-        sl.state().sent_at.contains_key(&id)
-    })
-    .await;
-    let t0 = sl.state().sent_at[&id];
-    tick_at(&rig, &live, t0 + ACK_WINDOW).await;
-    rig.until_input(id, InputState::Unconfirmed).await;
+    let t0 = expire_ack_window(&rig, &live, id).await;
     assert!(
         rig.thread(live.t)
             .state

@@ -1,7 +1,3 @@
-//! Joined starts (send §2.4 "Joined starts", C1 D20): a prompt Claude takes in while a
-//! send-opened turn runs joins that turn's start, so the turn's `Stop` settles; owner writes,
-//! other turn ids, and unanchored openers keep the starts apart or hold the settle.
-
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -12,13 +8,12 @@ use chaldea_core::payload::ApprovalOutcome;
 use chaldea_core::state::TurnState;
 use serde_json::{Value, json};
 
-use super::claude::{bound, claude_rig, fixture, own, post};
-use super::evidence::{advance, count};
+use super::claude::{expire_ack_window, fixture, hook, hook_edited, own, post, settle_rig};
+use super::evidence::{advance, count, settled_by};
 use super::flow::parts;
 use super::human::{key, outcome};
-use super::outcomes::tick_at;
 use super::turn_order::{hold, turn};
-use super::{Live, SRig, set_hook};
+use super::{Live, SRig, attach_submission, set_hook};
 use crate::hook::TurnMark;
 use crate::supervisor::live::LaunchObservation;
 use crate::supervisor::send::{Candidate, SETTLE, TurnLog, lock};
@@ -31,33 +26,6 @@ const QUEUED_TYPED: &str = "mid-turn-queued-typed";
 const QUEUED_NOTIFICATION: &str = "queued-notification-after-stop";
 const QUEUED_AGENT_MESSAGE: &str = "queued-agent-message-after-stop";
 
-/// A bound Claude launch through `ClaudeDecoder`, the clock stopped.
-async fn rig() -> (SRig, Live) {
-    let rig = claude_rig().await;
-    let live = bound(&rig).await;
-    rig.clock.stop();
-    (rig, live)
-}
-
-/// Posts the captured hook `<case>/<file>` as `live`'s.
-async fn hook(rig: &SRig, live: &Live, case: &str, file: &str) {
-    post(rig, live, &own(rig, live, &fixture(case, file))).await;
-}
-
-/// Posts the captured hook `<case>/<file>` with `edit` applied to its body.
-async fn hook_edited(
-    rig: &SRig,
-    live: &Live,
-    case: &str,
-    file: &str,
-    edit: impl FnOnce(&mut Value),
-) {
-    let mut f = fixture(case, file);
-    edit(&mut f.json);
-    post(rig, live, &own(rig, live, &f)).await;
-}
-
-/// The text the capture sent to open `case`.
 fn sent(case: &str) -> String {
     fixture(case, "UserPromptSubmit-1").meta["sent"]
         .as_str()
@@ -65,7 +33,6 @@ fn sent(case: &str) -> String {
         .to_owned()
 }
 
-/// The prompt `<case>/<file>` recorded.
 fn recorded(case: &str, file: &str) -> String {
     fixture(case, file).json["prompt"]
         .as_str()
@@ -88,36 +55,41 @@ async fn open(rig: &SRig, live: &Live, case: &str) -> InputId {
     id
 }
 
-/// The log's start marks, lowest first.
-fn starts(rig: &SRig, live: &Live) -> Vec<TurnMark> {
-    rig.sl(live)
-        .state()
-        .log
+/// The anchor of the log's lowest start, or with `last` of its highest; panics with no start.
+fn start_anchor(rig: &SRig, live: &Live, last: bool) -> Option<[u64; 2]> {
+    let sl = rig.sl(live);
+    let st = sl.state();
+    let mut anchors = st.log.0.values().filter_map(|(m, _)| match m {
+        TurnMark::Start { anchor, .. } => Some(*anchor),
+        _ => None,
+    });
+    let found = if last {
+        anchors.next_back()
+    } else {
+        anchors.next()
+    };
+    found.expect("no start")
+}
+
+fn opener_anchor(rig: &SRig, live: &Live) -> Option<[u64; 2]> {
+    start_anchor(rig, live, false)
+}
+
+/// The number of start marks in the log.
+fn start_count(rig: &SRig, live: &Live) -> usize {
+    let sl = rig.sl(live);
+    let st = sl.state();
+    st.log
         .0
         .values()
         .filter(|(m, _)| matches!(m, TurnMark::Start { .. }))
-        .map(|(m, _)| m.clone())
-        .collect()
+        .count()
 }
 
-/// The anchor of the log's lowest start.
-fn opener_anchor(rig: &SRig, live: &Live) -> Option<[u64; 2]> {
-    match starts(rig, live).first() {
-        Some(TurnMark::Start { anchor, .. }) => *anchor,
-        other => panic!("no start: {other:?}"),
-    }
-}
-
-/// The log's settle candidate now.
 fn candidate(rig: &SRig, live: &Live) -> Option<Candidate> {
     let sl = rig.sl(live);
     let latest = sl.latest_intake.load(Ordering::SeqCst);
     sl.state().log.candidate(latest)
-}
-
-/// The thread's `user_message` payloads.
-fn messages(rig: &SRig, live: &Live) -> Vec<Value> {
-    rig.of_kind(live.t, "user_message")
 }
 
 /// `keys` as the owner's `key` command: printable characters, then Enter.
@@ -125,9 +97,7 @@ async fn type_line(rig: &SRig, live: &Live, text: &str) {
     let mut keys: Vec<Value> = text.chars().map(|c| json!({ "char": c })).collect();
     keys.push(json!("enter"));
     let args = json!({ "thread_id": live.t, "launch_id": live.l, "keys": keys });
-    let r = rig
-        .cmd_as(&rig.owner, "key", crate::supervisor::tests::cid(), &args)
-        .await;
+    let r = rig.cmd("key", &args).await;
     assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
 }
 
@@ -164,7 +134,7 @@ async fn joined_prompt_settles() {
         (HANDED_BACK, &["UserPromptSubmit-2"][..]),
         (NOTIFIED_341, &["UserPromptSubmit-2"][..]),
     ] {
-        let (rig, live) = rig().await;
+        let (rig, live) = settle_rig().await;
         let id = open(&rig, &live, case).await;
         assert!(opener_anchor(&rig, &live).is_some(), "{case}");
         for f in between {
@@ -177,7 +147,7 @@ async fn joined_prompt_settles() {
         advance(&rig, &live, Duration::from_millis(1)).await;
         assert_eq!(count(&rig, &live, "stop_settled"), 1, "{case}");
         assert_eq!(turn(&rig, &live), TurnState::Idle, "{case}");
-        let m = messages(&rig, &live);
+        let m = rig.of_kind(live.t, "user_message");
         assert_eq!(m.len(), 2, "{case}");
         assert_eq!(m[0]["input_id"], json!(id), "{case}");
         assert_eq!(
@@ -199,7 +169,7 @@ async fn joined_prompt_settles() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn anchor_is_the_openers_positions() {
     use chaldea_pty_runtime::OriginClass;
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     type_line(&rig, &live, "hi").await;
     rig.hook(
         &live,
@@ -215,18 +185,17 @@ async fn anchor_is_the_openers_positions() {
     let at = rig.last_started(&live);
     let human = at[OriginClass::Human.index()];
     assert_ne!(human, 0);
-    let anchor = match starts(&rig, &live).last() {
-        Some(TurnMark::Start { anchor, .. }) => *anchor,
-        other => panic!("no start: {other:?}"),
-    };
-    assert_eq!(anchor, Some([at[OriginClass::Input.index()], human]));
+    assert_eq!(
+        start_anchor(&rig, &live, true),
+        Some([at[OriginClass::Input.index()], human])
+    );
     rig.stop().await;
 }
 
 /// C1-16: a run of three starts with one turn id settles on its `Stop`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn three_joined_starts_settle() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     open(&rig, &live, NOTIFIED).await;
     hook(&rig, &live, NOTIFIED, "UserPromptSubmit-2").await;
     hook_edited(&rig, &live, NOTIFIED, "UserPromptSubmit-2", |j| {
@@ -235,7 +204,7 @@ async fn three_joined_starts_settle() {
     })
     .await;
     hook(&rig, &live, NOTIFIED, "Stop-1").await;
-    assert_eq!(starts(&rig, &live).len(), 3);
+    assert_eq!(start_count(&rig, &live), 3);
     advance(&rig, &live, SETTLE).await;
     assert_eq!(count(&rig, &live, "stop_settled"), 1);
     next_send_written(&rig, &live, "pong").await;
@@ -246,7 +215,7 @@ async fn three_joined_starts_settle() {
 /// held anchors the run; once the record commits, the joined turn's `Stop` settles.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn opener_before_its_record_settles() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     let sl = rig.sl(&live);
     let (entered, go, point) = super::gate::gate_point();
     set_hook(&sl.hooks.record_job, point);
@@ -279,7 +248,7 @@ async fn opener_before_its_record_settles() {
 /// settles nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn other_turn_id_holds() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     open(&rig, &live, NOTIFIED).await;
     assert!(opener_anchor(&rig, &live).is_some());
     let other = "subagent-idle-completion";
@@ -297,7 +266,7 @@ async fn other_turn_id_holds() {
 /// settles nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn late_stop_of_earlier_turn_holds() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     open(&rig, &live, NOTIFIED).await;
     hook(&rig, &live, NOTIFIED, "UserPromptSubmit-2").await;
     hook_edited(&rig, &live, NOTIFIED, "Stop-1", |j| {
@@ -315,7 +284,7 @@ async fn late_stop_of_earlier_turn_holds() {
 /// writer position, so the turn's `Stop` settles nothing and the next send waits.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn typed_mid_turn_holds() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     open(&rig, &live, TYPED).await;
     type_line(&rig, &live, &recorded(TYPED, "UserPromptSubmit-2")).await;
     hook(&rig, &live, TYPED, "UserPromptSubmit-2").await;
@@ -332,7 +301,7 @@ async fn typed_mid_turn_holds() {
 /// settle interval, and no send is written.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn queued_typed_prompt_holds() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     open(&rig, &live, QUEUED_TYPED).await;
     type_line(&rig, &live, &recorded(QUEUED_TYPED, "UserPromptSubmit-2")).await;
     hook(&rig, &live, QUEUED_TYPED, "UserPromptSubmit-2").await;
@@ -355,7 +324,7 @@ async fn queued_typed_prompt_holds() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn queued_notification_after_joined_stop() {
     for case in [QUEUED_NOTIFICATION, QUEUED_AGENT_MESSAGE] {
-        let (rig, live) = rig().await;
+        let (rig, live) = settle_rig().await;
         open(&rig, &live, NOTIFIED).await;
         hook(&rig, &live, NOTIFIED, "UserPromptSubmit-2").await;
         hook(&rig, &live, NOTIFIED, "Stop-1").await;
@@ -367,13 +336,8 @@ async fn queued_notification_after_joined_stop() {
         hook(&rig, &live, case, "Stop-2").await;
         advance(&rig, &live, SETTLE).await;
         assert_eq!(count(&rig, &live, "stop_settled"), 1, "{case}");
-        let key = chaldea_core::ids::IdempotencyKey(format!("settle:{}:{second}", live.l));
-        let t = chaldea_core::ids::StreamId::Thread(live.t);
         assert!(
-            rig.srv
-                .store
-                .read(move |r| r.event_by_key(t, &key))
-                .is_some(),
+            settled_by(&rig, &live, second),
             "{case}: the second Stop supplied the evidence"
         );
         rig.until_input(id, InputState::Sent).await;
@@ -385,7 +349,7 @@ async fn queued_notification_after_joined_stop() {
 /// so the turn's `Stop` settles nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn opener_without_facts_holds() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     send_opener(&rig, &live, NOTIFIED).await;
     let sl = rig.sl(&live);
     *lock(&sl.hooks.observe) = Some(Box::new(|_, _| LaunchObservation::Unobservable));
@@ -403,7 +367,7 @@ async fn opener_without_facts_holds() {
 /// The anchor requires a reliable intake: a retried opener anchors nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn retried_opener_holds() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     send_opener(&rig, &live, NOTIFIED).await;
     let h = own(&rig, &live, &fixture(NOTIFIED, "UserPromptSubmit-1")).attempt(Some("2"));
     post(&rig, &live, &h).await;
@@ -420,7 +384,7 @@ async fn retried_opener_holds() {
 /// registered with no write started, so no position moved).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn opener_with_human_unit_holds() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     send_opener(&rig, &live, NOTIFIED).await;
     let sl = rig.sl(&live);
     let before = rig.last_started(&live);
@@ -441,7 +405,7 @@ async fn opener_with_human_unit_holds() {
 /// queued prompt the opener's sample already holds) leaves the opener unattributed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn opener_after_owner_write_holds() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     send_opener(&rig, &live, TYPED).await;
     let r = rig.attach(&live, b"say pong too\r").await;
     assert!(matches!(
@@ -462,16 +426,9 @@ async fn opener_after_owner_write_holds() {
 /// flight, so it anchors nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn opener_of_resolved_send_holds() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     let id = send_opener(&rig, &live, NOTIFIED).await;
-    let sl = rig.sl(&live);
-    rig.until("the window started", || {
-        sl.state().sent_at.contains_key(&id)
-    })
-    .await;
-    let t0 = sl.state().sent_at[&id];
-    tick_at(&rig, &live, t0 + crate::supervisor::send::ACK_WINDOW).await;
-    rig.until_input(id, InputState::Unconfirmed).await;
+    expire_ack_window(&rig, &live, id).await;
     rig.cmd_ok(
         "input_resolve",
         &json!({ "input_id": id, "delivered": true }),
@@ -492,7 +449,7 @@ async fn opener_of_resolved_send_holds() {
 /// turn's `Stop`, a candidate with the run's turn id, settles nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn send_mid_turn_holds_the_settle() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     open(&rig, &live, NOTIFIED).await;
     hook(&rig, &live, NOTIFIED, "UserPromptSubmit-2").await;
     rig.cmd_ok("ready", &json!({ "thread_id": live.t }), 200)
@@ -510,7 +467,7 @@ async fn send_mid_turn_holds_the_settle() {
 /// a candidate and settles nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn key_mid_turn_holds_the_settle() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     open(&rig, &live, NOTIFIED).await;
     hook(&rig, &live, NOTIFIED, "UserPromptSubmit-2").await;
     let k = key(&rig, &live, &["escape"], None).await;
@@ -525,7 +482,7 @@ async fn key_mid_turn_holds_the_settle() {
 /// Step 3: an attach write during the joined turn moves the human writer position.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn attach_mid_turn_holds_the_settle() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     open(&rig, &live, NOTIFIED).await;
     hook(&rig, &live, NOTIFIED, "UserPromptSubmit-2").await;
     let r = rig.attach(&live, b"x").await;
@@ -541,7 +498,7 @@ async fn attach_mid_turn_holds_the_settle() {
 /// card resolved `ran`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn card_key_mid_turn_holds_the_settle() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     open(&rig, &live, NOTIFIED).await;
     hook(&rig, &live, NOTIFIED, "UserPromptSubmit-2").await;
     let id = fixture(NOTIFIED, "Stop-1").json["prompt_id"].clone();
@@ -566,7 +523,7 @@ async fn card_key_mid_turn_holds_the_settle() {
 /// C1 D20: a joined prompt closes the launch's open card `superseded`, as any prompt hook.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn joined_start_supersedes_card() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     open(&rig, &live, NOTIFIED).await;
     let id = fixture(NOTIFIED, "Stop-1").json["prompt_id"].clone();
     let call = json!({ "tool_name": "Bash", "tool_input": { "command": "ls" }, "prompt_id": id });
@@ -577,7 +534,7 @@ async fn joined_start_supersedes_card() {
     assert_eq!(outcome(&rig, card), None);
     hook(&rig, &live, NOTIFIED, "UserPromptSubmit-2").await;
     assert_eq!(outcome(&rig, card), Some(ApprovalOutcome::Superseded));
-    assert_eq!(starts(&rig, &live).len(), 2);
+    assert_eq!(start_count(&rig, &live), 2);
     rig.stop().await;
 }
 
@@ -585,7 +542,7 @@ async fn joined_start_supersedes_card() {
 /// hook never arrives, still holds the joined turn's `Stop`, and no send is written.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn write_while_joined_hook_held_holds() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     open(&rig, &live, NOTIFIED).await;
     let held = hold(
         &rig,
@@ -608,7 +565,7 @@ async fn write_while_joined_hook_held_holds() {
 /// and before its commit leaves `stop_settled` recorded, and the next send writes no byte.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn write_after_settle_sample() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     open(&rig, &live, NOTIFIED).await;
     hook(&rig, &live, NOTIFIED, "UserPromptSubmit-2").await;
     hook(&rig, &live, NOTIFIED, "Stop-1").await;
@@ -618,25 +575,10 @@ async fn write_after_settle_sample() {
     let rt = tokio::runtime::Handle::current();
     let (report_tx, report) = std::sync::mpsc::channel();
     set_hook(&sl.hooks.settle_checked, move || {
-        let not_after = sup.real(sup.now() + Duration::from_secs(60));
-        let unit = chaldea_pty_runtime::WriteUnit::bytes(
-            chaldea_pty_runtime::WriteOrigin::Attach,
-            b"z\r".to_vec(),
-        );
-        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (submit, rx) = attach_submission(sup, entry, side, b"z\r");
         let (submitted_tx, submitted) = std::sync::mpsc::channel();
         rt.spawn(async move {
-            let deadline = sup.now() + Duration::from_secs(5);
-            let r = entry
-                .with_session(&sup, deadline, move |s| {
-                    side.submit_human(
-                        s,
-                        unit,
-                        chaldea_pty_runtime::Guard::until(not_after),
-                        Some(tx),
-                    )
-                })
-                .await;
+            let r = submit.await;
             let _ = submitted_tx.send(matches!(r, Ok(Ok(_))));
         });
         assert_eq!(
@@ -667,7 +609,7 @@ async fn write_after_settle_sample() {
 /// and the `Stop` settles although Claude may still have the queued prompt to run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn limit_send_start_taken_in_before_opener_settles() {
-    let (rig, live) = rig().await;
+    let (rig, live) = settle_rig().await;
     open(&rig, &live, NOTIFIED).await;
     let id = fixture(NOTIFIED, "Stop-1").json["prompt_id"].clone();
     hook_edited(
@@ -708,7 +650,7 @@ async fn turn_id_bounds() {
         (Some(json!(long)), 1),
     ];
     for (value, settled) in cases {
-        let (rig, live) = rig().await;
+        let (rig, live) = settle_rig().await;
         send_opener(&rig, &live, NOTIFIED).await;
         let edit = |j: &mut Value| match &value {
             Some(v) => j["prompt_id"] = v.clone(),
@@ -725,7 +667,6 @@ async fn turn_id_bounds() {
     }
 }
 
-/// A start mark with `turn` and `anchor`.
 fn start(turn: Option<&str>, anchor: Option<[u64; 2]>) -> TurnMark {
     TurnMark::Start {
         turn: turn.map(Into::into),
@@ -733,7 +674,6 @@ fn start(turn: Option<&str>, anchor: Option<[u64; 2]>) -> TurnMark {
     }
 }
 
-/// An eligible end mark with `turn`.
 fn stop(turn: Option<&str>) -> TurnMark {
     TurnMark::End {
         settle: true,
@@ -742,7 +682,7 @@ fn stop(turn: Option<&str>) -> TurnMark {
 }
 
 /// The log of `marks` inserted in the given order, each at its ordinal's instant.
-fn log_of(t0: Instant, marks: &[(u64, TurnMark)]) -> TurnLog {
+pub(super) fn log_of(t0: Instant, marks: &[(u64, TurnMark)]) -> TurnLog {
     let mut l = TurnLog::default();
     for (o, m) in marks {
         l.insert(*o, m.clone(), t0 + Duration::from_millis(*o));
@@ -765,7 +705,6 @@ fn joined_run_trim_and_candidate() {
         })
     };
     let keys = |l: &TurnLog| l.0.keys().copied().collect::<Vec<_>>();
-    // An earlier turn's start below an anchored run: kept, so the run's `Stop` holds.
     let in_order = [
         (1, start(Some("p0"), None)),
         (2, start(Some("p1"), w)),
@@ -775,7 +714,6 @@ fn joined_run_trim_and_candidate() {
     let l = log_of(t0, &in_order);
     assert_eq!(keys(&l), [1, 2, 3, 4]);
     assert_eq!(l.candidate(4), None);
-    // The opener committed after the starts above it.
     let late_opener = [
         (1, start(Some("p0"), None)),
         (3, start(Some("p1"), None)),
@@ -786,7 +724,6 @@ fn joined_run_trim_and_candidate() {
     let l = log_of(t0, &late_opener);
     assert_eq!(keys(&l), [1, 2, 3, 4, 5]);
     assert_eq!(l.candidate(5), None);
-    // An end below the run: the trim keeps from that end, and the run's `Stop` settles.
     let ended = [
         (1, start(Some("p0"), None)),
         (2, stop(Some("p0"))),
@@ -797,7 +734,6 @@ fn joined_run_trim_and_candidate() {
     let l = log_of(t0, &ended);
     assert_eq!(keys(&l), [2, 3, 4, 5]);
     assert_eq!(l.candidate(5), found(5, w));
-    // Equal ids under an unanchored opener stay apart.
     let unanchored = [
         (1, stop(None)),
         (2, start(Some("p1"), None)),
@@ -807,7 +743,6 @@ fn joined_run_trim_and_candidate() {
     let l = log_of(t0, &unanchored);
     assert_eq!(keys(&l), [1, 2, 3, 4]);
     assert_eq!(l.candidate(4), None);
-    // A run's `Stop` with another turn id or none.
     for id in [Some("p0"), None] {
         let l = log_of(
             t0,
@@ -820,7 +755,6 @@ fn joined_run_trim_and_candidate() {
         );
         assert_eq!(l.candidate(4), None, "{id:?}");
     }
-    // A run of one keeps today's rule, with or without a turn id.
     for id in [Some("p1"), None] {
         let l = log_of(
             t0,

@@ -29,6 +29,16 @@ pub(super) fn count(rig: &SRig, live: &Live, kind: &str) -> usize {
     evidences(rig, live).iter().filter(|k| *k == kind).count()
 }
 
+/// Whether `live`'s thread holds the settle keyed by the `Stop` at `ordinal`.
+pub(super) fn settled_by(rig: &SRig, live: &Live, ordinal: u64) -> bool {
+    let key = chaldea_core::ids::IdempotencyKey(format!("settle:{}:{ordinal}", live.l));
+    let t = chaldea_core::ids::StreamId::Thread(live.t);
+    rig.srv
+        .store
+        .read(move |r| r.event_by_key(t, &key))
+        .is_some()
+}
+
 /// A turn: its `UserPromptSubmit` and its `Stop`.
 async fn turn(rig: &SRig, live: &Live, prompt: &str) {
     rig.hook(live, "UserPromptSubmit", &json!({ "prompt": prompt }))
@@ -325,10 +335,16 @@ async fn settle_running() {
         .unwrap()
     );
     rig.hook(&live, "Stop", &json!({})).await;
-    let marks: Vec<_> = sl.state().log.0.values().map(|(m, _)| m.clone()).collect();
+    let last = sl
+        .state()
+        .log
+        .0
+        .values()
+        .next_back()
+        .map(|(m, _)| m.clone());
     assert!(
         matches!(
-            marks.last(),
+            last.as_ref(),
             Some(crate::hook::TurnMark::End { settle: false, .. })
         ),
         "the facts showed the unit running"
