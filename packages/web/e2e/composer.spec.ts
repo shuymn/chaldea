@@ -82,12 +82,12 @@ test("send_decomposed", async ({ daemon, page }) => {
 test("send_rejected_keeps_draft", async ({ daemon, page }) => {
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
-  await composer(page).fill("!ls");
+  await composer(page).fill("a\u001bb");
   await sendButton(page).click();
   const line = commandLine(page, sendSlot(thread));
   await expect(line).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
-  await expect(line).toContainText("rejected: the CLI would not receive it as written");
-  await expect(composer(page)).toHaveValue("!ls");
+  await expect(line).toContainText("rejected: it holds a control character");
+  await expect(composer(page)).toHaveValue("a\u001bb");
   const [i] = await daemon.waitInputs(thread, (is) => is[0]?.state === "rejected");
   expect(i!.reason).toBe("rejected");
 });
