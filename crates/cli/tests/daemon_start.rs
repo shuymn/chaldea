@@ -105,6 +105,49 @@ const READY_TIMEOUT: Duration = Duration::from_secs(15);
 /// no slowness of theirs reaches it, and only the test ends the command's wait.
 const HELD_DEADLINE: &str = "3600000";
 
+/// Waits (bounded) until the daemon of `dir` serves; when it does not, prints its `daemon.log`
+/// and what the OS reports about its pid while the directory still exists.
+fn serves(dir: &Path) -> bool {
+    if wait_for(|| matches!(discover(dir), Discovery::Serving(_))) {
+        return true;
+    }
+    let identity = |d: &Discovery| match d {
+        Discovery::Starting(r) | Discovery::Serving(r) | Discovery::Stopping(r) => {
+            Some((r.pid, r.start_time.clone()))
+        }
+        Discovery::NotRunning | Discovery::Unknown => None,
+    };
+    let found = discover(dir);
+    eprintln!(
+        "the daemon of {} did not serve; discovery: {found:?}",
+        dir.display()
+    );
+    let log = log_tail(dir);
+    let process = match identity(&found) {
+        None => String::new(),
+        Some(id) if identity(&discover(dir)).as_ref() == Some(&id) => support::diagnose(id.0),
+        Some((pid, _)) => {
+            format!("pid {pid}: not reported, the record no longer names that process\n")
+        }
+    };
+    eprintln!("daemon.log:\n{log}{process}");
+    false
+}
+
+/// The last 64 KiB of `dir`'s `daemon.log`, saying when it was cut, or why it was not read.
+fn log_tail(dir: &Path) -> String {
+    const TAIL: usize = 64 * 1024;
+    match std::fs::read(dir.join(names::LOG)) {
+        Ok(b) if b.len() > TAIL => format!(
+            "(the last {TAIL} of {} bytes)\n{}",
+            b.len(),
+            String::from_utf8_lossy(&b[b.len() - TAIL..])
+        ),
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(e) => format!("({e})\n"),
+    }
+}
+
 /// Runs `daemon start [extra…]` to its exit (within 30 s): code, stdout, stderr.
 fn start(
     labels: &Labels,
@@ -580,10 +623,7 @@ fn timeout_after_15_s_leaves_child() {
         other => panic!("the child is gone: {other:?}"),
     };
     gate.release();
-    assert!(wait_for(|| matches!(
-        discover(&d.path),
-        Discovery::Serving(_)
-    )));
+    assert!(serves(&d.path));
     assert_eq!(serving(&d.path).pid, pid);
     stop(&labels, &d.path);
 }
@@ -609,10 +649,7 @@ fn late_child_serves() {
         "the child never reached step 1"
     );
     gate.release();
-    assert!(
-        wait_for(|| matches!(discover(&d.path), Discovery::Serving(_))),
-        "the late child did not serve"
-    );
+    assert!(serves(&d.path), "the late child did not serve");
     let r = serving(&d.path);
     assert_eq!(
         get_status(r.port.unwrap(), "/api/threads", Some(&token_of(&d.path))),
@@ -889,10 +926,7 @@ fn unconfirmed_winner_claims_no_holder() {
     );
     assert!(!err.contains("but did not report serving"), "{err}");
     gate.release();
-    assert!(wait_for(|| matches!(
-        discover(&d.path),
-        Discovery::Serving(_)
-    )));
+    assert!(serves(&d.path));
     stop(&labels, &d.path);
 }
 
