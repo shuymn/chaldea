@@ -566,7 +566,7 @@ fn ready_write_error_is_ignored() {
             ready: Box::new(|| Ok(Box::new(Broken) as Box<dyn super::ReadyWriter>)),
             via: super::DetachVia::Setsid,
         },
-        budgets: super::Budgets::DEFAULT,
+        budgets: super::DETACHED_BUDGETS,
     };
     let run = start(cfg, TestComponents::default(), Arc::default());
     let gate = run.gate();

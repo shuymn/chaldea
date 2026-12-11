@@ -405,7 +405,8 @@ fn unacknowledged_log_switch_keeps_the_lock() {
     if in_helper() {
         let dir = helper_dir();
         let ready = RecordingReady::new(&dir);
-        let cfg = detached(&dir, Some(hold_port()), &ready);
+        let mut cfg = detached(&dir, Some(hold_port()), &ready);
+        cfg.budgets.log_flush = Budgets::DEFAULT.log_flush;
         helper(
             cfg,
             TestComponents::default(),
@@ -1038,8 +1039,10 @@ fn step6_unacknowledged_log_switch_keeps_the_lock() {
         let ready = RecordingReady::new(&dir);
         let faults = not_in_a_job();
         faults.withhold_log_ack.store(true, Ordering::SeqCst);
+        let mut cfg = detached(&dir, Some(hold_port()), &ready);
+        cfg.budgets.log_flush = Budgets::DEFAULT.log_flush;
         helper(
-            detached(&dir, Some(hold_port()), &ready),
+            cfg,
             TestComponents::default(),
             faults,
             Duration::from_secs(2),
