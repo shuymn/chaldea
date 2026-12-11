@@ -21,7 +21,7 @@ export function parseDecision(summary: string): Decision | null {
   const labels = options.map((o) => o.label);
   const described = options.filter((o) => o.label !== o.text).length;
   const tappable =
-    labels.every((l) => l !== "" && !/[\s/]/.test(l)) &&
+    labels.every((l) => l !== "" && !/[\s/,]/.test(l)) &&
     new Set(labels).size === labels.length &&
     (described === 0 || described === options.length);
   return { id, question, options, tappable };

@@ -40,6 +40,7 @@ describe("decision.parse", () => {
     ["times keep their colon", "D-cafe: When? Options: 09:00, 09:30.", { id: "D-cafe", question: "When?", labels: ["09:00", "09:30"], tappable: true }],
     ["an empty entry", "D-1234: Which? Options: a, , b.", { id: "D-1234", question: "Which?", labels: ["a", "", "b"], tappable: false }],
     ["bare and described options mixed", "D-1234: Where? Options: preview: deploy to us-east-1, us-west-2, production: deploy worldwide.", { id: "D-1234", question: "Where?", labels: ["preview", "us-west-2", "production"], tappable: false }],
+    ["a trailing separator", "D-1234: Which? Options: yes, no, ", { id: "D-1234", question: "Which?", labels: ["yes", "no,"], tappable: false }],
     ["two equal labels", "D-1234: Which? Options: a: one, a: two.", { id: "D-1234", question: "Which?", labels: ["a", "a"], tappable: false }],
     ["a label with a space", "D-1234: Which? Options: ship it, wait.", { id: "D-1234", question: "Which?", labels: ["ship it", "wait"], tappable: false }],
     ["a label with a slash", "D-1234: Which? Options: yes/no, later.", { id: "D-1234", question: "Which?", labels: ["yes/no", "later"], tappable: false }],
