@@ -51,7 +51,7 @@ async function closedGate(daemon: Daemon): Promise<string> {
 }
 
 const actions = (page: Page) => page.getByRole("region", { name: "Thread actions" });
-const banner = (page: Page) => page.getByRole("region", { name: "Attention" });
+const attention = (page: Page) => page.locator("[data-live-strip]").getByRole("region", { name: "Attention" });
 const inputRow = (page: Page, id: string) => page.locator(`section[aria-labelledby="inputs-heading"] li[data-input="${id}"]`);
 
 /** Sends `text` from the composer and waits for the reply. */
@@ -117,12 +117,12 @@ test("gate_timeout_cancel", async ({ daemon, page }, info) => {
   await openThread(page, daemon, thread);
   await send(page, thread, "waits for readiness");
   const [, second] = await daemon.waitInputs(thread, (is) => is[1]?.state === "queued");
-  const entry = banner(page).locator(`[data-cause="input_gate_timeout"]`);
+  const entry = attention(page).locator(`[data-cause="input_gate_timeout"]`);
   await expect(entry).toBeVisible({ timeout: 90_000 });
-  await expect(entry.getByRole("button", { name: "Mark ready" })).toBeVisible();
-  await entry.getByRole("button", { name: "Cancel" }).click();
+  await expect(entry.getByRole("button", { name: "Actions in terminal" })).toBeVisible();
+  await inputRow(page, second!.input_id).getByRole("button", { name: "Cancel" }).click();
   await daemon.waitInputs(thread, (is) => is[1]?.state === "cancelled");
-  await expect(banner(page)).toHaveCount(0);
+  await expect(attention(page)).toHaveCount(0);
   await expect(inputRow(page, second!.input_id)).toHaveAttribute("data-state", "cancelled");
   await openInputs(page);
   await expect(inputRow(page, second!.input_id)).toBeVisible();
@@ -143,14 +143,13 @@ test("unconfirmed_resolve", async ({ daemon, page }) => {
   const thread = await openGate(daemon);
   await openThread(page, daemon, thread);
   const id = await unconfirmed(daemon, page, thread);
-  const entry = banner(page).locator(`[data-cause="input_unconfirmed"]`);
+  const entry = attention(page).locator(`[data-cause="input_unconfirmed"]`);
   await expect(entry).toBeVisible();
-  await expect(entry.getByRole("button")).toHaveText(["It arrived", "Dismiss"]);
   await expect(inputRow(page, id)).toHaveAttribute("data-state", "unconfirmed");
-  await expect(inputRow(page, id).getByRole("button", { name: "Cancel" })).toHaveCount(0);
-  await entry.getByRole("button", { name: "Dismiss" }).click();
+  await expect(inputRow(page, id).getByRole("button")).toHaveText(["It arrived", "Dismiss"]);
+  await inputRow(page, id).getByRole("button", { name: "Dismiss" }).click();
   await daemon.waitInputs(thread, (is) => is[0]?.state === "dismissed");
-  await expect(banner(page)).toHaveCount(0);
+  await expect(attention(page)).toHaveCount(0);
   await expect(inputRow(page, id)).toHaveAttribute("data-state", "dismissed");
   await expect(inputRow(page, id)).toContainText("by human");
 });
@@ -271,7 +270,6 @@ test("double_submit", async ({ daemon, page }) => {
   const route = await held.next();
   await expect(row.getByRole("button", { name: "Dismiss" })).toBeDisabled();
   await row.getByRole("button", { name: "Dismiss" }).dispatchEvent("click");
-  await banner(page).locator(`[data-cause="input_unconfirmed"]`).getByRole("button", { name: "Dismiss" }).dispatchEvent("click");
   await page.waitForTimeout(SILENCE_MS);
   expect(resolves).toHaveLength(1);
   await route.continue();

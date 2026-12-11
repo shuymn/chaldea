@@ -111,6 +111,18 @@ export const TERMINAL_INPUTS = 20;
 
 export const TERMINAL_STATES: ReadonlySet<InputState> = new Set(["acked", "rejected", "cancelled", "dismissed"]);
 
+export const BRIEF_TEXT = 200;
+
+export interface Brief {
+  readonly text: string;
+  readonly at: string;
+  readonly taskSeq: number;
+  readonly summary: string | null;
+  readonly promptSeq: number;
+}
+
+export const NO_BRIEF: Brief = { text: "", at: "", taskSeq: 0, summary: null, promptSeq: 0 };
+
 /** The thread stream's own projection: the axes and attention it owns (F1). */
 export interface ThreadCopy {
   readonly kind: "thread";
@@ -129,6 +141,7 @@ export interface ThreadCopy {
   readonly rawUnknown: number;
   /** Open approval cards, in opening order; never from attach output (T2-13). */
   readonly cards: readonly CardView[];
+  readonly brief: Brief;
 }
 
 export type Copy = HostCopy | ThreadCopy;

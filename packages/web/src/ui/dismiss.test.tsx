@@ -3,7 +3,7 @@
 // ready", EC-19): the dialog lists the pinned launch's open cards and sends them; a change of
 // that set or of the launch closes it, as the dialog says, and sends nothing, and a
 // Retry needs the same set. `card_open` tells the owner what to do and offers no Retry, and
-// the gate-timeout entry hints at one more Mark ready when the turn is `unknown`.
+// the live strip's gate-timeout note hints at one more Mark ready when the turn is `unknown`.
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
@@ -11,8 +11,8 @@ import { afterEach, describe, expect, test } from "vitest";
 import { classify } from "../commands/client";
 import { canReady, canRetry, readyCards, slots, targetGate, threadLabel } from "../commands/controls";
 import { replyText } from "../commands/messages";
-import { AttentionBanner } from "./AttentionBanner";
 import { harness, I1, L1, L2, running, T } from "./commandFixture";
+import { LiveStrip } from "./LiveStrip";
 import { cardPreview, PREVIEW_CHARS, visible } from "./preview";
 import { ThreadActions } from "./ThreadActions";
 
@@ -175,42 +175,29 @@ describe("the Mark ready dialog", () => {
     expect(h.args(0)).toEqual({ thread_id: T, expected_launch_id: L1, dismiss_approval_ids: [A, B] });
   });
 
-  test("the banner's Mark ready pins the cards too, and hints when the turn is unknown", () => {
+  test("the strip's gate-timeout note leads to the terminal and hints when the turn is unknown", () => {
     const sim = running();
     sim.server.inputCreated(T, I1, "x");
     sim.server.approvalRequested(T, A, "Bash\u202E");
     sim.server.status(T, "attention", [{ kind: "input_gate_timeout", input_id: I1 }]);
     sim.quiesce();
     const h = harness(sim);
-    const { rerender } = render(<AttentionBanner state={sim.state} cmds={h.state()} ops={h.ops} />);
-    const entry = () => screen.getByRole("region", { name: "Attention" }).querySelector('[data-cause="input_gate_timeout"]')!;
+    let terminal = 0;
+    const strip = () => (
+      <LiveStrip state={sim.state} cmds={h.state()} thread={T} ops={h.ops} onAnswer={() => {}} onTerminal={() => terminal++} />
+    );
+    const { rerender } = render(strip());
+    const region = () => screen.getByRole("region", { name: "Attention" });
+    const entry = () => region().querySelector('[data-cause="input_gate_timeout"]')!;
     expect(entry().querySelector("[data-ready-hint]")).toBeNull();
-    expect(screen.getByRole("region", { name: "Attention" }).querySelector(`[data-card="${A}"] [data-tool]`)?.textContent).toBe("Bash\\u202E");
-    fireEvent.click(within(entry() as HTMLElement).getByRole("button", { name: "Mark ready" }));
-    fireEvent.click(within(dialog()).getByRole("button", { name: "Mark ready", hidden: true }));
-    expect(h.args(0)).toEqual({ thread_id: T, expected_launch_id: L1, dismiss_approval_ids: [A] });
+    expect(region().querySelector(`[data-card="${A}"] [data-tool]`)?.textContent).toBe("Bash\\u202E");
+    fireEvent.click(within(entry() as HTMLElement).getByRole("button", { name: "Actions in terminal" }));
+    expect(terminal).toBe(1);
+    expect(h.posts).toHaveLength(0);
     sim.server.status(T, "turn", "unknown");
     sim.quiesce();
-    act(() => rerender(<AttentionBanner state={sim.state} cmds={h.state()} ops={h.ops} />));
+    act(() => rerender(strip()));
     expect(entry().querySelector("[data-ready-hint]")?.textContent).toContain("one more Mark ready may be needed");
-  });
-
-  test("a set change closes the banner's dialog too, and sends nothing", () => {
-    const sim = running();
-    sim.server.inputCreated(T, I1, "x");
-    sim.server.approvalRequested(T, A, "Bash");
-    sim.server.status(T, "attention", [{ kind: "input_gate_timeout", input_id: I1 }]);
-    sim.quiesce();
-    const h = harness(sim);
-    const { rerender } = render(<AttentionBanner state={sim.state} cmds={h.state()} ops={h.ops} />);
-    const entry = screen.getByRole("region", { name: "Attention" }).querySelector('[data-cause="input_gate_timeout"]')!;
-    fireEvent.click(within(entry as HTMLElement).getByRole("button", { name: "Mark ready" }));
-    expect(dialog().open).toBe(true);
-    sim.server.approvalRequested(T, B, "Bash");
-    sim.quiesce();
-    act(() => rerender(<AttentionBanner state={sim.state} cmds={h.state()} ops={h.ops} />));
-    expect(dialog().open).toBe(false);
-    expect(h.posts).toHaveLength(0);
   });
 });
 
