@@ -611,9 +611,10 @@ fn stop_before_and_after_ready() {
                 }
                 run.stop();
             }
+            let log = run.log.clone();
             let r = run.join();
             let what = format!("detached={is_detached} before={before}");
-            assert_eq!(r.code.code(), 0, "{what}: {r:?}");
+            assert_eq!(r.code.code(), 0, "{what}: {r:?}\n{}", log.text());
             assert_eq!(r.reason, None, "{what}");
             assert_eq!(r.lock, LockDisposition::Released, "{what}");
             if is_detached {
