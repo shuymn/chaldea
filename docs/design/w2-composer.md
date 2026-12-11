@@ -24,6 +24,8 @@ Sizing: `field-sizing: content`, `font-size: max(1rem, 1em)`, 48 px coarse targe
 
 **Submit** sends the value unchanged (mvp:184); empty text or UTF-8 over 256 KiB (mvp:186) sends nothing, with an `aria-invalid` described error. On `queued` the draft clears only if its revision is still the submitted one.
 
+**Decision fill**: the conversation shows the pending decision's report (`docs/design/w1-pwa.md` §2.5) as a card when it is among the loaded events and its summary has the role skill's form (`skills/chaldea-role/SKILL.md`, "End of every turn"): `D-` and four hex digits, `: `, the question, `Options: `, then options separated by `, `, an optional final `.` or `。`. An option's label is its text before the first `:`, `（`, or ` (`. The card shows the question, each option's text, and one button per label, only when every label is non-empty and has no whitespace and no `/`; otherwise the report stays a plain line and the owner answers by typing. A button writes `<id>: <label>` into the draft through the same edit as typing and sends nothing; the owner sends it with Send. It writes only while the draft is empty or equals one of the card's fills; otherwise the buttons are disabled with a note, and clearing the draft enables them. The client reads the summary for presentation only: nothing parsed enters sync, send admission, or the daemon.
+
 ### 2.2 Commands
 
 `POST /api/commands/<name>`, `{ command_id, args }` (mvp:211), W1's request policy, 64 KiB reply cap, standalone validators (w1-pwa §2.2); timeout 10 s, or 40 s for `spawn`, `resume`, `stop` (supervisor.md:102-104).
