@@ -15,6 +15,8 @@
 //! `turn_ref` is the payload's `prompt_id` when present. A registered hook missing a field
 //! its fact needs is `schema_mismatch`; any other hook is `Other`.
 
+use std::sync::Arc;
+
 use chaldea_core::event::TypedEvent;
 use chaldea_core::payload::{ToolActivity, ToolPhase};
 use serde_json::Value;
@@ -75,6 +77,18 @@ pub fn subagent_tool(event_name: &str, j: &Value) -> bool {
     matches!(event_name, "PreToolUse" | "PostToolUse") && agent_id(j).is_some()
 }
 
+/// The longest `prompt_id` taken as a turn id (C1 D20).
+pub const TURN_ID_BYTES: usize = 128;
+
+/// The payload's `prompt_id` as a turn id: a non-empty string of at most [`TURN_ID_BYTES`].
+#[must_use]
+pub fn turn_id(j: &Value) -> Option<Arc<str>> {
+    j.get("prompt_id")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty() && s.len() <= TURN_ID_BYTES)
+        .map(Arc::from)
+}
+
 /// Reads one Claude hook (the table above). Pure: no store, lock, or clock.
 #[must_use]
 pub fn parse(event_name: &str, j: &Value) -> Parsed {
@@ -82,7 +96,6 @@ pub fn parse(event_name: &str, j: &Value) -> Parsed {
         fact,
         activity: None,
     };
-    let turn_ref = str_of(j, "prompt_id");
     let tool = || tool_of(j);
     match event_name {
         "SessionStart" => read(HookFact::SessionStart),
@@ -96,7 +109,7 @@ pub fn parse(event_name: &str, j: &Value) -> Parsed {
             Some((tool_name, tool_input)) => read(HookFact::CardOpened {
                 tool_name,
                 tool_input,
-                turn_ref,
+                turn_ref: str_of(j, "prompt_id"),
                 correlation: None,
             }),
             None => Parsed::Malformed,
@@ -108,7 +121,7 @@ pub fn parse(event_name: &str, j: &Value) -> Parsed {
                     phase: ToolPhase::Started,
                     tool_name,
                     tool_use_id: str_of(j, "tool_use_id"),
-                    turn_ref,
+                    turn_ref: str_of(j, "prompt_id"),
                     input,
                     output: None,
                 }),
@@ -128,7 +141,7 @@ pub fn parse(event_name: &str, j: &Value) -> Parsed {
                         phase: ToolPhase::Completed,
                         tool_name,
                         tool_use_id,
-                        turn_ref,
+                        turn_ref: str_of(j, "prompt_id"),
                         input,
                         output: Some(j.get("tool_response").cloned().unwrap_or(Value::Null)),
                     }),
@@ -202,6 +215,10 @@ pub(crate) fn activity_event(a: Activity) -> Result<HookEvent, StoreError> {
 impl HookDecoder for ClaudeDecoder {
     fn subagent_tool(&self, hook: &AcceptedHook<'_>) -> bool {
         subagent_tool(hook.event_name, hook.json)
+    }
+
+    fn turn_id(&self, hook: &AcceptedHook<'_>) -> Option<Arc<str>> {
+        turn_id(hook.json)
     }
 
     fn decode(

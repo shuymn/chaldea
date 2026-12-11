@@ -379,7 +379,12 @@ async fn settle(sup: &Arc<Supervisor>, sl: &Arc<SendLaunch>, view: &View, now: I
         }
         st.log.candidate(latest)
     };
-    let Some((ordinal, at)) = candidate else {
+    let Some(super::Candidate {
+        ordinal,
+        at,
+        anchor,
+    }) = candidate
+    else {
         return;
     };
     if now < at + SETTLE {
@@ -393,6 +398,15 @@ async fn settle(sup: &Arc<Supervisor>, sl: &Arc<SendLaunch>, view: &View, now: I
     let mask = counted(sl.caps);
     let position = match sl.entry.observe(None) {
         LaunchObservation::Started { last_started, .. } => {
+            let moved = anchor.is_some_and(|w| {
+                w != [
+                    last_started[OriginClass::Input.index()],
+                    last_started[OriginClass::Human.index()],
+                ]
+            });
+            if moved {
+                return;
+            }
             counted_max(&last_started, classes(mask))
         }
         LaunchObservation::Reserved | LaunchObservation::Unobservable => return,
@@ -433,6 +447,8 @@ async fn settle(sup: &Arc<Supervisor>, sl: &Arc<SendLaunch>, view: &View, now: I
         if l.readiness.is_some_and(|m| m.seq > s_seq) {
             return Ok(());
         }
+        #[cfg(test)]
+        super::run_hook(&me.hooks.settle_checked);
         let key = IdempotencyKey(format!("settle:{launch}:{ordinal}"));
         readiness_in(
             tx,
