@@ -28,6 +28,7 @@ const NOTIFIED_341: &str = "mid-turn-shell-notification";
 const TYPED: &str = "mid-turn-typed";
 const QUEUED_TYPED: &str = "mid-turn-queued-typed";
 const QUEUED_NOTIFICATION: &str = "queued-notification-after-stop";
+const QUEUED_AGENT_MESSAGE: &str = "queued-agent-message-after-stop";
 
 /// A bound Claude launch through `ClaudeDecoder`, the clock stopped.
 async fn rig() -> (SRig, Live) {
@@ -320,34 +321,36 @@ async fn queued_typed_prompt_holds() {
     rig.stop().await;
 }
 
-/// A shell notification Claude takes in after a joined turn's `Stop` (captured on 2.1.341)
-/// starts its own turn before the settle: the first `Stop` settles nothing, the second one
-/// does, and the queued send is written after it.
+/// A shell notification or a hand-back Claude takes in after a joined turn's `Stop` (captured
+/// on 2.1.341) starts its own turn before the settle: the first `Stop` settles nothing, the
+/// second one does, and the queued send is written after it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn queued_notification_after_joined_stop() {
-    let (rig, live) = rig().await;
-    open(&rig, &live, NOTIFIED).await;
-    hook(&rig, &live, NOTIFIED, "UserPromptSubmit-2").await;
-    hook(&rig, &live, NOTIFIED, "Stop-1").await;
-    let id = rig.send(&live, "pong").await;
-    hook(&rig, &live, QUEUED_NOTIFICATION, "UserPromptSubmit-2").await;
-    advance(&rig, &live, SETTLE).await;
-    assert_eq!(count(&rig, &live, "stop_settled"), 0);
-    let second = rig.next_ordinal(&live);
-    hook(&rig, &live, QUEUED_NOTIFICATION, "Stop-2").await;
-    advance(&rig, &live, SETTLE).await;
-    assert_eq!(count(&rig, &live, "stop_settled"), 1);
-    let key = chaldea_core::ids::IdempotencyKey(format!("settle:{}:{second}", live.l));
-    let t = chaldea_core::ids::StreamId::Thread(live.t);
-    assert!(
-        rig.srv
-            .store
-            .read(move |r| r.event_by_key(t, &key))
-            .is_some(),
-        "the second Stop supplied the evidence"
-    );
-    rig.until_input(id, InputState::Sent).await;
-    rig.stop().await;
+    for case in [QUEUED_NOTIFICATION, QUEUED_AGENT_MESSAGE] {
+        let (rig, live) = rig().await;
+        open(&rig, &live, NOTIFIED).await;
+        hook(&rig, &live, NOTIFIED, "UserPromptSubmit-2").await;
+        hook(&rig, &live, NOTIFIED, "Stop-1").await;
+        let id = rig.send(&live, "pong").await;
+        hook(&rig, &live, case, "UserPromptSubmit-2").await;
+        advance(&rig, &live, SETTLE).await;
+        assert_eq!(count(&rig, &live, "stop_settled"), 0, "{case}");
+        let second = rig.next_ordinal(&live);
+        hook(&rig, &live, case, "Stop-2").await;
+        advance(&rig, &live, SETTLE).await;
+        assert_eq!(count(&rig, &live, "stop_settled"), 1, "{case}");
+        let key = chaldea_core::ids::IdempotencyKey(format!("settle:{}:{second}", live.l));
+        let t = chaldea_core::ids::StreamId::Thread(live.t);
+        assert!(
+            rig.srv
+                .store
+                .read(move |r| r.event_by_key(t, &key))
+                .is_some(),
+            "{case}: the second Stop supplied the evidence"
+        );
+        rig.until_input(id, InputState::Sent).await;
+        rig.stop().await;
+    }
 }
 
 /// The anchor requires facts: an opener taken in with the launch unobservable anchors nothing,
@@ -523,6 +526,24 @@ async fn card_key_mid_turn_holds_the_settle() {
     assert!(candidate(&rig, &live).is_some_and(|c| c.anchor.is_some()));
     advance(&rig, &live, SETTLE).await;
     assert_eq!(count(&rig, &live, "stop_settled"), 0);
+    rig.stop().await;
+}
+
+/// C1 D20: a joined prompt closes the launch's open card `superseded`, as any prompt hook.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn joined_start_supersedes_card() {
+    let (rig, live) = rig().await;
+    open(&rig, &live, NOTIFIED).await;
+    let id = fixture(NOTIFIED, "Stop-1").json["prompt_id"].clone();
+    let call = json!({ "tool_name": "Bash", "tool_input": { "command": "ls" }, "prompt_id": id });
+    let h = rig.hook_of(&live, "PermissionRequest", &call);
+    assert_eq!(rig.post_for(&live, &h).await.status, 200);
+    let card = ApprovalId(h.emit);
+    assert_eq!(turn(&rig, &live), TurnState::AwaitingApproval);
+    assert_eq!(outcome(&rig, card), None);
+    hook(&rig, &live, NOTIFIED, "UserPromptSubmit-2").await;
+    assert_eq!(outcome(&rig, card), Some(ApprovalOutcome::Superseded));
+    assert_eq!(starts(&rig, &live).len(), 2);
     rig.stop().await;
 }
 
