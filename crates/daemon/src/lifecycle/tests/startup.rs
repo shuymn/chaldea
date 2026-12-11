@@ -614,9 +614,12 @@ fn stop_before_and_after_ready() {
             let log = run.log.clone();
             let r = run.join();
             let what = format!("detached={is_detached} before={before}");
-            assert_eq!(r.code.code(), 0, "{what}: {r:?}\n{}", log.text());
-            assert_eq!(r.reason, None, "{what}");
-            assert_eq!(r.lock, LockDisposition::Released, "{what}");
+            let text = || {
+                log.text() + &std::fs::read_to_string(dir.path.join(names::LOG)).unwrap_or_default()
+            };
+            assert_eq!(r.code.code(), 0, "{what}: {r:?}\n{}", text());
+            assert_eq!(r.reason, None, "{what}: {}", text());
+            assert_eq!(r.lock, LockDisposition::Released, "{what}: {}", text());
             if is_detached {
                 let lines = ready.lines();
                 assert_eq!(lines.len(), 1, "{what}: {lines:?}");
