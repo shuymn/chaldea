@@ -12,7 +12,7 @@ import { test as base, expect, type Locator, type Page, type WebSocketRoute } fr
 import { READ_TIMEOUT_MS } from "../src/http";
 
 import { Daemon, freePort, ROOT } from "./daemon";
-import { pathShape, probe } from "./probe";
+import { pathShape, probe, urlShape } from "./probe";
 import { redact } from "./proc";
 import { Reports, type Stream } from "./reports";
 
@@ -46,7 +46,7 @@ export async function openLink(page: Page, url: string): Promise<void> {
         visibility: document.visibilityState,
       })),
     );
-    throw new Error(redact(`the pairing link never loaded the app within 20 s: page ${where}\n${report}`));
+    throw new Error(redact(`the pairing link never loaded the app within 20 s: page ${where}, url ${urlShape(page.url())}\n${report}`));
   }
 }
 

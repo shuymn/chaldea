@@ -25,6 +25,16 @@ export function pathShape(path: string): string {
   return "<other>";
 }
 
+export function urlShape(url: string): string {
+  try {
+    const u = new URL(url);
+    if (u.protocol === "about:" && u.pathname === "blank") return "about:blank";
+    return `${u.protocol}${pathShape(u.pathname)}`;
+  } catch {
+    return "<unparsable>";
+  }
+}
+
 /** A stream id as `host`, `thread:<uuid>`, or `<other>`. */
 export function streamShape(id: unknown): string {
   if (id === "host") return id;
@@ -40,7 +50,7 @@ export function failureCategory(text: string | undefined): string {
   if (text === undefined) return "unknown";
   if (/abort|cancel/i.test(text)) return "aborted";
   if (/timed?\s*out/i.test(text)) return "timeout";
-  if (/refused/i.test(text)) return "refused";
+  if (/refused|could not connect/i.test(text)) return "refused";
   if (/reset|closed|lost|network|connection/i.test(text)) return "network";
   return "other";
 }
@@ -133,7 +143,9 @@ export class Probe {
   private readonly sockets: Record<Kind, Sockets> = { events: newSockets(), attach: newSockets() };
   /** Ticket values of socket attempts not matched yet (an attempt may precede its ticket's body). */
   private readonly early: Record<Kind, Set<string>> = { events: new Set(), attach: new Set() };
-  private readonly documents: string[] = [];
+  private readonly documents: { at: string; path: string; outcome: string | null }[] = [];
+  private readonly pending = new WeakMap<Request, { outcome: string | null }>();
+  private readonly navigations: string[] = [];
   private closed = false;
 
   constructor(
@@ -144,20 +156,27 @@ export class Probe {
     page.on("requestfailed", (r) => quietly(() => this.onFailed(r)));
     page.on("requestfinished", (r) => quietly(() => this.onFinished(r)));
     page.on("websocket", (ws) => quietly(() => this.onSocket(ws)));
+    page.on("framenavigated", (f) =>
+      quietly(() => {
+        if (f === page.mainFrame()) this.navigations.push(`${this.at()} ${urlShape(f.url())}`);
+      }),
+    );
     page.on("close", () => {
       this.closed = true;
     });
   }
 
   /**
-   * The reads, sockets, and main-frame document request events, one item per line; never
-   * throws. These are requests, not committed navigations: WebKit can emit duplicate request
-   * events for one navigation, which still loads one document.
+   * The main-frame document requests with their outcomes, the main frame's committed
+   * navigations, the reads, and the sockets, one item per line; never throws. WebKit can emit
+   * duplicate request events for one navigation, which still loads one document.
    */
   report(): string {
     try {
       const lines = [`probe (${this.at()} since the probe started):`];
-      lines.push(`  document request events (WebKit can emit duplicates per navigation): ${this.documents.join(", ") || "none"}`);
+      const docs = this.documents.map((d) => `${d.at} ${d.path} ${d.outcome ?? "(no finish)"}`);
+      lines.push(`  document request events (WebKit can emit duplicates per navigation): ${docs.join(", ") || "none"}`);
+      lines.push(`  main-frame navigations: ${this.navigations.join(", ") || "none"}`);
       for (const [kind, s] of Object.entries(this.sockets)) {
         const responses = [...s.responses].map(([k, v]) => `${k}×${v}`).join(" ") || "none";
         const used = s.tickets.filter((t) => t.socket).length;
@@ -198,7 +217,11 @@ export class Probe {
 
   private onRequest(page: Page, r: Request): void {
     const path = new URL(r.url()).pathname;
-    if (r.isNavigationRequest() && r.frame() === page.mainFrame()) this.documents.push(`${this.at()} ${pathShape(path)}`);
+    if (r.isNavigationRequest() && r.frame() === page.mainFrame()) {
+      const d = { at: this.at(), path: pathShape(path), outcome: null };
+      this.documents.push(d);
+      this.pending.set(r, d);
+    }
     if (path !== "/api/events") return;
     const st = this.stream(r);
     st.started += 1;
@@ -206,6 +229,8 @@ export class Probe {
   }
 
   private onFailed(r: Request): void {
+    const d = this.pending.get(r);
+    if (d) d.outcome = `→ failed (${failureCategory(r.failure()?.errorText)}) at ${this.at()}`;
     const path = new URL(r.url()).pathname;
     if (path === "/api/ws-ticket") {
       const kind = kindOf(r);
@@ -223,6 +248,8 @@ export class Probe {
     const path = new URL(r.url()).pathname;
     const res = r.existingResponse();
     const status = res?.status();
+    const d = this.pending.get(r);
+    if (d) d.outcome = `→ ${status === undefined ? "no response" : num(status)} at ${this.at()}`;
     if (path === "/api/ws-ticket") {
       const kind = kindOf(r);
       if (!kind) return;

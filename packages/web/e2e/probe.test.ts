@@ -1,20 +1,26 @@
 // The probe's guarantees (Vitest, a fake page): a malformed body or a rejection at teardown
 // never surfaces as a failure, the report keeps only allowlisted shapes, and a socket warning
-// names the one ticket no native socket used.
+// names the one ticket no native socket used, and each main-frame document request shows how
+// it ended.
 
 import { EventEmitter } from "node:events";
 
 import type { Page } from "@playwright/test";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { Probe, SOCKET_GRACE_MS } from "./probe";
+import { Probe, SOCKET_GRACE_MS, urlShape } from "./probe";
 
 const ORIGIN = "http://127.0.0.1:1";
 const THREAD = "thread:0b9d3c1e-6f4a-4c2b-9a7e-1d2c3b4a5f60";
 const SECRET = "chdt_SECRETSECRET";
 
 class FakePage extends EventEmitter {
-  readonly frame = {};
+  readonly frame = {
+    href: "about:blank",
+    url() {
+      return this.href;
+    },
+  };
   mainFrame() {
     return this.frame;
   }
@@ -94,6 +100,34 @@ describe("probe", () => {
     expect(report).toContain("<other>");
     expect(report).toContain("last failed (network)");
     expect(report).toContain("announced <other>=3");
+  });
+
+  test("each document request shows its outcome, and committed navigations show only a URL shape", () => {
+    const { page, p } = probed();
+    const doc = (opts: { status?: number; error?: string }) => request(page, "/", { nav: true, ...opts });
+    const ok = doc({ status: 200 });
+    const lost = doc({ error: "The network connection was lost." });
+    const refused = doc({ error: "Could not connect to the server." });
+    const held = doc({});
+    for (const r of [ok, lost, refused, held]) page.emit("request", r);
+    page.emit("requestfinished", ok);
+    page.emit("requestfailed", lost);
+    page.emit("requestfailed", refused);
+    page.frame.href = `${ORIGIN}/?code=${SECRET}#pair=${SECRET}`;
+    page.emit("framenavigated", page.frame);
+    page.emit("framenavigated", { url: () => `${ORIGIN}/sub` });
+    const report = p.report();
+    expect(report).not.toContain("SECRET");
+    expect(report).toMatch(/document request events .*: [0-9.]+s \/ → 200 at [0-9.]+s, [0-9.]+s \/ → failed \(network\) at [0-9.]+s, [0-9.]+s \/ → failed \(refused\) at [0-9.]+s, [0-9.]+s \/ \(no finish\)$/m);
+    expect(report).toMatch(/main-frame navigations: [0-9.]+s http:\/$/m);
+  });
+
+  test("a URL shape keeps the scheme and an allowlisted path only", () => {
+    expect(urlShape("about:blank")).toBe("about:blank");
+    expect(urlShape(`${ORIGIN}/#pair=${SECRET}`)).toBe("http:/");
+    expect(urlShape(`${ORIGIN}/pair/${SECRET}?t=${SECRET}`)).toBe("http:<other>");
+    expect(urlShape("chrome-error://chromewebdata/")).toBe("chrome-error:/");
+    expect(urlShape("not a url")).toBe("<unparsable>");
   });
 
   test("a socket warning names only the ticket no native socket used", async () => {
