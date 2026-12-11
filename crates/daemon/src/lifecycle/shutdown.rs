@@ -256,7 +256,10 @@ impl Coordinator {
             .info(&format!("exiting: code {} ({reason})", report.code.code()));
         let flush = self.budgets.log_flush;
         #[cfg(test)]
-        let _ = self.faults.final_flush.set(flush);
+        {
+            let _ = self.faults.final_flush.set(flush);
+            let _ = self.faults.final_flush_at.set(Instant::now());
+        }
         self.log.flush(flush);
         report
     }
