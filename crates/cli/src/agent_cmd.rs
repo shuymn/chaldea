@@ -469,7 +469,6 @@ fn refused(status: u16, c: Option<ErrorCode>, err: &mut dyn Write) -> ExitCode {
         Some(ErrorCode::LaunchChanged) => {
             "the thread's current launch changed; nothing was sent again".to_owned()
         }
-        Some(ErrorCode::NotFound) => "no such thread".to_owned(),
         _ => format!("the daemon refused the command: {status} {name}"),
     };
     say(err, &msg);

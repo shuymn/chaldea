@@ -314,7 +314,7 @@ fn failures() {
     let (code, out, err) = run(&s, inspect(true));
     assert_eq!(code, ExitCode::Failed);
     assert_eq!(paths(&s), [SNAPSHOT_PATH]);
-    assert!(err.contains("no such thread"), "{err}");
+    assert_eq!(err, "chaldea: no such thread\n");
     assert_eq!(checked(&out)["snapshot_error"]["code"], "not_found");
 
     let s = stub(|| ok(snapshot()), || ok(screen(L)));

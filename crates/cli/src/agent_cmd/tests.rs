@@ -937,6 +937,20 @@ fn send_prints_the_input() {
     assert!(err.contains("empty_prompt"), "{err}");
 }
 
+/// A command's 404 names no object: an absent input is the daemon's code, not a thread.
+#[test]
+fn command_not_found_is_generic() {
+    let stub = Stub::start(vec![Reply::Json(404, error("not_found"))]);
+    let args = serde_json::json!({ "input_id": "00000000-0000-0000-0000-00000000dead" });
+    let (code, out, err) = run(&stub, |c, o, e| c.input("input_cancel", &args, o, e));
+    assert_eq!(code, ExitCode::Failed);
+    assert_eq!(out, "");
+    assert_eq!(
+        err,
+        "chaldea: the daemon refused the command: 404 not_found\n"
+    );
+}
+
 mod inspect;
 mod names;
 mod preview;
