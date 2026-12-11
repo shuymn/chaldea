@@ -62,7 +62,7 @@ pub enum Command {
         /// The commit the worktree's branch starts at (else `HEAD`).
         #[arg(long, value_name = "REF", requires = "worktree")]
         base: Option<String>,
-        /// Name the thread ([a-z0-9][a-z0-9_-]{0,63}; owner only). Refused while another
+        /// Name the thread ([a-z0-9][a-z0-9_-]{0,63}). Refused while another
         /// thread of the name is live; `send`, `ready`, `wait`, `inspect`, and `stop` then
         /// take `@<name>` for its id.
         #[arg(long)]

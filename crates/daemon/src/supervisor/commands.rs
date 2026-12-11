@@ -142,13 +142,10 @@ impl CommandHandler for SpawnHandler {
                     }
                     _ => return Err(refused(ApiError::forbidden())),
                 };
-                if let Some(n) = &a.name {
-                    if auth.kind != TokenKind::Owner {
-                        return Err(refused(ApiError::forbidden()));
-                    }
-                    if tx.read().name_blocker(n, None)?.is_some() {
-                        return Err(refused(code(ErrorCode::NameActive)));
-                    }
+                if let Some(n) = &a.name
+                    && tx.read().name_blocker(n, None)?.is_some()
+                {
+                    return Err(refused(code(ErrorCode::NameActive)));
                 }
                 Ok(Intent::Pending(EffectRun::new(LaunchReq {
                     command_id: ctx.command_id(),
@@ -217,9 +214,6 @@ impl CommandHandler for ResumeHandler {
                 // The prompt's checks need the thread's agent, so they run here, in CL-1's
                 // order (a Claude prompt first); a refusal rolls back the receipt with the job.
                 let t = target(tx, auth, Action::Resume, a.thread_id)?;
-                if t.name.is_some() && auth.kind != TokenKind::Owner {
-                    return Err(refused(ApiError::forbidden()));
-                }
                 admit_prompt(t.agent, os, a.prompt.as_deref()).map_err(refused)?;
                 Ok(Intent::Pending(EffectRun::new(LaunchReq {
                     command_id: ctx.command_id(),
