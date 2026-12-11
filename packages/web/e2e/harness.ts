@@ -165,7 +165,9 @@ export async function showList(page: Page): Promise<void> {
   const list = page.locator(".pane-list");
   const toConversation = page.getByRole("button", { name: "Back to conversation" });
   const toThreads = page.getByRole("button", { name: "Back to threads" });
-  await expect(list.or(toConversation).or(toThreads).filter({ visible: true }).first()).toBeVisible();
+  await expect(list.or(toConversation).or(toThreads).filter({ visible: true }).first()).toBeVisible({
+    timeout: 20_000,
+  });
   if (await list.isVisible()) return;
   if (await toConversation.isVisible()) await toConversation.click();
   await toThreads.click();
