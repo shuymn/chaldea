@@ -700,6 +700,7 @@ fn role_continue_by_agent() {
     let d = state();
     let cwd = tempfile::tempdir().unwrap();
     let cwd_s = cwd.path().to_string_lossy().into_owned();
+    let config = tempfile::tempdir().unwrap();
     let saved = tempfile::tempdir().unwrap();
     let bin = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_chaldea"), bin.path().join("chaldea")).unwrap();
@@ -752,6 +753,7 @@ fn role_continue_by_agent() {
             .env("CHALDEA_AGENT_TOKEN", &token)
             .env("CHALDEA_URL", &url)
             .env("CHALDEA_THREAD_ID", &parent)
+            .env("XDG_CONFIG_HOME", config.path().join("no-config"))
             .env_remove(chaldea_daemon::lifecycle::STATE_DIR_ENV)
             .stdin(std::process::Stdio::null());
         exact(&mut c)
