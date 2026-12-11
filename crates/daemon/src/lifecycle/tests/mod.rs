@@ -168,6 +168,14 @@ impl ReadyWriter for RecordingReady {
     }
 }
 
+/// The budgets of a detached run: the log switch's acknowledgement waits for the log thread to
+/// be scheduled, which a loaded runner does not promise within 100 ms (design §2.10), so only
+/// the tests of that bound run it with [`Budgets::DEFAULT`]'s `log_flush`.
+pub(super) const DETACHED_BUDGETS: Budgets = Budgets {
+    log_flush: Duration::from_secs(20),
+    ..Budgets::DEFAULT
+};
+
 pub(super) fn detached(dir: &Path, port: Option<u16>, ready: &RecordingReady) -> DaemonConfig {
     let r = ready.clone();
     DaemonConfig {
@@ -177,7 +185,7 @@ pub(super) fn detached(dir: &Path, port: Option<u16>, ready: &RecordingReady) ->
             ready: Box::new(move || Ok(Box::new(r) as Box<dyn ReadyWriter>)),
             via: DetachVia::Setsid,
         },
-        budgets: Budgets::DEFAULT,
+        budgets: DETACHED_BUDGETS,
     }
 }
 

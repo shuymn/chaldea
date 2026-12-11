@@ -238,6 +238,8 @@ pub(crate) struct Faults {
     pub(crate) record_checks: Mutex<Vec<bool>>,
     /// The wait the coordinator's final log flush was given.
     pub(crate) final_flush: OnceLock<Duration>,
+    /// When the coordinator started its final log flush.
+    pub(crate) final_flush_at: OnceLock<Instant>,
     /// The `stopping` rewrite's budget instead of 500 ms (still within HTTP's).
     pub(crate) stopping_rewrite: Mutex<Option<Duration>>,
     /// The wait between removal attempts was first polled.
