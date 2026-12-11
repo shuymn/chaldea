@@ -108,6 +108,7 @@ All reversible.
   - A conversation whose tail arrives while its surface is hidden scrolls to the end when the surface is next rendered while visible; a reveal by CSS alone (a window resize across a breakpoint) does not trigger it.
   - When the conversation's area shrinks (the composer or the live strip grows), the end can leave the view; scrolling or "Jump to latest" returns to it.
   - The end counts as in view until the end marker's observer reports that it left, so an event that arrives before that notification can still pull the view back to the end.
+  - A decision card (`docs/design/w2-composer.md` §2.1 "Decision fill") turns back into a plain line once its decision is no longer the row's pending decision: an answer from any client, a send from this tab (its input becomes active before the prompt is recorded), or a permission card or attention outranking it. When that card is above the view while the owner reads away from the end, the items below move up by the card's extra height.
   - An expanded tool fold closes when a capped update removes both ends of the range it had when it was opened, even if entries in between remain. After the daemon's database is replaced (a new epoch), a fold that contains either end of a remembered range shows as open.
 - **Answer on an ended attempt**: `docs/design/t2-terminal.md` §2.2 "Ended".
 - **List limits** (accepted):
