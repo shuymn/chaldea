@@ -487,6 +487,24 @@ async fn named_resume_by_agent() {
     rig.srv.stop().await;
 }
 
+/// R2-C6: an `agent` token resumes a named thread the owner spawned, whose earlier launch
+/// it did not start; the thread is then the name's live thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn named_resume_of_owner_thread_by_agent() {
+    let rig = Rig::new().await;
+    let (p, pl) = rig.spawn_codex(None).await;
+    let agent = rig.srv.token(TokenKind::Agent, Some(p), Some(pl)).await;
+    let (c, cl) = spawn_named(&rig, "role").await;
+    bound_and_stopped(&rig, c, cl).await;
+    let r = rig
+        .cmd_as(&agent, "resume", cid(), &resume_args(&rig, c))
+        .await;
+    assert_eq!(r.status, 200, "{}", what(&r));
+    assert_ne!(rig.thread(c).current_launch_id, Some(cl));
+    assert_eq!(live_named(&rig).await, vec![c]);
+    rig.srv.stop().await;
+}
+
 /// The spawn spec with its per-launch ids and tokens replaced.
 fn normalized(
     spec: &chaldea_pty_runtime::SpawnSpec,

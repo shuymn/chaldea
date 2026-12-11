@@ -309,8 +309,8 @@ async fn ready() {
 }
 
 /// PR10b-CL-18: `input_cancel` acts only on `queued` and `input_resolve` only on
-/// `unconfirmed` inputs; an agent token cancels any thread's input, one it did not create
-/// included.
+/// `unconfirmed` inputs; an agent token cancels and resolves any thread's input, one it did
+/// not create included.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn input_commands() {
     let rig = SRig::new().await;
@@ -375,14 +375,24 @@ async fn input_commands() {
         .advance(super::super::ACK_WINDOW + std::time::Duration::from_secs(1));
     rig.tick().await;
     rig.until_input(s, InputState::Unconfirmed).await;
-    let v = rig
-        .cmd_ok(
+    // Another thread's agent token resolves it; the change names that agent's thread.
+    let r = rig
+        .cmd_as(
+            &stranger,
             "input_resolve",
+            cid(),
             &json!({ "input_id": s, "delivered": false }),
-            200,
         )
         .await;
-    assert_eq!(v["state"], json!("dismissed"));
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    assert_eq!(body(&r)["state"], json!("dismissed"));
+    let ev = rig.events(live.t);
+    let (_, p) = ev
+        .iter()
+        .rev()
+        .find(|(k, p)| k == "input_state_changed" && p["input_id"] == json!(s))
+        .expect("the resolution's input_state_changed");
+    assert_eq!(p["by"], json!(Actor::Thread(other.t)), "{p}");
     assert!(
         !rig.thread(live.t)
             .state
