@@ -189,8 +189,6 @@ pub(crate) struct Fired {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct TurnLog(pub BTreeMap<u64, (TurnMark, Instant)>);
 
-/// A settle candidate (send §2.4 step 2): the `Stop`'s ordinal and commit instant, and the
-/// anchor its run's opener carries when the run holds more than one start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Candidate {
     pub ordinal: u64,
@@ -199,10 +197,6 @@ pub(crate) struct Candidate {
 }
 
 impl TurnLog {
-    /// Inserts a mark, then drops the entries below the boundary under the current turn's
-    /// start: the lowest of the starts under the highest `Start` that carry its present turn
-    /// id with no `End` between, anchored or not (an opener can commit after the starts above
-    /// it).
     pub(crate) fn insert(&mut self, ordinal: u64, mark: TurnMark, at: Instant) {
         self.0.entry(ordinal).or_insert((mark, at));
         let start = self
@@ -226,8 +220,6 @@ impl TurnLog {
         }
     }
 
-    /// The lowest start below the `Start` at `top` that follows it with no other boundary
-    /// between, through starts that carry its present turn id, with its anchor.
     fn same_turn(&self, top: u64) -> Option<(u64, Option<[u64; 2]>)> {
         let Some((TurnMark::Start { turn: Some(id), .. }, _)) = self.0.get(&top) else {
             return None;
@@ -246,11 +238,6 @@ impl TurnLog {
         lowest
     }
 
-    /// The settle candidate: the highest entry that is not `Aside`, when it is
-    /// `End { settle: true }`, every ordinal above it up to `latest` is an `Aside` entry and
-    /// none is above `latest`, the boundary below it is a `Start`, and the boundary below
-    /// that start's run is an `End` or none. A run of more than one start ("Joined starts")
-    /// needs an anchored opener and the `Stop` carrying the run's turn id.
     pub(crate) fn candidate(&self, latest: u64) -> Option<Candidate> {
         let mut entries = self.0.iter().rev();
         let mut want = latest;
@@ -259,16 +246,11 @@ impl TurnLog {
             if o != want {
                 return None;
             }
-            if *mark != TurnMark::Aside {
-                let TurnMark::End { settle: true, turn } = mark else {
-                    return None;
-                };
-                if o == u64::MAX {
-                    return None;
-                }
-                break (o, *at, turn);
+            match mark {
+                TurnMark::Aside => want = want.checked_sub(1)?,
+                TurnMark::End { settle: true, turn } if o != u64::MAX => break (o, *at, turn),
+                _ => return None,
             }
-            want = want.checked_sub(1)?;
         };
         let (&top, (start, _)) = entries.find(|(_, (m, _))| m.is_boundary())?;
         let TurnMark::Start { turn, .. } = start else {
@@ -276,7 +258,7 @@ impl TurnLog {
         };
         let (opener, anchor) = match self.same_turn(top) {
             None => (top, None),
-            Some((o, Some(a))) if turn.is_some() && stop == turn => (o, Some(a)),
+            Some((o, Some(a))) if stop == turn => (o, Some(a)),
             Some(_) => return None,
         };
         match self
@@ -350,8 +332,6 @@ pub(crate) struct SendHooks {
     pub after_human_record: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs inside the settle job (on the store writer).
     pub settle_job: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    /// Runs inside the settle job after its checks, before it appends the readiness (on the
-    /// store writer).
     pub settle_checked: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// Runs in a dismissal's effect before its fresh read of the target and the set.
     pub ready_before_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,

@@ -96,7 +96,6 @@ pub fn parse(event_name: &str, j: &Value) -> Parsed {
         fact,
         activity: None,
     };
-    let turn_ref = str_of(j, "prompt_id");
     let tool = || tool_of(j);
     match event_name {
         "SessionStart" => read(HookFact::SessionStart),
@@ -110,7 +109,7 @@ pub fn parse(event_name: &str, j: &Value) -> Parsed {
             Some((tool_name, tool_input)) => read(HookFact::CardOpened {
                 tool_name,
                 tool_input,
-                turn_ref,
+                turn_ref: str_of(j, "prompt_id"),
                 correlation: None,
             }),
             None => Parsed::Malformed,
@@ -122,7 +121,7 @@ pub fn parse(event_name: &str, j: &Value) -> Parsed {
                     phase: ToolPhase::Started,
                     tool_name,
                     tool_use_id: str_of(j, "tool_use_id"),
-                    turn_ref,
+                    turn_ref: str_of(j, "prompt_id"),
                     input,
                     output: None,
                 }),
@@ -142,7 +141,7 @@ pub fn parse(event_name: &str, j: &Value) -> Parsed {
                         phase: ToolPhase::Completed,
                         tool_name,
                         tool_use_id,
-                        turn_ref,
+                        turn_ref: str_of(j, "prompt_id"),
                         input,
                         output: Some(j.get("tool_response").cloned().unwrap_or(Value::Null)),
                     }),
