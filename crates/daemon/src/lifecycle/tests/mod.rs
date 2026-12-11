@@ -194,6 +194,7 @@ pub(super) struct Running {
     handle: Option<JoinHandle<ExitReport>>,
     pub(super) faults: Arc<Faults>,
     pub(super) log: TestLog,
+    started: Instant,
 }
 
 pub(super) fn start(cfg: DaemonConfig, comps: TestComponents, faults: Arc<Faults>) -> Running {
@@ -208,11 +209,13 @@ pub(super) fn start_boxed(
 ) -> Running {
     let log = TestLog::default();
     let (l, f) = (log.clone(), faults.clone());
+    let started = Instant::now();
     let handle = std::thread::spawn(move || run_isolated(cfg, comps, l, f));
     Running {
         handle: Some(handle),
         faults,
         log,
+        started,
     }
 }
 
@@ -244,8 +247,9 @@ impl Running {
         assert!(
             wait_for(WAIT, || self.log.text().contains("listening on")
                 || self.is_finished()),
-            "not serving: {}",
-            self.log.text()
+            "not serving: {}\nsteps: {}",
+            self.log.text(),
+            self.faults.steps_since(self.started)
         );
         assert!(!self.is_finished(), "ended: {}", self.log.text());
         *self.faults.port.get().unwrap()
@@ -268,8 +272,9 @@ impl Running {
     pub(super) fn join_within(mut self, within: Duration) -> ExitReport {
         assert!(
             wait_for(within, || self.is_finished()),
-            "the run did not return within {within:?}: {}",
-            self.log.text()
+            "the run did not return within {within:?}: {}\nsteps: {}",
+            self.log.text(),
+            self.faults.steps_since(self.started)
         );
         self.handle.take().unwrap().join().unwrap()
     }

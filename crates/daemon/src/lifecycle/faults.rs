@@ -246,6 +246,8 @@ pub(crate) struct Faults {
     pub(crate) record_sleeping: AtomicBool,
     /// The coordinator took the startup task's result in its wait for the first request.
     pub(crate) first_wait_took_startup: AtomicBool,
+    /// Each startup step boundary this run reached, with when.
+    pub(crate) steps: Mutex<Vec<(u8, Instant)>>,
     /// The HTTP server's task registry, once step 11 built the server.
     pub(crate) http_registry: OnceLock<crate::http::TaskRegistry>,
 }
@@ -274,6 +276,20 @@ impl Faults {
             return Err(io::Error::other(format!("injected {stage:?} failure")));
         }
         Ok(())
+    }
+
+    pub(crate) fn step(&self, n: u8) {
+        lock(&self.steps).push((n, Instant::now()));
+    }
+
+    /// The step boundaries reached at or after `since`, as offsets from it.
+    pub(crate) fn steps_since(&self, since: Instant) -> String {
+        lock(&self.steps)
+            .iter()
+            .filter(|(_, t)| *t >= since)
+            .map(|(n, t)| format!("{n}@{}ms", t.saturating_duration_since(since).as_millis()))
+            .collect::<Vec<_>>()
+            .join(" ")
     }
 
     pub(crate) fn mark(&self, what: &str, end: Option<Instant>) {
