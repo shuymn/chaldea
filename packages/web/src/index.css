@@ -177,8 +177,6 @@ time {
   color: var(--color-faint);
   font-size: var(--text-2xs);
   font-weight: 700;
-  font-variant-caps: all-small-caps;
-  letter-spacing: 0.04em;
 }
 [data-group-list="waiting"] > .group-heading {
   color: var(--color-waiting);
@@ -377,6 +375,9 @@ details.spawn > summary {
 }
 .decision-top > .chip {
   font-family: var(--font-sans);
+}
+.group-heading,
+.decision-top > .chip {
   font-variant-caps: all-small-caps;
   letter-spacing: 0.04em;
 }
@@ -434,17 +435,18 @@ details.spawn > summary {
   color: var(--color-muted);
   font-size: var(--text-sm);
 }
-.attention-title {
+.attention-title,
+.attention-tool {
   color: var(--color-waiting);
   font-size: var(--text-xs);
+}
+.attention-title {
   font-weight: 600;
 }
 .attention-tool {
   min-inline-size: 0;
   overflow-wrap: anywhere;
-  color: var(--color-waiting);
   font-family: var(--font-mono);
-  font-size: var(--text-xs);
 }
 .attention-preview {
   flex-basis: 100%;
@@ -722,8 +724,15 @@ input[type="checkbox"][switch] {
   border: 1px solid var(--color-line);
   border-radius: var(--radius-control);
   background: var(--color-surface-terminal);
+  scrollbar-color: var(--color-line-control) var(--color-surface-terminal);
 }
 .terminal-wrap[data-disconnected] {
+  --disconnected-bg: color-mix(in srgb, var(--color-surface-terminal) 60%, var(--color-surface));
+  border-color: color-mix(in srgb, var(--color-line) 60%, var(--color-surface));
+  background: var(--disconnected-bg);
+  scrollbar-color: var(--color-line-control) var(--disconnected-bg);
+}
+.terminal-wrap[data-disconnected] > .terminal-mount {
   opacity: 0.6;
 }
 .terminal-mount {
@@ -743,6 +752,10 @@ input[type="checkbox"][switch] {
   }
   .row:not([data-group="waiting"]) .row-main {
     border-inline-start-color: Canvas;
+  }
+  .keybar-key[aria-disabled="true"] {
+    border-color: GrayText;
+    color: GrayText;
   }
   .row:not([data-group="waiting"]) .row-main[aria-current="true"] {
     border-inline-start-color: Highlight;
