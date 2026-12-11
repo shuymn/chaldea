@@ -16,6 +16,7 @@ use super::claude::{bound, claude_rig, fixture, own, post};
 use super::evidence::{advance, count};
 use super::flow::parts;
 use super::human::{key, outcome};
+use super::outcomes::tick_at;
 use super::turn_order::{hold, turn};
 use super::{Live, SRig, set_hook};
 use crate::hook::TurnMark;
@@ -463,7 +464,13 @@ async fn opener_after_owner_write_holds() {
 async fn opener_of_resolved_send_holds() {
     let (rig, live) = rig().await;
     let id = send_opener(&rig, &live, NOTIFIED).await;
-    advance(&rig, &live, crate::supervisor::send::ACK_WINDOW).await;
+    let sl = rig.sl(&live);
+    rig.until("the window started", || {
+        sl.state().sent_at.contains_key(&id)
+    })
+    .await;
+    let t0 = sl.state().sent_at[&id];
+    tick_at(&rig, &live, t0 + crate::supervisor::send::ACK_WINDOW).await;
     rig.until_input(id, InputState::Unconfirmed).await;
     rig.cmd_ok(
         "input_resolve",
