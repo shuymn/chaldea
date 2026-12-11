@@ -275,8 +275,8 @@ All processes also get `CHALDEA_URL`; inherited `CHALDEA_*` variables are scrubb
 | Action | owner | agent | rescue | extension |
 |---|---|---|---|---|
 | read stream / blob / thread list | all | self+ (never the `host` stream) | all | — |
-| spawn | ✓ (incl. `--role rescue` and `name`) | children of itself, never `--role rescue` or `name` | — | — |
-| send, stop, resume, close | ✓ | self+ (never `resume` of a named thread) | — | — |
+| spawn | ✓ (incl. `--role rescue`) | children of itself, never `--role rescue` | — | — |
+| send, stop, resume, close | ✓ | self+ | — | — |
 | task set | ✓ | itself and its direct children (§2.2) | — | — |
 | input cancel | ✓ | inputs it created | — | — |
 | key, attach, and the recovery commands ready and input resolve | ✓ | — | — | — |
