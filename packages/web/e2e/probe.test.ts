@@ -1,8 +1,3 @@
-// The probe's guarantees (Vitest, a fake page): a malformed body or a rejection at teardown
-// never surfaces as a failure, the report keeps only allowlisted shapes, and a socket warning
-// names the one ticket no native socket used, and each main-frame document request shows how
-// it ended.
-
 import { EventEmitter } from "node:events";
 
 import type { Page } from "@playwright/test";
@@ -102,23 +97,44 @@ describe("probe", () => {
     expect(report).toContain("announced <other>=3");
   });
 
-  test("each document request shows its outcome, and committed navigations show only a URL shape", () => {
+  test("each document request shows its response apart from how it ended, and navigations only a URL shape", () => {
     const { page, p } = probed();
-    const doc = (opts: { status?: number; error?: string }) => request(page, "/", { nav: true, ...opts });
-    const ok = doc({ status: 200 });
+    const doc = (opts: { status?: number; error?: string } = {}) => request(page, "/", { nav: true, ...opts });
+    const respond = (r: ReturnType<typeof doc>, status: number) => page.emit("response", { status: () => status, request: () => r });
+    const ok = doc();
+    const finishedOnly = doc({ status: 200 });
+    const headersOnly = doc();
+    const failedAfterHeaders = doc({ error: "cancelled" });
     const lost = doc({ error: "The network connection was lost." });
     const refused = doc({ error: "Could not connect to the server." });
-    const held = doc({});
-    for (const r of [ok, lost, refused, held]) page.emit("request", r);
+    const noResponse = { ...doc(), existingResponse: () => null };
+    const held = doc();
+    for (const r of [ok, finishedOnly, headersOnly, failedAfterHeaders, lost, refused, noResponse, held]) page.emit("request", r);
+    respond(ok, 200);
     page.emit("requestfinished", ok);
+    page.emit("requestfinished", finishedOnly);
+    respond(headersOnly, 200);
+    respond(failedAfterHeaders, 204);
+    page.emit("requestfailed", failedAfterHeaders);
     page.emit("requestfailed", lost);
     page.emit("requestfailed", refused);
+    page.emit("requestfinished", noResponse);
     page.frame.href = `${ORIGIN}/?code=${SECRET}#pair=${SECRET}`;
     page.emit("framenavigated", page.frame);
     page.emit("framenavigated", { url: () => `${ORIGIN}/sub` });
     const report = p.report();
     expect(report).not.toContain("SECRET");
-    expect(report).toMatch(/document request events .*: [0-9.]+s \/ → 200 at [0-9.]+s, [0-9.]+s \/ → failed \(network\) at [0-9.]+s, [0-9.]+s \/ → failed \(refused\) at [0-9.]+s, [0-9.]+s \/ \(no finish\)$/m);
+    const docs = /document request events [^:]*: (.*)$/m.exec(report)?.[1]?.split(", ").map((d) => d.replace(/[0-9.]+s/g, "T"));
+    expect(docs).toEqual([
+      "T / → response 200 at T; finished at T",
+      "T / → response 200 at T; finished at T",
+      "T / → response 200 at T; no finish",
+      "T / → response 204 at T; failed (aborted) at T",
+      "T / → response none; failed (network) at T",
+      "T / → response none; failed (refused) at T",
+      "T / → response none; finished at T",
+      "T / → response none; no finish",
+    ]);
     expect(report).toMatch(/main-frame navigations: [0-9.]+s http:\/$/m);
   });
 

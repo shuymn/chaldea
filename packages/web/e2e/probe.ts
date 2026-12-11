@@ -84,6 +84,13 @@ interface Reads {
 
 type Kind = "events" | "attach";
 
+interface Doc {
+  readonly at: string;
+  readonly path: string;
+  response: string | null;
+  end: string | null;
+}
+
 /** One 200 ticket of a kind, matched to the native socket attempt that used it. */
 interface Ticket {
   readonly n: number;
@@ -143,8 +150,8 @@ export class Probe {
   private readonly sockets: Record<Kind, Sockets> = { events: newSockets(), attach: newSockets() };
   /** Ticket values of socket attempts not matched yet (an attempt may precede its ticket's body). */
   private readonly early: Record<Kind, Set<string>> = { events: new Set(), attach: new Set() };
-  private readonly documents: { at: string; path: string; outcome: string | null }[] = [];
-  private readonly pending = new WeakMap<Request, { outcome: string | null }>();
+  private readonly documents: Doc[] = [];
+  private readonly pending = new WeakMap<Request, Doc>();
   private readonly navigations: string[] = [];
   private closed = false;
 
@@ -155,6 +162,12 @@ export class Probe {
     page.on("request", (r) => quietly(() => this.onRequest(page, r)));
     page.on("requestfailed", (r) => quietly(() => this.onFailed(r)));
     page.on("requestfinished", (r) => quietly(() => this.onFinished(r)));
+    page.on("response", (res) =>
+      quietly(() => {
+        const d = this.pending.get(res.request());
+        if (d) d.response = `${num(res.status())} at ${this.at()}`;
+      }),
+    );
     page.on("websocket", (ws) => quietly(() => this.onSocket(ws)));
     page.on("framenavigated", (f) =>
       quietly(() => {
@@ -166,15 +179,11 @@ export class Probe {
     });
   }
 
-  /**
-   * The main-frame document requests with their outcomes, the main frame's committed
-   * navigations, the reads, and the sockets, one item per line; never throws. WebKit can emit
-   * duplicate request events for one navigation, which still loads one document.
-   */
+  /** Never throws. WebKit can emit duplicate request events for one navigation, which still loads one document. */
   report(): string {
     try {
       const lines = [`probe (${this.at()} since the probe started):`];
-      const docs = this.documents.map((d) => `${d.at} ${d.path} ${d.outcome ?? "(no finish)"}`);
+      const docs = this.documents.map((d) => `${d.at} ${d.path} → response ${d.response ?? "none"}; ${d.end ?? "no finish"}`);
       lines.push(`  document request events (WebKit can emit duplicates per navigation): ${docs.join(", ") || "none"}`);
       lines.push(`  main-frame navigations: ${this.navigations.join(", ") || "none"}`);
       for (const [kind, s] of Object.entries(this.sockets)) {
@@ -218,7 +227,7 @@ export class Probe {
   private onRequest(page: Page, r: Request): void {
     const path = new URL(r.url()).pathname;
     if (r.isNavigationRequest() && r.frame() === page.mainFrame()) {
-      const d = { at: this.at(), path: pathShape(path), outcome: null };
+      const d: Doc = { at: this.at(), path: pathShape(path), response: null, end: null };
       this.documents.push(d);
       this.pending.set(r, d);
     }
@@ -230,7 +239,7 @@ export class Probe {
 
   private onFailed(r: Request): void {
     const d = this.pending.get(r);
-    if (d) d.outcome = `→ failed (${failureCategory(r.failure()?.errorText)}) at ${this.at()}`;
+    if (d) d.end = `failed (${failureCategory(r.failure()?.errorText)}) at ${this.at()}`;
     const path = new URL(r.url()).pathname;
     if (path === "/api/ws-ticket") {
       const kind = kindOf(r);
@@ -249,7 +258,11 @@ export class Probe {
     const res = r.existingResponse();
     const status = res?.status();
     const d = this.pending.get(r);
-    if (d) d.outcome = `→ ${status === undefined ? "no response" : num(status)} at ${this.at()}`;
+    if (d) {
+      const t = this.at();
+      d.end = `finished at ${t}`;
+      if (d.response === null && status !== undefined) d.response = `${num(status)} at ${t}`;
+    }
     if (path === "/api/ws-ticket") {
       const kind = kindOf(r);
       if (!kind) return;
