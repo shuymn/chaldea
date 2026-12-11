@@ -852,13 +852,8 @@ fn unjoined_startup_is_a_bare_exit() {
             ctl.stop();
         });
         let seen = faults.clone();
-        let watched = faults.clone();
-        let flush_started = std::thread::spawn(move || {
-            assert!(wait_for(WAIT, || watched.final_flush.get().is_some()));
-            Instant::now()
-        });
         let r = run_process_with(cfg, Box::new(TestComponents::default()), faults);
-        let decided = flush_started.join().unwrap();
+        let decided = *seen.final_flush_at.get().unwrap();
         let stopped = seen.gate.get().unwrap().stopping().unwrap().cutoff - Budgets::DEFAULT.total;
         report(&format!(
             "since_stop_ms={} join_end_ns={}",
