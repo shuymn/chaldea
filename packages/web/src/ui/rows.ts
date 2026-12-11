@@ -3,7 +3,7 @@ import type { ProcessState } from "@chaldea/contracts/generated/ProcessState";
 import type { TaskState } from "@chaldea/contracts/generated/TaskState";
 import type { TurnState } from "@chaldea/contracts/generated/TurnState";
 
-import { type Brief, type CardView, type HostRow, NO_BRIEF, type RowView, type State, threadCopy } from "../sync/state";
+import { type Brief, type CardView, HOST, type HostRow, NO_BRIEF, type RowView, rowView, type State, threadCopy } from "../sync/state";
 import { TITLE } from "./attention";
 import { parseDecision } from "./decision";
 import { cardPreview, visible } from "./preview";
@@ -95,4 +95,13 @@ export function rowFacts(s: State, row: HostRow, view: RowView): RowFacts {
         ? null
         : { cards: copy.cards, attention: copy.attention, activeInputs: copy.inputs.length, brief: copy.brief },
   };
+}
+
+export function pendingReportSeq(s: State, thread: string): number | null {
+  const host = s.streams[HOST]?.copy;
+  const row = host?.kind === "host" ? host.threads[thread] : undefined;
+  if (row === undefined) return null;
+  const f = rowFacts(s, row, rowView(s, row));
+  const seq = f.copy?.brief.taskSeq ?? 0;
+  return seq > 0 && groupOf(f).answer?.kind === "decision" ? seq : null;
 }

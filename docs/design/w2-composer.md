@@ -24,6 +24,14 @@ Sizing: `field-sizing: content`, `font-size: max(1rem, 1em)`, 48 px coarse targe
 
 **Submit** sends the value unchanged (mvp:184); empty text or UTF-8 over 256 KiB (mvp:186) sends nothing, with an `aria-invalid` described error. On `queued` the draft clears only if its revision is still the submitted one.
 
+**Decision fill**: on an open thread whose list row waits for a pending decision (`docs/design/w1-pwa.md` §2.5), the conversation shows that decision's task report as a **decision card** when the report is a `blocked` task report, the event is in the window (`docs/design/w1-pwa.md` §2.4), and its summary has the role skill's form (`skills/chaldea-role/SKILL.md`, "End of every turn"): an `<id>` (`D-` and four hex digits), `: `, the question, `Options: `, then options separated by `, `, and an optional final `.` or `。`.
+
+- An option with `: `, `（`, or ` (` is described, and its `<label>` is its text before the first of them; an option without one is bare, and its label is its whole text.
+- The decision card shows the id, the question, the text of each described option, and one button per label (a bare option appears on its button alone), only when every label is non-empty and has no whitespace, `/`, or `,`, the labels are distinct, and the options are either all bare or all described (a mixed list stays plain so a comma inside a description does not become a bare button). Otherwise, an empty entry between separators included, the task report stays a plain line and the owner answers by typing.
+- The option list is what follows `Options: ` once the summary's surrounding whitespace and its final `.` or `。` are removed, and it is split at every `, `. A summary that does not follow the role skill's form, with `, ` inside a description, can therefore show a fragment of that description as a separate option that looks valid on the decision card. A fill is draft text the owner reads in the `<textarea>` before submitting it, and the role sees the answer it gets.
+- A button writes a fill (`<id>: <label>`) into the draft through the same edit as typing and sends nothing; the owner submits it as usual. It writes only while the draft is empty or equals one of the decision card's fills and the `<textarea>` is not composing (between `compositionstart` and `compositionend`, or until focus moves); otherwise the buttons are disabled with a note saying why.
+- The client reads the summary for presentation only: nothing parsed enters sync, command dispatch, or the daemon.
+
 ### 2.2 Commands
 
 `POST /api/commands/<name>`, `{ command_id, args }` (mvp:211), W1's request policy, 64 KiB reply cap, standalone validators (w1-pwa §2.2); timeout 10 s, or 40 s for `spawn`, `resume`, `stop` (supervisor.md:102-104).
