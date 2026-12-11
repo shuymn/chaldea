@@ -10,14 +10,14 @@ A role is a job the owner keeps delegating to, across threads and days. Its memo
 ## Start of every turn
 
 1. Read `roles/<name>/brief.md` (what the role is for, its limits) and `roles/<name>/state.md` (where the work stands, pending decisions). On a first start, create `state.md` from the prompt's instruction.
-2. If the prompt is an answer `<id>: <option>`, match it to the pending decision `<id>` in `state.md`, record the answer there, and carry on from it.
+2. If the prompt is an answer `<id>: <label>`, match it to the pending decision `<id>` in `state.md`, record the answer there, and carry on from it. If the label is not one of that decision's options, report the decision again (below) and end the turn.
 3. If the prompt is "<name>, continue" and `state.md` lists a pending decision, report that decision again (below) with the same id, question, and every option from `state.md`, and end the turn: the owner has not answered it yet.
 
 ## End of every turn
 
 1. Write `state.md` with your file tools, so a new thread can pick up from it alone: what is done, what is next, and each pending decision with its id, question, and options.
 2. Report exactly one of these, as a standalone `chaldea task set …` shell call (one command on its own, so the owner's allow rule covers it and no permission card opens):
-   - **A pending owner decision:** `chaldea task set blocked --summary "<id>: <question> Options: <option>, <option>."`, then end the turn. The summary carries the question and every option, so the owner can answer from it alone. Each option is a short label with no spaces, optionally followed by `: ` and a description, and contains no `, `. The id is `D-` and four hex digits you choose yourself, written directly with no command, and unused in `state.md`. The owner answers with a prompt `<id>: <option>`. This report is your only channel to the owner: a question tool (such as `AskUserQuestion`) blocks the terminal where the owner never sees it.
+   - **A pending owner decision:** `chaldea task set blocked --summary "<id>: <question> Options: <option>, <option>."`, then end the turn. The summary carries the question and every option, so the owner can answer from it alone. Each option starts with a short label, distinct from the others, with no spaces, `/`, `,`, `(`, or `（`; either every option is a bare label or every option is a label, `: `, and a description; no option contains `, `. The id is `D-` and four hex digits you choose yourself, written directly with no command, and unused in `state.md`. The owner answers with a prompt `<id>: <label>`. This report is your only channel to the owner: a question tool (such as `AskUserQuestion`) blocks the terminal where the owner never sees it.
    - **The asked work ended:** `chaldea task set completed --summary "<one line>"`.
    - **The asked work cannot end:** `chaldea task set failed --summary "<why>"`.
 
