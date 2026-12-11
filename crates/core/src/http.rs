@@ -49,7 +49,7 @@ pub enum ErrorCode {
     Unauthorized,
     /// 403: the token's kind or grant does not allow the action or object.
     Forbidden,
-    /// 404: no such route, command, or object, or one the token cannot read.
+    /// 404: no such route, command, or object.
     NotFound,
     /// 405, with `Allow`.
     MethodNotAllowed,

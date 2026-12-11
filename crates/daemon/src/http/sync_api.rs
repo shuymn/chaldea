@@ -139,7 +139,7 @@ pub(crate) async fn events(ctx: ReadCtx, req: Request<Body>) -> Result<Response<
     let q = events_query(req.uri().query())?;
     let epoch = ctx.epoch().clone();
     let reply = ctx
-        .read(move |tx, _| {
+        .read(move |tx| {
             let stream = q.stream_id;
             // 1. The stream exists.
             if !tx.stream_exists(stream).map_err(store)? {
@@ -202,7 +202,7 @@ pub(crate) async fn threads(ctx: ReadCtx, req: Request<Body>) -> Result<Response
     no_query(&req)?;
     let epoch = ctx.epoch().clone();
     let (threads, live_named) = ctx
-        .read(|tx, _| {
+        .read(|tx| {
             let mut threads = Vec::new();
             let mut live_named = Vec::new();
             for (t, live) in tx.thread_list().map_err(store)? {
@@ -245,7 +245,7 @@ pub(crate) fn thread_in_path(template: &str, req: &Request<Body>) -> Result<Thre
 
 /// The summary of thread `t`; a missing thread is 404.
 pub(crate) async fn summary_of(ctx: &ReadCtx, t: ThreadId) -> Result<ThreadSummary, ApiError> {
-    ctx.read(move |tx, _| {
+    ctx.read(move |tx| {
         tx.thread_summary(t)
             .map_err(store)?
             .ok_or_else(ApiError::not_found)
@@ -264,7 +264,7 @@ pub(crate) async fn worktrees(
     no_query(&req)?;
     let epoch = ctx.epoch().clone();
     let worktrees = ctx
-        .read(|tx, _| {
+        .read(|tx| {
             Ok(tx
                 .worktrees()
                 .map_err(store)?

@@ -306,7 +306,7 @@ fn screen_errors() {
     assert_eq!(checked(&out)["screen_error"]["code"], "payload_too_large");
 }
 
-/// An unreadable thread and an unreachable daemon exit 1; a summary read that runs out of
+/// A missing thread and an unreachable daemon exit 1; a summary read that runs out of
 /// time exits 4.
 #[test]
 fn failures() {
@@ -314,7 +314,7 @@ fn failures() {
     let (code, out, err) = run(&s, inspect(true));
     assert_eq!(code, ExitCode::Failed);
     assert_eq!(paths(&s), [SNAPSHOT_PATH]);
-    assert!(err.contains("no such thread or not readable"), "{err}");
+    assert!(err.contains("no such thread"), "{err}");
     assert_eq!(checked(&out)["snapshot_error"]["code"], "not_found");
 
     let s = stub(|| ok(snapshot()), || ok(screen(L)));

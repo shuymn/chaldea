@@ -959,8 +959,8 @@ fn assert_args(
     json!({ "thread_id": t, "expected_launch_id": l, "assume_dead": true })
 }
 
-/// PR10a2-CL-8 `assume_dead`: an agent token whose plain stop of its child passes the target
-/// scope is 403 `forbidden`; no `expected_launch_id` is 400 `bad_args`; a stale id
+/// PR10a2-CL-8 `assume_dead`: an agent token's assertion is 403 `forbidden` while its plain
+/// stop of the same launch succeeds; no `expected_launch_id` is 400 `bad_args`; a stale id
 /// `launch_changed`; a running launch `launch_live`. Each unconfirmed reason is `asserted`
 /// with one `owner_asserted` event and `resume_blocked` cleared; before it `resume` and
 /// `close` answer `death_unconfirmed`, after it `close` succeeds and `resume` passes the
@@ -1017,7 +1017,7 @@ async fn assume_dead() {
     let r = rig
         .cmd_as(&agent, "stop", super::cid(), &json!({ "thread_id": tc }))
         .await;
-    assert_eq!(r.status, 200, "the plain stop passes the target scope");
+    assert_eq!(r.status, 200, "the agent's plain stop succeeds");
 
     // One launch per unconfirmed reason.
     rig.pty.script_next(FakeScript {

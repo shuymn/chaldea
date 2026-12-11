@@ -541,18 +541,12 @@ impl CommandHandler for WorktreeRemove {
                 let owner = row.record.owner_thread_id;
                 let may = grant(auth.kind, Action::WorktreeRemove)
                     .is_some_and(|g| may_remove_worktree(auth.thread, g, owner));
-                if may {
-                    return Ok(Intent::Completed(CommandResult {
-                        http_status: 200,
-                        body: serde_json::json!({ "removed": a.worktree_id }).to_string(),
-                    }));
+                if !may {
+                    return Err(refuse(ApiError::forbidden()));
                 }
-                // Hiding: a worktree the token cannot list is 404, one it can is 403.
-                let readable = grant(auth.kind, Action::ReadWorktrees).is_some();
-                Err(refuse(if readable {
-                    ApiError::forbidden()
-                } else {
-                    ApiError::not_found()
+                Ok(Intent::Completed(CommandResult {
+                    http_status: 200,
+                    body: serde_json::json!({ "removed": a.worktree_id }).to_string(),
                 }))
             }),
         })

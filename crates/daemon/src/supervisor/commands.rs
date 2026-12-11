@@ -1,6 +1,6 @@
 //! The four launch commands (design §2.2): `spawn`, `resume`, `stop`, `close`. `prepare`
 //! parses the wire args, admits the prompt, and mints ids and the hook and agent tokens; the
-//! intent checks the target scope before any other read of the thread; the effect hands its
+//! intent reads the target thread before anything else of it; the effect hands its
 //! work to a [`super::ops`] task that outlives the runner. Also `task_set`
 //! (`docs/design/o1-orchestration.md` D2), which completes in its intent.
 
@@ -515,7 +515,7 @@ async fn close_op(sup: Arc<Supervisor>, req: CloseReq) -> EffectOutcome {
 
 // ---- task_set ---------------------------------------------------------------------------------
 
-/// `task_set` (`docs/design/o1-orchestration.md` D2): the target scope, then `task_set` and
+/// `task_set` (`docs/design/o1-orchestration.md` D2): the target thread, then `task_set` and
 /// the reducer's `status_changed` in the intent's one job. A set to the current state appends
 /// `task_set` only.
 pub(crate) struct TaskSetHandler;

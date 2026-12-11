@@ -452,14 +452,14 @@ impl ReadCtx {
     /// 401 for a token no longer valid, `f`'s own refusal, or the read mapping (§2.9).
     pub async fn read<R: Send + 'static>(
         &self,
-        f: impl FnOnce(&ReadTx<'_>, &Authorized) -> Result<R, ApiError> + Send + 'static,
+        f: impl FnOnce(&ReadTx<'_>) -> Result<R, ApiError> + Send + 'static,
     ) -> Result<R, ApiError> {
         let Some(p) = &self.principal else {
             return Err(ApiError::internal());
         };
         let sha = p.token_sha256;
         read_until(&self.shared, self.deadline, move |tx| {
-            Ok(verify_in_read(tx, &sha)?.and_then(|auth| f(tx, &auth)))
+            Ok(verify_in_read(tx, &sha)?.and_then(|_| f(tx)))
         })
         .await?
     }

@@ -65,7 +65,7 @@ pub(crate) async fn ws_ticket(
             return Err(ApiError::forbidden());
         }
         let exists = ctx
-            .read(move |tx, _| Ok(tx.thread(t).map_err(store)?.is_some()))
+            .read(move |tx| Ok(tx.thread(t).map_err(store)?.is_some()))
             .await?;
         if !exists {
             return Err(ApiError::not_found());

@@ -225,7 +225,7 @@ pub(crate) async fn download(ctx: ReadCtx, req: Request<Body>) -> Result<Respons
     let slots: Arc<Semaphore> = ctx.blob_slots();
     let sha_read = sha.clone();
     let (download, permit) = ctx
-        .read(move |tx, _| {
+        .read(move |tx| {
             // 1. The stream exists.
             if !tx.stream_exists(stream).map_err(store)? {
                 return Err(ApiError::not_found());

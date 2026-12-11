@@ -1,5 +1,5 @@
 //! The four handlers (design §2.2): prompt admission, filesystem refusals, codes, duplicate
-//! requests, the caller, and the target scope.
+//! requests, the caller, and an agent token acting on any thread.
 
 use chaldea_core::ids::{LaunchId, StreamId, ThreadId};
 use chaldea_pty_runtime::fake::{FakeEvent, FakeScript, KillBehavior};

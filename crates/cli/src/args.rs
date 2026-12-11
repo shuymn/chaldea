@@ -246,7 +246,7 @@ pub enum InputCommand {
 #[derive(Debug, Subcommand)]
 pub enum TaskCommand {
     /// Set the task state; inside a launched agent, of its own thread unless `--thread`
-    /// names a direct child.
+    /// names another.
     Set {
         #[arg(value_enum)]
         state: TaskStateArg,
