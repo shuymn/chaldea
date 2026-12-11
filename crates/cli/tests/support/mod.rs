@@ -317,6 +317,88 @@ fn collect(
     });
 }
 
+/// What the OS reports about `pid` for a failure message: its `ps` row (state, wait channel,
+/// elapsed time) and, on macOS, a 1 s `sample` of its threads. Each command is bounded; Windows
+/// reports nothing.
+#[must_use]
+pub fn diagnose(pid: u32) -> String {
+    #[cfg(unix)]
+    {
+        let pid = pid.to_string();
+        let mut out = bounded_output(
+            Command::new("/bin/ps").args(["-o", "pid,ppid,stat,wchan,etime,comm", "-p", &pid]),
+            Duration::from_secs(3),
+        );
+        #[cfg(target_os = "macos")]
+        {
+            let sample = bounded_output(
+                Command::new("/usr/bin/sample").args([&pid, "1", "-file", "/dev/stdout"]),
+                Duration::from_secs(8),
+            );
+            let threads = sample.split("Binary Images:").next().unwrap_or_default();
+            out.push_str(threads);
+        }
+        out
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        String::new()
+    }
+}
+
+/// `cmd`'s output, headed by the command; past `bound` it is killed and reaped (bounded too),
+/// and the text says the diagnostic timed out.
+#[cfg(unix)]
+fn bounded_output(cmd: &mut Command, bound: Duration) -> String {
+    let what = format!("{cmd:?}");
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = match spawn_locked(cmd) {
+        Ok(c) => c,
+        Err(e) => return format!("{what}: diagnostic not started: {e}\n"),
+    };
+    let text = Arc::new(Mutex::new(String::new()));
+    let done = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    collect(
+        child.stdout.take().unwrap(),
+        text.clone(),
+        None,
+        done.clone(),
+    );
+    collect(
+        child.stderr.take().unwrap(),
+        text.clone(),
+        None,
+        done.clone(),
+    );
+    let end = Instant::now() + bound;
+    let exited = loop {
+        if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
+            break true;
+        }
+        if Instant::now() >= end {
+            break false;
+        }
+        std::thread::sleep(POLL);
+    };
+    if !exited {
+        let _ = child.kill();
+        let reaped = Instant::now() + Duration::from_secs(2);
+        while matches!(child.try_wait(), Ok(None)) && Instant::now() < reaped {
+            std::thread::sleep(POLL);
+        }
+        return format!("{what}: diagnostic timed out after {bound:?}\n");
+    }
+    let drained = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < drained && done.load(std::sync::atomic::Ordering::SeqCst) < 2 {
+        std::thread::sleep(POLL);
+    }
+    let text = text.lock().unwrap().clone();
+    format!("{what}:\n{text}")
+}
+
 /// Counts a collector as finished when its thread ends (also by a panic).
 struct Done(Arc<std::sync::atomic::AtomicUsize>);
 
@@ -420,13 +502,16 @@ impl Proc {
                 return s;
             }
             if Instant::now() >= end {
-                kill_and_reap(&mut self.child);
-                panic!(
+                let context = format!(
                     "pid {} did not exit within {within:?}; stdout:\n{}\nstderr:\n{}",
                     self.pid(),
                     self.stdout(),
                     self.stderr()
                 );
+                eprintln!("{context}");
+                let state = diagnose(self.pid());
+                kill_and_reap(&mut self.child);
+                panic!("{context}\n{state}");
             }
             std::thread::sleep(POLL);
         }

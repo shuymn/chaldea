@@ -91,8 +91,13 @@ export async function enterTerminal(page: Page): Promise<void> {
   await expect(terminalSurface(page)).toBeVisible();
 }
 
+/**
+ * Toggles from the keyboard: a click is a press and a release at one point, and a reflow between
+ * them (the list regrouping a row as its copy arrives) puts the release off the summary, so no
+ * click reaches it.
+ */
 async function openDetails(details: Locator): Promise<void> {
-  if (!(await details.evaluate((d) => (d as HTMLDetailsElement).open))) await details.locator("summary").click();
+  if (!(await details.evaluate((d) => (d as HTMLDetailsElement).open))) await details.locator("summary").press("Enter");
 }
 
 export async function openEvents(page: Page): Promise<void> {
