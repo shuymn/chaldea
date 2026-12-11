@@ -162,11 +162,14 @@ export async function clickRow(page: Page, thread: string, by = deadline(20_000)
 }
 
 export async function showList(page: Page): Promise<void> {
-  if (await page.locator(".pane-list").isVisible()) return;
+  const list = page.locator(".pane-list");
   const toConversation = page.getByRole("button", { name: "Back to conversation" });
+  const toThreads = page.getByRole("button", { name: "Back to threads" });
+  await expect(list.or(toConversation).or(toThreads).filter({ visible: true }).first()).toBeVisible();
+  if (await list.isVisible()) return;
   if (await toConversation.isVisible()) await toConversation.click();
-  await page.getByRole("button", { name: "Back to threads" }).click();
-  await expect(page.locator(".pane-list")).toBeVisible();
+  await toThreads.click();
+  await expect(list).toBeVisible();
 }
 
 export async function openInputs(page: Page): Promise<void> {
