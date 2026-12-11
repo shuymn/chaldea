@@ -500,6 +500,8 @@ async fn named_resume_of_owner_thread_by_agent() {
         .cmd_as(&agent, "resume", cid(), &resume_args(&rig, c))
         .await;
     assert_eq!(r.status, 200, "{}", what(&r));
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(v["outcome"], "started", "{v}");
     assert_ne!(rig.thread(c).current_launch_id, Some(cl));
     assert_eq!(live_named(&rig).await, vec![c]);
     rig.srv.stop().await;
