@@ -202,9 +202,10 @@ test("layout_390", async ({ daemon, page }) => {
     }));
 
   const row = page.locator(`li[data-thread="${thread}"]`);
-  await expect(row.getByText("claude", { exact: true })).toHaveCount(1);
-  await expect(row.getByText(cwd)).toHaveCount(1);
-  await expect(row.getByText(/ · task /)).toHaveCount(1);
+  const title = row.getByText(`claude · a-directory-name-without-any-break-${"x".repeat(120)}`, { exact: true });
+  await expect(title).toHaveCount(1);
+  await expect(title).toHaveAttribute("title", cwd);
+  await expect(row.locator("[data-line]")).toHaveCount(1);
   await openSpawn(page);
   expect(await noScroll(), "horizontal scroll").toEqual({ doc: 0, body: 0 });
   expect(await clipped(page, "[data-status], li[data-thread], details.spawn")).toEqual([]);
@@ -270,7 +271,7 @@ test("layout_390", async ({ daemon, page }) => {
 async function verticalFit(page: Page): Promise<void> {
   const m = await page.evaluate(() => {
     window.scrollTo(0, 0);
-    for (const s of [".surface-conversation", ".attention", ".live-strip"]) {
+    for (const s of [".surface-conversation", ".live-strip"]) {
       const el = document.querySelector<HTMLElement>(s);
       if (el !== null) el.scrollTop = 0;
     }
@@ -284,11 +285,10 @@ async function verticalFit(page: Page): Promise<void> {
       const el = document.querySelector(s);
       return el === null ? 0 : Math.round(el.getBoundingClientRect().height);
     };
-    const answer = document.querySelector("section[aria-label='Attention'] [data-card] button");
+    const answer = document.querySelector("[data-live-strip] [data-card] button");
     return {
       page: document.documentElement.scrollHeight - document.documentElement.clientHeight,
       heights: {
-        banner: height(".attention"),
         header: height(".surface-conversation > header"),
         conversation: scroll.clientHeight,
         strip: height(".live-strip"),
@@ -299,7 +299,7 @@ async function verticalFit(page: Page): Promise<void> {
       viewport: innerHeight,
       scroll: box(scroll)!,
       newest: box([...scroll.querySelectorAll("[data-lo]")].at(-1) ?? null),
-      banner: box(document.querySelector(".attention")),
+      strip: box(document.querySelector(".live-strip")),
       answer: box(answer),
       textarea: box(document.querySelector("form[aria-label='Composer'] textarea"))!,
       send: box(document.querySelector("form[aria-label='Composer'] button[type='submit']"))!,
@@ -320,7 +320,10 @@ async function verticalFit(page: Page): Promise<void> {
     inside("newest item", m.newest, m.scroll);
     inside("conversation", m.scroll, viewport);
   }
-  if (m.answer !== null) inside("Answer in terminal", m.answer, m.banner!);
+  if (m.answer !== null) {
+    inside("Answer", m.answer, m.strip!);
+    inside("Answer", m.answer, viewport);
+  }
 }
 
 const strip = (page: Page) => page.locator("[data-live-strip]");
@@ -345,12 +348,13 @@ test("vertical_fit_390 (card)", async ({ daemon, page }, info) => {
   await daemon.waitInputs(thread, (is) => is.some((i) => i.state === "queued"));
   await openThread(page, daemon, thread);
   await caughtUpWith(page, daemon, thread);
-  const banner = page.getByRole("region", { name: "Attention" });
-  await expect(banner.locator("[data-card]")).toHaveCount(1);
-  await expect(banner.locator("[data-card]").getByRole("button", { name: "Answer in terminal" })).toHaveCount(1);
-  await expect(banner.getByText("Awaiting an approval in the CLI")).toBeVisible();
+  const attention = strip(page).getByRole("region", { name: "Attention" });
+  await expect(attention.locator("[data-card]")).toHaveCount(1);
+  await expect(attention.locator("li").first()).toHaveAttribute("data-cause", "card");
+  await expect(attention.locator("[data-card]").getByRole("button", { name: "Answer" })).toHaveCount(1);
+  await expect(attention.getByText("Awaiting an approval in the CLI")).toHaveCount(0);
   await expect(strip(page).locator("summary")).toHaveText("Inputs: 1 active, 20 done");
-  await expect(strip(page).locator("section")).toBeVisible();
+  await expect(strip(page).locator("section[aria-labelledby='inputs-heading']")).toBeVisible();
   await composer(page).fill("draft\n".repeat(40));
   await verticalFit(page);
 });

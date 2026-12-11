@@ -4,7 +4,7 @@ mvp §4 row W2 (mvp:439, :481, :617, :632): PR 19, M1; extends `docs/design/w1-p
 
 ## 1. Scope
 
-**Adds** to `packages/web`: an IME-guarded composer, seven commands (§2.2), per-thread inputs, an attention banner, `raw_unknown` counts. **Daemon:** an additive `raw_unknown_count` in host and thread snapshots (D5); TypeScript and JSON Schema exports of `SpawnArgs`, `SpawnResult`, `ResumeArgs`, `ResumeResult`, `StopArgs`. No new endpoint (mvp:211).
+**Adds** to `packages/web`: an IME-guarded composer, seven commands (§2.2), per-thread inputs, attention notes in the live strip, `raw_unknown` counts. **Daemon:** an additive `raw_unknown_count` in host and thread snapshots (D5); TypeScript and JSON Schema exports of `SpawnArgs`, `SpawnResult`, `ResumeArgs`, `ResumeResult`, `StopArgs`. No new endpoint (mvp:211).
 
 **Leaves** the terminal view, key bar, approvals to T2 (mvp:440, :646); `close`, `task_set`, `mailbox_send`, `--assume-dead` to the CLI.
 
@@ -60,8 +60,9 @@ From the thread's own stream (F1):
 - `launch`: id, `exited` (`exit_reason` set), `death_confirmed`; from `ThreadSnapshot.launch` (sync.rs:222) and that id's launch events.
 - `inputs`: state, `reason`, `by`, `created_by`, preview. Snapshots give non-terminal inputs without reason or `by` (omitted until a transition); up to 20 terminal transitions observed by this copy.
 - `rawUnknown`: the snapshot's `raw_unknown_count` plus accepted forward envelopes of `kind` `raw_unknown` after its base (replays from 0). Host likewise.
+- `brief`: for the list row (`docs/design/w1-pwa.md` §2.5): the newer of the latest task summary and assistant text (200 characters; base64 content labelled, not shown) with its time, the seq and whole summary of the latest `task_set`, and the seq of the latest `user_message` (0 when none). Set per event; a snapshot seeds it from its `recent_events` in seq order and takes nothing else from them.
 
-### 2.4 Inputs, Banner, Counts
+### 2.4 Inputs, Attention, Counts
 
 | State | Shown | Actions |
 |---|---|---|
@@ -72,7 +73,7 @@ From the thread's own stream (F1):
 
 No resend (mvp:185); replies never change streamed state.
 
-**Banner**: a `<section aria-label="Attention">` (not a live region) of followed threads whose *valid* copy has causes (mvp:141-147) or `awaiting_approval` turn state, never host "last known" values. Actions match the current input id and state: `input_unconfirmed` → resolve; `input_gate_timeout` → Cancel, Mark ready; `session_start_timeout`, `startup_stall` → Stop; `resume_blocked` → the hint; `awaiting_approval` → none; each open card → its tool, "Answer in terminal", then a `tool_input` preview (`docs/design/t2-terminal.md` §2.5–§2.6). Each thread is named on one truncated line, `agent · <last segment of cwd>`, with the full path as its title. Entries follow `status_changed`, snapshots, unfollowing.
+**Attention**: in the selected thread's live strip, a `<section aria-label="Attention">` (not a live region) from the thread's *valid* copy only, never host "last known" values: each open card first (its tool, "Answer", then a `tool_input` preview; `docs/design/t2-terminal.md` §2.5–§2.6), then its causes (mvp:141-147), one note per cause, a cause that names an input showing a preview of that input's text (up to 60 characters) while the input is still in the copy, then `awaiting_approval` while no card is open. Notes carry no input action; the inputs below them do. `session_start_timeout`, `startup_stall`, `input_gate_timeout`, `resume_blocked` → "Actions in terminal" (the terminal surface's Mark ready, Stop, Resume); `input_gate_timeout` with the turn `unknown` → the one-more-Mark-ready hint; `resume_blocked` → the hint; `input_unconfirmed`, `awaiting_approval` → none. Entries follow `status_changed`, snapshots, unfollowing. Other threads' attention shows on their list rows (`docs/design/w1-pwa.md` §2.5).
 
 **Counts**: thread and host.
 
@@ -106,7 +107,7 @@ No resend (mvp:185); replies never change streamed state.
 | W2-5 | While a slot's outcome is unknown, it shall send nothing; not-done Retry shall repeat the bytes in-session; one command per gesture. | `commands.retry`, `commands.slots`; `send_outcome_unknown`, `send_not_done_retry`, `double_submit`, `retry_session` |
 | W2-6 | Stored input text shall equal the submitted value; drafts shall clear only per §2.1. | `send_intact`, `send_rejected_keeps_draft`, `draft_edit_during_send`, `oversize_no_post` |
 | W2-7 | Inputs shall render and act per §2.4. | `inputs.project`; `unconfirmed_resolve`, `gate_timeout_cancel` |
-| W2-8 | The banner shall show valid-copy causes and turn state only. | `attention.banner`; `gate_timeout_cancel` |
+| W2-8 | The live strip's attention shall show valid-copy causes and turn state only. | `attention.entries`; `gate_timeout_cancel` |
 | W2-9 | Counts shall be exact. | daemon `snapshot_raw_unknown_count`; `raw_unknown.count` |
 | W2-10 | Controls shall follow §2.2's availability, pinning, and replies. | `commands.map`; `ready_opens_gate`, `spawn_stop_resume`, `spawn_failed`, `stop_dialog_pins`, `command_401` |
 | W2-11 | Outside `live`, or without the current copy §2.2 requires, no command shall be sent; drafts shall be kept. | `commands.locked`; `offline_locks`, `catch_up_after_hello` |
@@ -119,4 +120,4 @@ No resend (mvp:185); replies never change streamed state.
 - **IME gaps**: CI synthesizes compositions; real IMEs are W2-1; Android, Phase 2.
 - **Token scope**: the owner token permits keys and attach (mvp:257), unused here.
 - **Ready misuse**: the prompt is attributed or `unconfirmed`, not resent (mvp:172).
-- **Limit, banner height**: the banner's height is capped at every width (lower under 48rem). The entries that precede a thread's permission card, its own other causes (for example several input gate timeouts) and the entries of threads listed before it, can fill that height, so "Answer in terminal" is reached by scrolling inside the banner.
+- **Limit, strip height**: the live strip's height is capped at every width (lower under 48rem) and scrolls by itself. Open cards come first, and when the thread's first card opens the strip scrolls to its top (focus stays where it was), so that card's "Answer" is in view; further cards, notes, and inputs are reached by scrolling inside the strip.

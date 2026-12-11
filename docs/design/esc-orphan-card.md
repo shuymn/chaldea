@@ -33,7 +33,7 @@ Claude sends no hook for Esc on its permission dialog (`fixtures/claude/2.1.331/
 - **PWA, Mark ready:**
   - The dialog lists the open cards, keeps the empty-composer warning, states the §5 risk and, with cards, that confirming closes them only in Chaldea, and sends the set; submit and Retry require it unchanged (empty for plain); a change closes it, as stated.
   - `card_open` says the cards changed or were unreadable: check, then Mark ready again.
-  - On `input_gate_timeout` with the turn `unknown`, the banner says one more Mark ready may be needed (SB14).
+  - On `input_gate_timeout` with the turn `unknown`, the live strip's note says one more Mark ready may be needed (SB14).
 - **Recovery** (the rescue skill states it):
   - Recommended: Esc as a card key (`chaldea key <t> escape --approval <c>`, or the PWA key bar): not gate-closing, so the released send can end `acked`.
   - A raw Esc is a human write after the turn start: the released send competes and ends `unconfirmed`, never resent; verify delivery, then `chaldea input resolve <id> --outcome delivered`.

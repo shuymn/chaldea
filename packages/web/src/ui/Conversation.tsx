@@ -13,7 +13,7 @@ import type { Ops } from "./ops";
 
 const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 
-function when(ts: string): string {
+export function when(ts: string): string {
   const d = new Date(ts);
   return Number.isNaN(d.getTime()) ? ts : time.format(d);
 }
@@ -256,6 +256,7 @@ export function ConversationSurface(props: {
   ops: Ops;
   onBack: () => void;
   onTerminal: () => void;
+  onAnswer: (approvalId: string, button: HTMLButtonElement) => void;
   terminalButton: Ref<HTMLButtonElement>;
   onOlder: () => void;
   onNewer: () => void;
@@ -290,7 +291,7 @@ export function ConversationSurface(props: {
         onLatest={props.onLatest}
         onRetry={props.onRetry}
       />
-      <LiveStrip state={state} cmds={cmds} thread={thread} ops={ops} />
+      <LiveStrip state={state} cmds={cmds} thread={thread} ops={ops} onAnswer={props.onAnswer} onTerminal={props.onTerminal} />
       <Composer state={state} cmds={cmds} thread={thread} ops={ops} />
     </div>
   );

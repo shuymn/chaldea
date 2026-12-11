@@ -2,7 +2,7 @@
 // Command outcomes stay reachable (docs/design/w2-composer.md §2.2): each outcome and each
 // refused send is announced through W1's `role="status"` region, once per notice, ahead of
 // the debounced event counter, and the latest stays visible in the status bar. Its text and
-// thread (agent, cwd, short id) are frozen when recorded. The banner renders
+// thread (agent, cwd, short id) are frozen when recorded. The live strip renders
 // `awaiting_approval` with no action (§2.4).
 
 import { act, cleanup, render, screen } from "@testing-library/react";
@@ -14,7 +14,7 @@ import { threadId } from "../sync/model/server";
 import { seeded } from "../sync/ops";
 import type { Sim } from "../sync/sim";
 import type { HostCopy, State } from "../sync/state";
-import { AttentionBanner } from "./AttentionBanner";
+import { LiveStrip } from "./LiveStrip";
 import type { Ops } from "./ops";
 import type { CmdInput } from "../commands/runner";
 import { StatusBar } from "./StatusBar";
@@ -72,7 +72,7 @@ describe("command visibility", () => {
     expect(announced()).toBe(shown());
   });
 
-  test("a background banner Ready's result is visible and announced", () => {
+  test("a background thread's Ready result is visible and announced", () => {
     const sim = live();
     let s = step(initialCmdState(), { type: "context", ctx: context(sim.state) });
     const view = render(<StatusBar state={sim.state} cmds={s} />);
@@ -258,13 +258,13 @@ describe("command visibility", () => {
     expect(announced()).toBe(shown());
   });
 
-  test("the banner renders awaiting_approval with no action", () => {
+  test("the live strip renders awaiting_approval with no action", () => {
     const sim = live();
     sim.server.status(T2, "turn", "awaiting_approval");
     sim.quiesce();
-    render(<AttentionBanner state={sim.state} cmds={initialCmdState()} ops={{} as Ops} />);
-    const banner = screen.getByRole("region", { name: "Attention" });
-    const entry = banner.querySelector('[data-cause="awaiting_approval"]');
+    render(<LiveStrip state={sim.state} cmds={initialCmdState()} thread={T2} ops={{} as Ops} onAnswer={() => {}} onTerminal={() => {}} />);
+    const attention = screen.getByRole("region", { name: "Attention" });
+    const entry = attention.querySelector('[data-cause="awaiting_approval"]');
     expect(entry?.textContent).toBe("Awaiting an approval in the CLI");
     expect(entry?.querySelectorAll("button")).toHaveLength(0);
   });

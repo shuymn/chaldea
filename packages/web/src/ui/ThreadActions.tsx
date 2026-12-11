@@ -23,7 +23,7 @@ type Pin = { readonly kind: "ready" | "stop"; readonly launch: string; readonly 
  * available now (and, for Ready, its open cards); the dialog closes when that launch stops
  * being the one available, or Ready's cards change.
  */
-export function useLaunchConfirm(state: State, thread: string, ops: Ops) {
+function useLaunchConfirm(state: State, thread: string, ops: Ops) {
   const [pin, setPin] = useState<Pin | null>(null);
   const stale =
     pin !== null &&
