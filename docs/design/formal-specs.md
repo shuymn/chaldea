@@ -124,7 +124,7 @@ All are checked by `pnpm run simulate` (§5). Each reads facts recorded where th
 | `taskOnlyByTaskSet` | the task axis changes only on `task_set` | CL-2 |
 | `gateEvidenceIsBound` | gate evidence is of the bound launch, after its binding | mvp §2.3, §2.9 |
 | `openGateEvidenceOfCurrentTurn` | an open gate rests on evidence of the current launch and turn, of a kind the launch's adapter and mode produce per `EVIDENCE_TABLE`, written out apart from the guard's `kindAllowed` | mvp §2.3, §2.7 |
-| `ackedHasCause` | an input is `acked` only through an attributable intake record or the owner resolving it as delivered | mvp §2.3 |
+| `ackedHasCause` | an input is `acked` only through an attributable intake record or an explicit resolution of it as delivered (owner or agent) | mvp §2.3 |
 | `cardKeysOnlyToOpenCards` | every card key the writer accepted came from a card open in the current launch | mvp §2.10 |
 | `interruptedOnlyForCodex` | `Interrupted` is fed only for a Codex launch | mvp §2.2, §2.7 |
 | `supervisorInputsAccepted` | the supervisor feeds the reducers only inputs they accept; `ReserveRefused` ends with a refused `Reserved` | — |

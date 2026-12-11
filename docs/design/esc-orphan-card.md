@@ -1,4 +1,4 @@
-# Esc Orphan Card: Owner Dismissal through `ready`
+# Esc Orphan Card: Dismissal through `ready`
 
 Claude sends no hook for Esc on its permission dialog (`fixtures/claude/2.1.331/README.md`; 2.1.332 live capture), so the card stays open, the turn `awaiting_approval`, and a plain `ready` is a no-op 200. Here `ready` refuses while a card is open; an explicit dismissal closes confirmed cards. Detail: `esc-orphan-card-impl-notes.md`.
 
@@ -14,7 +14,7 @@ Claude sends no hook for Esc on its permission dialog (`fixtures/claude/2.1.331/
 | E6 | Only the current launch's cards count. | Exit expires old cards. | Thread-wide cards. |
 | E7 | SB14 is unchanged: two starts with no end between, so the next `Stop` does not settle. | An Esc'd turn looks like a late `Stop`. | A synthetic end. |
 | E8 | C1 D15 is kept: an old call's late completion can mark a newer identical uncorrelated card `ran`; recovery is attach. | Claude's `PermissionRequest` has no correlating id. | Turn-ref matching now. |
-| E9 | Every adapter row behaves alike; the transcript's interrupt row stays unused. | `ready` is an owner assertion; nothing orders transcript rows against hooks. | Claude only; transcript ends now. |
+| E9 | Every adapter row behaves alike; the transcript's interrupt row stays unused. | `ready` is an explicit readiness assertion by its caller; nothing orders transcript rows against hooks. | Claude only; transcript ends now. |
 
 ## 2. Public contract
 
