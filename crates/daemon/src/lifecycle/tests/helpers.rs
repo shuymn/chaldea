@@ -831,7 +831,8 @@ fn stop_inside_step() {
 }
 
 /// Step 8 parked past the join end: the coordinator's recorded join end exactly 4 s after the
-/// stop, a bare exit 4–4.5 s after it, holding the lock, the record left, no verdict.
+/// stop, the bare exit decided 4–4.5 s after it (before its final log flush), holding the
+/// lock, the record left, no verdict.
 #[test]
 fn unjoined_startup_is_a_bare_exit() {
     if in_helper() {
@@ -851,12 +852,17 @@ fn unjoined_startup_is_a_bare_exit() {
             ctl.stop();
         });
         let seen = faults.clone();
+        let watched = faults.clone();
+        let flush_started = std::thread::spawn(move || {
+            assert!(wait_for(WAIT, || watched.final_flush.get().is_some()));
+            Instant::now()
+        });
         let r = run_process_with(cfg, Box::new(TestComponents::default()), faults);
+        let decided = flush_started.join().unwrap();
+        let stopped = seen.gate.get().unwrap().stopping().unwrap().cutoff - Budgets::DEFAULT.total;
         report(&format!(
             "since_stop_ms={} join_end_ns={}",
-            since_request(&seen, Budgets::DEFAULT.total)
-                .unwrap()
-                .as_millis(),
+            decided.duration_since(stopped).as_millis(),
             join_end_after_request(&seen, Budgets::DEFAULT.total)
                 .unwrap()
                 .as_nanos()
@@ -876,7 +882,7 @@ fn unjoined_startup_is_a_bare_exit() {
         JOIN_END_NS.to_string(),
         "{since}"
     );
-    // A watchdog on the wall clock: the exit follows the join's end.
+    // A watchdog on the wall clock: the exit is decided at the join's end.
     let ms: u64 = field(&since, "since_stop_ms").parse().unwrap();
     assert!((4000..=4500).contains(&ms), "{ms} ms");
     let v = h.expect("verdict", WAIT);
