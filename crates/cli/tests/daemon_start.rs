@@ -105,6 +105,26 @@ const READY_TIMEOUT: Duration = Duration::from_secs(15);
 /// no slowness of theirs reaches it, and only the test ends the command's wait.
 const HELD_DEADLINE: &str = "3600000";
 
+/// Waits (bounded) until the daemon of `dir` serves; when it does not, prints its `daemon.log`
+/// and what the OS reports about its pid while the directory still exists.
+fn serves(dir: &Path) -> bool {
+    if wait_for(|| matches!(discover(dir), Discovery::Serving(_))) {
+        return true;
+    }
+    let found = discover(dir);
+    let pid = match &found {
+        Discovery::Starting(r) | Discovery::Serving(r) | Discovery::Stopping(r) => Some(r.pid),
+        Discovery::NotRunning | Discovery::Unknown => None,
+    };
+    let log = std::fs::read_to_string(dir.join(names::LOG)).unwrap_or_else(|e| format!("({e})\n"));
+    eprintln!(
+        "the daemon of {} did not serve; discovery: {found:?}\ndaemon.log:\n{log}{}",
+        dir.display(),
+        pid.map(support::diagnose).unwrap_or_default()
+    );
+    false
+}
+
 /// Runs `daemon start [extra…]` to its exit (within 30 s): code, stdout, stderr.
 fn start(
     labels: &Labels,
@@ -580,10 +600,7 @@ fn timeout_after_15_s_leaves_child() {
         other => panic!("the child is gone: {other:?}"),
     };
     gate.release();
-    assert!(wait_for(|| matches!(
-        discover(&d.path),
-        Discovery::Serving(_)
-    )));
+    assert!(serves(&d.path));
     assert_eq!(serving(&d.path).pid, pid);
     stop(&labels, &d.path);
 }
@@ -609,10 +626,7 @@ fn late_child_serves() {
         "the child never reached step 1"
     );
     gate.release();
-    assert!(
-        wait_for(|| matches!(discover(&d.path), Discovery::Serving(_))),
-        "the late child did not serve"
-    );
+    assert!(serves(&d.path), "the late child did not serve");
     let r = serving(&d.path);
     assert_eq!(
         get_status(r.port.unwrap(), "/api/threads", Some(&token_of(&d.path))),
@@ -889,10 +903,7 @@ fn unconfirmed_winner_claims_no_holder() {
     );
     assert!(!err.contains("but did not report serving"), "{err}");
     gate.release();
-    assert!(wait_for(|| matches!(
-        discover(&d.path),
-        Discovery::Serving(_)
-    )));
+    assert!(serves(&d.path));
     stop(&labels, &d.path);
 }
 
