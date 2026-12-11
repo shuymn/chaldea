@@ -7,6 +7,7 @@ import type { Page } from "@playwright/test";
 import {
   clickRow,
   commandLine,
+  commandPosts,
   composer,
   type Daemon,
   expect,
@@ -14,6 +15,7 @@ import {
   openLink,
   openThread,
   REPLY_MS,
+  SILENCE_MS,
   sendButton,
   statusOf,
   test,
@@ -124,21 +126,50 @@ test("fold_load_older", async ({ daemon, page }) => {
   expect(Math.abs(after - at), `moved from ${at} to ${after}`).toBeLessThanOrEqual(1);
 });
 
-test("decision_fill", async ({ daemon, page }) => {
-  test.setTimeout(120_000);
+const R3 = "D-9c2e: 画面の下書きを承認しますか？ Options: approve: この下書きに合わせて画面を作る, revise: 直す点を返信に書く.";
+
+async function decisionCard(daemon: Daemon, page: Page) {
   const thread = await openGate(daemon);
-  const summary = "D-9c2e: 画面の下書きを承認しますか？ Options: approve: この下書きに合わせて画面を作る, revise: 直す点を返信に書く.";
-  await daemon.chaldea(["task", "set", "--thread", thread, "--summary", summary, "blocked"]);
+  await daemon.chaldea(["task", "set", "--thread", thread, "--summary", R3, "blocked"]);
+  const posts = commandPosts(page, "send");
   await openThread(page, daemon, thread);
   const card = windowHi(page).locator('[data-decision="D-9c2e"]');
   await expect(card).toBeVisible();
+  return { thread, posts, card };
+}
+
+test("decision_fill", async ({ daemon, page }) => {
+  test.setTimeout(120_000);
+  const { thread, posts, card } = await decisionCard(daemon, page);
   await expect(card.getByText("画面の下書きを承認しますか？")).toBeVisible();
   await card.getByRole("button", { name: "approve" }).click();
   await expect(composer(page)).toHaveValue("D-9c2e: approve");
+  await page.waitForTimeout(SILENCE_MS);
+  expect(posts).toEqual([]);
   expect(await daemon.inputs(thread)).toEqual([]);
   await sendButton(page).click();
   await expect(commandLine(page, `send:${thread}`)).toHaveAttribute("data-phase", "settled", { timeout: REPLY_MS });
+  expect(posts).toHaveLength(1);
+  expect(JSON.parse(posts[0]!).args.text).toBe("D-9c2e: approve");
   const [input] = await daemon.waitInputs(thread, (is) => is.length === 1);
   expect(input!.text).toBe("D-9c2e: approve");
   expect(input!.origin).toBe("pwa");
+});
+
+test("decision_fill_composing", async ({ daemon, page }) => {
+  test.setTimeout(120_000);
+  const { posts, card } = await decisionCard(daemon, page);
+  const approve = card.getByRole("button", { name: "approve" });
+  await composer(page).focus();
+  await composer(page).dispatchEvent("compositionstart", { data: "" });
+  await expect(approve).toBeDisabled();
+  await expect(card.locator("[data-decision-note]")).toHaveText("Finish composing in the message to fill an option.");
+  await approve.dispatchEvent("click");
+  await expect(composer(page)).toHaveValue("");
+  await composer(page).dispatchEvent("compositionend", { data: "" });
+  await expect(approve).toBeEnabled();
+  await approve.click();
+  await expect(composer(page)).toHaveValue("D-9c2e: approve");
+  await page.waitForTimeout(SILENCE_MS);
+  expect(posts).toEqual([]);
 });

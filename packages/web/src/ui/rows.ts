@@ -97,12 +97,11 @@ export function rowFacts(s: State, row: HostRow, view: RowView): RowFacts {
   };
 }
 
-/** The seq of the pending decision's report, when the thread copy knows it. */
-export function pendingReport(s: State, thread: string): number | null {
+export function pendingReportSeq(s: State, thread: string): number | null {
   const host = s.streams[HOST]?.copy;
   const row = host?.kind === "host" ? host.threads[thread] : undefined;
   if (row === undefined) return null;
   const f = rowFacts(s, row, rowView(s, row));
   const seq = f.copy?.brief.taskSeq ?? 0;
-  return seq > 0 && pendingDecision(f) ? seq : null;
+  return seq > 0 && groupOf(f).answer?.kind === "decision" ? seq : null;
 }

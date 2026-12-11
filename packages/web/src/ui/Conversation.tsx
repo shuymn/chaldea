@@ -7,11 +7,11 @@ import { type CmdState, draftOf } from "../commands/reducer";
 import { HOST, type State, threadStream } from "../sync/state";
 import { type Anchor, marks, restore } from "./anchor";
 import { Composer } from "./Composer";
-import { type Decision, fill, fillable, parseDecision } from "./decision";
+import { type Decision, draftIsEmptyOrFill, fill, parseDecision } from "./decision";
 import { foldSummary, type Item, toItems } from "./items";
 import { LiveStrip } from "./LiveStrip";
 import type { Ops } from "./ops";
-import { pendingReport } from "./rows";
+import { pendingReportSeq } from "./rows";
 
 const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 
@@ -83,10 +83,17 @@ function ItemView(props: { item: Exclude<Item, Fold> }) {
   }
 }
 
-function DecisionCard(props: { decision: Decision; draft: string; onFill: (text: string) => void }) {
-  const { decision: d, draft } = props;
+interface DraftFill {
+  readonly draft: string;
+  readonly composing: boolean;
+  readonly onFill: (text: string) => void;
+}
+
+function DecisionCard(props: { decision: Decision; fill: DraftFill }) {
+  const { decision: d } = props;
+  const { draft, composing } = props.fill;
   const id = useId();
-  const open = fillable(d, draft);
+  const open = !composing && draftIsEmptyOrFill(d, draft);
   return (
     <section className="rounded border border-current px-3 py-2" aria-labelledby={`${id}-q`} data-decision={d.id}>
       <p className="text-sm">
@@ -114,7 +121,9 @@ function DecisionCard(props: { decision: Decision; draft: string; onFill: (text:
               className="control"
               disabled={!open}
               aria-pressed={draft === text}
-              onClick={() => props.onFill(text)}
+              onClick={() => {
+                if (open) props.fill.onFill(text);
+              }}
             >
               {o.label}
             </button>
@@ -122,9 +131,11 @@ function DecisionCard(props: { decision: Decision; draft: string; onFill: (text:
         })}
       </div>
       <p id={`${id}-note`} className="text-sm" data-decision-note="">
-        {open
-          ? "Tapping an option fills the message below. Edit it, then send."
-          : "The message has your own text; clear it to fill an option."}
+        {composing
+          ? "Finish composing in the message to fill an option."
+          : open
+            ? "Tapping an option fills the message below. Edit it, then send."
+            : "The message has your own text; clear it to fill an option."}
       </p>
     </section>
   );
@@ -154,8 +165,7 @@ function ConversationLog(props: {
   onNewer: () => void;
   onLatest: () => void;
   onRetry: () => void;
-  draft: string;
-  onFill: (text: string) => void;
+  fill: DraftFill;
 }) {
   const { state, thread } = props;
   const stream = state.streams[threadStream(thread)];
@@ -163,9 +173,9 @@ function ConversationLog(props: {
   const w = state.window?.thread === thread ? state.window : null;
   const events = w?.events;
   const items = useMemo(() => (events === undefined ? [] : toItems(events)), [events]);
-  const report = pendingReport(state, thread);
+  const report = pendingReportSeq(state, thread);
   const card = useMemo(() => {
-    const item = items.find((i) => i.kind === "task" && i.lo === report);
+    const item = items.find((i) => i.kind === "task" && i.state === "blocked" && i.lo === report);
     const decision = item?.kind === "task" ? parseDecision(item.summary) : null;
     return item !== undefined && decision?.tappable ? { item, decision } : null;
   }, [items, report]);
@@ -270,7 +280,7 @@ function ConversationLog(props: {
                 {item.kind === "tools" ? (
                   <ToolFold item={item} open={opened.some((o) => isFold(item, o))} onToggle={(open) => toggle(item, open)} />
                 ) : item === card?.item ? (
-                  <DecisionCard decision={card.decision} draft={props.draft} onFill={props.onFill} />
+                  <DecisionCard decision={card.decision} fill={props.fill} />
                 ) : (
                   <ItemView item={item} />
                 )}
@@ -324,8 +334,15 @@ export function ConversationSurface(props: {
 }) {
   const { state, cmds, thread, ops } = props;
   const { title, sub, full } = threadTitle(state, thread);
+  const [composing, setComposing] = useState(false);
   return (
-    <div className="surface surface-conversation" data-surface="conversation">
+    <div
+      className="surface surface-conversation"
+      data-surface="conversation"
+      onCompositionStart={() => setComposing(true)}
+      onCompositionEnd={() => setComposing(false)}
+      onBlur={() => setComposing(false)}
+    >
       <header className="surface-header flex items-center gap-2 border-b border-neutral-300 px-3 py-2 dark:border-neutral-700">
         <button type="button" className="back-to-list control shrink-0" aria-label="Back to threads" onClick={props.onBack}>
           <span aria-hidden="true">‹</span>
@@ -349,8 +366,7 @@ export function ConversationSurface(props: {
         onNewer={props.onNewer}
         onLatest={props.onLatest}
         onRetry={props.onRetry}
-        draft={draftOf(cmds, thread).text}
-        onFill={(text) => ops.edit(thread, text)}
+        fill={{ draft: draftOf(cmds, thread).text, composing, onFill: (text) => ops.edit(thread, text) }}
       />
       <LiveStrip state={state} cmds={cmds} thread={thread} ops={ops} onAnswer={props.onAnswer} onTerminal={props.onTerminal} />
       <Composer state={state} cmds={cmds} thread={thread} ops={ops} />
