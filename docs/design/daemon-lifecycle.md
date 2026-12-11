@@ -461,7 +461,7 @@ Readers in flight get the time between the HTTP drain and `C` to return; the sto
 - **The daemon's exit reason** (`ExitReport::reason`), by precedence: `panic` (if `worst` or the cause says so) > `store_fatal` > the startup failure's reason (`state_dir`, `lock_io`, `already_running`, `parent_job`, `token_file`, `port_file`, `port_unavailable`, `store_open`, `internal`) > `lock_held_at_exit` (an otherwise clean stop that retains the lock, `HeldUntilExit`) > none. A signal or stop request is not a failure, whether it came before or after startup completed: a clean stop exits 0. `console_end` and `startup_unjoined` are set only by their own paths above. `FailReason` is exactly these tokens.
 - **The detached verdict reason**, sent only when `Started`'s startup outcome was not `Ok`: the exit reason if there is one, else `stopped` ("stopped before it became ready"). Either carries `port_saved=<n>` when step 13 had already committed a new port (§2.6). `stopped` is a verdict token only; the starter turns it into its own exit 1, while the daemon itself may exit 0.
 
-**Exit codes** (`ExitCode`, published; §8 D14). Only distinctions a caller acts on are codes; the reason is in the log and in the readiness line:
+**Exit codes** (`ExitCode`, published; §8 D14). Only distinctions a caller acts on are codes; the daemon attempts to log the reason, and a failure readiness line carries it when sent:
 
 | Code | Name | When |
 |---|---|---|
