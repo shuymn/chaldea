@@ -29,45 +29,45 @@ function Row(props: {
       ref={props.observe}
       data-thread={info.thread_id}
       data-group={line.group}
-      className="border-b border-neutral-300 dark:border-neutral-700"
+      className="row"
     >
       <button
         type="button"
         aria-current={selected ? "true" : undefined}
         onClick={() => props.onSelect(info.thread_id)}
-        className="block w-full px-3 py-2 text-start hover:bg-neutral-100 aria-[current=true]:bg-neutral-200 dark:hover:bg-neutral-800 dark:aria-[current=true]:bg-neutral-700"
+        className="row-main"
       >
-        <span className="flex flex-wrap items-baseline gap-x-2">
-          <span className="break-all font-semibold" dir="auto" title={info.name === null ? info.cwd : undefined}>
+        <span className="row-head">
+          <span className="row-title break-all font-semibold" dir="auto" title={info.name === null ? info.cwd : undefined}>
             {info.name !== null ? `@${info.name}` : sub}
           </span>
           {line.chip !== null && (
-            <span className="text-sm" data-chip={line.chip}>
+            <span className="chip" data-chip={line.chip}>
               {line.chip}
             </span>
           )}
-          {view.label && <span className="text-sm italic">{view.label}</span>}
+          {view.label && <span className="row-note italic">{view.label}</span>}
           {line.at !== null && (
-            <time className="ms-auto text-sm" dateTime={line.at}>
+            <time className="row-time ms-auto" dateTime={line.at}>
               {when(line.at)}
             </time>
           )}
         </span>
-        <span className="block break-words text-sm" dir="auto" data-line="">
+        <span className="row-line block break-words" dir="auto" data-line="">
           {line.line}
         </span>
         {info.name !== null && (
-          <span className="block truncate text-sm" dir="auto" title={info.cwd}>
+          <span className="row-sub block truncate" dir="auto" title={info.cwd}>
             {sub}
           </span>
         )}
-        {view.retrying && <span className="block text-sm italic">reads failing, retrying</span>}
+        {view.retrying && <span className="row-note block italic">reads failing, retrying</span>}
       </button>
       {answer !== null && (
-        <p className="px-3 pb-2">
+        <p className="row-answer">
           <button
             type="button"
-            className="control"
+            className="control control-waiting"
             data-answer=""
             onClick={(ev) =>
               answer.kind === "permission"
@@ -80,7 +80,7 @@ function Row(props: {
         </p>
       )}
       {view.error && (
-        <p className="flex flex-wrap items-center gap-2 px-3 pb-2 text-sm">
+        <p className="row-error">
           <span>{view.error.message}</span>
           <button type="button" className="control" onClick={props.onRetry}>
             Retry
@@ -177,17 +177,17 @@ export function ThreadList(props: {
   return (
     <nav ref={navRef} id="threads" aria-label="Threads" className="min-w-0">
       {rows.length === 0 ? (
-        <p className="px-3 py-2">No threads yet.</p>
+        <p className="list-empty">No threads yet.</p>
       ) : (
         GROUPS.map((g) => {
           const members = rows.filter((r) => r.line.group === g);
           if (members.length === 0) return null;
           return (
             <div key={g} data-group-list={g}>
-              <h2 className="px-3 pt-3 pb-1 text-sm font-semibold">
-                {HEADING[g]} <span className="font-normal">· {members.length}</span>
+              <h2 className="group-heading">
+                {HEADING[g]} <span>· {members.length}</span>
               </h2>
-              <ul>
+              <ul className="group-rows">
                 {members.map((r) => (
                   <Row
                     key={r.view.info.thread_id}

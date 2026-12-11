@@ -39,23 +39,23 @@ export function TerminalSurface(props: {
   const view = row === undefined || state.gone[thread] ? null : rowView(state, row);
   return (
     <div ref={props.surfaceRef} className="surface surface-terminal" data-surface="terminal">
-      <header className="surface-header flex items-center gap-2 border-b border-neutral-300 px-3 py-2 dark:border-neutral-700">
-        <button type="button" className="control shrink-0" aria-label="Back to conversation" onClick={props.onBack}>
+      <header className="surface-header">
+        <button type="button" className="control control-quiet shrink-0" aria-label="Back to conversation" onClick={props.onBack}>
           <span aria-hidden="true">‹</span>
         </button>
         <div className="me-auto min-w-0">
-          <h2 id="terminal-heading" tabIndex={-1} className="break-all text-lg font-semibold" dir="auto">
+          <h2 id="terminal-heading" tabIndex={-1} className="break-all text-base font-semibold" dir="auto">
             Terminal · {title}
           </h2>
           {view !== null && (
-            <p className="text-sm" data-axes="">
+            <p className="surface-sub" data-axes="">
               {label(view.process)} · {label(view.turn)} · task {label(view.task)}
               {view.label && <span className="ms-2 italic">{view.label}</span>}
             </p>
           )}
         </div>
       </header>
-      <div className="surface-scroll pt-2">
+      <div className="surface-scroll">
         <ThreadActions state={state} cmds={cmds} thread={thread} ops={ops} />
         <TerminalDisclosure
           thread={thread}
@@ -65,8 +65,8 @@ export function TerminalSurface(props: {
           answer={props.answer}
           onAnswered={props.onAnswered}
         />
-        <details className="pb-3" data-events="">
-          <summary className="px-3 font-semibold">Events</summary>
+        <details className="events pb-3" data-events="">
+          <summary>Events</summary>
           <Timeline
             state={state}
             onOlder={props.onOlder}

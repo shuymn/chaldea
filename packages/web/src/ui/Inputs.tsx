@@ -70,22 +70,22 @@ export function Inputs(props: { state: State; cmds: CmdState; thread: string; op
   if (copy === null || (copy.inputs.length === 0 && copy.done.length === 0)) return null;
   const rows = [...copy.inputs, ...[...copy.done].reverse()];
   return (
-    <section aria-labelledby="inputs-heading" className="px-3 pb-2">
-      <h3 id="inputs-heading" className="font-semibold">
+    <section aria-labelledby="inputs-heading" className="inputs">
+      <h3 id="inputs-heading">
         Inputs
       </h3>
       <ul>
         {rows.map((i) => {
           const reason = reasonText(i);
           return (
-            <li key={`${i.id}:${i.state}`} data-input={i.id} data-state={i.state} className="border-b border-neutral-300 py-1 dark:border-neutral-700">
-              <p className="flex flex-wrap items-center gap-x-2 text-sm">
+            <li key={`${i.id}:${i.state}`} data-input={i.id} data-state={i.state} className="input-row">
+              <p className="flex flex-wrap items-center gap-x-2">
                 <span className="font-semibold">{SHOWN[i.state]}</span>
                 {reason !== null && <span>({reason})</span>}
                 {i.by !== null && <span>by {i.by}</span>}
                 <span className="break-all">from {i.createdBy}</span>
               </p>
-              <p className="whitespace-pre-wrap break-all text-sm" dir="auto">
+              <p className="whitespace-pre-wrap break-all" dir="auto">
                 {preview(i.preview)}
               </p>
               <div className="flex flex-wrap items-center gap-2">
