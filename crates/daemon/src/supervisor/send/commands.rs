@@ -195,6 +195,7 @@ struct ReadyReq {
     command_id: CommandId,
     /// The cards a dismissal closes, sorted; `None` for a plain `ready`.
     dismiss: Option<Vec<ApprovalId>>,
+    by: Actor,
 }
 
 impl CommandHandler for ReadyHandler {
@@ -222,7 +223,7 @@ impl CommandHandler for ReadyHandler {
         let normalized = CanonicalJson::of(&a).map_err(|_| ApiError::bad_args())?;
         Ok(Prepared {
             normalized,
-            intent: Box::new(move |tx, _, ctx| {
+            intent: Box::new(move |tx, auth, ctx| {
                 let t = target(tx, a.thread_id)?;
                 let launch = ready_checks(tx, &t, a.expected_launch_id).map_err(refuse)?;
                 Ok(Intent::Pending(EffectRun::new(ReadyReq {
@@ -230,6 +231,7 @@ impl CommandHandler for ReadyHandler {
                     launch,
                     command_id: ctx.command_id(),
                     dismiss: a.dismiss_approval_ids,
+                    by: caller(auth),
                 })))
             }),
         })
@@ -334,7 +336,7 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
         Err(super::super::live::SessionError::Gone) => return done(ErrorCode::NoLiveLaunch),
     };
     let (thread, launch, cid) = (req.thread, req.launch, req.command_id);
-    let dismiss = req.dismiss;
+    let (dismiss, by) = (req.dismiss, req.by);
     let me = sl.clone();
     let job: JobOf<Result<(), ErrorCode>> = Arc::new(move |tx| {
         let Some(t) = tx.read().thread(thread)? else {
@@ -363,7 +365,7 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
             counted: mask,
         };
         if dismiss.is_some() {
-            dismissal_in(tx, &t, &open, basis, cid)?;
+            dismissal_in(tx, &t, &open, basis, cid, by)?;
         } else {
             readiness_in(
                 tx,
@@ -371,7 +373,7 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
                 &command_key(cid, 0),
                 ReadinessEvidence::OwnerAsserted,
                 basis,
-                Some(cid),
+                Some((cid, by)),
             )?;
         }
         Ok(Ok(()))

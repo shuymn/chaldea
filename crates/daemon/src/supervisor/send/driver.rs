@@ -468,7 +468,7 @@ async fn settle(sup: &Arc<Supervisor>, sl: &Arc<SendLaunch>, view: &View, now: I
 
 /// `readiness_observed` with its write basis (`position` = `last_started` over the row's
 /// counted classes, [`counted`]) and the `status_changed` the reducer returns; `command` names
-/// the command that recorded it (`ready`, by the human), else the daemon did.
+/// the command that recorded it (`ready`) and its caller, else the daemon did.
 ///
 /// # Errors
 ///
@@ -479,12 +479,11 @@ pub(crate) fn readiness_in(
     key: &IdempotencyKey,
     kind: ReadinessEvidence,
     basis: WriteBasis,
-    command: Option<chaldea_core::ids::CommandId>,
+    command: Option<(chaldea_core::ids::CommandId, chaldea_core::ids::Actor)>,
 ) -> Result<(), crate::store::JobError> {
-    let (source, by) = if command.is_some() {
-        (SourceKind::Command, chaldea_core::ids::Actor::Human)
-    } else {
-        (SourceKind::Daemon, chaldea_core::ids::Actor::Daemon)
+    let (source, by, command) = match command {
+        Some((cid, by)) => (SourceKind::Command, by, Some(cid)),
+        None => (SourceKind::Daemon, chaldea_core::ids::Actor::Daemon, None),
     };
     let mut job = ThreadJob::new(t.thread_id, t.agent, t.state.clone(), source, command);
     readiness_job(
@@ -501,7 +500,7 @@ pub(crate) fn readiness_in(
 
 /// A `ready` that dismisses `cards` (`docs/design/esc-orphan-card.md` E3): one
 /// `approval_resolved { superseded }` per card, keyed `command:<cid>:<1 + i>`, then
-/// `readiness_observed { owner_asserted, by: human }` and the `status_changed` of
+/// `readiness_observed { owner_asserted, by }` and the `status_changed` of
 /// `OwnerDismissedReady`, in one job.
 ///
 /// # Errors
@@ -513,6 +512,7 @@ pub(crate) fn dismissal_in(
     cards: &[chaldea_core::ids::ApprovalId],
     basis: WriteBasis,
     command: chaldea_core::ids::CommandId,
+    by: chaldea_core::ids::Actor,
 ) -> Result<(), crate::store::JobError> {
     use chaldea_core::payload::{ApprovalOutcome, ApprovalResolved};
     let launch = basis.launch_id;
@@ -538,7 +538,7 @@ pub(crate) fn dismissal_in(
         &super::super::events::command_key(command, 0),
         ReadinessEvidence::OwnerAsserted,
         basis,
-        chaldea_core::ids::Actor::Human,
+        by,
         &StateInput::OwnerDismissedReady,
     )?;
     job.flush(tx)?;
