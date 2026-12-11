@@ -724,13 +724,11 @@ input[type="checkbox"][switch] {
   border: 1px solid var(--color-line);
   border-radius: var(--radius-control);
   background: var(--color-surface-terminal);
-  scrollbar-color: var(--color-line-control) var(--color-surface-terminal);
+  scrollbar-color: auto;
 }
 .terminal-wrap[data-disconnected] {
-  --disconnected-bg: color-mix(in srgb, var(--color-surface-terminal) 60%, var(--color-surface));
   border-color: color-mix(in srgb, var(--color-line) 60%, var(--color-surface));
-  background: var(--disconnected-bg);
-  scrollbar-color: var(--color-line-control) var(--disconnected-bg);
+  background: color-mix(in srgb, var(--color-surface-terminal) 60%, var(--color-surface));
 }
 .terminal-wrap[data-disconnected] > .terminal-mount {
   opacity: 0.6;
