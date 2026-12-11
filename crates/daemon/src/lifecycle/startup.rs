@@ -128,6 +128,8 @@ pub(crate) struct StartupCtx {
 macro_rules! boundary {
     ($cx:expr, $st:ident, $n:expr) => {
         #[cfg(test)]
+        $cx.faults.step($n);
+        #[cfg(test)]
         if let Some(p) = $cx.faults.parked(super::faults::Point::Before($n)) {
             p.hold().await;
         }
