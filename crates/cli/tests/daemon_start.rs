@@ -118,6 +118,10 @@ fn serves(dir: &Path) -> bool {
         Discovery::NotRunning | Discovery::Unknown => None,
     };
     let found = discover(dir);
+    eprintln!(
+        "the daemon of {} did not serve; discovery: {found:?}",
+        dir.display()
+    );
     let log = log_tail(dir);
     let process = match identity(&found) {
         None => String::new(),
@@ -126,10 +130,7 @@ fn serves(dir: &Path) -> bool {
             format!("pid {pid}: not reported, the record no longer names that process\n")
         }
     };
-    eprintln!(
-        "the daemon of {} did not serve; discovery: {found:?}\ndaemon.log:\n{log}{process}",
-        dir.display()
-    );
+    eprintln!("daemon.log:\n{log}{process}");
     false
 }
 

@@ -502,14 +502,16 @@ impl Proc {
                 return s;
             }
             if Instant::now() >= end {
-                let state = diagnose(self.pid());
-                kill_and_reap(&mut self.child);
-                panic!(
-                    "pid {} did not exit within {within:?}; stdout:\n{}\nstderr:\n{}\n{state}",
+                let context = format!(
+                    "pid {} did not exit within {within:?}; stdout:\n{}\nstderr:\n{}",
                     self.pid(),
                     self.stdout(),
                     self.stderr()
                 );
+                eprintln!("{context}");
+                let state = diagnose(self.pid());
+                kill_and_reap(&mut self.child);
+                panic!("{context}\n{state}");
             }
             std::thread::sleep(POLL);
         }
