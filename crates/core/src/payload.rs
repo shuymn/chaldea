@@ -348,7 +348,8 @@ pub enum ReadinessEvidence {
     SessionStart,
     StopSettled,
     PostDecision,
-    /// `chaldea ready` by the owner, for the current bound launch only.
+    /// An explicit `chaldea ready`, for the current bound launch only; the event's `by` is
+    /// its caller.
     OwnerAsserted,
 }
 

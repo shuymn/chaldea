@@ -280,7 +280,7 @@ impl CommandEffect for ReadyHandler {
     }
 }
 
-/// `ready`'s effect (send §2.4 "Owner assertion"; `docs/design/esc-orphan-card.md`).
+/// `ready`'s effect (send §2.4 "Readiness assertion"; `docs/design/esc-orphan-card.md`).
 #[allow(
     clippy::too_many_lines,
     reason = "the assertion's checks, the dismissal's card fence, and its job in order"
