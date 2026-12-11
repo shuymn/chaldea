@@ -31,11 +31,11 @@ export function lastSegment(path: string): string {
   return path.split(/[\\/]/).findLast((s) => s !== "") ?? path;
 }
 
-function Body(props: { id?: string; text: { body: string | null; preview: boolean } }) {
+function Body(props: { id?: string; className?: string; text: { body: string | null; preview: boolean } }) {
   const { body, preview } = props.text;
   if (body === null) return null;
   return (
-    <p id={props.id} className="whitespace-pre-wrap break-words" dir="auto">
+    <p id={props.id} className={["whitespace-pre-wrap break-words", props.className].filter(Boolean).join(" ")} dir="auto">
       {body}
       {preview && <span className="ms-2 text-sm italic">preview</span>}
     </p>
@@ -53,9 +53,9 @@ function ItemView(props: { item: Exclude<Item, Fold> }) {
   switch (item.kind) {
     case "user":
       return (
-        <div className="msg-user ms-auto rounded border border-current px-3 py-2">
+        <div className="msg-user">
           <Body text={item.text} />
-          <p className="text-end text-sm">
+          <p className="msg-meta">
             <time dateTime={item.at}>{when(item.at)}</time>
           </p>
         </div>
@@ -64,13 +64,13 @@ function ItemView(props: { item: Exclude<Item, Fold> }) {
       return <Body text={item.text} />;
     case "task":
       return (
-        <p className="whitespace-pre-wrap break-words" dir="auto">
+        <p className="item-line item-task whitespace-pre-wrap break-words" dir="auto">
           <span className="font-semibold">Task {item.state}:</span> {item.summary}
         </p>
       );
     case "approval":
       return (
-        <p className="flex flex-wrap gap-x-2 text-sm">
+        <p className="item-line flex flex-wrap gap-x-2">
           <span>Permission requested:</span>
           <span className="font-semibold">{item.tool}</span>
           <code className="break-all" dir="auto">
@@ -79,7 +79,7 @@ function ItemView(props: { item: Exclude<Item, Fold> }) {
         </p>
       );
     case "exit":
-      return <p className="text-sm">Launch exited: {item.text}</p>;
+      return <p className="item-line">Launch exited: {item.text}</p>;
   }
 }
 
@@ -95,13 +95,13 @@ function DecisionCard(props: { decision: Decision; fill: DraftFill }) {
   const id = useId();
   const open = !composing && draftIsEmptyOrFill(d, draft);
   return (
-    <section className="rounded border border-current px-3 py-2" aria-labelledby={`${id}-q`} data-decision={d.id}>
-      <p className="text-sm">
-        <span className="font-semibold">Decision</span> {d.id}
+    <section className="decision-card" aria-labelledby={`${id}-q`} data-decision={d.id}>
+      <p className="decision-top">
+        <span className="chip">Decision</span> {d.id}
       </p>
-      <Body id={`${id}-q`} text={{ body: d.question, preview: false }} />
+      <Body id={`${id}-q`} className="decision-question" text={{ body: d.question, preview: false }} />
       {d.kind === "described" && (
-        <ul className="py-1 text-sm">
+        <ul className="decision-described">
           {d.options.map((o) => (
             <li key={o.text} className="break-words" dir="auto">
               {o.text}
@@ -109,7 +109,7 @@ function DecisionCard(props: { decision: Decision; fill: DraftFill }) {
           ))}
         </ul>
       )}
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Options" aria-describedby={`${id}-note`}>
+      <div className="decision-options" role="group" aria-label="Options" aria-describedby={`${id}-note`}>
         {d.options.map((o) => {
           const text = fill(d, o.label);
           return (
@@ -128,7 +128,7 @@ function DecisionCard(props: { decision: Decision; fill: DraftFill }) {
           );
         })}
       </div>
-      <p id={`${id}-note`} className="text-sm" data-decision-note="">
+      <p id={`${id}-note`} className="decision-note" data-decision-note="">
         {composing
           ? "Finish composing in the message to fill an option."
           : open
@@ -142,9 +142,9 @@ function DecisionCard(props: { decision: Decision; fill: DraftFill }) {
 function ToolFold(props: { item: Fold; open: boolean; onToggle: (open: boolean) => void }) {
   const { item } = props;
   return (
-    <details className="text-sm" open={props.open} onToggle={(e) => props.onToggle(e.currentTarget.open)}>
+    <details className="tool-fold" open={props.open} onToggle={(e) => props.onToggle(e.currentTarget.open)}>
       <summary>{foldSummary(item)}</summary>
-      <ol className="ps-4">
+      <ol>
         {item.entries.map((e) => (
           <li key={e.seq} data-lo={e.seq} data-hi={e.seq} data-entry="" className="py-1">
             <p className="font-semibold">{e.text.title}</p>
@@ -256,23 +256,23 @@ function ConversationLog(props: {
   const jump = w !== null && (!atEnd || !w.attached);
   return (
     <>
-      <div ref={scroller} className="conversation-scroll px-3" data-window-hi={last}>
+      <div ref={scroller} className="conversation-scroll" data-window-hi={last}>
         {errorAt === "top" && errorLine}
         {w !== null && (w.lo > 1 || w.pending?.purpose === "older") && (
-          <p className="py-2 text-center">
+          <p className="paging">
             <button type="button" className="control" disabled={!canOlder} onClick={() => page(props.onOlder)}>
               {w.pending?.purpose === "older" ? "Loading older…" : "Load older"}
             </button>
           </p>
         )}
         {w === null || (w.events.length === 0 && w.pending?.purpose === "tail") ? (
-          <p className="py-2">Loading the conversation…</p>
+          <p className="conversation-note">Loading the conversation…</p>
         ) : items.length === 0 ? (
-          <p className="py-2 text-sm">
+          <p className="conversation-note">
             {w.events.length === 0 ? "No messages yet." : "No messages in this part of the history; its events are in Events."}
           </p>
         ) : (
-          <ol className="flex flex-col gap-3 py-2">
+          <ol className="conversation-items">
             {items.map((item) => (
               <li key={item.key} data-lo={item.lo} data-hi={item.hi} data-item={item.kind} className="flex min-w-0 flex-col">
                 {item.kind === "tools" ? (
@@ -287,18 +287,18 @@ function ConversationLog(props: {
           </ol>
         )}
         {w !== null && (canNewer || w.pending?.purpose === "newer") && (
-          <p className="py-2 text-center">
+          <p className="paging">
             <button type="button" className="control" disabled={!canNewer} onClick={() => page(props.onNewer)}>
               {w.pending?.purpose === "newer" ? "Loading newer…" : "Load newer"}
             </button>
           </p>
         )}
         {errorAt === "bottom" && errorLine}
-        {w !== null && !w.attached && <p className="pb-2 text-sm">Showing older history; live events are not added here.</p>}
+        {w !== null && !w.attached && <p className="conversation-note">Showing older history; live events are not added here.</p>}
         <div ref={end} className="h-px" />
       </div>
       {jump && (
-        <p className="flex justify-end px-3 py-1">
+        <p className="jump">
           <button
             type="button"
             className="control"
@@ -341,15 +341,15 @@ export function ConversationSurface(props: {
       onCompositionEnd={() => setComposing(false)}
       onBlur={() => setComposing(false)}
     >
-      <header className="surface-header flex items-center gap-2 border-b border-neutral-300 px-3 py-2 dark:border-neutral-700">
-        <button type="button" className="back-to-list control shrink-0" aria-label="Back to threads" onClick={props.onBack}>
+      <header className="surface-header">
+        <button type="button" className="back-to-list control control-quiet shrink-0" aria-label="Back to threads" onClick={props.onBack}>
           <span aria-hidden="true">‹</span>
         </button>
         <div className="me-auto min-w-0">
           <h2 id="conversation-heading" tabIndex={-1} className="truncate text-lg font-semibold" dir="auto" title={title}>
             {title}
           </h2>
-          <p className="truncate text-sm" dir="auto" title={full}>
+          <p className="surface-sub truncate" dir="auto" title={full}>
             {sub}
           </p>
         </div>

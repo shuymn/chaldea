@@ -33,7 +33,7 @@ export function Composer(props: { state: State; cmds: CmdState; thread: string; 
   return (
     <form
       ref={form}
-      className="composer flex flex-col gap-2 px-3 pb-3"
+      className="composer"
       aria-label="Composer"
       onSubmit={(e) => {
         e.preventDefault();
@@ -42,7 +42,7 @@ export function Composer(props: { state: State; cmds: CmdState; thread: string; 
         ops.send(thread);
       }}
     >
-      <label id={`${id}-label`} htmlFor={`${id}-text`} className="font-semibold">
+      <label id={`${id}-label`} htmlFor={`${id}-text`} className="composer-label">
         Message
       </label>
       <textarea
@@ -83,16 +83,16 @@ export function Composer(props: { state: State; cmds: CmdState; thread: string; 
           }
         }}
       />
-      <p id={`${id}-hint`} className="text-sm">
+      <p id={`${id}-hint`} className="composer-hint">
         {lock ?? "Enter sends on a desktop pointer, Ctrl or Cmd+Enter anywhere; Shift+Enter adds a line."}
       </p>
       {invalid !== undefined && (
-        <p id={`${id}-error`} className="text-sm font-semibold">
+        <p id={`${id}-error`} className="composer-error">
           {INVALID_TEXT[invalid]}
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <button type="submit" className="control" disabled={!sendable}>
+      <div className="composer-actions">
+        <button type="submit" className="control control-primary" disabled={!sendable}>
           Send
         </button>
       </div>

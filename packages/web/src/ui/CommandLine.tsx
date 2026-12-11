@@ -70,7 +70,7 @@ export function ConfirmDialog(props: {
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      className="confirm m-auto max-w-[min(32rem,calc(100vw-2rem))] rounded border border-current bg-[Canvas] p-4 text-[CanvasText]"
+      className="confirm m-auto max-w-[min(32rem,calc(100vw-2rem))] p-4"
       onClose={props.onClose}
     >
       <h2 ref={heading} id={titleId} tabIndex={-1} className="mb-2 text-lg font-semibold">
