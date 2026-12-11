@@ -251,7 +251,12 @@ impl Running {
             self.log.text(),
             self.faults.steps_since(self.started)
         );
-        assert!(!self.is_finished(), "ended: {}", self.log.text());
+        assert!(
+            !self.is_finished(),
+            "ended: {}\nsteps: {}",
+            self.log.text(),
+            self.faults.steps_since(self.started)
+        );
         *self.faults.port.get().unwrap()
     }
 

@@ -282,9 +282,15 @@ impl Faults {
         lock(&self.steps).push((n, Instant::now()));
     }
 
-    /// The step boundaries reached at or after `since`, as offsets from it.
+    /// The step boundaries reached at or after `since`, as offsets from it; read without
+    /// waiting, so a run stuck while recording one cannot hold its reader.
     pub(crate) fn steps_since(&self, since: Instant) -> String {
-        lock(&self.steps)
+        let steps = match self.steps.try_lock() {
+            Ok(g) => g,
+            Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return "unavailable".to_owned(),
+        };
+        steps
             .iter()
             .filter(|(_, t)| *t >= since)
             .map(|(n, t)| format!("{n}@{}ms", t.saturating_duration_since(since).as_millis()))
