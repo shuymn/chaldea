@@ -4,10 +4,10 @@ Companion to `o1-orchestration.md`: where the code goes, the bounds, and what th
 
 ## What already exists
 
-- **Grants:** `crates/core/src/auth.rs` `grant` has the agent column (`ChildrenOfSelf`, `SelfAndDirectChildren`, `ParentAndChildren`); `may_act_on_thread` evaluates them. `MVP_COMMANDS` lists `task_set` and `mailbox_send`; with no handler registered the guard answers `501 not_implemented` (O1 registers `task_set` only; `mailbox_send` stays 501, deferred) (`crates/daemon/src/http/guard.rs`, step 8).
+- **Grants:** `crates/core/src/auth.rs` `grant` has the agent column: `All` for every read and thread command except `Key` and `Attach`, `ParentAndChildren` for the deferred mailbox. `MVP_COMMANDS` lists `task_set` and `mailbox_send`; with no handler registered the guard answers `501 not_implemented` (O1 registers `task_set` only; `mailbox_send` stays 501, deferred) (`crates/daemon/src/http/guard.rs`, step 8).
 - **Agent token check:** `crates/daemon/src/http/auth.rs` `verify_hash_in` accepts an agent token only while its launch is the thread's current one and has no exit reason. Restart revokes `TokenSelector::LaunchScoped` (`supervisor/restart.rs`), `close` revokes `TokenSelector::Thread` (`supervisor/commands.rs` `close_launch`).
-- **Spawn by an agent:** `SpawnHandler::prepare` (`supervisor/commands.rs`) sets the parent from `Grant::ChildrenOfSelf`; `caller()` maps an agent token to `Actor::Thread`.
-- **Store:** `task_set` with its paired `status_changed(TaskState)` check (`store/write_tx.rs`); `worktree_changed` projected into `proj_worktrees` (`store/project.rs`, an upsert); `GET /api/worktrees` and its scope (`http/sync_api.rs`, `http/scope.rs`).
+- **Spawn by an agent:** `SpawnHandler::prepare` (`supervisor/commands.rs`) sets the parent to an agent token's thread; `caller()` maps an agent token to `Actor::Thread`.
+- **Store:** `task_set` with its paired `status_changed(TaskState)` check (`store/write_tx.rs`); `worktree_changed` projected into `proj_worktrees` (`store/project.rs`, an upsert); `GET /api/worktrees` (`http/sync_api.rs`).
 - **Reservation guard:** the resume branch of `reservation_job` (`supervisor/ops.rs`) refuses a previous launch's worktree that is not `active` or `released`.
 - **Git child:** `supervisor/workspace.rs` `common_dir` runs git through `TrackedChild::spawn` (spawn lock, admission, deadline), `no_console_window`, and the `GIT_LOCAL_ENV` scrub, inside the single `GitSlot` lease that shutdown's `git_step` (`supervisor/components.rs`) kills and reaps.
 - **`wait`:** `crates/cli/src/agent_cmd.rs` `Client::wait` decides `Until` on `ThreadSummary`, which carries `task_state`. `COMMAND_CUTOFF` is 60 s.
@@ -40,7 +40,7 @@ Companion to `o1-orchestration.md`: where the code goes, the bounds, and what th
 ## Test setup
 
 - **O1-C1 `agent_token_lifetime`:** a FakeCli spawn whose child prints its env. A pause hook after the reservation commit and before PTY creation reads the `tokens` row (thread, launch). The token works for `task set`; after the launch exits (before `close`) it gets 401; after a `resume` makes a new launch current, the old token gets 401 and the new one works; after `close`, and in a run after a restart, rows have `revoked_at`. A refused `resume` (`launch_changed`) adds no `tokens` row.
-- **O1-C2 `task_set_scope`:** owner spawns A; A's token spawns B; B's spawns C. C on C and B on C accepted; A on C 403 (A reads C under self+); an unrelated thread's token on C 404; nothing appended on either refusal.
+- **O1-C2 `task_set_scope`:** owner spawns A; A's token spawns B; B's spawns C; the owner spawns D. C, B, A, and D on C each accepted.
 - **Worktree tests** use real `git` in a temporary repository; Windows CI runs them under the runner's temporary state directory.
 - **Pause hooks:** one before step 3 (O1-C4 reads the committed `creating` row there), one between step 3 and step 4, and one after the reservation commit before PTY creation (O1-C1).
 - **O1-C5 `worktree_crash_after_add`:** a daemon process stopped by a real exit at the hook between step 3 and step 4 (or the launch op aborted and joined there, so it cannot continue); a new daemon on the same store shows the record `uncertain`, with the checkout, its files, and the branch intact.
