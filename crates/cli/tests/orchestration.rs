@@ -10,6 +10,10 @@
 //!
 //! R2-C7 `name_addressing_respects_grant` (`docs/design/r2-role-tag.md` D4): `@<name>`
 //! through the real list route, for the owner and for a launched agent's token.
+//!
+//! R2-C6 `role_continue_by_agent` (`docs/design/r2-role-tag.md` D3, D4, D6): `role-continue`
+//! run by a launched agent starts and continues a role as its child, and a name whose only
+//! thread is outside its grant reads as unknown.
 
 mod support;
 
@@ -60,6 +64,11 @@ fn main() {
         Case {
             name: "prompt_file_first",
             run: prompt_file_first,
+        },
+        #[cfg(unix)]
+        Case {
+            name: "role_continue_by_agent",
+            run: role_continue_by_agent,
         },
     ]);
 }
@@ -705,6 +714,166 @@ fn name_addressing_respects_grant() {
     for t in [&named, &other] {
         let (code, _, err) = agent(&labels, &d.path, &["stop", t]);
         assert_eq!(code, 0, "{err}");
+    }
+    assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
+}
+
+/// The token a launched [`ENV_SAVER`] saved for thread `t` under `saved`.
+fn saved_token(saved: &Path, t: &str) -> String {
+    let file = saved.join(t);
+    let start = std::time::Instant::now();
+    while !file.exists() {
+        assert!(start.elapsed() < WAIT, "the launched agent saved no token");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    std::fs::read_to_string(&file).unwrap()
+}
+
+/// R2-C6 `role_continue_by_agent`: the parent's agent runs `role-continue` with only its
+/// launch environment. A name whose only thread is the owner's (outside its grant) reads as
+/// unknown: without flags it asks for them and spawns nothing; with flags the spawn is
+/// refused `name_active` while that thread is live and starts the agent's child once it
+/// ended. A role the agent started continues from its own thread's agent and path.
+#[cfg(unix)]
+fn role_continue_by_agent() {
+    use support::role::{exact, require, skill_dir};
+
+    require("jq");
+    let labels = Labels::new();
+    let d = state();
+    let cwd = tempfile::tempdir().unwrap();
+    let cwd_s = cwd.path().to_string_lossy().into_owned();
+    let saved = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_chaldea"), bin.path().join("chaldea")).unwrap();
+    let argv = vec![
+        std::env::current_exe()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned(),
+        ENV_SAVER.to_owned(),
+        saved.path().to_string_lossy().into_owned(),
+    ];
+    let json = serde_json::to_string(&argv).unwrap();
+    let mut daemon = Proc::spawn(&mut cmd(
+        &labels,
+        &d.path,
+        &["daemon", "run"],
+        &[(AGENT_PROGRAM, OsStr::new(&json))],
+    ));
+    let port = daemon.serving();
+    let owner = |args: &[&str]| {
+        let (code, v, err) = agent(&labels, &d.path, args);
+        assert_eq!(code, 0, "{args:?}: {err}");
+        v
+    };
+    let spawn_args = |name: Option<&str>| {
+        let mut a = vec!["spawn", "--agent", "codex", "--cwd", cwd_s.as_str()];
+        if let Some(n) = name {
+            a.extend(["--name", n]);
+        }
+        a.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
+    let spawn = |name: Option<&str>| {
+        let a = spawn_args(name);
+        let a: Vec<&str> = a.iter().map(String::as_str).collect();
+        owner(&a)["thread_id"].as_str().unwrap().to_owned()
+    };
+    let parent = spawn(None);
+    let outside = spawn(Some("outside"));
+    let token = saved_token(saved.path(), &parent);
+    let path = std::env::join_paths([bin.path().to_owned(), skill_dir()].into_iter().chain(
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
+    ))
+    .unwrap();
+    let url = format!("http://127.0.0.1:{port}");
+    let run = |args: &[&str]| {
+        let mut c = std::process::Command::new("sh");
+        c.arg(skill_dir().join("role-continue"))
+            .args(args)
+            .env("PATH", &path)
+            .env("CHALDEA_AGENT_TOKEN", &token)
+            .env("CHALDEA_URL", &url)
+            .env("CHALDEA_THREAD_ID", &parent)
+            .env_remove(chaldea_daemon::lifecycle::STATE_DIR_ENV)
+            .stdin(std::process::Stdio::null());
+        exact(&mut c)
+    };
+    let started = |out: &str, err: &str| -> String {
+        let v: Value = serde_json::from_str(out.trim()).unwrap_or_else(|e| panic!("{e}: {out}"));
+        assert_eq!(v["outcome"], "started", "{v}");
+        let t = v["thread_id"].as_str().unwrap().to_owned();
+        assert_eq!(
+            err,
+            format!(
+                "chaldea wait {t} --until task --input {}\n",
+                v["input_id"].as_str().unwrap()
+            )
+        );
+        t
+    };
+    let unknown =
+        "role-continue: the agent and path of outside are unknown: pass --agent and --cwd\n";
+    let flags = ["--agent", "codex", "--cwd", cwd_s.as_str()];
+    let with_flags = |name: &'static str| {
+        let mut a = vec![name];
+        a.extend(flags);
+        a
+    };
+
+    // The owner's live `outside`: unknown to the agent.
+    assert_eq!(run(&["outside"]), (1, String::new(), unknown.to_owned()));
+    let (code, out, err) = run(&with_flags("outside"));
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(err.contains("name_active"), "{err}");
+
+    // A first start by the agent: its child, named.
+    let (code, out, err) = run(&with_flags("mine"));
+    assert_eq!(code, 0, "{err}");
+    let mine = started(&out, &err);
+    let v = owner(&["inspect", &mine, "--json"]);
+    assert_eq!(v["snapshot"]["thread"]["name"], "mine", "{v}");
+    assert_eq!(
+        v["snapshot"]["thread"]["parent_thread_id"],
+        parent.as_str(),
+        "{v}"
+    );
+    let (code, out, err) = run(&["mine"]);
+    assert_eq!((code, out.as_str()), (1, ""), "{err}");
+    assert!(err.contains(&format!("mine is running as {mine}")), "{err}");
+
+    // Ended: the name alone continues it from the child's agent and path.
+    let v = owner(&["stop", &mine]);
+    assert_eq!(v["death_confirmed"], true, "{v}");
+    let (code, out, err) = run(&["mine"]);
+    assert_eq!(code, 0, "{err}");
+    let mine2 = started(&out, &err);
+    assert_ne!(mine2, mine);
+    let v = owner(&["inspect", &mine2, "--json"]);
+    assert_eq!(
+        v["snapshot"]["thread"]["parent_thread_id"],
+        parent.as_str(),
+        "{v}"
+    );
+    assert_eq!(v["snapshot"]["thread"]["cwd"], cwd_s.as_str(), "{v}");
+
+    // The owner's `outside` ended: still unknown without flags; with them, the agent's child.
+    let v = owner(&["stop", &outside]);
+    assert_eq!(v["death_confirmed"], true, "{v}");
+    assert_eq!(run(&["outside"]), (1, String::new(), unknown.to_owned()));
+    let (code, out, err) = run(&with_flags("outside"));
+    assert_eq!(code, 0, "{err}");
+    let outside2 = started(&out, &err);
+    let v = owner(&["inspect", &outside2, "--json"]);
+    assert_eq!(v["snapshot"]["thread"]["name"], "outside", "{v}");
+    assert_eq!(
+        v["snapshot"]["thread"]["parent_thread_id"],
+        parent.as_str(),
+        "{v}"
+    );
+
+    for t in [&mine2, &outside2, &parent] {
+        owner(&["stop", t]);
     }
     assert_eq!(daemon.stop_and_wait(&d.path), 0, "{}", daemon.stderr());
 }
