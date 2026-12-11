@@ -1,6 +1,5 @@
 // The conversation's scroll (docs/design/w1-pwa.md §2.5): the end on open and on arrivals,
-// "Jump to latest", and the reading position across "Load older"; the pending decision's
-// option fill (docs/design/w2-composer.md §2.1).
+// "Jump to latest", and the reading position across "Load older".
 
 import type { Page } from "@playwright/test";
 
@@ -22,6 +21,7 @@ import {
   untilShown,
   windowHi,
 } from "./harness";
+import { R3 } from "../src/ui/decisionFixture";
 import { holdRequests } from "./terminal";
 
 async function reports(daemon: Daemon, thread: string, n: number, from = 0): Promise<number> {
@@ -125,8 +125,6 @@ test("fold_load_older", async ({ daemon, page }) => {
   const after = (await offsetOf(page, read, "[data-entry]"))!;
   expect(Math.abs(after - at), `moved from ${at} to ${after}`).toBeLessThanOrEqual(1);
 });
-
-const R3 = "D-9c2e: 画面の下書きを承認しますか？ Options: approve: この下書きに合わせて画面を作る, revise: 直す点を返信に書く.";
 
 async function decisionCard(daemon: Daemon, page: Page) {
   const thread = await openGate(daemon);

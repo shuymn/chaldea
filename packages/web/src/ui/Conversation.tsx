@@ -31,11 +31,11 @@ export function lastSegment(path: string): string {
   return path.split(/[\\/]/).findLast((s) => s !== "") ?? path;
 }
 
-function Body(props: { text: { body: string | null; preview: boolean } }) {
+function Body(props: { id?: string; text: { body: string | null; preview: boolean } }) {
   const { body, preview } = props.text;
   if (body === null) return null;
   return (
-    <p className="whitespace-pre-wrap break-words" dir="auto">
+    <p id={props.id} className="whitespace-pre-wrap break-words" dir="auto">
       {body}
       {preview && <span className="ms-2 text-sm italic">preview</span>}
     </p>
@@ -99,10 +99,8 @@ function DecisionCard(props: { decision: Decision; fill: DraftFill }) {
       <p className="text-sm">
         <span className="font-semibold">Decision</span> {d.id}
       </p>
-      <p id={`${id}-q`} className="whitespace-pre-wrap break-words" dir="auto">
-        {d.question}
-      </p>
-      {d.options.some((o) => o.text !== o.label) && (
+      <Body id={`${id}-q`} text={{ body: d.question, preview: false }} />
+      {d.kind === "described" && (
         <ul className="py-1 text-sm">
           {d.options.map((o) => (
             <li key={o.text} className="break-words" dir="auto">

@@ -7,6 +7,7 @@ export interface Decision {
   readonly id: string;
   readonly question: string;
   readonly options: readonly DecisionOption[];
+  readonly kind: "bare" | "described" | "mixed";
   readonly tappable: boolean;
 }
 
@@ -20,11 +21,10 @@ export function parseDecision(summary: string): Decision | null {
   const options = list.split(", ").map((text) => ({ label: text.split(LABEL_END, 1)[0] ?? "", text }));
   const labels = options.map((o) => o.label);
   const described = options.filter((o) => o.label !== o.text).length;
+  const kind = described === 0 ? "bare" : described === options.length ? "described" : "mixed";
   const tappable =
-    labels.every((l) => l !== "" && !/[\s/,]/.test(l)) &&
-    new Set(labels).size === labels.length &&
-    (described === 0 || described === options.length);
-  return { id, question, options, tappable };
+    labels.every((l) => l !== "" && !/[\s/,]/.test(l)) && new Set(labels).size === labels.length && kind !== "mixed";
+  return { id, question, options, kind, tappable };
 }
 
 export const fill = (d: Decision, label: string): string => `${d.id}: ${label}`;

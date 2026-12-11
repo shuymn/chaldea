@@ -15,12 +15,11 @@ import { threadCopy, threadStream } from "../sync/state";
 import { App } from "./App";
 import { harness, running, T } from "./commandFixture";
 import { parseDecision } from "./decision";
+import { R3 } from "./decisionFixture";
 
 vi.mock("../terminal/TerminalView", () => ({ default: () => <p>view</p> }));
 
 afterEach(cleanup);
-
-const R3 = "D-9c2e: 画面の下書きを承認しますか？ Options: approve: この下書きに合わせて画面を作る, revise: 直す点を返信に書く.";
 
 type Parsed = { id: string; question: string; labels: string[]; tappable: boolean } | null;
 
