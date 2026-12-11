@@ -76,6 +76,11 @@ pub trait HookDecoder: Send + Sync + 'static {
     fn subagent_tool(&self, _hook: &AcceptedHook<'_>) -> bool {
         false
     }
+
+    /// The turn id `hook` carries (send §2.4 "Joined starts"); `None` on rows without one.
+    fn turn_id(&self, _hook: &AcceptedHook<'_>) -> Option<Arc<str>> {
+        None
+    }
 }
 
 /// The decoder of each agent (send §2.5 "Decoder seam"); a test may pass one decoder for all.
@@ -426,6 +431,10 @@ impl HookAdapter for SupervisorHooks {
                     .attributable
                     .then(|| a.matched.as_ref().map(|x| x.input_id))
                     .flatten();
+                let turn = decoder.turn_id(hook);
+                let anchor = facts
+                    .filter(|f| turn.is_some() && acked.is_some() && !f.human_running)
+                    .map(|f| [f.at(OriginClass::Input), f.at(OriginClass::Human)]);
                 ev.push_full(
                     "prompt",
                     TypedEvent::UserMessage(UserMessage {
@@ -452,7 +461,7 @@ impl HookAdapter for SupervisorHooks {
                     ev.apply("prompt", &StateInput::PromptSubmitted);
                     ev.close_cards(tx, thread)?;
                 }
-                TurnMark::Start
+                TurnMark::Start { turn, anchor }
             }
             HookFact::Stop => {
                 if !stale {
@@ -473,14 +482,20 @@ impl HookAdapter for SupervisorHooks {
                         .is_some_and(|r| r.state == InputState::Acked && r.ack_seq.is_some()),
                     _ => false,
                 };
-                TurnMark::End { settle }
+                TurnMark::End {
+                    settle,
+                    turn: decoder.turn_id(hook),
+                }
             }
             HookFact::Interrupt => {
                 if !stale {
                     ev.apply("interrupt", &StateInput::Interrupted);
                     ev.close_cards(tx, thread)?;
                 }
-                TurnMark::End { settle: false }
+                TurnMark::End {
+                    settle: false,
+                    turn: None,
+                }
             }
             HookFact::CardOpened {
                 tool_name,

@@ -271,7 +271,7 @@ fn end_mark(rig: &SRig, live: &Live, o: u64, settle: bool) {
     let sl = rig.sl(live);
     let log = &sl.state().log.0;
     assert!(
-        matches!(log.get(&o), Some((TurnMark::End { settle: s }, _)) if *s == settle),
+        matches!(log.get(&o), Some((TurnMark::End { settle: s, .. }, _)) if *s == settle),
         "{log:?}"
     );
 }

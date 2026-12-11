@@ -1,0 +1,34 @@
+{
+  "fact": {
+    "card_evidence": {
+      "tool_name": "Bash",
+      "tool_input": {
+        "command": "sleep 5",
+        "description": "Sleep 5 seconds (2 of 8)"
+      },
+      "tool_use_id": "toolu_01MV1a5fwZFQt29kmcjfS5FE"
+    }
+  },
+  "events": [
+    {
+      "kind": "tool_activity",
+      "phase": "completed",
+      "tool_name": "Bash",
+      "tool_use_id": "toolu_01MV1a5fwZFQt29kmcjfS5FE",
+      "turn_ref": "92002b60-32cd-4e7a-9ffd-87abcb7f751a",
+      "input": {
+        "command": "sleep 5",
+        "description": "Sleep 5 seconds (2 of 8)"
+      },
+      "output": {
+        "stdout": "",
+        "stderr": "",
+        "interrupted": false,
+        "isImage": false,
+        "noOutputExpected": false
+      }
+    }
+  ],
+  "subagent_tool": false,
+  "route": "interpret"
+}

@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "Capture test, follow exactly. 1) Start `sleep 10` with the Bash tool using run_in_background: true. 2) Then run `sleep 5` in the foreground with Bash, as 8 separate Bash calls one after another (not in parallel, not combined). 3) Then reply with the single word done. Do nothing else."
+    }
+  },
+  "events": [],
+  "sent": "Capture test, follow exactly. 1) Start `sleep 10` with the Bash tool using run_in_background: true. 2) Then run `sleep 5` in the foreground with Bash, as 8 separate Bash calls one after another (not in parallel, not combined). 3) Then reply with the single word done. Do nothing else.\n",
+  "expected_prompt": "Capture test, follow exactly. 1) Start `sleep 10` with the Bash tool using run_in_background: true. 2) Then run `sleep 5` in the foreground with Bash, as 8 separate Bash calls one after another (not in parallel, not combined). 3) Then reply with the single word done. Do nothing else.",
+  "route": "interpret"
+}
