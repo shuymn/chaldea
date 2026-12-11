@@ -21,7 +21,7 @@ They replace P-4: one run on macOS with real Claude Code, CLI only, repository `
 
 **D2. A worker reports with `task set <state> --summary <text>`**, and leaves longer detail in its worktree. `task_set { thread_id, to, summary? }` → `{ thread_id, task_state }`; the summary is at most 4 KiB; a closed thread answers 409 `thread_closed`. The mailbox moves to mvp §4 "Deferred", built when real use shows summary plus worktree files are not enough, or longer reports must be visible remotely; its `501` inventory route stays.
 
-**D3. Thread-to-thread orchestration is off M3's path;** §2.5 grants cover it.
+**D3. Thread-to-thread orchestration is off M3's path;** an agent token takes every command and read on any thread of its host except terminal writes and the `stop --assume-dead --launch` assertion (mvp §2.5). A spawn by an agent records its thread as the parent; the parent link grants nothing.
 
 **D4. `wait --until task`** (extends `docs/design/wait-turn.md`). Holds when `task_state` is `blocked`, `completed`, `failed`, or `cancelled`, or `needs-owner` holds. Exit 0 means the condition matched; other exits as `wait`. A task-state match is decided on the thread snapshot: the newest `task_set` at or below its `as_of_seq`, same epoch, is printed as `task_summary` (string or `null`) in the one stdout JSON object. The match counts only once that event is read; otherwise exit 1 with "state observed, report unavailable" on stderr. CLI-only.
 
@@ -43,7 +43,7 @@ The CLI retries one `command_id` for 190 s (on `in_progress`, 408, 503, transpor
 | ID | Claim | Source | Test that fails if it breaks |
 |---|---|---|---|
 | O1-C1 | An agent token is persisted only by its launch's reservation, works only for its live current launch, and is revoked at `close` and restart. | §2.5, §2.9 | `agent_token_lifetime` |
-| O1-C2 | `task set` by self or the direct parent is accepted; a grandparent gets 403, an unrelated token 404, nothing appended. | §2.2, §2.5 | `task_set_scope` |
+| O1-C2 | `task set` by self, the direct parent, a grandparent, or an unrelated thread's token is accepted. | §2.2, §2.5 | `task_set_scope` |
 | O1-C4 | `creating` commits before `git worktree add` starts. | §2.6 | `worktree_creating_before_add` |
 | O1-C5 | After a crash between `git worktree add` and the reservation, the record is `uncertain` after restart, files and branch intact. | §2.6; §4 O1 | `worktree_crash_after_add` |
 | O1-C6 | A reservation on a worktree not `active` or `released`, `removed` included, is refused; those two pass. | CL-18 | `reservation_worktree_states` |

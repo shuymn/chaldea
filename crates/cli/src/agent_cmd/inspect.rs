@@ -170,7 +170,7 @@ impl Client<'_> {
                     Ok(s) => decide(s),
                     Err(m) => Some(Err(End::Fail(m))),
                 },
-                404 => Some(Err(End::Fail("no such thread or not readable".to_owned()))),
+                404 => Some(Err(End::Fail("no such thread".to_owned()))),
                 s => Some(Err(End::Fail(format!(
                     "the daemon answered the snapshot read with {s} {}",
                     code_name(&r)
@@ -202,7 +202,7 @@ impl Client<'_> {
                 408 => Some(Ok(SnapshotRead::Fallback(daemon_error(&r.body)))),
                 404 => Some(Ok(SnapshotRead::Failed(
                     daemon_error(&r.body),
-                    "no such thread or not readable".to_owned(),
+                    "no such thread".to_owned(),
                 ))),
                 s => Some(Ok(SnapshotRead::Failed(
                     daemon_error(&r.body),

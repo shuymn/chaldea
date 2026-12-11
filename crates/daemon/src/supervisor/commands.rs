@@ -1,6 +1,6 @@
 //! The four launch commands (design §2.2): `spawn`, `resume`, `stop`, `close`. `prepare`
 //! parses the wire args, admits the prompt, and mints ids and the hook and agent tokens; the
-//! intent checks the target scope before any other read of the thread; the effect hands its
+//! intent reads the target thread before anything else of it; the effect hands its
 //! work to a [`super::ops`] task that outlives the runner. Also `task_set`
 //! (`docs/design/o1-orchestration.md` D2), which completes in its intent.
 
@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chaldea_core::adapter::{HostOs, capabilities};
-use chaldea_core::auth::{Action, Grant, ThreadGraph, grant, may_act_on_thread};
 use chaldea_core::canonical::CanonicalJson;
 use chaldea_core::command::{
     CloseArgs, CloseResult, MAX_TASK_SUMMARY_BYTES, ResumeArgs, SpawnArgs, StopArgs, StopOutcome,
@@ -30,7 +29,7 @@ use uuid::Uuid;
 
 use crate::http::{
     ApiError, Authorized, CommandEffect, CommandHandler, EffectOutcome, EffectRun, Intent,
-    Prepared, deny_for, mint_token, refused,
+    Prepared, mint_token, refused,
 };
 use crate::store::{JobError, LaunchRow, ThreadRow, TokenKind, TokenSelector, WriteTx};
 
@@ -72,26 +71,11 @@ pub(crate) fn caller(auth: &Authorized) -> Actor {
     }
 }
 
-/// The target-scope check (design §2.2 "Target scope first"): before any other read of the
-/// thread; a refusal is `deny_for`.
-pub(crate) fn target(
-    tx: &WriteTx<'_>,
-    auth: &Authorized,
-    action: Action,
-    t: ThreadId,
-) -> Result<ThreadRow, JobError> {
-    let r = tx.read();
-    let g = ThreadGraph::new(
-        r.threads()?
-            .into_iter()
-            .map(|row| (row.thread_id, row.parent_thread_id)),
-    );
-    let allowed = g.contains(t)
-        && grant(auth.kind, action).is_some_and(|gr| may_act_on_thread(&g, auth.thread, gr, t));
-    if !allowed {
-        return Err(refused(deny_for(&g, auth, t)));
-    }
-    r.thread(t)?.ok_or_else(|| refused(ApiError::not_found()))
+/// The command's thread `t`; a missing thread is 404.
+pub(crate) fn target(tx: &WriteTx<'_>, t: ThreadId) -> Result<ThreadRow, JobError> {
+    tx.read()
+        .thread(t)?
+        .ok_or_else(|| refused(ApiError::not_found()))
 }
 
 pub(crate) fn run_op(
@@ -135,20 +119,14 @@ impl CommandHandler for SpawnHandler {
         Ok(Prepared {
             normalized,
             intent: Box::new(move |tx, auth, ctx| {
-                let parent = match grant(auth.kind, Action::Spawn) {
-                    Some(Grant::All) => None,
-                    Some(Grant::ChildrenOfSelf) => {
-                        Some(auth.thread.ok_or_else(|| refused(ApiError::forbidden()))?)
-                    }
-                    _ => return Err(refused(ApiError::forbidden())),
+                let parent = match auth.kind {
+                    TokenKind::Agent => auth.thread,
+                    _ => None,
                 };
-                if let Some(n) = &a.name {
-                    if auth.kind != TokenKind::Owner {
-                        return Err(refused(ApiError::forbidden()));
-                    }
-                    if tx.read().name_blocker(n, None)?.is_some() {
-                        return Err(refused(code(ErrorCode::NameActive)));
-                    }
+                if let Some(n) = &a.name
+                    && tx.read().name_blocker(n, None)?.is_some()
+                {
+                    return Err(refused(code(ErrorCode::NameActive)));
                 }
                 Ok(Intent::Pending(EffectRun::new(LaunchReq {
                     command_id: ctx.command_id(),
@@ -216,10 +194,7 @@ impl CommandHandler for ResumeHandler {
             intent: Box::new(move |tx, auth, ctx| {
                 // The prompt's checks need the thread's agent, so they run here, in CL-1's
                 // order (a Claude prompt first); a refusal rolls back the receipt with the job.
-                let t = target(tx, auth, Action::Resume, a.thread_id)?;
-                if t.name.is_some() && auth.kind != TokenKind::Owner {
-                    return Err(refused(ApiError::forbidden()));
-                }
+                let t = target(tx, a.thread_id)?;
                 admit_prompt(t.agent, os, a.prompt.as_deref()).map_err(refused)?;
                 Ok(Intent::Pending(EffectRun::new(LaunchReq {
                     command_id: ctx.command_id(),
@@ -271,7 +246,7 @@ impl CommandHandler for StopHandler {
         Ok(Prepared {
             normalized,
             intent: Box::new(move |tx, auth, ctx| {
-                let t = target(tx, auth, Action::Stop, a.thread_id)?;
+                let t = target(tx, a.thread_id)?;
                 if a.assume_dead && auth.kind != TokenKind::Owner {
                     return Err(refused(ApiError::forbidden()));
                 }
@@ -463,7 +438,7 @@ impl CommandHandler for CloseHandler {
         Ok(Prepared {
             normalized,
             intent: Box::new(move |tx, auth, ctx| {
-                let t = target(tx, auth, Action::Close, a.thread_id)?;
+                let t = target(tx, a.thread_id)?;
                 if t.closed {
                     return Err(refused(code(ErrorCode::ThreadClosed)));
                 }
@@ -540,7 +515,7 @@ async fn close_op(sup: Arc<Supervisor>, req: CloseReq) -> EffectOutcome {
 
 // ---- task_set ---------------------------------------------------------------------------------
 
-/// `task_set` (`docs/design/o1-orchestration.md` D2): the target scope, then `task_set` and
+/// `task_set` (`docs/design/o1-orchestration.md` D2): the target thread, then `task_set` and
 /// the reducer's `status_changed` in the intent's one job. A set to the current state appends
 /// `task_set` only.
 pub(crate) struct TaskSetHandler;
@@ -561,7 +536,7 @@ impl CommandHandler for TaskSetHandler {
         Ok(Prepared {
             normalized,
             intent: Box::new(move |tx, auth, ctx| {
-                let t = target(tx, auth, Action::TaskSet, a.thread_id)?;
+                let t = target(tx, a.thread_id)?;
                 if t.closed {
                     return Err(refused(code(ErrorCode::ThreadClosed)));
                 }

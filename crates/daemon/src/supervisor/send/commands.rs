@@ -6,7 +6,6 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use chaldea_core::adapter::capabilities;
-use chaldea_core::auth::{Action, ThreadGraph, grant, may_act_on_thread};
 use chaldea_core::canonical::CanonicalJson;
 use chaldea_core::command::{
     InputCancelArgs, InputCommandResult, InputResolveArgs, KeyArgs, KeyOutcome, KeyResult,
@@ -38,10 +37,10 @@ use super::driver::{classes, counted, dismissal_in, readiness_in};
 use super::{KEY_WAIT, KeyReport, READ_WAIT, fence_quiet};
 use crate::deadline::settle_before;
 use crate::http::{
-    ApiError, Authorized, CommandEffect, CommandHandler, CommandRegistry, EffectOutcome, EffectRun,
-    Intent, Prepared, deny_for, refused,
+    ApiError, CommandEffect, CommandHandler, CommandRegistry, EffectOutcome, EffectRun, Intent,
+    Prepared, refused,
 };
-use crate::store::{JobError, ThreadRow, TokenKind, WriteBasis, WriteTx, prepare_content};
+use crate::store::{JobError, ThreadRow, WriteBasis, WriteTx, prepare_content};
 
 /// Registers the five handlers.
 pub(crate) fn register(commands: &mut CommandRegistry, sup: &Arc<Supervisor>) {
@@ -115,7 +114,7 @@ impl CommandHandler for SendHandler {
         Ok(Prepared {
             normalized,
             intent: Box::new(move |tx, auth, ctx| {
-                let t = target(tx, auth, Action::Send, a.thread_id)?;
+                let t = target(tx, a.thread_id)?;
                 if t.closed {
                     return Err(refuse(ErrorCode::ThreadClosed));
                 }
@@ -196,6 +195,7 @@ struct ReadyReq {
     command_id: CommandId,
     /// The cards a dismissal closes, sorted; `None` for a plain `ready`.
     dismiss: Option<Vec<ApprovalId>>,
+    by: Actor,
 }
 
 impl CommandHandler for ReadyHandler {
@@ -224,13 +224,14 @@ impl CommandHandler for ReadyHandler {
         Ok(Prepared {
             normalized,
             intent: Box::new(move |tx, auth, ctx| {
-                let t = target(tx, auth, Action::Ready, a.thread_id)?;
+                let t = target(tx, a.thread_id)?;
                 let launch = ready_checks(tx, &t, a.expected_launch_id).map_err(refuse)?;
                 Ok(Intent::Pending(EffectRun::new(ReadyReq {
                     thread: a.thread_id,
                     launch,
                     command_id: ctx.command_id(),
                     dismiss: a.dismiss_approval_ids,
+                    by: caller(auth),
                 })))
             }),
         })
@@ -279,7 +280,7 @@ impl CommandEffect for ReadyHandler {
     }
 }
 
-/// `ready`'s effect (send §2.4 "Owner assertion"; `docs/design/esc-orphan-card.md`).
+/// `ready`'s effect (send §2.4 "Readiness assertion"; `docs/design/esc-orphan-card.md`).
 #[allow(
     clippy::too_many_lines,
     reason = "the assertion's checks, the dismissal's card fence, and its job in order"
@@ -335,7 +336,7 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
         Err(super::super::live::SessionError::Gone) => return done(ErrorCode::NoLiveLaunch),
     };
     let (thread, launch, cid) = (req.thread, req.launch, req.command_id);
-    let dismiss = req.dismiss;
+    let (dismiss, by) = (req.dismiss, req.by);
     let me = sl.clone();
     let job: JobOf<Result<(), ErrorCode>> = Arc::new(move |tx| {
         let Some(t) = tx.read().thread(thread)? else {
@@ -364,7 +365,7 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
             counted: mask,
         };
         if dismiss.is_some() {
-            dismissal_in(tx, &t, &open, basis, cid)?;
+            dismissal_in(tx, &t, &open, basis, cid, by)?;
         } else {
             readiness_in(
                 tx,
@@ -372,7 +373,7 @@ async fn ready_op(sup: Arc<Supervisor>, req: ReadyReq) -> EffectOutcome {
                 &command_key(cid, 0),
                 ReadinessEvidence::OwnerAsserted,
                 basis,
-                Some(cid),
+                Some((cid, by)),
             )?;
         }
         Ok(Ok(()))
@@ -445,8 +446,8 @@ impl CommandHandler for KeyHandler {
         let host_os = self.0.host_os;
         Ok(Prepared {
             normalized,
-            intent: Box::new(move |tx, auth, _ctx| {
-                let t = target(tx, auth, Action::Key, a.thread_id)?;
+            intent: Box::new(move |tx, _, _ctx| {
+                let t = target(tx, a.thread_id)?;
                 if a.approval_id.is_some() {
                     // One deciding key, as the last token: every earlier one navigates.
                     let nav = capabilities(t.agent, host_os)
@@ -668,7 +669,7 @@ impl CommandHandler for InputResolveHandler {
                 let Some(row) = tx.read().input(a.input_id)? else {
                     return Err(refused(ApiError::not_found()));
                 };
-                let t = target(tx, auth, Action::InputResolve, row.thread_id)?;
+                let t = target(tx, row.thread_id)?;
                 if row.state != InputState::Unconfirmed {
                     return Err(refuse(ErrorCode::InputState));
                 }
@@ -731,7 +732,6 @@ impl CommandHandler for InputCancelHandler {
                 let Some(row) = tx.read().input(a.input_id)? else {
                     return Err(refused(ApiError::not_found()));
                 };
-                cancel_scope(tx, auth, row.thread_id, row.created_by)?;
                 let Some(t) = tx.read().thread(row.thread_id)? else {
                     return Err(refused(ApiError::not_found()));
                 };
@@ -762,38 +762,5 @@ impl CommandHandler for InputCancelHandler {
                 })))
             }),
         })
-    }
-}
-
-/// `input_cancel`'s scope (send §2.2): a thread the token cannot read is 404; an agent may
-/// cancel only an input it created (403 on a readable thread).
-fn cancel_scope(
-    tx: &WriteTx<'_>,
-    auth: &Authorized,
-    thread: ThreadId,
-    created_by: Actor,
-) -> Result<(), JobError> {
-    let r = tx.read();
-    let g = ThreadGraph::new(
-        r.threads()?
-            .into_iter()
-            .map(|row| (row.thread_id, row.parent_thread_id)),
-    );
-    let readable = g.contains(thread)
-        && grant(auth.kind, Action::ReadStream)
-            .is_some_and(|gr| may_act_on_thread(&g, auth.thread, gr, thread));
-    if !readable {
-        return Err(refused(ApiError::not_found()));
-    }
-    match auth.kind {
-        TokenKind::Owner => Ok(()),
-        TokenKind::Agent
-            if auth
-                .thread
-                .is_some_and(|me| created_by == Actor::Thread(me)) =>
-        {
-            Ok(())
-        }
-        _ => Err(refused(deny_for(&g, auth, thread))),
     }
 }

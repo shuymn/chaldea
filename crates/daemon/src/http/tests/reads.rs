@@ -362,8 +362,8 @@ async fn read_by_classifies_with_one_sample() {
     srv.stop().await;
 }
 
-/// `GET /api/threads/{thread_id}` (PR10a1-CL-38): owner and rescue read any thread, an agent
-/// its own; an unrelated, missing, or unparseable thread is one 404; the guard rules are
+/// `GET /api/threads/{thread_id}` (PR10a1-CL-38): owner, rescue, and agent tokens read any
+/// thread; a missing or unparseable thread is 404; the guard rules are
 /// those of `GET /api/events`; and the body has a fixed size, whatever the thread's attention
 /// causes and history.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -386,7 +386,7 @@ async fn thread_summary() {
     let get = |t: &str| srv.req("GET", &format!("/api/threads/{t}"));
     let outcome = |r: &super::support::http::Reply| (r.status, r.code());
 
-    for secret in [&owner, &rescue] {
+    for secret in [&owner, &rescue, &agent] {
         let r = srv.send(&get(&big.to_string()).bearer(secret)).await;
         assert_eq!(r.status, 200, "{r:?}");
         assert!(r.body.len() < 1024 * 1024, "{} bytes", r.body.len());
@@ -410,7 +410,6 @@ async fn thread_summary() {
 
     let not_found = (404, Some("not_found".to_owned()));
     for (what, target, secret) in [
-        ("an unrelated thread", other.to_string(), &agent),
         ("a missing thread", thread(9).to_string(), &owner),
         ("an unparseable id", "not-a-thread".to_owned(), &owner),
         ("a non-canonical id", big.0.simple().to_string(), &owner),

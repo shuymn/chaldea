@@ -1,6 +1,6 @@
 //! Named threads (`docs/design/r2-role-tag.md` D1 to D3; R2-C3 to R2-C6, R2-C8): the one
 //! live thread per name that `reservation_job` keeps for a named spawn and a resume, the
-//! refusals and what each leaves, the owner-only naming, and a launch plan the name does not
+//! refusals and what each leaves, naming by an agent, and a launch plan the name does not
 //! change.
 
 use std::collections::BTreeMap;
@@ -274,12 +274,18 @@ fn heads(rig: &Rig, threads: &[ThreadId]) -> (u64, Vec<u64>, usize) {
     )
 }
 
-/// An intent-time refusal of a spawn with `args`: `want`, no receipt, and every stream head
+/// An intent-time refusal of a spawn with `args` under `token`: `want`, no receipt, and every stream head
 /// and the launch count unchanged.
-async fn refused_at_intent(rig: &Rig, args: &Value, threads: &[ThreadId], want: (u16, &str)) {
+async fn refused_at_intent(
+    rig: &Rig,
+    token: &str,
+    args: &Value,
+    threads: &[ThreadId],
+    want: (u16, &str),
+) {
     let before = heads(rig, threads);
     let id = cid();
-    let r = rig.cmd_as(&rig.owner, "spawn", id, args).await;
+    let r = rig.cmd_as(token, "spawn", id, args).await;
     assert_eq!(
         r.outcome(),
         (want.0, Some(want.1.to_owned())),
@@ -300,11 +306,18 @@ async fn named_refusal_effects() {
     let rig = Rig::new().await;
     let long = "a".repeat(65);
     for bad in ["Orchestrator", "", long.as_str(), "-x", "a b"] {
-        refused_at_intent(&rig, &named(&rig, bad), &[], (400, "bad_args")).await;
+        refused_at_intent(&rig, &rig.owner, &named(&rig, bad), &[], (400, "bad_args")).await;
     }
     // Running.
     let (t, _) = spawn_named(&rig, "running").await;
-    refused_at_intent(&rig, &named(&rig, "running"), &[t], (409, "name_active")).await;
+    refused_at_intent(
+        &rig,
+        &rig.owner,
+        &named(&rig, "running"),
+        &[t],
+        (409, "name_active"),
+    )
+    .await;
     // Stopping: held after its `StopRequested` write.
     let (s, _) = spawn_named(&rig, "stopping").await;
     let written = rig.pauses.arm(Pause::StopWritten);
@@ -319,7 +332,14 @@ async fn named_refusal_effects() {
     );
     written.wait();
     assert_eq!(rig.thread(s).state.process, ProcessState::Stopping);
-    refused_at_intent(&rig, &named(&rig, "stopping"), &[s], (409, "name_active")).await;
+    refused_at_intent(
+        &rig,
+        &rig.owner,
+        &named(&rig, "stopping"),
+        &[s],
+        (409, "name_active"),
+    )
+    .await;
     written.go();
     assert_eq!(stopping.await.unwrap().status, 200);
     // Exited without confirmed death.
@@ -333,6 +353,7 @@ async fn named_refusal_effects() {
     assert!(!rig.launch(ul).death_confirmed);
     refused_at_intent(
         &rig,
+        &rig.owner,
         &named(&rig, "unconfirmed"),
         &[u],
         (409, "name_active"),
@@ -357,7 +378,14 @@ async fn named_refusal_effects() {
         )])
         .await;
     assert_eq!(rig.thread(bare).current_launch_id, None);
-    refused_at_intent(&rig, &named(&rig, "bare"), &[bare], (409, "name_active")).await;
+    refused_at_intent(
+        &rig,
+        &rig.owner,
+        &named(&rig, "bare"),
+        &[bare],
+        (409, "name_active"),
+    )
+    .await;
     // A closed thread gives way.
     rig.srv
         .append(vec![event(
@@ -373,101 +401,109 @@ async fn named_refusal_effects() {
     rig.srv.stop().await;
 }
 
-/// R2-C6 `named_spawn_owner_only`: through the production router, an `agent` token's spawn
-/// with an unused name and with a name a live thread holds are the same 403, with no
-/// receipt, event, or launch; the same agent spawning an unnamed child starts; the owner's
-/// named spawn starts.
+/// R2-C6 `named_spawn_by_agent`: through the production router, an `agent` token's named
+/// spawn starts as its child with the name; while that child is live, a named spawn of the
+/// same name by the owner or by the agent is 409 `name_active` at the intent, as is the
+/// agent's spawn of a name an owner's thread holds.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn named_spawn_owner_only() {
+async fn named_spawn_by_agent() {
     let rig = Rig::new().await;
     let (p, pl) = rig.spawn_codex(None).await;
     let (held, _) = spawn_named(&rig, "held").await;
     let agent = rig.srv.token(TokenKind::Agent, Some(p), Some(pl)).await;
-    for name in ["unused", "held"] {
-        let before = heads(&rig, &[p, held]);
-        let id = cid();
-        let r = rig.cmd_as(&agent, "spawn", id, &named(&rig, name)).await;
-        assert_eq!(
-            r.outcome(),
-            (403, Some("forbidden".to_owned())),
-            "{name}: {}",
-            what(&r)
-        );
-        assert!(rig.srv.receipt(id).is_none(), "{name}: a receipt");
-        assert_eq!(heads(&rig, &[p, held]), before, "{name}");
-    }
     let r = rig
-        .cmd_as(
-            &agent,
-            "spawn",
-            cid(),
-            &json!({ "agent": "codex", "cwd": cwd(&rig) }),
-        )
+        .cmd_as(&agent, "spawn", cid(), &named(&rig, "role"))
         .await;
     assert_eq!(r.status, 200, "{}", what(&r));
-    assert_eq!(rig.thread(ids(&r).0).parent_thread_id, Some(p));
-    spawn_named(&rig, "unused").await;
+    let (c, _) = ids(&r);
+    let child = rig.thread(c);
+    assert_eq!(child.parent_thread_id, Some(p));
+    assert_eq!(child.name, Some("role".parse().unwrap()));
+    let mut live = live_named(&rig).await;
+    live.sort();
+    let mut want = vec![held, c];
+    want.sort();
+    assert_eq!(live, want);
+    let threads = [p, held, c];
+    for token in [&rig.owner, &agent] {
+        refused_at_intent(
+            &rig,
+            token,
+            &named(&rig, "role"),
+            &threads,
+            (409, "name_active"),
+        )
+        .await;
+    }
+    refused_at_intent(
+        &rig,
+        &agent,
+        &named(&rig, "held"),
+        &threads,
+        (409, "name_active"),
+    )
+    .await;
     rig.srv.stop().await;
 }
 
-/// R2-C6 `named_resume_agent_refused`: an agent token of a named thread submits its own
-/// resume while its launch is live; the owner then stops the launch with death confirmed. The
-/// resume is 403 at the intent, leaving no receipt, and never reaches `BeforeReserve`;
-/// nothing is appended. An agent resuming its unnamed child still succeeds.
+/// R2-C6 `named_resume_by_agent`: an `agent` token resumes its named child as it resumes an
+/// unnamed one. While another thread of the name is live, the resume is 409 `name_active`
+/// with nothing appended to the child; once that thread exited with its death confirmed, the
+/// resume starts and the child is the name's live thread.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn named_resume_agent_refused() {
+async fn named_resume_by_agent() {
     let rig = Rig::new().await;
-    let (t, l) = spawn_named(&rig, "self").await;
-    rig.bind(t, l, "session-self").await;
-    let agent = rig.srv.token(TokenKind::Agent, Some(t), Some(l)).await;
-    let reserves = rig.pauses.count(Pause::BeforeReserve);
-    let held = rig.pauses.arm(Pause::BeforeReserve);
-    let id = cid();
-    let resume = spawn_send(
-        &rig.srv,
-        &rig.srv.command(
-            "resume",
-            &agent,
-            id,
-            &json!({ "thread_id": t, "expected_launch_id": l }).to_string(),
-        ),
-    );
-    rig.until("the resume's reply or its reservation", || {
-        resume.is_finished() || rig.pauses.count(Pause::BeforeReserve) > reserves
-    })
-    .await;
-    let reached = rig.pauses.count(Pause::BeforeReserve) > reserves;
-    stop(&rig, t).await;
-    let before = heads(&rig, &[t]);
-    held.go();
-    let r = resume.await.unwrap();
-    assert!(!reached, "the resume passed its intent");
-    assert_eq!(
-        r.outcome(),
-        (403, Some("forbidden".to_owned())),
-        "{}",
-        what(&r)
-    );
-    assert!(rig.srv.receipt(id).is_none(), "a receipt");
-    assert_eq!(heads(&rig, &[t]), before);
-    // An unnamed child of an agent's thread: its parent's agent resumes it.
     let (p, pl) = rig.spawn_codex(None).await;
-    let parent = rig.srv.token(TokenKind::Agent, Some(p), Some(pl)).await;
+    let agent = rig.srv.token(TokenKind::Agent, Some(p), Some(pl)).await;
     let r = rig
-        .cmd_as(
-            &parent,
-            "spawn",
-            cid(),
-            &json!({ "agent": "codex", "cwd": cwd(&rig) }),
-        )
+        .cmd_as(&agent, "spawn", cid(), &named(&rig, "kid"))
         .await;
     assert_eq!(r.status, 200, "{}", what(&r));
     let (c, cl) = ids(&r);
     bound_and_stopped(&rig, c, cl).await;
+    let (y, _) = spawn_named(&rig, "kid").await;
+    let before = head(&rig, StreamId::Thread(c));
     let r = rig
-        .cmd_as(&parent, "resume", cid(), &resume_args(&rig, c))
+        .cmd_as(&agent, "resume", cid(), &resume_args(&rig, c))
+        .await;
+    assert_eq!(
+        r.outcome(),
+        (409, Some("name_active".to_owned())),
+        "{}",
+        what(&r)
+    );
+    assert_eq!(
+        head(&rig, StreamId::Thread(c)),
+        before,
+        "appended to the child"
+    );
+    assert_eq!(live_named(&rig).await, vec![y]);
+    stop(&rig, y).await;
+    let r = rig
+        .cmd_as(&agent, "resume", cid(), &resume_args(&rig, c))
         .await;
     assert_eq!(r.status, 200, "{}", what(&r));
+    assert_eq!(live_named(&rig).await, vec![c]);
+    rig.srv.stop().await;
+}
+
+/// R2-C6: an `agent` token resumes a named thread the owner spawned, whose earlier launch
+/// it did not start; the thread is then the name's live thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn named_resume_of_owner_thread_by_agent() {
+    let rig = Rig::new().await;
+    let (p, pl) = rig.spawn_codex(None).await;
+    let agent = rig.srv.token(TokenKind::Agent, Some(p), Some(pl)).await;
+    let (c, cl) = spawn_named(&rig, "role").await;
+    bound_and_stopped(&rig, c, cl).await;
+    let r = rig
+        .cmd_as(&agent, "resume", cid(), &resume_args(&rig, c))
+        .await;
+    assert_eq!(r.status, 200, "{}", what(&r));
+    let v: serde_json::Value = serde_json::from_slice(&r.body).unwrap();
+    assert_eq!(v["outcome"], "started", "{v}");
+    assert_ne!(rig.thread(c).current_launch_id, Some(cl));
+    assert_eq!(live_named(&rig).await, vec![c]);
     rig.srv.stop().await;
 }
 

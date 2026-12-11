@@ -5,7 +5,6 @@
 use axum::body::Body;
 use axum::http::{HeaderValue, Request, Response, header};
 use chaldea_core::MAX_SAFE_INTEGER;
-use chaldea_core::auth::Action;
 use chaldea_core::http::{ThreadsResponse, WorktreesResponse};
 use chaldea_core::ids::{Epoch, StreamId, ThreadId};
 use chaldea_core::sync::{
@@ -16,7 +15,6 @@ use serde::Serialize;
 use super::ctx::ReadCtx;
 use super::error::{ApiError, read_error};
 use super::guard::path_param;
-use super::scope::ReadScope;
 use crate::store::{ReadError, StoreError};
 
 /// A store error inside a read closure, through the read mapping (design §2.9).
@@ -141,11 +139,10 @@ pub(crate) async fn events(ctx: ReadCtx, req: Request<Body>) -> Result<Response<
     let q = events_query(req.uri().query())?;
     let epoch = ctx.epoch().clone();
     let reply = ctx
-        .read(move |tx, auth| {
+        .read(move |tx| {
             let stream = q.stream_id;
-            // 1. The stream exists and is readable: one 404 for both.
-            let scope = ReadScope::of(tx, auth, Action::ReadStream).map_err(store)?;
-            if !scope.readable_stream(tx, stream).map_err(store)? {
+            // 1. The stream exists.
+            if !tx.stream_exists(stream).map_err(store)? {
                 return Err(ApiError::not_found());
             }
             // 2. The head and the decision, from the same snapshot.
@@ -174,16 +171,10 @@ pub(crate) async fn events(ctx: ReadCtx, req: Request<Body>) -> Result<Response<
                             (StreamSnapshot::Host(s), head)
                         }
                         StreamId::Thread(t) => {
-                            let (mut s, head) = tx
+                            let (s, head) = tx
                                 .thread_snapshot(t)
                                 .map_err(store)?
                                 .ok_or_else(ApiError::internal)?;
-                            // The launch's worktree under `/api/worktrees`'s rule.
-                            let worktrees =
-                                ReadScope::of(tx, auth, Action::ReadWorktrees).map_err(store)?;
-                            if s.worktree.as_ref().is_some_and(|w| !worktrees.worktree(w)) {
-                                s.worktree = None;
-                            }
                             (StreamSnapshot::Thread(Box::new(s)), head)
                         }
                     };
@@ -206,22 +197,19 @@ pub(crate) fn no_query(req: &Request<Body>) -> Result<(), ApiError> {
     params(req.uri().query(), &[]).map(|_| ())
 }
 
-/// `GET /api/threads`: the threads the token can read.
+/// `GET /api/threads`: every thread.
 pub(crate) async fn threads(ctx: ReadCtx, req: Request<Body>) -> Result<Response<Body>, ApiError> {
     no_query(&req)?;
     let epoch = ctx.epoch().clone();
     let (threads, live_named) = ctx
-        .read(|tx, auth| {
-            let scope = ReadScope::of(tx, auth, Action::ReadThreadList).map_err(store)?;
+        .read(|tx| {
             let mut threads = Vec::new();
             let mut live_named = Vec::new();
             for (t, live) in tx.thread_list().map_err(store)? {
-                if scope.thread(t.thread_id) {
-                    if live {
-                        live_named.push(t.thread_id);
-                    }
-                    threads.push(t);
+                if live {
+                    live_named.push(t.thread_id);
                 }
+                threads.push(t);
             }
             Ok((threads, live_named))
         })
@@ -234,15 +222,14 @@ pub(crate) async fn threads(ctx: ReadCtx, req: Request<Body>) -> Result<Response
 }
 
 /// `GET /api/threads/{thread_id}`: the thread's [`ThreadSummary`](chaldea_core::sync::ThreadSummary),
-/// authorized as `GET /api/events` authorizes its stream. A thread the token cannot read, a
-/// missing thread, and an unparseable id are one 404.
+/// A missing thread and an unparseable id are one 404.
 pub(crate) async fn thread_summary(
     ctx: ReadCtx,
     req: Request<Body>,
 ) -> Result<Response<Body>, ApiError> {
     no_query(&req)?;
     let t = thread_in_path(THREAD_PATH, &req)?;
-    json(&readable_summary(&ctx, t).await?)
+    json(&summary_of(&ctx, t).await?)
 }
 
 /// The `{thread_id}` of `req`'s path under `template`, in the canonical form only, as a
@@ -256,20 +243,9 @@ pub(crate) fn thread_in_path(template: &str, req: &Request<Body>) -> Result<Thre
     }
 }
 
-/// The summary of thread `t`, authorized as `GET /api/events` authorizes its stream: a
-/// thread the token cannot read and a missing thread are one 404.
-pub(crate) async fn readable_summary(
-    ctx: &ReadCtx,
-    t: ThreadId,
-) -> Result<ThreadSummary, ApiError> {
-    ctx.read(move |tx, auth| {
-        let scope = ReadScope::of(tx, auth, Action::ReadStream).map_err(store)?;
-        if !scope
-            .readable_stream(tx, StreamId::Thread(t))
-            .map_err(store)?
-        {
-            return Err(ApiError::not_found());
-        }
+/// The summary of thread `t`; a missing thread is 404.
+pub(crate) async fn summary_of(ctx: &ReadCtx, t: ThreadId) -> Result<ThreadSummary, ApiError> {
+    ctx.read(move |tx| {
         tx.thread_summary(t)
             .map_err(store)?
             .ok_or_else(ApiError::not_found)
@@ -280,8 +256,7 @@ pub(crate) async fn readable_summary(
 /// The path of [`thread_summary`].
 pub(crate) const THREAD_PATH: &str = "/api/threads/{thread_id}";
 
-/// `GET /api/worktrees`: all for `owner` and `rescue`, human-owned included; for `agent`,
-/// those whose current owner is in self+.
+/// `GET /api/worktrees`: every worktree, human-owned included.
 pub(crate) async fn worktrees(
     ctx: ReadCtx,
     req: Request<Body>,
@@ -289,14 +264,12 @@ pub(crate) async fn worktrees(
     no_query(&req)?;
     let epoch = ctx.epoch().clone();
     let worktrees = ctx
-        .read(|tx, auth| {
-            let scope = ReadScope::of(tx, auth, Action::ReadWorktrees).map_err(store)?;
+        .read(|tx| {
             Ok(tx
                 .worktrees()
                 .map_err(store)?
                 .into_iter()
                 .map(|w| w.record)
-                .filter(|w| scope.worktree(w))
                 .collect())
         })
         .await?;

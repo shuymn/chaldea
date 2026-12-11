@@ -120,7 +120,7 @@ pub struct SpawnArgs {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub worktree: Option<WorktreeArgs>,
-    /// The thread's name (`docs/design/r2-role-tag.md` D3), owner only. Omitted when absent,
+    /// The thread's name (`docs/design/r2-role-tag.md` D3). Omitted when absent,
     /// and an explicit `null` reads as omitted, so an unnamed spawn keeps its canonical form.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional = nullable)]

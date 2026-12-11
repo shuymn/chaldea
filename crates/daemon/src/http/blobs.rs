@@ -1,5 +1,5 @@
 //! `GET /api/blobs/{sha256}?stream_id=` (design §2.7): one read decides, in order, the
-//! readable stream, the `blob_refs` or `large_blob_refs` row, the admission of a blob slot,
+//! stream, the `blob_refs` or `large_blob_refs` row, the admission of a blob slot,
 //! and the bytes (a blob in `blobs`) or the size and part count (a large blob). The slot's
 //! permit moves into the response body and is freed with it. A large blob's body reads each
 //! immutable part in its own short read, bounded by its own deadline and by the server's
@@ -14,7 +14,6 @@ use std::task::{Context, Poll, ready};
 
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderValue, Request, Response, StatusCode, header};
-use chaldea_core::auth::Action;
 use hyper::body::{Frame, SizeHint};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
@@ -22,7 +21,6 @@ use super::Shared;
 use super::ctx::{ReadCtx, read_until};
 use super::error::ApiError;
 use super::guard::path_param;
-use super::scope::ReadScope;
 use super::sync_api::{params, store, stream_id};
 use crate::store::{BlobDownload, LargeBlob};
 
@@ -227,10 +225,9 @@ pub(crate) async fn download(ctx: ReadCtx, req: Request<Body>) -> Result<Respons
     let slots: Arc<Semaphore> = ctx.blob_slots();
     let sha_read = sha.clone();
     let (download, permit) = ctx
-        .read(move |tx, auth| {
-            // 1. A readable stream.
-            let scope = ReadScope::of(tx, auth, Action::ReadBlob).map_err(store)?;
-            if !scope.readable_stream(tx, stream).map_err(store)? {
+        .read(move |tx| {
+            // 1. The stream exists.
+            if !tx.stream_exists(stream).map_err(store)? {
                 return Err(ApiError::not_found());
             }
             // 2. A reference from that stream; the same 404 whether or not a slot is free.

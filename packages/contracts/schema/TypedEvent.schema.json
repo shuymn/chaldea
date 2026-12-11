@@ -1174,7 +1174,7 @@
         },
         {
           "const": "owner_asserted",
-          "description": "`chaldea ready` by the owner, for the current bound launch only.",
+          "description": "An explicit `chaldea ready`, for the current bound launch only; the event's `by` is\nits caller.",
           "type": "string"
         }
       ]

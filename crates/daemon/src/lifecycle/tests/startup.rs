@@ -772,7 +772,7 @@ fn first_request_reads_the_reconciled_receipt() {
         _req: Request<Body>,
     ) -> Result<Response, ApiError> {
         let status = ctx
-            .read(|tx, _auth| {
+            .read(|tx| {
                 tx.receipt(CMD)
                     .map_err(|_| ApiError::internal())
                     .map(|r| r.map(|r| format!("{:?}", r.status)))

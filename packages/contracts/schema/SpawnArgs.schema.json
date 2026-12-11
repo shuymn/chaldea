@@ -47,7 +47,7 @@
           "type": "null"
         }
       ],
-      "description": "The thread's name (`docs/design/r2-role-tag.md` D3), owner only. Omitted when absent,\nand an explicit `null` reads as omitted, so an unnamed spawn keeps its canonical form."
+      "description": "The thread's name (`docs/design/r2-role-tag.md` D3). Omitted when absent,\nand an explicit `null` reads as omitted, so an unnamed spawn keeps its canonical form."
     },
     "prompt": {
       "description": "A first prompt: Codex's positional argument, or a queued input for Claude.",

@@ -100,8 +100,8 @@ impl Held {
 }
 
 /// A multi-part value downloads equal to its input with the safe headers; a stream without
-/// a reference (another thread, the host, an unknown one), and for an agent a referencing
-/// thread other than its own, get the same 404 as before.
+/// a reference (another thread, the host, an unknown one) gets the same 404 each time; an
+/// agent token downloads it through any referencing thread, one it did not spawn included.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn download_equals_input_through_a_referencing_stream() {
     let srv = TestServer::start(Mounts::mvp()).await;
@@ -125,18 +125,9 @@ async fn download_equals_input_through_a_referencing_stream() {
         assert_eq!((r.status, r.code()), (404, Some("not_found".into())), "{s}");
         bodies.push(r.body);
     }
-    // An agent whose own thread references the blob: served through its thread, and the
-    // same 404 through another thread that references it too.
     let c = ThreadId::from_u128(0xC0DE);
     let agent = srv.agent(c, LaunchId::from_u128(0xC1)).await;
-    assert_eq!(
-        put(&srv, StreamId::Thread(c), "kc", &bytes, "application/json").await,
-        sha
-    );
     let r = get(&srv, &agent, &sha, a).await;
-    assert_eq!((r.status, r.code()), (404, Some("not_found".into())));
-    bodies.push(r.body);
-    let r = get(&srv, &agent, &sha, StreamId::Thread(c)).await;
     assert_eq!(r.status, 200);
     assert!(r.body == bytes, "the agent's download differs");
     bodies.dedup();

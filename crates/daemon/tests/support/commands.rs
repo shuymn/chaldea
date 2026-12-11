@@ -4,7 +4,7 @@
 //! `CommandRegistry::mvp()`, every command `Unimplemented`.
 //!
 //! - `test_counter`: completed in its intent job, which appends one event and counts the
-//!   intents run; an optional `target` thread is checked against the `task set` grant.
+//!   intents run; an optional `target` thread must exist.
 //! - `test_completed`: completed in its intent job with a fixed body (or an error body with
 //!   the `code` the arguments name, or by its text a body that is not JSON or one that
 //!   `serde_json::Value` cannot hold) and a status (201 unless the arguments name one); its
@@ -31,19 +31,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
-use chaldea_core::auth::{
-    Action, CommandSpec, Grant, ThreadGraph, grant, may_act_on_thread, may_remove_worktree,
-    self_plus,
-};
+use chaldea_core::auth::{Action, CommandSpec, grant, may_remove_worktree};
 use chaldea_core::canonical::CanonicalJson;
 use chaldea_core::command::CommandResult;
 use chaldea_core::http::ErrorCode;
 use chaldea_core::ids::{ThreadId, TokenId, WorktreeId};
 use chaldea_daemon::http::{
     ApiError, Authorized, CommandEffect, CommandHandler, CommandRegistry, EffectOutcome, EffectRun,
-    Intent, Prepared, deny_for,
+    Intent, Prepared,
 };
-use chaldea_daemon::store::{JobError, ReadTx, Store, StoreError, TokenSelector};
+use chaldea_daemon::store::{JobError, Store, TokenSelector};
 use futures_util::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -201,14 +198,6 @@ fn refuse(e: ApiError) -> JobError {
     JobError::Refused(Box::new(e))
 }
 
-fn graph(tx: &ReadTx<'_>) -> Result<ThreadGraph, StoreError> {
-    Ok(ThreadGraph::new(
-        tx.threads()?
-            .into_iter()
-            .map(|t| (t.thread_id, t.parent_thread_id)),
-    ))
-}
-
 // ---- test_counter -------------------------------------------------------------------------
 
 /// `test_counter`'s arguments: every field kind whose spelling or order may vary (a map
@@ -227,7 +216,7 @@ pub struct CounterArgs {
     pub env: HashMap<String, String>,
     #[serde(default)]
     pub layers: Vec<BTreeMap<String, u32>>,
-    /// A thread the command acts on, checked against the `task set` grant.
+    /// A thread the command acts on, which must exist.
     #[serde(default)]
     pub target: Option<ThreadId>,
 }
@@ -259,16 +248,12 @@ impl CommandHandler for Counter {
         let probe = self.0.clone();
         Ok(Prepared {
             normalized,
-            intent: Box::new(move |tx, auth, ctx| {
+            intent: Box::new(move |tx, _, ctx| {
                 probe.pass_intent_gate();
-                if let Some(t) = a.target {
-                    let g = graph(&tx.read())?;
-                    let allowed = grant(auth.kind, Action::TaskSet).is_some_and(|gr| {
-                        g.contains(t) && may_act_on_thread(&g, auth.thread, gr, t)
-                    });
-                    if !allowed {
-                        return Err(refuse(deny_for(&g, auth, t)));
-                    }
+                if let Some(t) = a.target
+                    && tx.read().thread(t)?.is_none()
+                {
+                    return Err(refuse(ApiError::not_found()));
                 }
                 probe.intents.fetch_add(1, Ordering::SeqCst);
                 let id = ctx.command_id();
@@ -556,25 +541,12 @@ impl CommandHandler for WorktreeRemove {
                 let owner = row.record.owner_thread_id;
                 let may = grant(auth.kind, Action::WorktreeRemove)
                     .is_some_and(|g| may_remove_worktree(auth.thread, g, owner));
-                if may {
-                    return Ok(Intent::Completed(CommandResult {
-                        http_status: 200,
-                        body: serde_json::json!({ "removed": a.worktree_id }).to_string(),
-                    }));
+                if !may {
+                    return Err(refuse(ApiError::forbidden()));
                 }
-                // Hiding: a worktree the token cannot list is 404, one it can is 403.
-                let readable = match grant(auth.kind, Action::ReadWorktrees) {
-                    Some(Grant::All) => true,
-                    Some(Grant::SelfPlus) => match (auth.thread, owner) {
-                        (Some(me), Some(o)) => self_plus(&graph(&r)?, me).contains(&o),
-                        _ => false,
-                    },
-                    _ => false,
-                };
-                Err(refuse(if readable {
-                    ApiError::forbidden()
-                } else {
-                    ApiError::not_found()
+                Ok(Intent::Completed(CommandResult {
+                    http_status: 200,
+                    body: serde_json::json!({ "removed": a.worktree_id }).to_string(),
                 }))
             }),
         })

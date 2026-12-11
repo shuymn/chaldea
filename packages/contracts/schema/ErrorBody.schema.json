@@ -25,7 +25,7 @@
         },
         {
           "const": "not_found",
-          "description": "404: no such route, command, or object, or one the token cannot read.",
+          "description": "404: no such route, command, or object.",
           "type": "string"
         },
         {

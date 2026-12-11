@@ -1151,24 +1151,62 @@ async fn dismiss_codex_rows() {
     }
 }
 
-/// EC-16: an agent token's dismissal is refused through the router, with no event and no
-/// byte.
+/// EC-16: another thread's agent token dismisses a card through the router, writing no
+/// byte; the evidence names that agent's thread.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn dismiss_refused_for_agent_token() {
+async fn dismiss_by_agent_token() {
     let rig = SRig::new().await;
     let live = rig.claude().await;
     let a = turn_to_card(&rig, &live, "m2").await;
+    let other = rig.claude().await;
     let agent = rig
         .srv
-        .token(TokenKind::Agent, Some(live.t), Some(live.l))
+        .token(TokenKind::Agent, Some(other.t), Some(other.l))
         .await;
-    let (events, bytes) = (rig.events(live.t).len(), live.child.input());
+    let bytes = live.child.input();
     let r = rig
         .cmd_as(&agent, "ready", cid(), &dismiss_args(&live, &[a]))
         .await;
-    assert_eq!(r.status, 403, "{:?}", body(&r));
-    assert_eq!(rig.events(live.t).len(), events);
+    assert_eq!(r.status, 200, "{:?}", body(&r));
     assert_eq!(live.child.input(), bytes);
-    assert_eq!(outcome(&rig, a), None);
+    assert_eq!(outcome(&rig, a), Some(ApprovalOutcome::Superseded));
+    assert_readiness_by(&rig, &live, &other);
     rig.stop().await;
+}
+
+/// EC-16: another thread's agent token asserts readiness with a plain `ready`; the evidence
+/// names that agent's thread.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn ready_by_agent_token() {
+    let rig = SRig::new().await;
+    let live = rig.claude().await;
+    let other = rig.claude().await;
+    let agent = rig
+        .srv
+        .token(TokenKind::Agent, Some(other.t), Some(other.l))
+        .await;
+    let bytes = live.child.input();
+    let r = rig
+        .cmd_as(&agent, "ready", cid(), &json!({ "thread_id": live.t }))
+        .await;
+    assert_eq!(r.status, 200, "{:?}", body(&r));
+    assert_eq!(live.child.input(), bytes);
+    assert_readiness_by(&rig, &live, &other);
+    rig.stop().await;
+}
+
+/// The thread's last `readiness_observed` is the owner-asserted evidence by `by`'s thread.
+fn assert_readiness_by(rig: &SRig, live: &Live, by: &Live) {
+    let ev = rig.events(live.t);
+    let (_, p) = ev
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "readiness_observed")
+        .expect("a readiness_observed");
+    assert_eq!(p["evidence"], json!("owner_asserted"), "{p}");
+    assert_eq!(
+        p["by"],
+        json!(chaldea_core::ids::Actor::Thread(by.t)),
+        "{p}"
+    );
 }

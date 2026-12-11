@@ -333,27 +333,27 @@ async fn byte_bound_edges() {
     srv.stop().await;
 }
 
-/// An unknown stream and one the token may not read answer the same 404.
+/// An unknown stream answers one 404 body for every query; an agent token reads the host
+/// stream, its own, and another thread's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn unreadable_equals_unknown() {
+async fn unknown_stream_is_404() {
     let srv = TestServer::start(Mounts::mvp()).await;
     let me = ThreadId::from_u128(0xA1);
     let agent = srv.agent(me, LaunchId::from_u128(0xB1)).await;
     let sibling = thread_with(&srv, 2, 3).await;
     let unknown = StreamId::Thread(ThreadId::from_u128(0xDEAD));
     let mut bodies = Vec::new();
-    for s in [StreamId::Host, sibling, unknown] {
-        for rest in ["", "&after_seq=99", "&before_seq=1", "&limit=0"] {
-            let r = get(&srv, &agent, &format!("stream_id={s}{rest}")).await;
-            assert_eq!(r.outcome(), (404, code("not_found")), "{s}{rest}");
-            bodies.push(r.body);
-        }
+    for rest in ["", "&after_seq=99", "&before_seq=1", "&limit=0"] {
+        let r = get(&srv, &agent, &format!("stream_id={unknown}{rest}")).await;
+        assert_eq!(r.outcome(), (404, code("not_found")), "{unknown}{rest}");
+        bodies.push(r.body);
     }
     bodies.dedup();
     assert_eq!(bodies.len(), 1, "one body for every 404");
-    // The agent's own stream is readable.
-    let (sid, ..) = page(&get(&srv, &agent, &format!("stream_id={}", StreamId::Thread(me))).await);
-    assert_eq!(sid, StreamId::Thread(me));
+    for s in [StreamId::Host, StreamId::Thread(me), sibling] {
+        let (sid, ..) = page(&get(&srv, &agent, &format!("stream_id={s}")).await);
+        assert_eq!(sid, s);
+    }
     srv.stop().await;
 }
 

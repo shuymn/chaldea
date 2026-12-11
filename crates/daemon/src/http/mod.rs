@@ -27,7 +27,6 @@ mod pair;
 mod pwa;
 mod registry;
 mod routes;
-mod scope;
 mod sync_api;
 mod tickets;
 mod trace;
@@ -46,7 +45,7 @@ use tokio::sync::watch;
 use crate::store::Store;
 
 pub use auth::{
-    AuthFailure, Authorized, MintedToken, ObjectScope, Principal, Secret, TokenService, deny_for,
+    AuthFailure, Authorized, MintedToken, ObjectScope, Principal, Secret, TokenService,
     verify_hash_in, verify_secret_in,
 };
 pub use commands::{
@@ -68,7 +67,7 @@ pub use upgrade::{ShutdownSignal, UpgradeGrant, UpgradedSocket};
 pub(crate) use auth::{TOKEN_PREFIX, has_secret_form, verify_in_read};
 pub(crate) use ctx::{Joined, OnReply, spawn_read, take_read, until_deadline};
 pub(crate) use error::refused;
-pub(crate) use sync_api::{json, no_query, readable_summary, thread_in_path};
+pub(crate) use sync_api::{json, no_query, summary_of, thread_in_path};
 #[cfg(test)]
 pub(crate) use upgrade::ATTACH_INBOUND_BYTES;
 // The seams for components that write without a request (the supervisor's ops).

@@ -1,10 +1,8 @@
 //! Authorization policy (`docs/mvp-design.md` §2.5, `docs/design/http-surface.md` §2.5):
 //! token kinds, actions, the action table, the command list, and the object-scope functions.
 //!
-//! Pure functions over ids the caller passes in; the daemon reads the thread tree and the
-//! stored objects in the transaction that uses them and asks these functions.
-
-use std::collections::{BTreeMap, BTreeSet};
+//! Pure functions over ids the caller passes in; the daemon reads the stored objects in the
+//! transaction that uses them and asks these functions.
 
 use serde::{Deserialize, Serialize};
 
@@ -103,14 +101,6 @@ impl Action {
 pub enum Grant {
     /// Any object.
     All,
-    /// The token's thread and its descendants.
-    SelfPlus,
-    /// Spawn: the new thread's parent is the token's thread; never `--role rescue`.
-    ChildrenOfSelf,
-    /// Task set: the token's thread and its direct children.
-    SelfAndDirectChildren,
-    /// Input cancel: inputs whose `created_by` is the token's thread.
-    CreatedBySelf,
     /// Mailbox send: the recipient is the token thread's parent or one of its children.
     ParentAndChildren,
     /// Worktree remove: the worktree's current owner is the token's thread, no flags.
@@ -135,22 +125,21 @@ pub fn grant(kind: TokenKind, action: Action) -> Option<Grant> {
             | A::ReadBlob
             | A::ReadThreadList
             | A::ReadWorktrees
+            | A::ReadAdapters
+            | A::Spawn
             | A::Send
             | A::Stop
             | A::Resume
-            | A::Close => Some(Grant::SelfPlus),
-            // A static catalog with no host data (mvp §2.5 routes).
-            A::ReadAdapters => Some(Grant::All),
-            A::Spawn => Some(Grant::ChildrenOfSelf),
-            A::TaskSet => Some(Grant::SelfAndDirectChildren),
-            A::InputCancel => Some(Grant::CreatedBySelf),
+            | A::Close
+            | A::TaskSet
+            | A::InputCancel
+            | A::Ready
+            | A::InputResolve => Some(Grant::All),
             A::MailboxSend => Some(Grant::ParentAndChildren),
             A::WorktreeRemove => Some(Grant::OwnWorktree),
             A::ReadDoctor
             | A::Key
             | A::Attach
-            | A::Ready
-            | A::InputResolve
             | A::PostEvents
             | A::SurfaceAction
             | A::DoctorRun => None,
@@ -265,89 +254,6 @@ pub fn command(name: &str) -> Option<&'static CommandSpec> {
     MVP_COMMANDS.iter().find(|c| c.name == name)
 }
 
-/// The thread tree: each thread's parent, as `proj_threads` holds it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ThreadGraph {
-    parent: BTreeMap<ThreadId, Option<ThreadId>>,
-    children: BTreeMap<ThreadId, BTreeSet<ThreadId>>,
-}
-
-impl ThreadGraph {
-    /// Builds the graph from `(thread, parent)` pairs.
-    pub fn new(threads: impl IntoIterator<Item = (ThreadId, Option<ThreadId>)>) -> Self {
-        let mut g = ThreadGraph::default();
-        for (t, p) in threads {
-            g.parent.insert(t, p);
-            if let Some(p) = p {
-                g.children.entry(p).or_default().insert(t);
-            }
-        }
-        g
-    }
-
-    #[must_use]
-    pub fn contains(&self, t: ThreadId) -> bool {
-        self.parent.contains_key(&t)
-    }
-
-    #[must_use]
-    pub fn parent(&self, t: ThreadId) -> Option<ThreadId> {
-        self.parent.get(&t).copied().flatten()
-    }
-
-    fn children(&self, t: ThreadId) -> impl Iterator<Item = ThreadId> + '_ {
-        self.children.get(&t).into_iter().flatten().copied()
-    }
-}
-
-/// The thread itself and its descendants ("self+"); empty for a thread not in the graph.
-#[must_use]
-pub fn self_plus(g: &ThreadGraph, me: ThreadId) -> BTreeSet<ThreadId> {
-    let mut out = BTreeSet::new();
-    if !g.contains(me) {
-        return out;
-    }
-    let mut todo = vec![me];
-    while let Some(t) = todo.pop() {
-        // `insert` refusing a repeat also ends a (malformed) cycle.
-        if out.insert(t) {
-            todo.extend(g.children(t));
-        }
-    }
-    out
-}
-
-/// Whether a token whose thread is `me` may act on `target` under `grant`. `target` is the
-/// thread the grant is evaluated against: the thread acted on, the requested parent for
-/// spawn, the recipient for mailbox send, and the input's creator for input cancel. Grants
-/// that are not about threads (`OwnWorktree`, `ExtensionScope`, `SurfaceScopeContains`)
-/// return `false` here; see [`may_remove_worktree`] and [`surface_in_scope`].
-#[must_use]
-pub fn may_act_on_thread(
-    g: &ThreadGraph,
-    me: Option<ThreadId>,
-    grant: Grant,
-    target: ThreadId,
-) -> bool {
-    if grant == Grant::All {
-        return true;
-    }
-    let Some(me) = me else {
-        return false;
-    };
-    if !g.contains(me) || !g.contains(target) {
-        return false;
-    }
-    match grant {
-        Grant::All => true,
-        Grant::SelfPlus => self_plus(g, me).contains(&target),
-        Grant::ChildrenOfSelf | Grant::CreatedBySelf => target == me,
-        Grant::SelfAndDirectChildren => target == me || g.parent(target) == Some(me),
-        Grant::ParentAndChildren => g.parent(me) == Some(target) || g.parent(target) == Some(me),
-        Grant::OwnWorktree | Grant::ExtensionScope | Grant::SurfaceScopeContains => false,
-    }
-}
-
 /// Whether a token whose thread is `me` may remove a worktree whose current owner is
 /// `owner_thread_id` (`None`: the human owner) under `grant`.
 #[must_use]
@@ -406,8 +312,6 @@ fn scope_contains(
 mod tests {
     use std::collections::BTreeSet;
 
-    use proptest::prelude::*;
-
     use super::*;
 
     fn t(n: u128) -> ThreadId {
@@ -420,31 +324,24 @@ mod tests {
         use Action as A;
         use Grant as G;
         let all = Some(G::All);
-        let sp = Some(G::SelfPlus);
         let table: &[(Action, [Option<Grant>; 5])] = &[
-            (A::ReadStream, [all, sp, all, None, None]),
-            (A::ReadBlob, [all, sp, all, None, None]),
-            (A::ReadThreadList, [all, sp, all, None, None]),
-            (A::ReadWorktrees, [all, sp, all, None, None]),
+            (A::ReadStream, [all, all, all, None, None]),
+            (A::ReadBlob, [all, all, all, None, None]),
+            (A::ReadThreadList, [all, all, all, None, None]),
+            (A::ReadWorktrees, [all, all, all, None, None]),
             (A::ReadAdapters, [all, all, all, None, None]),
             (A::ReadDoctor, [all, None, all, None, None]),
-            (A::Spawn, [all, Some(G::ChildrenOfSelf), None, None, None]),
-            (A::Send, [all, sp, None, None, None]),
-            (A::Stop, [all, sp, None, None, None]),
-            (A::Resume, [all, sp, None, None, None]),
-            (A::Close, [all, sp, None, None, None]),
-            (
-                A::TaskSet,
-                [all, Some(G::SelfAndDirectChildren), None, None, None],
-            ),
-            (
-                A::InputCancel,
-                [all, Some(G::CreatedBySelf), None, None, None],
-            ),
+            (A::Spawn, [all, all, None, None, None]),
+            (A::Send, [all, all, None, None, None]),
+            (A::Stop, [all, all, None, None, None]),
+            (A::Resume, [all, all, None, None, None]),
+            (A::Close, [all, all, None, None, None]),
+            (A::TaskSet, [all, all, None, None, None]),
+            (A::InputCancel, [all, all, None, None, None]),
             (A::Key, [all, None, None, None, None]),
             (A::Attach, [all, None, None, None, None]),
-            (A::Ready, [all, None, None, None, None]),
-            (A::InputResolve, [all, None, None, None, None]),
+            (A::Ready, [all, all, None, None, None]),
+            (A::InputResolve, [all, all, None, None, None]),
             (
                 A::MailboxSend,
                 [all, Some(G::ParentAndChildren), None, None, None],
@@ -515,84 +412,6 @@ mod tests {
         }
     }
 
-    /// A random forest: thread `i` has a parent among `0..i` or none.
-    fn forest() -> impl Strategy<Value = Vec<Option<usize>>> {
-        prop::collection::vec(any::<prop::sample::Index>(), 1..24).prop_flat_map(|idx| {
-            let n = idx.len();
-            prop::collection::vec(any::<bool>(), n).prop_map(move |roots| {
-                (0..n)
-                    .map(|i| (i > 0 && !roots[i]).then(|| idx[i].index(i)))
-                    .collect()
-            })
-        })
-    }
-
-    fn graph(parents: &[Option<usize>]) -> ThreadGraph {
-        ThreadGraph::new(
-            parents
-                .iter()
-                .enumerate()
-                .map(|(i, p)| (t(i as u128), p.map(|p| t(p as u128)))),
-        )
-    }
-
-    /// Ancestors by walking parent links, independently of `self_plus`.
-    fn is_ancestor_or_self(parents: &[Option<usize>], a: usize, mut d: usize) -> bool {
-        loop {
-            if d == a {
-                return true;
-            }
-            match parents[d] {
-                Some(p) => d = p,
-                None => return false,
-            }
-        }
-    }
-
-    proptest! {
-        #[test]
-        fn self_plus_is_the_descendant_closure(parents in forest(), pick in any::<prop::sample::Index>()) {
-            let g = graph(&parents);
-            let me = pick.index(parents.len());
-            let want: BTreeSet<ThreadId> = (0..parents.len())
-                .filter(|&d| is_ancestor_or_self(&parents, me, d))
-                .map(|d| t(d as u128))
-                .collect();
-            prop_assert_eq!(self_plus(&g, t(me as u128)), want);
-        }
-
-        #[test]
-        fn scope_grants_on_random_trees(
-            parents in forest(),
-            a in any::<prop::sample::Index>(),
-            b in any::<prop::sample::Index>(),
-        ) {
-            let g = graph(&parents);
-            let n = parents.len();
-            let (me, target) = (a.index(n), b.index(n));
-            let (tm, tt) = (t(me as u128), t(target as u128));
-            let cases = [
-                (Grant::All, true),
-                (Grant::SelfPlus, is_ancestor_or_self(&parents, me, target)),
-                (Grant::ChildrenOfSelf, me == target),
-                (Grant::CreatedBySelf, me == target),
-                (Grant::SelfAndDirectChildren, me == target || parents[target] == Some(me)),
-                (Grant::ParentAndChildren, parents[me] == Some(target) || parents[target] == Some(me)),
-                (Grant::OwnWorktree, false),
-                (Grant::ExtensionScope, false),
-                (Grant::SurfaceScopeContains, false),
-            ];
-            for (grant, want) in cases {
-                prop_assert_eq!(may_act_on_thread(&g, Some(tm), grant, tt), want, "{:?}", grant);
-            }
-            // Without a thread only `All` passes.
-            prop_assert!(may_act_on_thread(&g, None, Grant::All, tt));
-            prop_assert!(!may_act_on_thread(&g, None, Grant::SelfPlus, tt));
-            // An unknown target is never in a scoped grant.
-            prop_assert!(!may_act_on_thread(&g, Some(tm), Grant::SelfPlus, t(999)));
-        }
-    }
-
     #[test]
     fn own_worktree_only() {
         let (a, b) = (t(1), t(2));
@@ -605,7 +424,11 @@ mod tests {
         assert!(!may_remove_worktree(Some(a), Grant::OwnWorktree, None));
         assert!(!may_remove_worktree(None, Grant::OwnWorktree, None));
         assert!(may_remove_worktree(None, Grant::All, Some(b)));
-        assert!(!may_remove_worktree(Some(a), Grant::SelfPlus, Some(a)));
+        assert!(!may_remove_worktree(
+            Some(a),
+            Grant::ParentAndChildren,
+            Some(a)
+        ));
     }
 
     #[test]
@@ -623,7 +446,7 @@ mod tests {
             assert!(surface_in_scope(Grant::All, None, s, ws));
             assert!(!surface_in_scope(Grant::ExtensionScope, None, s, ws));
             assert!(surface_in_scope(Grant::ExtensionScope, Some(&host), s, ws));
-            assert!(!surface_in_scope(Grant::SelfPlus, Some(&host), s, ws));
+            assert!(!surface_in_scope(Grant::OwnWorktree, Some(&host), s, ws));
         }
         assert!(surface_in_scope(
             Grant::ExtensionScope,

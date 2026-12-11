@@ -1,4 +1,4 @@
-# Esc Orphan Card: Owner Dismissal through `ready`
+# Esc Orphan Card: Dismissal through `ready`
 
 Claude sends no hook for Esc on its permission dialog (`fixtures/claude/2.1.331/README.md`; 2.1.332 live capture), so the card stays open, the turn `awaiting_approval`, and a plain `ready` is a no-op 200. Here `ready` refuses while a card is open; an explicit dismissal closes confirmed cards. Detail: `esc-orphan-card-impl-notes.md`.
 
@@ -14,7 +14,7 @@ Claude sends no hook for Esc on its permission dialog (`fixtures/claude/2.1.331/
 | E6 | Only the current launch's cards count. | Exit expires old cards. | Thread-wide cards. |
 | E7 | SB14 is unchanged: two starts with no end between, so the next `Stop` does not settle. | An Esc'd turn looks like a late `Stop`. | A synthetic end. |
 | E8 | C1 D15 is kept: an old call's late completion can mark a newer identical uncorrelated card `ran`; recovery is attach. | Claude's `PermissionRequest` has no correlating id. | Turn-ref matching now. |
-| E9 | Every adapter row behaves alike; the transcript's interrupt row stays unused. | `ready` is an owner assertion; nothing orders transcript rows against hooks. | Claude only; transcript ends now. |
+| E9 | Every adapter row behaves alike; the transcript's interrupt row stays unused. | `ready` is an explicit readiness assertion by its caller; nothing orders transcript rows against hooks. | Claude only; transcript ends now. |
 
 ## 2. Public contract
 
@@ -69,16 +69,16 @@ Claude sends no hook for Esc on its permission dialog (`fixtures/claude/2.1.331/
 | EC-13 | When the released turn stops after a dismissal, it shall not settle; with the prior input resolved one `ready` releases the next send. | `dismiss_then_sb14_ready`, `dismiss_after_raw_esc_resolved_then_ready` |
 | EC-14 | When a `Stop` follows a typed prompt or hookless end, it shall not settle. | `typed_prompt_after_orphan_card_does_not_settle`, `typed_prompt_after_unhooked_end_does_not_settle` |
 | EC-15 | EC-1, 2, 4 shall hold on both Codex rows. | `dismiss_codex_rows` |
-| EC-16 | If an agent token dismisses, then it shall be refused. | `dismiss_refused_for_agent_token` |
+| EC-16 | When an agent token dismisses a card, including another thread's, the dismissal shall be accepted and write no byte. | `dismiss_by_agent_token` |
 | EC-17 | Quint shall model both forms with the pin, running-launch, and unit-recorded checks, asserting refusals and outcomes. | Quint traces, `quint_traces.rs` |
 | EC-18 | The CLI shall require `--launch` with `--dismiss-card` and print the steps. | `crates/cli` ready tests |
 | EC-19 | The PWA shall list, freeze, recheck on Retry, and invalidate the set, and show the message and SB14 hint. | `ui/dismiss.test.tsx`, `e2e/dismiss.spec.ts` |
 
 ## 4. Invariants kept
 
-- **Invariant 1:** cards close only on hooks, exit, or the owner's command.
+- **Invariant 1:** cards close only on hooks, exit, or an owner or agent command.
 - **Seams:** append-only events, idempotent `command_id`, zero-byte refusals, no resend.
-- **Security:** `ready` stays owner-only.
+- **Security:** a dismissal writes no byte; `key` and the attach WebSocket stay owner-only.
 
 ## 5. Risks
 

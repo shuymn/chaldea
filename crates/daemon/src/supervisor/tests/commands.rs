@@ -1,5 +1,5 @@
 //! The four handlers (design §2.2): prompt admission, filesystem refusals, codes, duplicate
-//! requests, the caller, and the target scope.
+//! requests, the caller, and an agent token acting on any thread.
 
 use chaldea_core::ids::{LaunchId, StreamId, ThreadId};
 use chaldea_pty_runtime::fake::{FakeEvent, FakeScript, KillBehavior};
@@ -402,80 +402,73 @@ async fn spawn_caller() {
     rig.srv.stop().await;
 }
 
-/// PR10a1-CL-35: an agent token acts on its own thread; against an unrelated thread each of
-/// `stop`, `close`, `close --stop`, and `resume` is 404 before any read of its launch (the
-/// store's reads of that launch's row, and of a stale `expected_launch_id`'s, counted: none),
-/// with no receipt, no kill, and the thread unchanged; also with a stale
-/// `expected_launch_id`, which a generation read before the scope check would answer 409.
+/// PR10a1-CL-35: an agent token stops, resumes, and closes a thread it did not spawn; its
+/// `stop --assume-dead` and `key` are refused 403 with no receipt and the thread unchanged.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn target_scope() {
+async fn agent_acts_on_any_thread() {
     let rig = Rig::new().await;
     let (other, ol) = rig.spawn_codex(None).await;
-    let other_child = rig.pty.take_child().unwrap();
+    rig.bind(other, ol, "other-session").await;
     let (own, own_l) = rig.spawn_codex(None).await;
     let agent = rig
         .srv
         .token(TokenKind::Agent, Some(own), Some(own_l))
         .await;
     let head = rig.kinds(other).len();
-    let stale = LaunchId(uuid::Uuid::new_v4());
-    use crate::store::launch_reads;
-    launch_reads::watch(ol);
-    launch_reads::watch(stale);
     for (name, args) in [
-        ("stop", json!({ "thread_id": other })),
-        (
-            "close",
-            json!({ "thread_id": other, "expected_launch_id": ol }),
-        ),
-        (
-            "close",
-            json!({ "thread_id": other, "expected_launch_id": ol, "stop": true }),
-        ),
-        (
-            "resume",
-            json!({ "thread_id": other, "expected_launch_id": ol }),
-        ),
-        // A stale `expected_launch_id`: a generation read before the scope check would
-        // answer 409 `launch_changed` and reveal the launch.
         (
             "stop",
-            json!({ "thread_id": other, "expected_launch_id": stale }),
+            json!({ "thread_id": other, "expected_launch_id": ol, "assume_dead": true }),
         ),
         (
-            "close",
-            json!({ "thread_id": other, "expected_launch_id": stale, "stop": true }),
+            "key",
+            json!({ "thread_id": other, "launch_id": ol, "keys": ["enter"] }),
         ),
         (
-            "resume",
-            json!({ "thread_id": other, "expected_launch_id": stale }),
+            "key",
+            json!({
+                "thread_id": other,
+                "launch_id": ol,
+                "keys": ["enter"],
+                "approval_id": uuid::Uuid::new_v4(),
+            }),
         ),
     ] {
         let id = cid();
         let r = rig.cmd_as(&agent, name, id, &args).await;
         assert_eq!(
             (r.status, code(&r).as_str()),
-            (404, "not_found"),
+            (403, "forbidden"),
             "{name} {args}"
         );
         assert!(rig.srv.receipt(id).is_none(), "{name}");
-        assert!(
-            !launch_reads::was_read(ol) && !launch_reads::was_read(stale),
-            "{name} {args}: a launch read before the scope check"
-        );
     }
-    assert!(
-        !other_child
-            .log()
-            .iter()
-            .any(|e| matches!(e, FakeEvent::Kill { .. })),
-        "no kill of the unrelated thread"
-    );
     assert_eq!(rig.kinds(other).len(), head);
-    // Its own thread: the stop succeeds.
     let r = rig
-        .cmd_as(&agent, "stop", cid(), &json!({ "thread_id": own }))
+        .cmd_as(&agent, "stop", cid(), &json!({ "thread_id": other }))
         .await;
     assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    assert_eq!(json(&r)["death_confirmed"], true);
+    let r = rig
+        .cmd_as(
+            &agent,
+            "resume",
+            cid(),
+            &json!({ "thread_id": other, "expected_launch_id": ol }),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    let l2 = rig.thread(other).current_launch_id.unwrap();
+    assert_ne!(l2, ol);
+    let r = rig
+        .cmd_as(
+            &agent,
+            "close",
+            cid(),
+            &json!({ "thread_id": other, "expected_launch_id": l2, "stop": true }),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    assert!(rig.thread(other).closed);
     rig.srv.stop().await;
 }

@@ -305,7 +305,7 @@ impl Client<'_> {
                         "the thread summary is not readable: {e}"
                     )))),
                 },
-                404 => Some(Err(End::Fail("no such thread or not readable".to_owned()))),
+                404 => Some(Err(End::Fail("no such thread".to_owned()))),
                 s => Some(Err(End::Fail(format!(
                     "the daemon answered the read with {s} {}",
                     code_name(&r)
@@ -469,7 +469,6 @@ fn refused(status: u16, c: Option<ErrorCode>, err: &mut dyn Write) -> ExitCode {
         Some(ErrorCode::LaunchChanged) => {
             "the thread's current launch changed; nothing was sent again".to_owned()
         }
-        Some(ErrorCode::NotFound) => "no such thread or not readable".to_owned(),
         _ => format!("the daemon refused the command: {status} {name}"),
     };
     say(err, &msg);
