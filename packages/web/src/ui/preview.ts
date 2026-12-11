@@ -1,8 +1,3 @@
-// What the banner and the Mark ready dialog show of a card: its tool name and `tool_input`
-// preview with C0/C1 controls and bidi formatting controls written as `\uXXXX` escapes, so
-// they cannot reorder or hide text, and the preview cut at PREVIEW_CHARS code points (never
-// inside a surrogate pair).
-
 /** The preview's length, in code points. */
 export const PREVIEW_CHARS = 200;
 

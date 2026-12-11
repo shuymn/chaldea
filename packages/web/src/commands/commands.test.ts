@@ -250,12 +250,11 @@ describe("drafts", () => {
 });
 
 describe("commands.slots", () => {
-  test("one command per slot: a second gesture, Retry, or the banner's twin does nothing while busy", () => {
+  test("one command per slot: a second gesture or Retry does nothing while busy", () => {
     const c = new Cmds();
     c.send(T1, "a");
     c.send(T1, "b");
     expect(c.posts).toHaveLength(1);
-    // The input slot is shared by the row and the banner.
     c.gesture({ slot: slots.input("i1"), name: "input_resolve", thread: T1, args: { input_id: "i1", delivered: true } });
     c.gesture({ slot: slots.input("i1"), name: "input_resolve", thread: T1, args: { input_id: "i1", delivered: false } });
     expect(c.posts).toHaveLength(2);

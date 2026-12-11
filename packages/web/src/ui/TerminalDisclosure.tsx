@@ -1,6 +1,3 @@
-// The selected thread's terminal control (docs/design/t2-terminal.md §2.1, §6.0): a button
-// that opens or closes the terminal view, and "Answer in terminal", which opens it the same way.
-
 import { Component, lazy, type ReactNode, Suspense, useEffect, useRef, useState } from "react";
 
 import type { CredentialView, DisclosureIntent } from "../terminal/attach";
@@ -51,7 +48,6 @@ class Intent implements DisclosureIntent {
   }
 }
 
-/** An "Answer in terminal" click: its card, and the credential generation the click saw. */
 export interface AnswerTarget {
   readonly thread: string;
   readonly approvalId: string;
@@ -76,7 +72,6 @@ export function TerminalDisclosure(props: {
   const [bind, setBind] = useState<AnswerRequest | null>(null);
   const answered = useRef<number | null>(null);
   const panel = `${props.thread}-terminal`;
-  /** The one open/close path: the button's click, and "Answer in terminal" with its click's generation. */
   const show = (next: boolean, generation: string | null | undefined) => {
     intent.set(next, generation);
     setOpen(next);

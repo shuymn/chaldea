@@ -77,7 +77,6 @@ describe("keybar.guard_wiring", () => {
     const one = screen.getByRole("button", { name: "1" });
     at(one, createEvent.keyDown(one, { key: " " }), 0);
     at(window, createEvent.keyUp(window, { key: "Shift" }), 10);
-    // "Answer in terminal" for B without moving focus.
     move({ mode: "card", bound: CARD(2), generation: 2 });
     at(window, createEvent.keyUp(window, { key: " " }), 2000);
     at(one, createEvent.click(one), 2000);
