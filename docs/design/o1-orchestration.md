@@ -21,7 +21,7 @@ They replace P-4: one run on macOS with real Claude Code, CLI only, repository `
 
 **D2. A worker reports with `task set <state> --summary <text>`**, and leaves longer detail in its worktree. `task_set { thread_id, to, summary? }` → `{ thread_id, task_state }`; the summary is at most 4 KiB; a closed thread answers 409 `thread_closed`. The mailbox moves to mvp §4 "Deferred", built when real use shows summary plus worktree files are not enough, or longer reports must be visible remotely; its `501` inventory route stays.
 
-**D3. Thread-to-thread orchestration is off M3's path;** an agent token takes every command and read on any thread of its host except terminal writes and `stop --assume-dead` (mvp §2.5). A spawn by an agent records its thread as the parent; the parent link grants nothing.
+**D3. Thread-to-thread orchestration is off M3's path;** an agent token takes every command and read on any thread of its host except terminal writes and the `stop --assume-dead --launch` assertion (mvp §2.5). A spawn by an agent records its thread as the parent; the parent link grants nothing.
 
 **D4. `wait --until task`** (extends `docs/design/wait-turn.md`). Holds when `task_state` is `blocked`, `completed`, `failed`, or `cancelled`, or `needs-owner` holds. Exit 0 means the condition matched; other exits as `wait`. A task-state match is decided on the thread snapshot: the newest `task_set` at or below its `as_of_seq`, same epoch, is printed as `task_summary` (string or `null`) in the one stdout JSON object. The match counts only once that event is read; otherwise exit 1 with "state observed, report unavailable" on stderr. CLI-only.
 

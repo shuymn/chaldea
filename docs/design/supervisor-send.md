@@ -55,7 +55,7 @@ specs/thread_input.qnt, thread_input_traces.qnt, traces/ # §7, in the implement
 
 ### 2.2 Commands
 
-Registered in `Built::commands` beside 10a1's four (E1). Each `prepare` parses `args` (400 `bad_args`) and builds an intent from data. Each intent checks the target against the token's grant first, through `deny_for` on the target thread (403 for a thread the token can read, 404 otherwise, `http/auth.rs:333-345`).
+Registered in `Built::commands` beside 10a1's four (E1). Each `prepare` parses `args` (400 `bad_args`) and builds an intent from data. Each intent reads the target thread first: a missing one is 404.
 
 | Command | Who (`auth.rs:126-175`) | Args | Intent | Effect | Success |
 |---|---|---|---|---|---|
@@ -82,7 +82,7 @@ Registered in `Built::commands` beside 10a1's four (E1). Each `prepare` parses `
 
 `thread_closed`, `launch_changed`, `prompt_too_large`, and `prompt_rejected` are 10a1's (sup §2.2), as is `launch_busy` (504), which `ready` also answers when it could not sample the launch's session in time (http-surface §2.8).
 
-**Claude's first prompt.** `spawn --prompt` and `resume --prompt` for Claude (400 `bad_args` in 10a1) become a queued input made at reservation (§2.9 D3). `spawn`'s `prepare` runs the size check and `check(Claude, BracketedPaste, Send, text)` (400 `prompt_too_large`, `prompt_rejected`); `resume` runs both in its intent, right after the target-scope check reads the thread's agent, and a refusal rolls the receipt back with the job (sup §2.2). The reservation job runs `prepare_content` and appends `input_created { launch_id: L, initial_state: queued, encoding: bracketed_paste }` with the prepared text and its blob after `launch_reserved`; the input's queued instant is taken as for `send` (§2.7). The input is written when the gate first opens, and `SpawnResult.input_id` (`ResumeResult.input_id`) names it.
+**Claude's first prompt.** `spawn --prompt` and `resume --prompt` for Claude (400 `bad_args` in 10a1) become a queued input made at reservation (§2.9 D3). `spawn`'s `prepare` runs the size check and `check(Claude, BracketedPaste, Send, text)` (400 `prompt_too_large`, `prompt_rejected`); `resume` runs both in its intent, right after the target read gives the thread's agent, and a refusal rolls the receipt back with the job (sup §2.2). The reservation job runs `prepare_content` and appends `input_created { launch_id: L, initial_state: queued, encoding: bracketed_paste }` with the prepared text and its blob after `launch_reserved`; the input's queued instant is taken as for `send` (§2.7). The input is written when the gate first opens, and `SpawnResult.input_id` (`ResumeResult.input_id`) names it.
 
 ### 2.3 The Send Path
 
