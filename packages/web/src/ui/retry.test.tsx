@@ -9,9 +9,9 @@ import { afterEach, describe, expect, test } from "vitest";
 import { canRetry, context, slots } from "../commands/controls";
 import { threadId } from "../sync/model/server";
 import { MODEL_CONFIG, Sim, TEST_CONFIG } from "../sync/sim";
-import { AttentionBanner } from "./AttentionBanner";
 import { CommandLine } from "./CommandLine";
 import { harness, I1, L1, L2, running, T } from "./commandFixture";
+import { ThreadActions } from "./ThreadActions";
 
 afterEach(cleanup);
 
@@ -25,7 +25,7 @@ function replace(sim: Sim, cause: "exit" | "stopped" = "exit") {
 const attemptOf = (h: ReturnType<typeof harness>, slot: string) => h.state().slots[slot]!.attempt;
 
 describe("slots and Retry", () => {
-  test("a not-done Stop on A frees the slot at once: after A exits and B starts, the banner's Stop for B is enabled", () => {
+  test("a not-done Stop on A frees the slot at once: after A exits and B starts, Stop for B is enabled", () => {
     const sim = running();
     const h = harness(sim);
     h.ops.stop(T, L1);
@@ -35,9 +35,8 @@ describe("slots and Retry", () => {
     sim.server.status(T, "attention", [{ kind: "startup_stall" }]);
     sim.quiesce();
     h.sync();
-    render(<AttentionBanner state={sim.state} cmds={h.state()} ops={h.ops} />);
-    const stop = screen.getByRole("region", { name: "Attention" }).querySelector('[data-cause="startup_stall"] button');
-    expect(stop?.textContent).toBe("Stop");
+    render(<ThreadActions state={sim.state} cmds={h.state()} thread={T} ops={h.ops} />);
+    const stop = screen.getByRole("button", { name: "Stop" });
     expect((stop as HTMLButtonElement).disabled).toBe(false);
     // A's Retry is not offered (its target changed), and B's Stop goes.
     expect(canRetry(h.state(), sim.state, slots.launch(T))).toBe(false);

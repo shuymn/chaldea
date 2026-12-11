@@ -1,0 +1,11 @@
+{
+  "fact": {
+    "prompt_submitted": {
+      "prompt": "Capture test, follow exactly. 1) Run `sleep 3` once in the foreground with Bash. 2) Then, with no further tool calls, write a plain-text essay of about 400 words on the history of the pencil as your final answer."
+    }
+  },
+  "events": [],
+  "sent": "Capture test, follow exactly. 1) Run `sleep 3` once in the foreground with Bash. 2) Then, with no further tool calls, write a plain-text essay of about 400 words on the history of the pencil as your final answer.\n",
+  "expected_prompt": "Capture test, follow exactly. 1) Run `sleep 3` once in the foreground with Bash. 2) Then, with no further tool calls, write a plain-text essay of about 400 words on the history of the pencil as your final answer.",
+  "route": "interpret"
+}

@@ -1,7 +1,4 @@
 // @vitest-environment jsdom
-// The view's "Answer in terminal" focus handoff (docs/design/t2-terminal.md §6.0 "Card mode"):
-// the Operate switch takes focus only for an answer that is still in use, never for one dropped
-// with a disconnected view or a close, on a later attempt.
 
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";

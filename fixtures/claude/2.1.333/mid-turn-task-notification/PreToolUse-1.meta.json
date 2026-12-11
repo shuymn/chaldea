@@ -1,0 +1,19 @@
+{
+  "fact": "other",
+  "events": [
+    {
+      "kind": "tool_activity",
+      "phase": "started",
+      "tool_name": "Bash",
+      "tool_use_id": "toolu_01RzK3ES6WCrrw5VvDWjg5SJ",
+      "turn_ref": "92002b60-32cd-4e7a-9ffd-87abcb7f751a",
+      "input": {
+        "command": "sleep 5",
+        "description": "Sleep 5 seconds (3 of 8)"
+      },
+      "output": null
+    }
+  ],
+  "subagent_tool": false,
+  "route": "interpret"
+}

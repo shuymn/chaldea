@@ -879,7 +879,7 @@ async fn same_turn_evidence_beside_parked_writer() {
     assert!(
         matches!(
             sl.state().log.0.get(&ord),
-            Some((crate::hook::TurnMark::End { settle: true }, _))
+            Some((crate::hook::TurnMark::End { settle: true, .. }, _))
         ),
         "{:?}",
         sl.state().log.0

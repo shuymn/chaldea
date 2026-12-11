@@ -405,7 +405,8 @@ fn unacknowledged_log_switch_keeps_the_lock() {
     if in_helper() {
         let dir = helper_dir();
         let ready = RecordingReady::new(&dir);
-        let cfg = detached(&dir, Some(hold_port()), &ready);
+        let mut cfg = detached(&dir, Some(hold_port()), &ready);
+        cfg.budgets.log_flush = Budgets::DEFAULT.log_flush;
         helper(
             cfg,
             TestComponents::default(),
@@ -830,7 +831,8 @@ fn stop_inside_step() {
 }
 
 /// Step 8 parked past the join end: the coordinator's recorded join end exactly 4 s after the
-/// stop, a bare exit 4–4.5 s after it, holding the lock, the record left, no verdict.
+/// stop, the bare exit decided 4–4.5 s after it (before its final log flush), holding the
+/// lock, the record left, no verdict.
 #[test]
 fn unjoined_startup_is_a_bare_exit() {
     if in_helper() {
@@ -851,11 +853,11 @@ fn unjoined_startup_is_a_bare_exit() {
         });
         let seen = faults.clone();
         let r = run_process_with(cfg, Box::new(TestComponents::default()), faults);
+        let decided = *seen.final_flush_at.get().unwrap();
+        let stopped = seen.gate.get().unwrap().stopping().unwrap().cutoff - Budgets::DEFAULT.total;
         report(&format!(
             "since_stop_ms={} join_end_ns={}",
-            since_request(&seen, Budgets::DEFAULT.total)
-                .unwrap()
-                .as_millis(),
+            decided.duration_since(stopped).as_millis(),
             join_end_after_request(&seen, Budgets::DEFAULT.total)
                 .unwrap()
                 .as_nanos()
@@ -875,7 +877,7 @@ fn unjoined_startup_is_a_bare_exit() {
         JOIN_END_NS.to_string(),
         "{since}"
     );
-    // A watchdog on the wall clock: the exit follows the join's end.
+    // A watchdog on the wall clock: the exit is decided at the join's end.
     let ms: u64 = field(&since, "since_stop_ms").parse().unwrap();
     assert!((4000..=4500).contains(&ms), "{ms} ms");
     let v = h.expect("verdict", WAIT);
@@ -1038,8 +1040,10 @@ fn step6_unacknowledged_log_switch_keeps_the_lock() {
         let ready = RecordingReady::new(&dir);
         let faults = not_in_a_job();
         faults.withhold_log_ack.store(true, Ordering::SeqCst);
+        let mut cfg = detached(&dir, Some(hold_port()), &ready);
+        cfg.budgets.log_flush = Budgets::DEFAULT.log_flush;
         helper(
-            detached(&dir, Some(hold_port()), &ready),
+            cfg,
             TestComponents::default(),
             faults,
             Duration::from_secs(2),

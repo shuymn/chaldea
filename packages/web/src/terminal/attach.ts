@@ -77,7 +77,6 @@ type Phase = "loading" | "load_failed" | "connecting" | "live" | "ended";
  * - `choose`: cards open, none chosen; every key is disabled and sends nothing.
  * - `card`: bound to one open card; arrows stage, any other key sends one `key` request.
  * - `unbound`: cards open, the owner chose raw terminal keys; keys are attach bytes.
- * Card mode starts only from an explicit pick or "Answer in terminal".
  */
 type BarMode = "plain" | "choose" | "card" | "unbound";
 
@@ -280,7 +279,6 @@ export class AttachController {
    */
   private marks: Pick<CardCopy, "requested" | "replaced">;
   private initialOpen: ReadonlyMap<string, string> | null;
-  /** "Answer in terminal"'s card, used once on its attempt (null: the first, not started yet). */
   private answer: { readonly id: string; attempt: number | null } | null = null;
   /** The guard's generation, and the state it was last advanced for. */
   private generation = 0;
@@ -770,12 +768,7 @@ export class AttachController {
     this.refresh();
   }
 
-  /**
-   * "Answer in terminal": `approval` is used once, on the attempt that opens the view (the
-   * first, before it started) or the current one, once it is live; it is dropped if that
-   * attempt ends first, and gives `choose` if the card is not open there. A disconnected view
-   * takes none (a later Redraw is not that opening).
-   */
+  /** A card's Answer is consumed once on its opening or current attach attempt. Redraw cannot reuse it. */
   answerCard(approval: string): void {
     const a = this.attempt;
     this.answer = a === null ? { id: approval, attempt: null } : a.ended ? null : { id: approval, attempt: a.id };
@@ -881,11 +874,6 @@ export class AttachController {
     if (o !== null && o !== "inflight") this.deps.latches.reply(this.thread, cur.launch, cur.state.req.id, o);
   }
 
-  /**
-   * The bar as the view shows it, from the attempt, the latch, and the copy's cards; it also
-   * applies §2.5's transitions to `choose` and "Answer in terminal", and advances the guard's
-   * generation.
-   */
   private barView(next: Omit<ViewState, "bar" | "latch" | "canContinue">, latch: LatchState): BarView {
     const cards = this.deps.cards;
     const a = this.attempt;

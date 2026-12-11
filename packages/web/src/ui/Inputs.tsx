@@ -32,7 +32,7 @@ function preview(text: string): string {
   return text.length > 120 ? `${text.slice(0, 120)}…` : text;
 }
 
-export function InputActions(props: { state: State; cmds: CmdState; thread: string; input: InputView; ops: Ops }) {
+function InputActions(props: { state: State; cmds: CmdState; thread: string; input: InputView; ops: Ops }) {
   const { state, cmds, thread, input, ops } = props;
   const slot = slots.input(input.id);
   const held = busy(cmds, slot);

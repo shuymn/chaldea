@@ -158,7 +158,6 @@ export interface CardPort {
   forget(commandId: string): void;
 }
 
-/** An "Answer in terminal" request: bind the bar to the card and focus the Operate switch. */
 export interface AnswerRequest {
   readonly approvalId: string;
   /**

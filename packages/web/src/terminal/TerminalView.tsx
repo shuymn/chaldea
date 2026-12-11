@@ -92,8 +92,6 @@ export default function TerminalView(props: {
     };
   }, [thread, credential, intent, hint, cards]);
   const v = useSyncExternalStore(ctl?.subscribe ?? noSubscribe, ctl?.getState ?? initial);
-  // "Answer in terminal": the bar binds to the card, and the Operate switch takes focus once
-  // it can (it is disabled until the view is live).
   const focusOperate = useRef<AnswerRequest | null>(null);
   useEffect(() => {
     if (answer === null || ctl === null) return;

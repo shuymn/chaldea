@@ -1436,7 +1436,7 @@ describe("keybar.modes", () => {
 });
 
 describe("keybar.answer", () => {
-  test("Answer in terminal binds on the attempt that opens the view, once it is live", async () => {
+  test("Answer binds on the attempt that opens the view, once it is live", async () => {
     const t = setup();
     t.port.setCards([CARD(1), CARD(2)]);
     t.ctl.answerCard("a2");

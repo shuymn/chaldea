@@ -1,19 +1,21 @@
 // The conversation surface of the selected thread: a header with "Terminal", the history as
 // conversation items, the live strip, and the composer.
 
-import { type Ref, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type Ref, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import type { CmdState } from "../commands/reducer";
+import { type CmdState, draftOf } from "../commands/reducer";
 import { HOST, type State, threadStream } from "../sync/state";
 import { type Anchor, marks, restore } from "./anchor";
 import { Composer } from "./Composer";
+import { type Decision, draftIsEmptyOrFill, fill, parseDecision } from "./decision";
 import { foldSummary, type Item, toItems } from "./items";
 import { LiveStrip } from "./LiveStrip";
 import type { Ops } from "./ops";
+import { pendingReportSeq } from "./rows";
 
 const time = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 
-function when(ts: string): string {
+export function when(ts: string): string {
   const d = new Date(ts);
   return Number.isNaN(d.getTime()) ? ts : time.format(d);
 }
@@ -29,11 +31,11 @@ export function lastSegment(path: string): string {
   return path.split(/[\\/]/).findLast((s) => s !== "") ?? path;
 }
 
-function Body(props: { text: { body: string | null; preview: boolean } }) {
+function Body(props: { id?: string; text: { body: string | null; preview: boolean } }) {
   const { body, preview } = props.text;
   if (body === null) return null;
   return (
-    <p className="whitespace-pre-wrap break-words" dir="auto">
+    <p id={props.id} className="whitespace-pre-wrap break-words" dir="auto">
       {body}
       {preview && <span className="ms-2 text-sm italic">preview</span>}
     </p>
@@ -81,6 +83,62 @@ function ItemView(props: { item: Exclude<Item, Fold> }) {
   }
 }
 
+interface DraftFill {
+  readonly draft: string;
+  readonly composing: boolean;
+  readonly onFill: (text: string) => void;
+}
+
+function DecisionCard(props: { decision: Decision; fill: DraftFill }) {
+  const { decision: d } = props;
+  const { draft, composing } = props.fill;
+  const id = useId();
+  const open = !composing && draftIsEmptyOrFill(d, draft);
+  return (
+    <section className="rounded border border-current px-3 py-2" aria-labelledby={`${id}-q`} data-decision={d.id}>
+      <p className="text-sm">
+        <span className="font-semibold">Decision</span> {d.id}
+      </p>
+      <Body id={`${id}-q`} text={{ body: d.question, preview: false }} />
+      {d.kind === "described" && (
+        <ul className="py-1 text-sm">
+          {d.options.map((o) => (
+            <li key={o.text} className="break-words" dir="auto">
+              {o.text}
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Options" aria-describedby={`${id}-note`}>
+        {d.options.map((o) => {
+          const text = fill(d, o.label);
+          return (
+            <button
+              key={o.label}
+              type="button"
+              className="control"
+              disabled={!open}
+              aria-pressed={draft === text}
+              onClick={() => {
+                if (open) props.fill.onFill(text);
+              }}
+            >
+              {o.label}
+            </button>
+          );
+        })}
+      </div>
+      <p id={`${id}-note`} className="text-sm" data-decision-note="">
+        {composing
+          ? "Finish composing in the message to fill an option."
+          : open
+            ? "Tapping an option fills the message below. Edit it, then send."
+            : "The message has your own text; clear it to fill an option."}
+      </p>
+    </section>
+  );
+}
+
 function ToolFold(props: { item: Fold; open: boolean; onToggle: (open: boolean) => void }) {
   const { item } = props;
   return (
@@ -105,6 +163,7 @@ function ConversationLog(props: {
   onNewer: () => void;
   onLatest: () => void;
   onRetry: () => void;
+  fill: DraftFill;
 }) {
   const { state, thread } = props;
   const stream = state.streams[threadStream(thread)];
@@ -112,6 +171,12 @@ function ConversationLog(props: {
   const w = state.window?.thread === thread ? state.window : null;
   const events = w?.events;
   const items = useMemo(() => (events === undefined ? [] : toItems(events)), [events]);
+  const report = pendingReportSeq(state, thread);
+  const card = useMemo(() => {
+    const item = items.find((i) => i.kind === "task" && i.state === "blocked" && i.lo === report);
+    const decision = item?.kind === "task" ? parseDecision(item.summary) : null;
+    return item !== undefined && decision?.tappable ? { item, decision } : null;
+  }, [items, report]);
   const last = w?.events.at(-1)?.seq ?? 0;
   const scroller = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
@@ -212,6 +277,8 @@ function ConversationLog(props: {
               <li key={item.key} data-lo={item.lo} data-hi={item.hi} data-item={item.kind} className="flex min-w-0 flex-col">
                 {item.kind === "tools" ? (
                   <ToolFold item={item} open={opened.some((o) => isFold(item, o))} onToggle={(open) => toggle(item, open)} />
+                ) : item === card?.item ? (
+                  <DecisionCard decision={card.decision} fill={props.fill} />
                 ) : (
                   <ItemView item={item} />
                 )}
@@ -256,6 +323,7 @@ export function ConversationSurface(props: {
   ops: Ops;
   onBack: () => void;
   onTerminal: () => void;
+  onAnswer: (approvalId: string, button: HTMLButtonElement) => void;
   terminalButton: Ref<HTMLButtonElement>;
   onOlder: () => void;
   onNewer: () => void;
@@ -264,8 +332,15 @@ export function ConversationSurface(props: {
 }) {
   const { state, cmds, thread, ops } = props;
   const { title, sub, full } = threadTitle(state, thread);
+  const [composing, setComposing] = useState(false);
   return (
-    <div className="surface surface-conversation" data-surface="conversation">
+    <div
+      className="surface surface-conversation"
+      data-surface="conversation"
+      onCompositionStart={() => setComposing(true)}
+      onCompositionEnd={() => setComposing(false)}
+      onBlur={() => setComposing(false)}
+    >
       <header className="surface-header flex items-center gap-2 border-b border-neutral-300 px-3 py-2 dark:border-neutral-700">
         <button type="button" className="back-to-list control shrink-0" aria-label="Back to threads" onClick={props.onBack}>
           <span aria-hidden="true">‹</span>
@@ -289,8 +364,9 @@ export function ConversationSurface(props: {
         onNewer={props.onNewer}
         onLatest={props.onLatest}
         onRetry={props.onRetry}
+        fill={{ draft: draftOf(cmds, thread).text, composing, onFill: (text) => ops.edit(thread, text) }}
       />
-      <LiveStrip state={state} cmds={cmds} thread={thread} ops={ops} />
+      <LiveStrip state={state} cmds={cmds} thread={thread} ops={ops} onAnswer={props.onAnswer} onTerminal={props.onTerminal} />
       <Composer state={state} cmds={cmds} thread={thread} ops={ops} />
     </div>
   );

@@ -9,43 +9,17 @@ use chaldea_core::input::InputState;
 use chaldea_core::state::TurnState;
 use serde_json::{Value, json};
 
-use super::claude::{bound, claude_rig, fixture, own, post};
-use super::evidence::{advance, count};
+use super::claude::{fixture, hook, hook_edited, own, post, settle_rig};
+use super::evidence::{advance, count, settled_by};
 use super::flow::parts;
+use super::joined::log_of;
 use super::turn_order::turn;
 use super::{Live, SRig};
 use crate::hook::{IntakeGuard, IntakeProbe, TurnMark};
 use crate::supervisor::send::probe::SupervisorProbe;
-use crate::supervisor::send::{SETTLE, TurnLog};
+use crate::supervisor::send::{Candidate, SETTLE};
 
 const STEP: Duration = Duration::from_millis(300);
-
-/// A bound Claude launch through `ClaudeDecoder`, the clock stopped.
-async fn settle_rig() -> (SRig, Live) {
-    let rig = claude_rig().await;
-    let live = bound(&rig).await;
-    rig.clock.stop();
-    (rig, live)
-}
-
-/// Posts the captured hook `<case>/<file>` as `live`'s.
-async fn hook(rig: &SRig, live: &Live, case: &str, file: &str) {
-    post(rig, live, &own(rig, live, &fixture(case, file))).await;
-}
-
-/// Posts the captured hook `<case>/<file>` with `edit` applied to its body; returns the body.
-async fn hook_edited(
-    rig: &SRig,
-    live: &Live,
-    case: &str,
-    file: &str,
-    edit: impl FnOnce(&mut Value),
-) -> Value {
-    let mut f = fixture(case, file);
-    edit(&mut f.json);
-    post(rig, live, &own(rig, live, &f)).await;
-    f.json
-}
 
 /// The captured turn of `background-subagent` up to its `Stop`: its start, the Agent call's
 /// `PreToolUse` and `PostToolUse`, and the `Stop`.
@@ -78,7 +52,7 @@ async fn settles_past_subagent_tool_hooks() {
     let tail: Vec<_> = log.0.values().rev().take(3).collect();
     assert_eq!(tail[0].0, TurnMark::Aside);
     assert_eq!(tail[1].0, TurnMark::Aside);
-    assert_eq!(tail[2].0, TurnMark::End { settle: true });
+    assert!(matches!(tail[2].0, TurnMark::End { settle: true, .. }));
     assert!(tail[2].1 < tail[1].1 && tail[1].1 < tail[0].1);
     advance(&rig, &live, SETTLE - STEP * 2 - Duration::from_millis(1)).await;
     assert_eq!(count(&rig, &live, "stop_settled"), 0);
@@ -86,10 +60,10 @@ async fn settles_past_subagent_tool_hooks() {
     advance(&rig, &live, Duration::from_millis(1)).await;
     assert_eq!(count(&rig, &live, "stop_settled"), 1);
     assert_eq!(turn(&rig, &live), TurnState::Idle);
-    let key = chaldea_core::ids::IdempotencyKey(format!("settle:{}:{stop_ordinal}", live.l));
-    let t = chaldea_core::ids::StreamId::Thread(live.t);
-    let keyed = rig.srv.store.read(move |r| r.event_by_key(t, &key));
-    assert!(keyed.is_some(), "no settle keyed by the Stop's ordinal");
+    assert!(
+        settled_by(&rig, &live, stop_ordinal),
+        "no settle keyed by the Stop's ordinal"
+    );
     let id = rig.send(&live, "pong").await;
     rig.until_input(id, InputState::Sent).await;
     assert_eq!(
@@ -311,23 +285,45 @@ async fn idle_completion() {
 fn candidate_over_aside() {
     let t0 = Instant::now();
     let at = |k: u64| t0 + Duration::from_millis(k);
-    let end = TurnMark::End { settle: true };
-    let log = |marks: &[(u64, TurnMark)]| {
-        let mut l = TurnLog::default();
-        for &(o, m) in marks {
-            l.insert(o, m, at(o));
-        }
-        l
+    let end = TurnMark::End {
+        settle: true,
+        turn: None,
     };
-    let s = TurnMark::Start;
+    let log = |marks: &[(u64, TurnMark)]| log_of(t0, marks);
+    let found = |o: u64| {
+        Some(Candidate {
+            ordinal: o,
+            at: at(o),
+            anchor: None,
+        })
+    };
+    let s = TurnMark::Start {
+        turn: None,
+        anchor: None,
+    };
     let a = TurnMark::Aside;
-    assert_eq!(log(&[(1, s), (2, end)]).candidate(2), Some((2, at(2))));
     assert_eq!(
-        log(&[(1, s), (2, end), (3, a), (4, a)]).candidate(4),
-        Some((2, at(2)))
+        log(&[(1, s.clone()), (2, end.clone())]).candidate(2),
+        found(2)
     );
     assert_eq!(
-        log(&[(1, s), (2, end), (3, a), (4, TurnMark::Other)]).candidate(4),
+        log(&[
+            (1, s.clone()),
+            (2, end.clone()),
+            (3, a.clone()),
+            (4, a.clone())
+        ])
+        .candidate(4),
+        found(2)
+    );
+    assert_eq!(
+        log(&[
+            (1, s.clone()),
+            (2, end.clone()),
+            (3, a.clone()),
+            (4, TurnMark::Other)
+        ])
+        .candidate(4),
         None
     );
     let card = TurnMark::Card {
@@ -335,18 +331,30 @@ fn candidate_over_aside() {
         human_at: None,
     };
     assert_eq!(
-        log(&[(1, s), (2, end), (3, a), (4, card)]).candidate(4),
+        log(&[(1, s.clone()), (2, end.clone()), (3, a.clone()), (4, card)]).candidate(4),
         None
     );
     // Interior and trailing gaps.
-    assert_eq!(log(&[(1, s), (2, end), (4, a)]).candidate(4), None);
-    assert_eq!(log(&[(1, s), (2, end), (3, a)]).candidate(4), None);
+    assert_eq!(
+        log(&[(1, s.clone()), (2, end.clone()), (4, a.clone())]).candidate(4),
+        None
+    );
+    assert_eq!(
+        log(&[(1, s.clone()), (2, end.clone()), (3, a.clone())]).candidate(4),
+        None
+    );
     // An entry above `latest`, and the end itself above it.
-    assert_eq!(log(&[(1, s), (2, end), (3, a)]).candidate(2), None);
-    assert_eq!(log(&[(1, s), (2, end)]).candidate(1), None);
+    assert_eq!(
+        log(&[(1, s.clone()), (2, end.clone()), (3, a.clone())]).candidate(2),
+        None
+    );
+    assert_eq!(log(&[(1, s.clone()), (2, end)]).candidate(1), None);
     // Asides alone, and asides over an end that may not settle.
-    assert_eq!(log(&[(1, s), (2, a)]).candidate(2), None);
-    let no = TurnMark::End { settle: false };
+    assert_eq!(log(&[(1, s.clone()), (2, a.clone())]).candidate(2), None);
+    let no = TurnMark::End {
+        settle: false,
+        turn: None,
+    };
     assert_eq!(log(&[(1, s), (2, no), (3, a)]).candidate(3), None);
 }
 

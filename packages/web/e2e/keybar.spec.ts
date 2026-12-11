@@ -4,10 +4,10 @@
 // `card_arrival_choose` (a card arriving stops the bar; focus and the one Tab stop stay), and
 // the activation guard: `press_retarget` and `press_overlap` (a press begun under one binding
 // never acts under the next: pointer, touch, Space, Enter repeat, and click-only activation);
-// T2-13 `card_banner` and `answer_delayed_load` (a delayed view never takes focus from the
+// T2-13 `card_row_answer` and `answer_delayed_load` (a delayed view never takes focus from the
 // composer); T2-10 `notdone_retry`, `lost_card_reply_redraw` (a card request's reply lost
 // across a Redraw), and `refused_key_repeat_toolbar` (a refused bar key's repeats write
-// nothing). The bar binds to a card only by a pick or "Answer in terminal". FakeCli's
+// nothing). The bar binds to a card only by a pick or "Answer" (a list row or the live strip). FakeCli's
 // `permission` and `permission-hold` directives open a real card through Claude's
 // `PermissionRequest` hook and a dialog that reads keys until a CR, a digit, or Ctrl-C answers
 // it; `permission` then emits the tool's `PostToolUse`, so its card closes as `ran`. Any later
@@ -16,7 +16,7 @@
 import type { Page, Route } from "@playwright/test";
 
 import type { Daemon } from "./daemon";
-import { commandPosts, composer, echoOf, expect, openEvents, openGate, openThread, REPLY_MS, SILENCE_MS, test } from "./harness";
+import { commandPosts, composer, echoOf, expect, openEvents, openGate, openThread, REPLY_MS, showList, SILENCE_MS, test } from "./harness";
 import type { Reports, Stream } from "./reports";
 import {
   attachTap,
@@ -44,7 +44,8 @@ const cardResult = (page: Page) => view(page).locator("[data-card-result]");
 const picker = (page: Page) => view(page).getByRole("combobox", { name: "Card" });
 const rawKeys = (page: Page) => view(page).getByRole("button", { name: "Use raw terminal keys" });
 const cause = (page: Page) => view(page).locator("[data-bar-cause]");
-const banner = (page: Page) => page.getByRole("region", { name: "Attention" });
+const stripAnswer = (page: Page, card: string) =>
+  page.locator(`[data-live-strip] [data-card="${card}"]`).getByRole("button", { name: "Answer" });
 
 /** The chunks that answered FakeCli's dialogs, as text. */
 const answers = (echo: Stream) =>
@@ -247,15 +248,17 @@ test("raw_keys_escape", async ({ daemon, reports, page }) => {
   expect(writes.every((e) => e.payload.origin === "attach")).toBe(true);
 });
 
-test("card_banner", async ({ daemon, reports, page }) => {
-  // The card is on another thread than the selected one.
+test("card_row_answer", async ({ daemon, reports, page }) => {
+  // The card is on another thread than the selected one: its list row answers it.
   const other = (await drawn(daemon, reports, "cjk")).thread;
   const { thread, echo, card } = await carded(daemon, reports, "permission");
   await openThread(page, daemon, other);
-  const entry = banner(page).locator(`[data-card="${card}"]`);
-  await expect(entry.locator("[data-tool]")).toHaveText("Bash");
-  await expect(entry.locator("[data-tool-input]")).toHaveText('{"command":"echo card"}');
-  await entry.getByRole("button", { name: "Answer in terminal" }).click();
+  await showList(page);
+  const row = page.locator(`li[data-thread="${thread}"]`);
+  await expect(row).toHaveAttribute("data-group", "waiting");
+  await expect(row.locator("[data-chip]")).toHaveText("permission");
+  await expect(row.locator("[data-line]")).toHaveText('Bash: {"command":"echo card"}');
+  await row.getByRole("button", { name: "Answer" }).click();
   // The thread is selected, its view opened by the disclosure's gesture, the bar bound, and
   // the Operate switch focused.
   await expect(page.locator(`li[data-thread="${thread}"] [aria-current]`)).toHaveCount(1);
@@ -267,8 +270,9 @@ test("card_banner", async ({ daemon, reports, page }) => {
   await operate(page).check();
   await barKey(page, "1").click();
   await expect.poll(() => answers(echo)).toEqual(["1"]);
-  // `approval_resolved` (the tool ran) removes it from the banner.
-  await expect(entry).toHaveCount(0);
+  // `approval_resolved` (the tool ran) removes it from the strip and the row leaves waiting.
+  await expect(page.locator(`[data-live-strip] [data-card="${card}"]`)).toHaveCount(0);
+  await expect(row).not.toHaveAttribute("data-group", "waiting");
   expect((await daemon.events(thread)).filter((e) => e.kind === "approval_resolved").map((e) => e.payload.outcome)).toEqual(["ran"]);
 });
 
@@ -384,7 +388,7 @@ test("answer_left_while_loading", async ({ daemon, reports, page }) => {
   const hold = await holdRequests(page, /\/assets\/TerminalView-.*\.js$/);
   const { thread, card } = await carded(daemon, reports, "permission-hold");
   await openThread(page, daemon, thread);
-  await banner(page).locator(`[data-card="${card}"]`).getByRole("button", { name: "Answer in terminal" }).click();
+  await stripAnswer(page, card).click();
   await hold.requested;
   await page.getByRole("button", { name: "Back to conversation" }).focus();
   await page.keyboard.press("Enter");
@@ -399,13 +403,13 @@ test("answer_left_while_loading", async ({ daemon, reports, page }) => {
 for (const activation of ["pointer", "script"] as const) {
   test(`answer_delayed_load (${activation})`, async ({ daemon, reports, page, browserName }, info) => {
     test.skip(info.project.name.endsWith("-390"), "the composer and the terminal show together from 75rem only");
-    // The terminal chunk held after "Answer in terminal"; meanwhile the owner composes in the
+    // The terminal chunk held after "Answer"; meanwhile the owner composes in the
     // composer. When the view goes live, focus stays there. `script` activates Answer without
     // moving focus from the composer, mid-composition (an assistive tool, another device).
     const hold = await holdRequests(page, /\/assets\/TerminalView-.*\.js$/);
     const { thread, card } = await carded(daemon, reports, "permission-hold");
     await openThread(page, daemon, thread);
-    const answer = banner(page).locator(`[data-card="${card}"]`).getByRole("button", { name: "Answer in terminal" });
+    const answer = stripAnswer(page, card);
     const compose = async () => {
       await composer(page).focus();
       if (cdp) {
@@ -475,7 +479,7 @@ test("press_retarget", async ({ daemon, reports, page }) => {
  * line is a prompt), with the tap, the `key` POSTs, and `supersede`, which types a prompt line
  * into the CLI: A closes, B opens, and the bar asks for a choice.
  */
-async function overlap(page: Page, daemon: Daemon, reports: Reports) {
+async function overlap(page: Page, daemon: Daemon, reports: Reports, narrow: boolean) {
   const { thread, echo, card } = await carded(daemon, reports, "permission-hold");
   const tap = await attachTap(page);
   const posts = commandPosts(page, "key");
@@ -508,9 +512,13 @@ async function overlap(page: Page, daemon: Daemon, reports: Reports) {
     await expect(cause(page)).toHaveText("Approval open — choose a card");
     return b;
   };
-  /** "Answer in terminal" for `b`, activated without moving focus (another device, an assistive tool). */
+  /**
+   * The strip's "Answer" for `b`, activated by script without moving focus (another device, an
+   * assistive tool). Under 75rem the terminal surface hides the strip, so there it is found by CSS.
+   */
   const answerB = async (b: string) => {
-    await banner(page).locator(`[data-card="${b}"]`).getByRole("button", { name: "Answer in terminal" }).evaluate((x: HTMLButtonElement) => x.click());
+    const answer = narrow ? page.locator(`[data-live-strip] [data-card="${b}"] button`) : stripAnswer(page, b);
+    await answer.evaluate((x: HTMLButtonElement) => x.click());
     await expect(boundCard(page)).toHaveAttribute("data-bound-card", b);
   };
   /** "Use raw terminal keys" from the keyboard. */
@@ -539,8 +547,8 @@ const center = async (page: Page, key: string) => {
 };
 
 for (const rearm of ["card", "raw"] as const) {
-  test(`press_overlap (pointer, ${rearm})`, async ({ daemon, reports, page }) => {
-    const o = await overlap(page, daemon, reports);
+  test(`press_overlap (pointer, ${rearm})`, async ({ daemon, reports, page }, info) => {
+    const o = await overlap(page, daemon, reports, info.project.name.endsWith("-390"));
     // A press on `1` held through A's closure, the bar re-armed, then released on `1`.
     const one = await center(page, "1");
     await page.mouse.move(one.x, one.y);
@@ -566,9 +574,9 @@ for (const rearm of ["card", "raw"] as const) {
 test.describe("touch", () => {
   test.use({ hasTouch: true });
 
-  test("press_overlap (touch)", async ({ daemon, reports, page, browserName }) => {
+  test("press_overlap (touch)", async ({ daemon, reports, page, browserName }, info) => {
     test.skip(browserName !== "chromium", "CDP touch input");
-    const o = await overlap(page, daemon, reports);
+    const o = await overlap(page, daemon, reports, info.project.name.endsWith("-390"));
     const b = await o.supersede();
     await o.answerB(b);
     // A real touch on `1` for B; the bar re-armed to raw keys inside the tap (a hold past
@@ -587,8 +595,8 @@ test.describe("touch", () => {
   });
 });
 
-test("press_overlap (Space)", async ({ daemon, reports, page }) => {
-  const o = await overlap(page, daemon, reports);
+test("press_overlap (Space)", async ({ daemon, reports, page }, info) => {
+  const o = await overlap(page, daemon, reports, info.project.name.endsWith("-390"));
   const b = await o.supersede();
   // Space down on `1` while choosing (it activates on keyup), held across a re-arm to B. (Held
   // through the CLI's output, focus leaves the key and back in Chromium, which drops the press.)
@@ -604,8 +612,8 @@ test("press_overlap (Space)", async ({ daemon, reports, page }) => {
   expect(keyArgs(o.posts[0])).toMatchObject({ approval_id: b, keys: [{ char: "1" }] });
 });
 
-test("press_overlap (Enter repeat)", async ({ daemon, reports, page }) => {
-  const o = await overlap(page, daemon, reports);
+test("press_overlap (Enter repeat)", async ({ daemon, reports, page }, info) => {
+  const o = await overlap(page, daemon, reports, info.project.name.endsWith("-390"));
   const b = await o.supersede();
   // Enter down on `1` while choosing (it acts at once, on nothing), re-armed to B while held:
   // its repeats activate nothing.
@@ -623,8 +631,8 @@ test("press_overlap (Enter repeat)", async ({ daemon, reports, page }) => {
   expect(keyArgs(o.posts[0])).toMatchObject({ approval_id: b, keys: [{ char: "1" }] });
 });
 
-test("press_overlap (click only)", async ({ daemon, reports, page }) => {
-  const o = await overlap(page, daemon, reports);
+test("press_overlap (click only)", async ({ daemon, reports, page }, info) => {
+  const o = await overlap(page, daemon, reports, info.project.name.endsWith("-390"));
   const b = await o.supersede();
   // A click with no observed press (assistive activation) acts under the current mode: nothing
   // while choosing, the card once re-armed.

@@ -138,8 +138,8 @@ export async function selectThread(page: Page, thread: string, ms = 20_000): Pro
 
 /**
  * Clicks `thread`'s row until it is the selected one, by `by`; each click is capped by the
- * time left. A banner that mounts above the list between the click's mousedown and mouseup
- * moves the row from under the pointer: the click reaches no row, yet Playwright's click
+ * time left. A row that changes group between the click's mousedown and mouseup moves from
+ * under the pointer: the click reaches no row, yet Playwright's click
  * resolves (it checks the hit target on the first qualifying pointer event only). Selecting
  * the selected row again keeps the selection and its timeline (the dispatch still runs the
  * sync scheduler, src/sync/reducer.ts), so a retry is safe.
@@ -162,11 +162,16 @@ export async function clickRow(page: Page, thread: string, by = deadline(20_000)
 }
 
 export async function showList(page: Page): Promise<void> {
-  if (await page.locator(".pane-list").isVisible()) return;
+  const list = page.locator(".pane-list");
   const toConversation = page.getByRole("button", { name: "Back to conversation" });
+  const toThreads = page.getByRole("button", { name: "Back to threads" });
+  await expect(list.or(toConversation).or(toThreads).filter({ visible: true }).first()).toBeVisible({
+    timeout: 20_000,
+  });
+  if (await list.isVisible()) return;
   if (await toConversation.isVisible()) await toConversation.click();
-  await page.getByRole("button", { name: "Back to threads" }).click();
-  await expect(page.locator(".pane-list")).toBeVisible();
+  await toThreads.click();
+  await expect(list).toBeVisible();
 }
 
 export async function openInputs(page: Page): Promise<void> {

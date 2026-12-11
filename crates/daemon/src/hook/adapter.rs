@@ -67,12 +67,21 @@ pub trait HookAdapter: Send + Sync + 'static {
 /// What an interpreted hook tells the supervisor once its job committed
 /// (supervisor-send §2.4 "Settle completion"): data, handed to
 /// [`super::IntakeProbe::finished`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TurnMark {
-    /// A turn started (`UserPromptSubmit`).
-    Start,
-    /// A turn ended (`Stop`, interrupt); `settle` when the end may start a settle.
-    End { settle: bool },
+    /// A turn started (`UserPromptSubmit`) with the decoder's turn id; `anchor` is the
+    /// `[input, human]` writer positions of an opener attributed to the launch's dispatch
+    /// (supervisor-send §2.4 "Joined starts").
+    Start {
+        turn: Option<Arc<str>>,
+        anchor: Option<[u64; 2]>,
+    },
+    /// A turn ended (`Stop`, interrupt); `settle` when the end may start a settle; `turn` is
+    /// a `Stop`'s turn id.
+    End {
+        settle: bool,
+        turn: Option<Arc<str>>,
+    },
     /// A card opened; `human_at` is the human writer position at its intake, `None` when
     /// it cannot be relied on.
     Card {
@@ -91,7 +100,7 @@ impl TurnMark {
     /// A turn boundary: a start or an end. Only boundaries raise the turn watermark.
     #[must_use]
     pub fn is_boundary(&self) -> bool {
-        matches!(self, TurnMark::Start | TurnMark::End { .. })
+        matches!(self, TurnMark::Start { .. } | TurnMark::End { .. })
     }
 }
 
