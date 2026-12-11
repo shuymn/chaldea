@@ -483,8 +483,9 @@ fn worktree(n: u8, owner: ThreadId) -> TypedEvent {
     })
 }
 
-/// Object checks run in the intent job before anything is written: an object the token
-/// cannot read is 404, one it can read but not act on 403; no receipt, nothing run.
+/// Object checks run in the intent job before anything is written: a missing object is 404,
+/// one the token can read but not act on 403; no receipt, nothing run. An agent token acts
+/// on threads it did not spawn.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn object_denials() {
     let (srv, probe) = TestServer::with_commands(|_| {}).await;
@@ -509,12 +510,9 @@ async fn object_denials() {
     let target = |th: ThreadId| format!(r#"{{"n":1,"target":"{th}"}}"#);
     let wt = |n: u8| format!(r#"{{"worktree_id":"{n:08x}"}}"#);
     let refused = [
-        ("test_counter", target(sibling), (404, code("not_found"))),
         ("test_counter", target(t(9)), (404, code("not_found"))),
-        // Readable (self+) but not a direct child: `task set` refuses.
-        ("test_counter", target(grandchild), (403, code("forbidden"))),
         ("test_worktree_remove", wt(2), (403, code("forbidden"))),
-        ("test_worktree_remove", wt(3), (404, code("not_found"))),
+        ("test_worktree_remove", wt(3), (403, code("forbidden"))),
         ("test_worktree_remove", wt(8), (404, code("not_found"))),
     ];
     for (i, (name, args, want)) in refused.iter().enumerate() {
@@ -525,13 +523,15 @@ async fn object_denials() {
         assert_eq!(host_events_of(&srv, id), 0);
     }
     assert_eq!(probe.intents(), 0);
-    // Positive controls: a direct child, and the agent's own worktree.
+    // Positive controls: any existing thread, and the agent's own worktree.
+    for (i, th) in [child, grandchild, sibling].into_iter().enumerate() {
+        let r = srv
+            .send(&srv.command("test_counter", &agent, cid(20 + i as u128), &target(th)))
+            .await;
+        assert_eq!(r.status, 200, "{th} {r:?}");
+    }
     let r = srv
-        .send(&srv.command("test_counter", &agent, cid(20), &target(child)))
-        .await;
-    assert_eq!(r.status, 200, "{r:?}");
-    let r = srv
-        .send(&srv.command("test_worktree_remove", &agent, cid(21), &wt(1)))
+        .send(&srv.command("test_worktree_remove", &agent, cid(30), &wt(1)))
         .await;
     assert_eq!(r.status, 200, "{r:?}");
     srv.stop().await;

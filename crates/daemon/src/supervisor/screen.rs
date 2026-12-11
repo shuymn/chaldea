@@ -15,7 +15,7 @@ use futures_util::future::BoxFuture;
 use super::Supervisor;
 use super::live::Snapshot;
 use crate::http::{
-    ApiError, Mount, ReadCtx, ReadHandler, json, no_query, readable_summary, spec, thread_in_path,
+    ApiError, Mount, ReadCtx, ReadHandler, json, no_query, spec, summary_of, thread_in_path,
 };
 
 /// The route's path.
@@ -65,7 +65,7 @@ impl ReadHandler for ReadScreen {
             no_query(&req)?;
             let t = thread_in_path(SCREEN_PATH, &req)?;
             // The thread read check before any live lookup.
-            let summary = readable_summary(&ctx, t).await?;
+            let summary = summary_of(&ctx, t).await?;
             let no_live = || ApiError::new(StatusCode::CONFLICT, ErrorCode::NoLiveLaunch);
             let sup = sup.upgrade().ok_or_else(ApiError::shutting_down)?;
             #[cfg(test)]

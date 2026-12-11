@@ -309,8 +309,8 @@ async fn ready() {
 }
 
 /// PR10b-CL-18: `input_cancel` acts only on `queued` and `input_resolve` only on
-/// `unconfirmed` inputs; an agent cancels only inputs it created (403 on a readable thread,
-/// 404 on another).
+/// `unconfirmed` inputs; an agent token cancels any thread's input, one it did not create
+/// included.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn input_commands() {
     let rig = SRig::new().await;
@@ -325,8 +325,8 @@ async fn input_commands() {
         )
         .await;
     assert_eq!(v["code"], json!("input_state"));
-    // Another thread's agent token cannot read this thread: 404. This thread's agent token on
-    // an owner-created input: 403; on its own input: cancelled.
+    // Another thread's agent token cancels this thread's owner-created input; this thread's
+    // agent token cancels its own.
     let (other, _) = rig.spawn(Agent::Codex, None).await;
     let stranger = rig
         .srv
@@ -335,15 +335,12 @@ async fn input_commands() {
     let r = rig
         .cmd_as(&stranger, "input_cancel", cid(), &json!({ "input_id": q }))
         .await;
-    assert_eq!(r.status, 404, "{}", String::from_utf8_lossy(&r.body));
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    assert_eq!(rig.input(q).state, InputState::Cancelled);
     let agent = rig
         .srv
         .token(TokenKind::Agent, Some(live.t), Some(live.l))
         .await;
-    let r = rig
-        .cmd_as(&agent, "input_cancel", cid(), &json!({ "input_id": q }))
-        .await;
-    assert_eq!(r.status, 403, "{}", String::from_utf8_lossy(&r.body));
     let r = rig
         .cmd_as(
             &agent,
@@ -358,11 +355,7 @@ async fn input_commands() {
         .await;
     assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
     assert_eq!(rig.input(mine).state, InputState::Cancelled);
-    // The owner cancels a queued input; a second cancel is input_state.
-    let v = rig
-        .cmd_ok("input_cancel", &json!({ "input_id": q }), 200)
-        .await;
-    assert_eq!(v["state"], json!("cancelled"));
+    // A second cancel is input_state.
     let v = rig
         .cmd_ok("input_cancel", &json!({ "input_id": q }), 409)
         .await;

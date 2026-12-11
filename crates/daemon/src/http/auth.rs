@@ -11,9 +11,7 @@ use std::time::Instant;
 use axum::http::{HeaderMap, header};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chaldea_core::auth::{
-    Action, Grant, ThreadGraph, TokenKind, grant, may_act_on_thread, surface_in_scope,
-};
+use chaldea_core::auth::{Action, Grant, TokenKind, grant, surface_in_scope};
 use chaldea_core::ids::{LaunchId, StreamId, SurfaceId, ThreadId, TokenId, WorkspaceId};
 use chaldea_core::payload::SurfaceScope;
 use sha2::{Digest, Sha256};
@@ -328,20 +326,6 @@ impl TokenService {
             Some(Box::new(move || shared.nudge())),
         )
         .await
-    }
-}
-
-/// The refusal for an object `auth` may not act on: 404 when its thread does not exist or
-/// `auth` cannot read it (identical to a missing one), else 403 (design §2.5 "Hiding").
-#[must_use]
-pub fn deny_for(g: &ThreadGraph, auth: &Authorized, target: ThreadId) -> ApiError {
-    let readable = g.contains(target)
-        && grant(auth.kind, Action::ReadStream)
-            .is_some_and(|gr| may_act_on_thread(g, auth.thread, gr, target));
-    if readable {
-        ApiError::forbidden()
-    } else {
-        ApiError::not_found()
     }
 }
 

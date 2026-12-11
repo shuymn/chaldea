@@ -304,13 +304,7 @@ const COMMANDS: &[&str] = &[
     "doctor_run",
     "surface_action",
 ];
-const AGENT_REFUSED: &[&str] = &[
-    "key",
-    "ready",
-    "input_resolve",
-    "doctor_run",
-    "surface_action",
-];
+const AGENT_REFUSED: &[&str] = &["key", "doctor_run", "surface_action"];
 
 fn spec_cred(c: Credential) -> Cred {
     match c {

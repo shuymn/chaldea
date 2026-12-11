@@ -30,7 +30,6 @@ use super::auth::{AuthFailure, verify_hash_in};
 use super::ctx::{Joined, ReadCtx, spawn_read, take_read};
 use super::error::{ApiError, in_source_chain};
 use super::pair::secs;
-use super::scope::ReadScope;
 use super::sync_api::{json, store};
 use super::tickets::{TicketEntry, TicketPurpose};
 use super::upgrade::UpgradedSocket;
@@ -100,7 +99,7 @@ pub(crate) async fn ws_ticket(
 pub(crate) enum ReadReq {
     /// The token only (startup, a nudge).
     Verify,
-    /// The token, the readable existing streams among these, and their heads.
+    /// The token, the existing streams among these, and their heads.
     Subscribe(Vec<StreamId>),
     /// The token and the heads of the subscription set (a refresh or a lag resync).
     Heads(Vec<StreamId>),
@@ -280,21 +279,20 @@ fn read_fn(
     req: ReadReq,
 ) -> impl FnOnce(&ReadTx<'_>) -> Result<ReadDone, StoreError> + Send + 'static {
     move |tx| {
-        let auth = match verify_hash_in(tx, &sha) {
-            Ok(a) => a,
+        match verify_hash_in(tx, &sha) {
+            Ok(_) => {}
             Err(AuthFailure::Invalid) => return Ok(ReadDone::Revoked),
             Err(AuthFailure::Store(e)) => return Err(e),
-        };
+        }
         match req {
             ReadReq::Verify => Ok(ReadDone::Verified),
             ReadReq::Subscribe(ids) => {
-                // Unreadable and nonexistent streams are dropped, so `S` and every `heads`
+                // Nonexistent streams are dropped, so `S` and every `heads`
                 // frame name only streams that exist (a stream never stops existing within
                 // one database).
-                let scope = ReadScope::of(tx, &auth, Action::ReadStream)?;
                 let mut kept = Vec::new();
                 for id in ids {
-                    if scope.readable_stream(tx, id)? {
+                    if tx.stream_exists(id)? {
                         kept.push(id);
                     }
                 }

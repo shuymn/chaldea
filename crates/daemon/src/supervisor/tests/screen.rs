@@ -70,9 +70,8 @@ async fn check(rig: &Rig, t: ThreadId, cases: Vec<Case<'_>>) {
     }
 }
 
-/// CL-15: owner and rescue read every thread, an agent its self+ only (another thread is
-/// the same 404 as a missing one), hook and extension tokens are refused, and no token is
-/// 401. Unknown and malformed ids are 404, a query is 400 `bad_query`, and every answer
+/// CL-15: owner, rescue, and agent tokens read every thread (an agent token also one it did
+/// not spawn), hook and extension tokens are refused, and no token is 401. Unknown and malformed ids are 404, a query is 400 `bad_query`, and every answer
 /// carries `Cache-Control: no-store`. No refused request reaches the live lookup.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn token_matrix() {
@@ -92,13 +91,6 @@ async fn token_matrix() {
     let hook = rig.srv.token(TokenKind::Hook, Some(t), Some(l)).await;
     let ext = rig.srv.token(TokenKind::Extension, None, None).await;
     let refused: Vec<Case<'_>> = vec![
-        (
-            "agent other",
-            Some(&other_agent),
-            path(t),
-            404,
-            Some("not_found"),
-        ),
         ("hook", Some(&hook), path(t), 403, Some("forbidden")),
         ("extension", Some(&ext), path(t), 403, Some("forbidden")),
         ("none", None, path(t), 401, Some("unauthorized")),
@@ -140,6 +132,7 @@ async fn token_matrix() {
         ("owner", Some(&rig.owner), path(t), 200, None),
         ("rescue", Some(&rescue), path(t), 200, None),
         ("agent self", Some(&agent), path(t), 200, None),
+        ("agent other", Some(&other_agent), path(t), 200, None),
         (
             "empty query",
             Some(&rig.owner),
@@ -150,7 +143,7 @@ async fn token_matrix() {
     ];
     check(&rig, t, admitted).await;
     assert!(rig.pauses.passed(Pause::ScreenRead));
-    // A descendant passes the read check; it has no launch.
+    // A thread with no launch.
     let child_case: Vec<Case<'_>> = vec![(
         "agent child",
         Some(&agent),

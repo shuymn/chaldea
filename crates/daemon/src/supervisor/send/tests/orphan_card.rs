@@ -1151,24 +1151,24 @@ async fn dismiss_codex_rows() {
     }
 }
 
-/// EC-16: an agent token's dismissal is refused through the router, with no event and no
+/// EC-16: another thread's agent token dismisses a card through the router, writing no
 /// byte.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn dismiss_refused_for_agent_token() {
+async fn dismiss_by_agent_token() {
     let rig = SRig::new().await;
     let live = rig.claude().await;
     let a = turn_to_card(&rig, &live, "m2").await;
+    let other = rig.claude().await;
     let agent = rig
         .srv
-        .token(TokenKind::Agent, Some(live.t), Some(live.l))
+        .token(TokenKind::Agent, Some(other.t), Some(other.l))
         .await;
-    let (events, bytes) = (rig.events(live.t).len(), live.child.input());
+    let bytes = live.child.input();
     let r = rig
         .cmd_as(&agent, "ready", cid(), &dismiss_args(&live, &[a]))
         .await;
-    assert_eq!(r.status, 403, "{:?}", body(&r));
-    assert_eq!(rig.events(live.t).len(), events);
+    assert_eq!(r.status, 200, "{:?}", body(&r));
     assert_eq!(live.child.input(), bytes);
-    assert_eq!(outcome(&rig, a), None);
+    assert_eq!(outcome(&rig, a), Some(ApprovalOutcome::Superseded));
     rig.stop().await;
 }

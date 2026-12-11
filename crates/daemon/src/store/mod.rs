@@ -65,8 +65,6 @@ pub use clock::{RandomIds, SystemClock};
 pub(crate) use content::sha256_hex;
 pub use content::{ContentError, MAX_BLOB_BYTES, Prepared, prepare_content};
 pub use error::{OpenError, ProjectionError, ReadError, StoreError};
-#[cfg(test)]
-pub(crate) use readers::launch_reads;
 pub use readers::{Page, ReadTx};
 pub use rows::{
     ApprovalRow, Binding, BlobBody, BlobDownload, BufferedDelivery, BufferedHook, BufferedSummary,

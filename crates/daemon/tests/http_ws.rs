@@ -209,10 +209,10 @@ async fn periodic_heads_list_every_stream() {
     srv.stop().await;
 }
 
-/// An agent's subscription keeps only the streams it may read: not the host stream, a
-/// parent, or a sibling; commits on those are never announced.
+/// An agent's subscription keeps every existing stream, the host stream and threads it did
+/// not spawn included, and drops an unknown one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn subscription_drops_unreadable() {
+async fn subscription_drops_unknown() {
     let srv = quiet().await;
     let id = |n: u128| ThreadId::from_u128(0x5100 + n);
     let (parent, me, child, sibling) = (id(1), id(2), id(3), id(4));
@@ -227,24 +227,25 @@ async fn subscription_drops_unreadable() {
     srv.append(vec![reserved(me, l), started(me, l)]).await;
     let agent = srv.token(TokenKind::Agent, Some(me), Some(l)).await;
     let mut ws = srv.ws(&agent).await;
-    let all: Vec<StreamId> = std::iter::once(StreamId::Host)
+    let mut existing: Vec<StreamId> = std::iter::once(StreamId::Host)
         .chain([parent, me, child, sibling].map(StreamId::Thread))
         .collect();
-    ws.subscribe(&all).await;
+    let mut asked = existing.clone();
+    asked.push(StreamId::Thread(id(9)));
+    ws.subscribe(&asked).await;
     match ws.next().await.expect("open") {
         WsServerMessage::Heads { heads } => {
             let mut got: Vec<StreamId> = heads.iter().map(|h| h.stream_id).collect();
             got.sort();
-            assert_eq!(got, [StreamId::Thread(me), StreamId::Thread(child)]);
+            existing.sort();
+            assert_eq!(got, existing);
         }
         other => panic!("unexpected {other:?}"),
     }
     srv.append(vec![one(StreamId::Thread(sibling), "s")]).await;
-    srv.append(vec![one(StreamId::Thread(parent), "p")]).await;
-    srv.append(vec![one(StreamId::Thread(me), "m")]).await;
     match ws.next().await.expect("open") {
         WsServerMessage::StreamAdvanced { stream_id, .. } => {
-            assert_eq!(stream_id, StreamId::Thread(me));
+            assert_eq!(stream_id, StreamId::Thread(sibling));
         }
         other => panic!("unexpected {other:?}"),
     }
@@ -374,14 +375,16 @@ async fn ticket_purpose_mismatch() {
 async fn attach_ticket_owner_only() {
     let srv = quiet_with(attach_mounts(), |_| {}).await;
     let me = ThreadId::from_u128(0x5301);
+    let other = ThreadId::from_u128(0x5303);
     let agent = srv.agent(me, LaunchId::from_u128(0x5302)).await;
+    srv.agent(other, LaunchId::from_u128(0x5304)).await;
     let rescue = srv.token(TokenKind::Rescue, None, None).await;
-    for tok in [&agent, &rescue] {
+    for (tok, t) in [(&agent, me), (&agent, other), (&rescue, me)] {
         let r = srv
-            .ticket(tok, &format!("attach:{me}"))
+            .ticket(tok, &format!("attach:{t}"))
             .await
             .expect_err("refused");
-        assert_eq!(r.outcome(), (403, code("forbidden")));
+        assert_eq!(r.outcome(), (403, code("forbidden")), "{t}");
     }
     let owner = srv.token(TokenKind::Owner, None, None).await;
     let attach = srv.ticket(&owner, &format!("attach:{me}")).await.unwrap();

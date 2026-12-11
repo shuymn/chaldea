@@ -8,12 +8,12 @@
 //! O1-C10 `wait_until_task_e2e`: a foreground daemon of this binary whose agent program is
 //! FakeCli, driven through `chaldea task set` and `chaldea wait --until task`.
 //!
-//! R2-C7 `name_addressing_respects_grant` (`docs/design/r2-role-tag.md` D4): `@<name>`
-//! through the real list route, for the owner and for a launched agent's token.
+//! R2-C7 `name_addressing` (`docs/design/r2-role-tag.md` D4): `@<name>` through the real
+//! list route, for the owner and for a launched agent's token.
 //!
 //! R2-C6 `role_continue_by_agent` (`docs/design/r2-role-tag.md` D3, D4, D6): `role-continue`
-//! run by a launched agent starts and continues a role as its child, and a name whose only
-//! thread is outside its grant reads as unknown.
+//! run by a launched agent starts and continues a role as its child, and continues by name
+//! alone a role whose earlier thread the owner started.
 
 mod support;
 
@@ -33,7 +33,7 @@ use support::{Proc, WAIT, marked_dir, request_complete, run_to_exit, state};
 /// ([`worker_reports_from_launch_env`]).
 const WORKER: &str = "--o1-worker";
 /// The first argument that makes this binary a launched agent that saves its launch
-/// environment ([`name_addressing_respects_grant`]).
+/// environment ([`name_addressing`]).
 const ENV_SAVER: &str = "--r2-env-saver";
 
 fn main() {
@@ -58,8 +58,8 @@ fn main() {
             run: worker_reports_from_launch_env,
         },
         Case {
-            name: "name_addressing_respects_grant",
-            run: name_addressing_respects_grant,
+            name: "name_addressing",
+            run: name_addressing,
         },
         Case {
             name: "prompt_file_first",
@@ -558,7 +558,7 @@ fn worker_reports_from_launch_env() {
 
 // ---- R2-C7 ------------------------------------------------------------------------------------
 
-/// The launched agent of [`name_addressing_respects_grant`]: writes its agent token to
+/// The launched agent of [`name_addressing`]: writes its agent token to
 /// `<dir>/<CHALDEA_THREAD_ID>`, then stays alive for up to 60 s so its launch stays current.
 fn env_saver(args: &[std::ffi::OsString]) -> ! {
     let (Some(dir), Ok(t), Ok(token)) = (
@@ -576,61 +576,11 @@ fn env_saver(args: &[std::ffi::OsString]) -> ! {
     std::process::exit(0);
 }
 
-/// A recording stand-in on `127.0.0.1` for the daemon at `daemon`: forwards
-/// `GET /api/threads` with the request's bearer, answers anything else 500, and records the
-/// request line of each.
-struct Recorder {
-    port: u16,
-    seen: Arc<Mutex<Vec<String>>>,
-}
-
-impl Recorder {
-    fn start(daemon: u16) -> Recorder {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let s = seen.clone();
-        std::thread::spawn(move || {
-            for c in listener.incoming() {
-                let Ok(mut c) = c else { return };
-                let Some(req) = support::read_request(&mut c) else {
-                    s.lock().unwrap().push("(unreadable)".to_owned());
-                    continue;
-                };
-                let line = format!("{} {}", req.method, req.path);
-                s.lock().unwrap().push(line.clone());
-                let token = req
-                    .authorization
-                    .first()
-                    .and_then(|a| a.strip_prefix("Bearer "))
-                    .unwrap_or_default()
-                    .to_owned();
-                let (status, out) = if line == "GET /api/threads" {
-                    request_complete(daemon, "GET", "/api/threads", &token, None)
-                } else {
-                    (500, r#"{"code":"internal"}"#.to_owned())
-                };
-                let _ = write!(
-                    c,
-                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{out}",
-                    out.len()
-                );
-            }
-        });
-        Recorder { port, seen }
-    }
-
-    fn take(&self) -> Vec<String> {
-        std::mem::take(&mut *self.seen.lock().unwrap())
-    }
-}
-
-/// R2-C7 `name_addressing_respects_grant`: through the real list route, the owner's
-/// `inspect @<name> --json` prints the named thread after an `@<name>: <id>` line; a name with
-/// no thread prints exactly `chaldea: no thread named <name>` and nothing else, exit 1; a
-/// launched agent's `send @<name>` for a named thread outside its grant prints the same line,
-/// and only the list read reaches the daemon.
-fn name_addressing_respects_grant() {
+/// R2-C7 `name_addressing`: through the real list route, the owner's `inspect @<name> --json`
+/// prints the named thread after an `@<name>: <id>` line; a name with no thread prints exactly
+/// `chaldea: no thread named <name>` and nothing else, exit 1; another thread's launched agent
+/// resolves the owner's named thread the same way for `inspect` and `send`.
+fn name_addressing() {
     let labels = Labels::new();
     let d = state();
     let cwd = tempfile::tempdir().unwrap();
@@ -688,29 +638,37 @@ fn name_addressing_respects_grant() {
         (1, "", "chaldea: no thread named nosuch\n")
     );
 
-    // The other thread's agent: `target` is outside its grant.
-    let token_file = saved.path().join(&other);
-    let start = std::time::Instant::now();
-    while !token_file.exists() {
-        assert!(start.elapsed() < WAIT, "the launched agent saved no token");
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    }
-    let token = std::fs::read_to_string(&token_file).unwrap();
-    let recorder = Recorder::start(port);
-    let url = format!("http://127.0.0.1:{}", recorder.port);
-    let mut c = chaldea(
-        &labels,
-        &[OsStr::new("send"), OsStr::new("@target"), OsStr::new("hi")],
+    // The other thread's agent: `target` is a thread it did not spawn.
+    let token = saved_token(saved.path(), &other);
+    let url = format!("http://127.0.0.1:{port}");
+    let as_agent = |args: &[&str]| {
+        let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        let mut c = chaldea(&labels, &args);
+        c.env("CHALDEA_AGENT_TOKEN", &token)
+            .env("CHALDEA_URL", &url)
+            .env("CHALDEA_THREAD_ID", &other);
+        run_to_exit(&mut c)
+    };
+    let (code, out, err) = as_agent(&["inspect", "@target", "--json"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(err, format!("@target: {named}\n"));
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    assert_eq!(v["thread_id"], named.as_str(), "{v}");
+    let (code, out, err) = as_agent(&["send", "@target", "hi"]);
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(err, format!("@target: {named}\n"));
+    let v: Value = serde_json::from_str(out.trim()).unwrap();
+    let input = v["input_id"].as_str().unwrap().to_owned();
+    let (code, v, err) = agent(&labels, &d.path, &["inspect", &named, "--json"]);
+    assert_eq!(code, 0, "{err}");
+    let inputs = v["snapshot"]["inputs"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        inputs.iter().any(|i| i["input_id"] == input.as_str()),
+        "the agent's input is on the named thread: {v}"
     );
-    c.env("CHALDEA_AGENT_TOKEN", &token)
-        .env("CHALDEA_URL", &url)
-        .env("CHALDEA_THREAD_ID", &other);
-    let (code, out, err) = run_to_exit(&mut c);
-    assert_eq!(
-        (code, out.as_str(), err.as_str()),
-        (1, "", "chaldea: no thread named target\n")
-    );
-    assert_eq!(recorder.take(), vec!["GET /api/threads".to_owned()]);
     for t in [&named, &other] {
         let (code, _, err) = agent(&labels, &d.path, &["stop", t]);
         assert_eq!(code, 0, "{err}");
@@ -730,10 +688,9 @@ fn saved_token(saved: &Path, t: &str) -> String {
 }
 
 /// R2-C6 `role_continue_by_agent`: the parent's agent runs `role-continue` with only its
-/// launch environment. A name whose only thread is the owner's (outside its grant) reads as
-/// unknown: without flags it asks for them and spawns nothing; with flags the spawn is
-/// refused `name_active` while that thread is live and starts the agent's child once it
-/// ended. A role the agent started continues from its own thread's agent and path.
+/// launch environment. A role whose earlier thread the owner started is refused while that
+/// thread is live, naming it, and once it ended continues by name alone from that thread's
+/// agent and path, as the agent's child. A role the agent started continues the same way.
 #[cfg(unix)]
 fn role_continue_by_agent() {
     use support::role::{exact, require, skill_dir};
@@ -812,8 +769,6 @@ fn role_continue_by_agent() {
         );
         t
     };
-    let unknown =
-        "role-continue: the agent and path of outside are unknown: pass --agent and --cwd\n";
     let flags = ["--agent", "codex", "--cwd", cwd_s.as_str()];
     let with_flags = |name: &'static str| {
         let mut a = vec![name];
@@ -821,11 +776,13 @@ fn role_continue_by_agent() {
         a
     };
 
-    // The owner's live `outside`: unknown to the agent.
-    assert_eq!(run(&["outside"]), (1, String::new(), unknown.to_owned()));
-    let (code, out, err) = run(&with_flags("outside"));
+    // The owner's live `outside`: refused, naming its thread.
+    let (code, out, err) = run(&["outside"]);
     assert_eq!((code, out.as_str()), (1, ""), "{err}");
-    assert!(err.contains("name_active"), "{err}");
+    assert!(
+        err.contains(&format!("outside is running as {outside}")),
+        "{err}"
+    );
 
     // A first start by the agent: its child, named.
     let (code, out, err) = run(&with_flags("mine"));
@@ -857,15 +814,18 @@ fn role_continue_by_agent() {
     );
     assert_eq!(v["snapshot"]["thread"]["cwd"], cwd_s.as_str(), "{v}");
 
-    // The owner's `outside` ended: still unknown without flags; with them, the agent's child.
+    // The owner's `outside` ended: the name alone continues it from the owner's thread's
+    // agent and path, as the agent's child.
     let v = owner(&["stop", &outside]);
     assert_eq!(v["death_confirmed"], true, "{v}");
-    assert_eq!(run(&["outside"]), (1, String::new(), unknown.to_owned()));
-    let (code, out, err) = run(&with_flags("outside"));
+    let (code, out, err) = run(&["outside"]);
     assert_eq!(code, 0, "{err}");
     let outside2 = started(&out, &err);
+    assert_ne!(outside2, outside);
     let v = owner(&["inspect", &outside2, "--json"]);
     assert_eq!(v["snapshot"]["thread"]["name"], "outside", "{v}");
+    assert_eq!(v["snapshot"]["thread"]["agent"], "codex", "{v}");
+    assert_eq!(v["snapshot"]["thread"]["cwd"], cwd_s.as_str(), "{v}");
     assert_eq!(
         v["snapshot"]["thread"]["parent_thread_id"],
         parent.as_str(),

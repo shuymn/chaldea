@@ -1,6 +1,5 @@
-//! Per-resource filtering (`docs/design/http-surface.md` PR7-CL-12): an agent reads self+
-//! only, never the `host` stream; owner and rescue read everything, human-owned worktrees
-//! included.
+//! Reads (`docs/design/http-surface.md` PR7-CL-12): owner, agent, and rescue tokens read
+//! every stream, thread, and worktree, human-owned worktrees included.
 
 mod support;
 
@@ -35,10 +34,6 @@ impl Tree {
             self.grandchild,
             self.sibling,
         ]
-    }
-
-    fn self_plus(&self) -> [ThreadId; 3] {
-        [self.me, self.child, self.grandchild]
     }
 }
 
@@ -155,54 +150,17 @@ async fn blob_status(srv: &TestServer, token: &str, s: StreamId, sha: &str) -> u
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn agent_sees_self_plus_only() {
+async fn every_reader_sees_all() {
     let srv = TestServer::start(Mounts::mvp()).await;
     let (tree, agent, blobs) = fixture(&srv).await;
-    let mine: BTreeSet<ThreadId> = tree.self_plus().into_iter().collect();
-    assert_eq!(threads(&srv, &agent).await, mine);
-    assert_eq!(
-        worktree_owners(&srv, &agent).await,
-        mine.iter().map(|t| Some(*t)).collect()
-    );
-    assert_eq!(events_status(&srv, &agent, StreamId::Host).await, 404);
-    for t in tree.all() {
-        let want = if mine.contains(&t) { 200 } else { 404 };
-        assert_eq!(
-            events_status(&srv, &agent, StreamId::Thread(t)).await,
-            want,
-            "{t}"
-        );
-    }
-    for (t, sha) in &blobs {
-        let want = if mine.contains(t) { 200 } else { 404 };
-        assert_eq!(
-            blob_status(&srv, &agent, StreamId::Thread(*t), sha).await,
-            want,
-            "{t}"
-        );
-        // Another readable stream that does not reference the blob: 404.
-        if !mine.contains(t) {
-            assert_eq!(
-                blob_status(&srv, &agent, StreamId::Thread(tree.me), sha).await,
-                404,
-                "{t}"
-            );
-        }
-    }
-    srv.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rescue_and_owner_see_all() {
-    let srv = TestServer::start(Mounts::mvp()).await;
-    let (tree, _agent, blobs) = fixture(&srv).await;
     let all: BTreeSet<ThreadId> = tree.all().into_iter().collect();
     let mut owners: BTreeSet<Option<ThreadId>> = all.iter().map(|t| Some(*t)).collect();
     owners.insert(None);
-    for kind in [TokenKind::Owner, TokenKind::Rescue] {
-        let tok = srv.token(kind, None, None).await;
-        assert_eq!(threads(&srv, &tok).await, all, "{kind:?}");
-        assert_eq!(worktree_owners(&srv, &tok).await, owners, "{kind:?}");
+    let owner = srv.token(TokenKind::Owner, None, None).await;
+    let rescue = srv.token(TokenKind::Rescue, None, None).await;
+    for (kind, tok) in [("owner", owner), ("rescue", rescue), ("agent", agent)] {
+        assert_eq!(threads(&srv, &tok).await, all, "{kind}");
+        assert_eq!(worktree_owners(&srv, &tok).await, owners, "{kind}");
         assert_eq!(events_status(&srv, &tok, StreamId::Host).await, 200);
         for (t, sha) in &blobs {
             assert_eq!(events_status(&srv, &tok, StreamId::Thread(*t)).await, 200);
@@ -210,15 +168,23 @@ async fn rescue_and_owner_see_all() {
                 blob_status(&srv, &tok, StreamId::Thread(*t), sha).await,
                 200
             );
+            // A stream that does not reference the blob: 404.
+            if *t != tree.me {
+                assert_eq!(
+                    blob_status(&srv, &tok, StreamId::Thread(tree.me), sha).await,
+                    404,
+                    "{kind} {t}"
+                );
+            }
         }
     }
     srv.stop().await;
 }
 
-/// A thread snapshot's `worktree` follows `/api/worktrees`'s rule: an agent sees the
-/// launch's worktree only while its current owner is in self+; owner and rescue always.
+/// A thread snapshot carries its launch's worktree for every reader, an agent token included,
+/// whoever owns the worktree now.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn snapshot_worktree_follows_the_worktree_rule() {
+async fn snapshot_worktree_for_every_reader() {
     let srv = TestServer::start(Mounts::mvp()).await;
     let id = |n: u128| ThreadId::from_u128(0xC100 + n);
     let (parent, me, child, sibling) = (id(1), id(2), id(3), id(4));
@@ -254,13 +220,9 @@ async fn snapshot_worktree_follows_the_worktree_rule() {
     ])
     .await;
     let agent = srv.token(TokenKind::Agent, Some(me), Some(lm)).await;
-    assert_eq!(snapshot_worktree(&srv, &agent, me).await, None);
-    assert_eq!(
-        snapshot_worktree(&srv, &agent, child).await,
-        Some(own.clone())
-    );
-    for kind in [TokenKind::Owner, TokenKind::Rescue] {
-        let tok = srv.token(kind, None, None).await;
+    let owner = srv.token(TokenKind::Owner, None, None).await;
+    let rescue = srv.token(TokenKind::Rescue, None, None).await;
+    for tok in [agent, owner, rescue] {
         assert_eq!(
             snapshot_worktree(&srv, &tok, me).await,
             Some(foreign.clone())
@@ -307,10 +269,10 @@ async fn snapshot_worktree(srv: &TestServer, token: &str, t: ThreadId) -> Option
 
 /// `docs/design/r2-role-tag.md` D2, D4: `GET /api/threads`' `live_named` holds the named
 /// threads that are live (running, or exited without confirmed death, or with no launch),
-/// not one exited with its death confirmed or closed, nor an unnamed one, and only those the
-/// token can read.
+/// not one exited with its death confirmed or closed, nor an unnamed one; an agent token
+/// reads the same list as the owner.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn live_named_follows_liveness_and_grant() {
+async fn live_named_follows_liveness() {
     use chaldea_core::payload::{ThreadClosed, ThreadRegistered};
     use support::exited;
 
@@ -369,6 +331,6 @@ async fn live_named_follows_liveness_and_grant() {
         }
     };
     assert_eq!(live(owner).await, vec![running, unconfirmed, sibling]);
-    assert_eq!(live(agent).await, vec![running, unconfirmed]);
+    assert_eq!(live(agent).await, vec![running, unconfirmed, sibling]);
     srv.stop().await;
 }
