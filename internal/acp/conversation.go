@@ -14,7 +14,18 @@ import (
 	"github.com/shuymn/chaldea/internal/store"
 )
 
-var errSuperseded = errors.New("agent session was replaced")
+var (
+	errSuperseded = errors.New("agent session was replaced")
+	errAborted    = errors.New("agent start was stopped")
+)
+
+type boot struct {
+	ctx   context.Context
+	abort context.CancelCauseFunc
+	done  chan struct{}
+	link  *link
+	err   error
+}
 
 type turn struct {
 	id        string
@@ -39,14 +50,14 @@ type conversation struct {
 	id       string
 	starting chan struct{}
 
-	mu        sync.Mutex
-	link      *link
-	epoch     int
-	interrupt context.CancelCauseFunc
-	choosing  int
-	turn      *turn
-	requests  map[string]request
-	live      liveBuffer
+	mu          sync.Mutex
+	link        *link
+	boot        *boot
+	choosing    int
+	turn        *turn
+	undelivered store.Prompt
+	requests    map[string]request
+	live        liveBuffer
 }
 
 func (c *conversation) record(change func(*editor) error) error {
@@ -88,12 +99,13 @@ func (c *conversation) exchange(t *turn) error {
 		c.mu.Unlock()
 		return context.Canceled
 	}
-	t.link, t.delivered = l, true
+	carried := c.undelivered
+	t.link, t.delivered, c.undelivered = l, true, store.Prompt{}
 	c.mu.Unlock()
 
 	params := map[string]any{
 		"sessionId": l.acpSessionID,
-		"prompt":    []map[string]string{{"type": "text", "text": t.agentText()}},
+		"prompt":    []map[string]string{{"type": "text", "text": t.agentText(carried.Then(t.prompt))}},
 	}
 	pending, err := l.agent.send("session/prompt", params, func(raw json.RawMessage) error {
 		var result struct {
@@ -110,6 +122,9 @@ func (c *conversation) exchange(t *turn) error {
 	if err != nil {
 		c.mu.Lock()
 		t.delivered = false
+		if t.superseded || !t.cancelled {
+			c.undelivered = carried
+		}
 		c.mu.Unlock()
 		return err
 	}
@@ -134,6 +149,9 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 	streamed := c.live.all(c.id, t.id)
 	c.live = liveBuffer{}
 	status := c.status()
+	if !t.delivered && (t.superseded || len(c.undelivered.Parts) > 0) {
+		c.undelivered = c.undelivered.Then(t.prompt)
+	}
 	inactive := false
 	var next continuation
 	err := c.record(func(e *editor) error {
@@ -152,13 +170,8 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 			return err
 		}
 		var err error
-		if next, err = c.drain(e); err != nil {
-			return err
-		}
-		if t.superseded && !t.delivered && next.turn != nil && !next.cleared {
-			next.turn.prompt = t.prompt.Then(next.turn.prompt)
-		}
-		return nil
+		next, err = c.drain(e)
+		return err
 	})
 	if err != nil {
 		return err
@@ -182,8 +195,12 @@ func (c *conversation) cancel(ctx context.Context, requestID string, change func
 	if err != nil || !applied {
 		return false, err
 	}
-	if c.turn != nil {
-		c.turn.steered, c.turn.superseded = 0, false
+	c.undelivered = store.Prompt{}
+	if t := c.turn; t != nil {
+		t.steered, t.superseded = 0, false
+		if !t.delivered {
+			c.abort(errAborted)
+		}
 	}
 	c.halt()
 	return true, nil
@@ -356,7 +373,7 @@ func (c *conversation) connected() *link {
 
 func (c *conversation) warm() {
 	_, err := c.connect(c.manager.ctx)
-	if err == nil || c.manager.ctx.Err() != nil {
+	if err == nil || errors.Is(err, errAborted) || c.manager.ctx.Err() != nil {
 		return
 	}
 	c.mu.Lock()
@@ -407,11 +424,32 @@ func (c *conversation) shutdown() {
 
 func (c *conversation) connect(ctx context.Context) (*link, error) {
 	for {
-		l, err := c.attempt(ctx)
-		if err == nil || ctx.Err() != nil || !errors.Is(err, errSuperseded) {
-			return l, err
+		b := c.booting()
+		select {
+		case <-b.done:
+		case <-ctx.Done():
+			return nil, context.Cause(ctx)
+		}
+		if !errors.Is(b.err, errSuperseded) {
+			return b.link, b.err
 		}
 	}
+}
+
+func (c *conversation) booting() *boot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.boot != nil {
+		return c.boot
+	}
+	b := &boot{done: make(chan struct{})}
+	b.ctx, b.abort = context.WithCancelCause(c.manager.ctx)
+	if c.manager.spawn(func() { c.start(b) }) {
+		c.boot = b
+	} else {
+		b.finish(nil, errStopped)
+	}
+	return b
 }
 
 func (c *conversation) attempt(ctx context.Context) (*link, error) {
@@ -425,15 +463,11 @@ func (c *conversation) attempt(ctx context.Context) (*link, error) {
 		return l, nil
 	}
 
-	ctx, interrupt := context.WithCancelCause(ctx)
-	defer interrupt(nil)
 	c.mu.Lock()
-	epoch := c.epoch
-	c.interrupt = interrupt
 	c.choosing++
 	c.mu.Unlock()
 	defer c.chosen()
-	l, err := c.establish(ctx, epoch)
+	l, err := c.establish(ctx)
 	if err == nil {
 		if err = c.applySelections(ctx, l); err != nil {
 			err = fmt.Errorf("apply session settings: %w", err)
@@ -441,10 +475,33 @@ func (c *conversation) attempt(ctx context.Context) (*link, error) {
 			l.agent.stop()
 		}
 	}
-	if err != nil && errors.Is(context.Cause(ctx), errSuperseded) {
-		return nil, errSuperseded
-	}
 	return l, err
+}
+
+func (c *conversation) start(b *boot) {
+	l, err := c.attempt(b.ctx)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err != nil && b.ctx.Err() != nil {
+		l, err = nil, context.Cause(b.ctx)
+	}
+	b.finish(l, err)
+	if c.boot == b {
+		c.boot = nil
+	}
+}
+
+func (b *boot) finish(l *link, err error) {
+	b.link, b.err = l, err
+	b.abort(nil)
+	close(b.done)
+}
+
+func (c *conversation) abort(cause error) {
+	if c.boot != nil {
+		c.boot.abort(cause)
+		c.boot = nil
+	}
 }
 
 func (c *conversation) relinquish(l *link) {
@@ -456,10 +513,7 @@ func (c *conversation) relinquish(l *link) {
 }
 
 func (c *conversation) detach() {
-	c.epoch++
-	if c.interrupt != nil {
-		c.interrupt(errSuperseded)
-	}
+	c.abort(errSuperseded)
 	c.takeRequests()
 	l := c.link
 	c.link = nil

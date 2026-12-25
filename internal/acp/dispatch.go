@@ -33,8 +33,8 @@ func (h *handoff) restore(e *editor) {
 	e.announce(nil)
 }
 
-func (t *turn) agentText() string {
-	text := t.prompt.AgentText()
+func (t *turn) agentText(prompt store.Prompt) string {
+	text := prompt.AgentText()
 	if t.handoff == nil {
 		return text
 	}
@@ -67,6 +67,9 @@ func (c *conversation) proceed(next continuation) {
 	}
 	if next.replace {
 		c.detach()
+	}
+	if next.cleared {
+		c.undelivered = store.Prompt{}
 	}
 	if t := next.turn; t != nil {
 		t.ctx, t.stop = context.WithCancel(c.manager.ctx)

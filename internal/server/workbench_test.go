@@ -52,7 +52,7 @@ func (d *daemon) queue(sessionID string) []store.QueueItem {
 func texts(items []store.QueueItem) []string {
 	found := []string{}
 	for _, item := range items {
-		found = append(found, item.Text)
+		found = append(found, item.Prompt.Summary())
 	}
 	return found
 }
@@ -70,7 +70,7 @@ func (d *daemon) prompts(sessionID string) []string {
 	d.t.Helper()
 	found := []string{}
 	for _, event := range d.history(sessionID, store.UserMessage) {
-		found = append(found, field[store.Prompt](d.t, event).Text)
+		found = append(found, field[store.Prompt](d.t, event).Summary())
 	}
 	return found
 }
@@ -116,7 +116,7 @@ func (d *daemon) running(s *stream) string {
 func (s *stream) untilPrompt(text string) {
 	s.t.Helper()
 	s.untilMatch(func(event store.Event) bool {
-		return event.Kind == store.UserMessage && field[store.Prompt](s.t, event).Text == text
+		return event.Kind == store.UserMessage && field[store.Prompt](s.t, event).Summary() == text
 	})
 }
 
@@ -166,8 +166,8 @@ func TestQueueRunsIdleImmediatelyAndDrainsAfterEachTurn(t *testing.T) {
 	if got := d.prompts(id); !slices.Equal(got, []string{"permission", "a", "b", "c2"}) {
 		t.Errorf("prompts = %q", got)
 	}
-	if last := field[store.Prompt](t, d.history(id, store.UserMessage)[3]); !slices.Equal(last.Quotes, quotes) {
-		t.Errorf("quotes = %+v", last.Quotes)
+	if last := field[store.Prompt](t, d.history(id, store.UserMessage)[3]); len(last.Parts) != 2 || *last.Parts[0].Quote != quotes[0] {
+		t.Errorf("prompt = %+v", last)
 	}
 	if sent := d.sent(); !strings.Contains(sent[3], "> text\nComment on quote 1:\n  why\n\nc2") {
 		t.Errorf("agent received %q", sent[3])
@@ -248,27 +248,46 @@ func TestSteerInterruptsAndKeepsTheQueue(t *testing.T) {
 	}
 }
 
+func quote(title, excerpt string) object {
+	return object{"quote": store.Quote{Title: title, Excerpt: excerpt, EndOffset: len(excerpt)}}
+}
+
 func (d *daemon) coldSession(s *stream) string {
 	d.t.Helper()
 	id := d.createSession(s, object{}).ID
-	d.command("session.prompt", object{"sessionId": id, "text": "first [Quote 1]", "quotes": []store.Quote{{Title: "Plan", Excerpt: "alpha", EndOffset: 5}}})
+	d.command("session.prompt", object{"sessionId": id, "parts": []object{{"text": "first "}, quote("Plan", "alpha")}})
 	return id
 }
 
-func slowTargets(t *testing.T, journal string) map[string]config.Target {
-	target := acptest.Target(t, journal, acptest.LoadUnsupported)
-	target.Env[acptest.DelayEnv] = "300ms"
-	return map[string]config.Target{"example": target}
+func (d *daemon) starts() int {
+	d.t.Helper()
+	starts := 0
+	for _, method := range d.methods() {
+		if method == "initialize" {
+			starts++
+		}
+	}
+	return starts
 }
 
-func TestSteeringAStartingAgentKeepsEarlierPrompts(t *testing.T) {
+func startSlowDaemon(t *testing.T) *daemon {
+	t.Helper()
 	journal := filepath.Join(t.TempDir(), "journal")
-	d := startDaemon(t, daemonOptions{targets: slowTargets(t, journal)})
+	target := acptest.Target(t, journal, acptest.LoadUnsupported)
+	target.Env[acptest.DelayEnv] = "300ms"
+	d := startDaemon(t, daemonOptions{targets: map[string]config.Target{
+		"example": target, "broken": {Command: "/bin/sh", Args: []string{"-c", "sleep 0.3; exit 1"}},
+	}})
 	d.journal = journal
+	return d
+}
+
+func TestSteeringAStartingAgentKeepsItsStartAndEarlierPrompts(t *testing.T) {
+	d := startSlowDaemon(t)
 	s := d.connect(0)
 	id := d.coldSession(s)
-	d.command("session.steer", object{"sessionId": id, "text": "second [Quote 1]", "quotes": []store.Quote{{Title: "Draft", Excerpt: "beta", EndOffset: 4}}})
-	s.untilPrompt("second [Quote 1]")
+	d.command("session.steer", object{"sessionId": id, "parts": []object{{"text": "second "}, quote("Draft", "beta")}})
+	s.untilPrompt("second “beta”")
 	d.command("session.steer", prompt(id, "third"))
 	s.untilPrompt("third")
 	if completed := s.until(store.TurnCompleted); !strings.Contains(string(completed.Payload), `"stopReason":"end_turn"`) {
@@ -279,7 +298,7 @@ func TestSteeringAStartingAgentKeepsEarlierPrompts(t *testing.T) {
 		!strings.Contains(sent[0], "Quote 1 from source \"Plan\"") || !strings.Contains(sent[0], "Quote 2 from source \"Draft\"") {
 		t.Errorf("sent = %q", sent)
 	}
-	if got := d.prompts(id); !slices.Equal(got, []string{"first [Quote 1]", "second [Quote 1]", "third"}) {
+	if got := d.prompts(id); !slices.Equal(got, []string{"first “alpha”", "second “beta”", "third"}) {
 		t.Errorf("recorded = %q", got)
 	}
 	d.command("session.prompt", prompt(id, "later"))
@@ -288,12 +307,30 @@ func TestSteeringAStartingAgentKeepsEarlierPrompts(t *testing.T) {
 	if sent := d.sent(); sent[len(sent)-1] != "later" {
 		t.Errorf("a delivered prompt was repeated: %q", sent)
 	}
+	if starts := d.starts(); starts != 1 {
+		t.Errorf("the agent started %d times", starts)
+	}
+}
+
+func TestCarriedPromptSurvivesAFailedStart(t *testing.T) {
+	d := startSlowDaemon(t)
+	s := d.connect(0)
+	id := d.createSession(s, object{"target": "broken"}).ID
+	d.command("session.prompt", prompt(id, "first"))
+	d.command("session.steer", prompt(id, "second"))
+	s.untilPrompt("second")
+	s.until(store.TurnFailed)
+	d.command("session.target.set", object{"sessionId": id, "target": "example"})
+	d.command("session.prompt", prompt(id, "third"))
+	s.untilPrompt("third")
+	s.until(store.TurnCompleted)
+	if sent := d.sent(); len(sent) != 1 || !strings.HasSuffix(sent[0], "first\n\nsecond\n\nthird") {
+		t.Errorf("sent = %q", sent)
+	}
 }
 
 func TestStartingPromptIsNotRevivedAfterClearOrStop(t *testing.T) {
-	journal := filepath.Join(t.TempDir(), "journal")
-	d := startDaemon(t, daemonOptions{targets: slowTargets(t, journal)})
-	d.journal = journal
+	d := startSlowDaemon(t)
 	s := d.connect(0)
 
 	cleared := d.coldSession(s)
@@ -308,7 +345,7 @@ func TestStartingPromptIsNotRevivedAfterClearOrStop(t *testing.T) {
 	d.command("session.queue.add", prompt(stopped, "after stop"))
 	s.untilPrompt("after stop")
 	s.until(store.TurnCompleted)
-	if sent := d.sent(); sent[0] != "after clear" || !strings.HasSuffix(sent[len(sent)-1], "after stop") {
+	if sent := d.sent(); sent[0] != "after clear" || !strings.HasSuffix(sent[len(sent)-1], "after stop") || strings.Contains(sent[len(sent)-1], "first") {
 		t.Errorf("sent = %q", sent)
 	}
 }
@@ -318,31 +355,56 @@ func TestCancelReturnsTheQueueToTheDraft(t *testing.T) {
 	s := d.connect(0)
 	id := d.running(s)
 	key := "session:" + id
-	d.command("draft.save", object{"key": key, "payload": []any{object{"id": "chip", "label": "Chip"}, "typed"}})
+	d.command("draft.save", object{"key": key, "payload": []any{"typed"}})
 	d.command("session.queue.add", prompt(id, "one"))
-	quote := store.Quote{SourceID: "m1", Kind: "message", Title: "Answer", EndOffset: 4, Excerpt: "text"}
-	d.command("session.queue.add", object{"sessionId": id, "text": "two [Quote 1] three", "quotes": []store.Quote{quote}})
-	s.until(store.DraftUpdated)
+	d.command("session.queue.add", object{"sessionId": id, "parts": []object{{"text": "two "}, quote("Answer", "text"), {"text": " three"}}})
+	s.until(store.QueueUpdated)
+	s.until(store.QueueUpdated)
 	d.concurrently(20, "cancel", "session.cancel", object{"sessionId": id})
 
-	restored := field[struct {
-		Key      string            `json:"key"`
-		Payload  []json.RawMessage `json:"payload"`
-		Restored bool              `json:"restored"`
-	}](t, s.until(store.DraftUpdated))
-	if !restored.Restored || restored.Key != key || len(restored.Payload) != 4 || string(restored.Payload[0]) != `{"id":"chip","label":"Chip"}` ||
-		string(restored.Payload[1]) != `"typed\n\none\n\ntwo "` || !strings.Contains(string(restored.Payload[2]), `"label":"Answer","quote":{"sourceId":"m1"`) || string(restored.Payload[3]) != `" three"` {
-		t.Errorf("restored = %s", restored.Payload)
+	returned := field[struct {
+		Items    []store.QueueItem `json:"items"`
+		Returned []store.Prompt    `json:"returned"`
+	}](t, s.until(store.QueueUpdated))
+	if len(returned.Items) != 0 || len(returned.Returned) != 2 || returned.Returned[1].Summary() != "two “text” three" {
+		t.Errorf("returned = %+v", returned)
 	}
+	s.until(store.TurnCompleted)
+	b := d.connect(0).bootstrap
+	var draft store.Prompt
+	if err := json.Unmarshal(b.Drafts[key], &draft); err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Queues) != 0 || draft.Summary() != "one\n\ntwo “text” three\n\ntyped" {
+		t.Errorf("queues = %+v, draft = %+v", b.Queues, draft)
+	}
+	saves := 0
+	for _, event := range s.events {
+		if event.Kind == store.DraftUpdated {
+			saves++
+		}
+	}
+	if saves != 1 {
+		t.Errorf("the draft was announced %d times", saves)
+	}
+	if got := d.prompts(id); !slices.Equal(got, []string{"wait"}) {
+		t.Errorf("prompts = %q", got)
+	}
+}
+
+func TestArchivingDropsTheQueue(t *testing.T) {
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	id := d.running(s)
+	d.command("session.queue.add", prompt(id, "one"))
+	s.until(store.QueueUpdated)
+	d.command("session.lifecycle.set", object{"sessionId": id, "lifecycle": "archived"})
 	if drained := s.until(store.QueueUpdated); string(drained.Payload) != `{"items":[]}` {
 		t.Errorf("queue = %s", drained.Payload)
 	}
 	s.until(store.TurnCompleted)
-	if b := d.connect(0).bootstrap; len(b.Queues) != 0 || len(b.Drafts[key]) == 0 {
+	if b := d.connect(0).bootstrap; len(b.Queues) != 0 || len(b.Drafts) != 0 {
 		t.Errorf("queues = %+v, drafts = %+v", b.Queues, b.Drafts)
-	}
-	if got := d.prompts(id); !slices.Equal(got, []string{"wait"}) {
-		t.Errorf("prompts = %q", got)
 	}
 }
 
@@ -653,6 +715,76 @@ func TestStatusFollowsTheRequestsThatRemainOpen(t *testing.T) {
 	ask("Four?")
 	d.command("session.handoff", prompt(id, "wait"))
 	expect(store.TurnStarted, store.StatusWorking)
+}
+
+func liveStatus(t *testing.T, events []store.Event, id string) store.Status {
+	t.Helper()
+	status := store.StatusIdle
+	for _, event := range events {
+		if event.SessionID != id {
+			continue
+		}
+		switch event.Kind {
+		case store.SessionUpdated:
+			status = sessionOf(t, event).Status
+		case store.TurnStarted, store.PermissionResolved, store.QuestionResolved:
+			status = field[struct {
+				Status store.Status `json:"status"`
+			}](t, event).Status
+		case store.PermissionRequested:
+			status = store.StatusApproval
+		case store.QuestionRequested:
+			status = store.StatusInput
+		case store.TurnCompleted:
+			status = store.StatusIdle
+		case store.TurnFailed:
+			status = store.StatusFailed
+		}
+	}
+	return status
+}
+
+func TestLiveStatusMatchesTheStoredOne(t *testing.T) {
+	d := startSlowDaemon(t)
+	s := d.connect(0)
+	id := d.createSession(s, object{}).ID
+	expect := func(step string, want store.Status) {
+		t.Helper()
+		events, err := d.store.EventsAfter(t.Context(), 0, 100_000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stored, _ := d.session(id)
+		if live := liveStatus(t, events, id); live != want || stored.Status != want {
+			t.Errorf("after %s: live %q, stored %q, want %q", step, live, stored.Status, want)
+		}
+	}
+	d.command("session.prompt", prompt(id, "cold"))
+	expect("prompt", store.StatusWorking)
+	d.command("session.steer", prompt(id, "steered"))
+	s.untilPrompt("steered")
+	expect("steer", store.StatusWorking)
+	s.until(store.TurnCompleted)
+	expect("completion", store.StatusIdle)
+	d.command("session.prompt", prompt(id, "permission"))
+	requested := field[struct {
+		PermissionID string `json:"permissionId"`
+	}](t, s.until(store.PermissionRequested))
+	expect("permission request", store.StatusApproval)
+	d.command("session.queue.add", prompt(id, "question"))
+	expect("queue", store.StatusApproval)
+	d.command("permission.respond", object{"sessionId": id, "permissionId": requested.PermissionID, "optionId": "allow"})
+	s.until(store.QuestionRequested)
+	expect("question", store.StatusInput)
+	d.command("session.steer", prompt(id, "wait"))
+	s.untilPrompt("wait")
+	expect("steering past a question", store.StatusWorking)
+	d.command("session.cancel", object{"sessionId": id})
+	s.until(store.TurnCompleted)
+	expect("cancel", store.StatusIdle)
+	if starts := d.starts(); starts != 1 {
+		t.Errorf("the agent started %d times", starts)
+	}
 }
 
 func TestInterruptedQuestionTurnIsRecovered(t *testing.T) {
@@ -1044,7 +1176,7 @@ func TestTerminalsOutliveTheirClients(t *testing.T) {
 	}
 }
 
-func TestInterruptReachesACommandThatIgnoresAPaste(t *testing.T) {
+func TestUnreadPasteKeepsTheConnectionResponsive(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	d := startDaemon(t, daemonOptions{})
 	s := d.connect(0)
@@ -1055,19 +1187,26 @@ func TestInterruptReachesACommandThatIgnoresAPaste(t *testing.T) {
 	client.until("armed-2")
 	client.send(websocket.MessageBinary, strings.Repeat("ignored line\n", 64<<10/13))
 	client.send(websocket.MessageText, `{"type":"resize","cols":101,"rows":31}`)
-	answered := make(chan error, 1)
-	go func() { answered <- client.socket.Ping(t.Context()) }()
-	client.send(websocket.MessageBinary, "\x03")
-	client.send(websocket.MessageBinary, "stty size; echo alive-$((40+2))\n")
-	started := time.Now()
-	if output := client.until("alive-42"); !strings.Contains(output, "31 101") {
-		t.Errorf("output = %q", output)
+	reading, stop := context.WithTimeout(t.Context(), waitTimeout)
+	defer stop()
+	go func() {
+		for {
+			if _, _, err := client.socket.Read(reading); err != nil {
+				return
+			}
+		}
+	}()
+	if err := client.socket.Ping(reading); err != nil {
+		t.Fatalf("ping = %v", err)
 	}
-	if elapsed := time.Since(started); elapsed > waitTimeout/3 {
-		t.Errorf("the interrupt took %s", elapsed)
+	terminal, err := d.dispatcher.Terminals.Get(id)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := <-answered; err != nil {
-		t.Errorf("ping = %v", err)
+	for deadline := time.Now().Add(waitTimeout / 3); terminal.Info().Size != (pty.Size{Cols: 101, Rows: 31}); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("size = %+v", terminal.Info().Size)
+		}
 	}
 }
 

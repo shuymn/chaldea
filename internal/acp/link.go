@@ -19,15 +19,14 @@ type link struct {
 	agent        *agent
 	acpSessionID string
 	restoring    bool
-	epoch        int
 }
 
-func (c *conversation) establish(ctx context.Context, epoch int) (*link, error) {
+func (c *conversation) establish(ctx context.Context) (*link, error) {
 	session, err := c.manager.Store.Session(ctx, c.id)
 	if err != nil {
 		return nil, err
 	}
-	l, err := c.launch(ctx, session, epoch)
+	l, err := c.launch(ctx, session)
 	if err != nil {
 		return nil, err
 	}
@@ -44,7 +43,7 @@ func (c *conversation) establish(ctx context.Context, epoch int) (*link, error) 
 		}
 		if !l.agent.alive() {
 			l.agent.stop()
-			if l, err = c.launch(ctx, session, epoch); err != nil {
+			if l, err = c.launch(ctx, session); err != nil {
 				return nil, err
 			}
 		}
@@ -57,7 +56,7 @@ func (c *conversation) establish(ctx context.Context, epoch int) (*link, error) 
 	return l, nil
 }
 
-func (c *conversation) launch(ctx context.Context, session store.Session, epoch int) (*link, error) {
+func (c *conversation) launch(ctx context.Context, session store.Session) (*link, error) {
 	target, ok := c.manager.Options.Targets[session.Target]
 	if !ok {
 		return nil, fmt.Errorf("target %q is not configured", session.Target)
@@ -70,7 +69,7 @@ func (c *conversation) launch(ctx context.Context, session store.Session, epoch 
 	if err != nil {
 		return nil, err
 	}
-	l := &link{conversation: c, epoch: epoch}
+	l := &link{conversation: c}
 	a, err := startAgent(ctx, cmd, l)
 	if err != nil {
 		return nil, err
@@ -96,8 +95,8 @@ func (l *link) open(ctx context.Context, session store.Session) error {
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if c.epoch != l.epoch {
-			return errSuperseded
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
 		}
 		l.acpSessionID, l.restoring = result.SessionID, false
 		c.link = l
@@ -121,9 +120,9 @@ func (l *link) load(ctx context.Context, session store.Session) error {
 		return err
 	}
 	c.mu.Lock()
-	if c.epoch != l.epoch {
+	if ctx.Err() != nil {
 		c.mu.Unlock()
-		return errSuperseded
+		return context.Cause(ctx)
 	}
 	l.acpSessionID, l.restoring = session.ACPSessionID, true
 	c.link = l
