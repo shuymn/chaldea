@@ -28,6 +28,7 @@ const (
 	ArtifactCreated     Kind = "artifact/created"
 	DraftUpdated        Kind = "draft/updated"
 	PreferencesUpdated  Kind = "ui/preferences.updated"
+	TargetUpdated       Kind = "target/updated"
 )
 
 func (k Kind) InHandoff() bool {

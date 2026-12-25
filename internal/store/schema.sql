@@ -61,3 +61,11 @@ CREATE TABLE IF NOT EXISTS preferences (
   value_json TEXT NOT NULL CHECK (json_valid(value_json)),
   updated_at TEXT NOT NULL
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS target_projections (
+  target TEXT NOT NULL,
+  selections_key TEXT NOT NULL,
+  projection_json TEXT NOT NULL CHECK (json_valid(projection_json)),
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (target, selections_key)
+) STRICT;

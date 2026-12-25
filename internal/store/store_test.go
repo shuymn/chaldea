@@ -262,3 +262,41 @@ func TestSettingsSurviveReopen(t *testing.T) {
 		t.Errorf("missing preference = %v, %v", found, err)
 	}
 }
+
+func TestTargetProjectionsAreReplacedAndCleared(t *testing.T) {
+	s := open(t, nil)
+	stored := func() map[string]string {
+		t.Helper()
+		projections, err := s.TargetProjections(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := map[string]string{}
+		for _, p := range projections {
+			found[p.Target+p.SelectionsKey] = string(p.Projection)
+		}
+		return found
+	}
+	save := func(tx *Tx, target, key, projection string) error {
+		return tx.SaveTargetProjection(TargetProjection{Target: target, SelectionsKey: key, Projection: json.RawMessage(projection)})
+	}
+	if err := s.Update(t.Context(), func(tx *Tx) error {
+		return errors.Join(
+			save(tx, "first", "", `{"old":1}`),
+			save(tx, "first", "", `{"new":1}`),
+			save(tx, "first", `{"model":"large"}`, `{}`),
+			save(tx, "second", "", `{}`),
+		)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"first": `{"new":1}`, `first{"model":"large"}`: `{}`, "second": `{}`}; !reflect.DeepEqual(stored(), want) {
+		t.Errorf("stored = %v", stored())
+	}
+	if err := s.Update(t.Context(), func(tx *Tx) error { return tx.ClearTargetProjections("first") }); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"second": `{}`}; !reflect.DeepEqual(stored(), want) {
+		t.Errorf("stored = %v", stored())
+	}
+}
