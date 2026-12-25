@@ -27,7 +27,7 @@
 
   --font-ui:
     "Atkinson Hyperlegible Next", "Hiragino Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "JetBrains Mono", "Hiragino Sans", ui-monospace, SFMono-Regular, monospace;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, "Hiragino Sans", monospace;
   --type-primary: 14px;
   --type-secondary: 14px;
   --type-code: 13px;

@@ -4,6 +4,11 @@
 @import "@earendil-works/elanor-react/elanor.min.css";
 @import "@earendil-works/elanor-markdown/markdown.css";
 @import "./tokens.css";
+@import "./controls.css";
+@import "./shell.css";
+@import "./sidebar.css";
+@import "./composer.css";
+@import "./conversation.css";
 
 @layer reset {
   *,
@@ -14,33 +19,31 @@
 
   body,
   h1,
-  p {
+  p,
+  pre {
     margin: 0;
+  }
+
+  button,
+  input {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    text-align: inherit;
+  }
+
+  svg {
+    flex: none;
   }
 }
 
 body {
   background: var(--bg-canvas);
   color: var(--text-primary);
-  font: var(--type-primary) / 1.5 var(--font-ui);
-}
-
-.shell {
-  display: grid;
-  min-block-size: 100dvh;
-  place-content: center;
-  justify-items: center;
-  gap: var(--space-8);
-}
-
-.shell-title {
-  font-size: var(--type-heading);
-}
-
-.shell-status {
-  color: var(--text-secondary);
-}
-
-.shell-status[data-connection="disconnected"] {
-  color: var(--text-negative);
+  font: var(--type-primary) / 1.43 var(--font-ui);
+  font-variant-numeric: tabular-nums;
 }

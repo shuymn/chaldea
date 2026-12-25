@@ -1,0 +1,301 @@
+import { expect, type Locator, type Page } from "@playwright/test";
+
+import { test } from "./daemon";
+import { observeProblems } from "./problems";
+
+async function box(locator: Locator) {
+  const bounds = await locator.boundingBox();
+  if (!bounds) {
+    throw new Error("element is not rendered");
+  }
+  return bounds;
+}
+
+const composer = (page: Page) => page.locator(".composer");
+const prompt = (page: Page) => page.getByRole("textbox", { name: "Message" });
+const trigger = (page: Page) => page.getByRole("button", { name: "Agent configuration" });
+const configuration = (page: Page) => page.getByRole("dialog", { name: "Agent configuration" });
+const row = (page: Page, title: string) =>
+  page.locator(".session-row", { has: page.getByRole("button", { name: title, exact: true }) });
+
+async function startSession(page: Page, text: string): Promise<void> {
+  await page.getByRole("button", { name: "New session" }).click();
+  await expect(page.getByRole("heading", { name: "New session" })).toBeVisible();
+  await prompt(page).fill(text);
+  await prompt(page).press("Enter");
+  await expect(page.getByRole("heading", { name: "Chat" })).toBeVisible();
+}
+
+test("configures a new session", async ({ daemon, page }) => {
+  const problems = await observeProblems(page);
+  await page.goto(daemon.url);
+  await expect(prompt(page)).toBeFocused();
+
+  expect((await box(composer(page))).width).toBe(720);
+  await expect(composer(page)).toHaveCSS("background-color", "rgb(46, 46, 46)");
+  await expect(composer(page)).toHaveCSS("border-radius", "3px");
+  await expect(page.locator(".context-ring")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New session" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+
+  await expect(trigger(page)).toContainText("Swift 1");
+  await trigger(page).click();
+  await expect.poll(async () => (await box(configuration(page))).width).toBe(452);
+  await configuration(page).getByRole("radio", { name: "custom-agent" }).click();
+  await expect(configuration(page).getByRole("radio", { name: "custom-agent" })).toBeChecked();
+  await configuration(page).getByRole("radio", { name: "claude-fixture" }).click();
+  await configuration(page).getByRole("radio", { name: "Deep 2" }).click();
+  await configuration(page).getByRole("radio", { name: "High" }).click();
+  await configuration(page).getByRole("button", { name: "Permission" }).click();
+  await page.getByRole("menuitemradio", { name: "Auto-accept edits" }).click();
+  await expect(configuration(page).getByRole("button", { name: "Permission" })).toHaveText(
+    "Auto-accept edits",
+  );
+  await page.keyboard.press("Escape");
+  await expect(configuration(page)).toBeHidden();
+  await expect(trigger(page)).toHaveText("Deep 2High");
+  expect(problems).toEqual([]);
+});
+
+test("chooses and clears the project scope", async ({ daemon, page }) => {
+  await page.goto(daemon.url);
+  const project = page.getByRole("combobox", { name: "Project" });
+  await expect(page.getByRole("button", { name: /^Worktree/ })).toHaveCount(0);
+
+  await project.click();
+  await page.getByPlaceholder("Search repositories").fill("demo-app");
+  await expect(page.getByRole("option")).toHaveText([/demo-app$/]);
+  await page.getByPlaceholder("Search repositories").press("Enter");
+  await expect(project).toHaveText("demo-app");
+  expect((await box(page.locator(".chip"))).height).toBe(24);
+
+  const worktree = page.getByRole("button", { name: /^Worktree/ });
+  await expect(worktree).toHaveText("main");
+  await worktree.click();
+  await expect(page.getByRole("menuitemradio")).toHaveText([
+    "main (Local)",
+    "feature/divider",
+    "New worktree",
+  ]);
+  await expect(page.getByRole("menu").getByRole("textbox")).toHaveCount(0);
+  await page.getByRole("menuitemradio", { name: "feature/divider" }).click();
+  await expect(worktree).toHaveText("feature/divider");
+  await worktree.click();
+  await page.getByRole("menuitemradio", { name: "New worktree" }).click();
+  await expect(worktree).toHaveText("New worktree");
+
+  await page.locator(".chip").hover();
+  const clear = page.getByRole("button", { name: "Work without a project" });
+  await clear.hover();
+  await expect(page.locator(".tooltip")).toHaveText("Work without a project");
+  await clear.click();
+  await expect(project).toHaveText("No project");
+  await expect(worktree).toHaveCount(0);
+});
+
+test("starts an isolated worktree session with an additional directory", async ({
+  daemon,
+  page,
+}) => {
+  await page.goto(daemon.url);
+  await page.getByRole("combobox", { name: "Project" }).click();
+  await page.getByRole("option", { name: "demo-app" }).click();
+  await page.getByRole("button", { name: /^Worktree/ }).click();
+  await page.getByRole("menuitemradio", { name: "New worktree" }).click();
+  await page.getByRole("combobox", { name: "Additional directories" }).click();
+  await page.getByRole("option", { name: "demo-library" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Remove demo-library" })).toBeAttached();
+
+  await prompt(page).fill("isolated work");
+  await prompt(page).press("Enter");
+  await expect(page.getByRole("log")).toContainText("echo: isolated work");
+  await expect(row(page, "isolated work").locator(".row-location")).toHaveText(
+    "Local · demo-app +1",
+  );
+});
+
+test("renders a finished conversation on the reading keylines", async ({ daemon, page }) => {
+  const problems = await observeProblems(page);
+  await page.goto(daemon.url);
+  await startSession(page, "tour");
+
+  const fold = page.getByRole("button", { name: /^Read 2 files, edited 1 file, ran 1 command · / });
+  await expect(fold).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByText("run-1 finished")).toHaveCount(0);
+  await fold.click();
+  await expect(page.getByText("run-1 finished")).toBeVisible();
+  await expect(page.locator(".step").first()).toHaveCSS("font-size", "13px");
+  await fold.click();
+  await expect(page.getByText("run-1 finished")).toBeHidden();
+
+  const keyword = page.locator(".answer pre span", { hasText: /^const$/ }).first();
+  const code = page.locator(".answer pre code");
+  await expect(code).toHaveCSS("font-size", "13px");
+  const plain = await code.evaluate((element) => getComputedStyle(element).color);
+  await expect(keyword).not.toHaveCSS("color", plain);
+
+  expect((await box(page.locator(".sidebar"))).width).toBe(276);
+  expect((await box(page.locator(".band"))).height).toBe(36);
+  const answer = await box(page.locator(".answer"));
+  const surface = await box(composer(page));
+  expect(answer.width).toBe(768);
+  expect(surface.width).toBe(800);
+  expect(surface.x).toBe(answer.x - 16);
+  await expect(page.locator(".answer p").first()).toHaveCSS("font-size", "14px");
+  await expect(page.locator(".user-bubble")).toHaveCSS("font-size", "14px");
+  await expect(page.locator(".user-bubble")).toHaveCSS("border-radius", "3px");
+  const tab = page.locator(".band-tab");
+  await expect(tab).toHaveCSS("border-radius", "0px");
+  await expect(tab).toHaveCSS("border-top-color", "rgb(51, 128, 164)");
+
+  const ring = page.getByRole("img", { name: "Context 24%" });
+  expect(await box(ring)).toMatchObject({ width: 15, height: 15 });
+  await expect(ring.locator(".context-ring-value")).toHaveCSS("stroke", "rgb(51, 128, 164)");
+
+  const first = page.locator(".answer [data-block]").first();
+  await expect(first).toHaveAttribute("data-block", "0");
+  expect((await box(page.locator(".answer p").first())).y).toBe(answer.y);
+
+  await trigger(page).click();
+  await configuration(page).getByRole("radio", { name: "Medium" }).click();
+  await expect(trigger(page)).toContainText("Medium");
+  await page.keyboard.press("Escape");
+  await expect(row(page, "Coalesce resize events")).toBeVisible();
+  expect(problems).toEqual([]);
+});
+
+test("stops a running turn and reports a failed one", async ({ daemon, page }) => {
+  await page.goto(daemon.url);
+  await startSession(page, "wait");
+  await expect(page.locator(".fold")).toContainText("Watching the build");
+  await expect(page.getByRole("button", { name: "Working" })).toContainText("1");
+  await composer(page).getByRole("button", { name: "Stop" }).click();
+  await expect(composer(page).getByRole("button", { name: "Send" })).toBeVisible();
+
+  await prompt(page).fill("fail");
+  await prompt(page).press("Enter");
+  await expect(page.getByRole("alert")).toContainText("agent exited");
+  await expect(row(page, "wait")).toContainText("Failed");
+});
+
+test("keeps Enter with the input method while composing", async ({ daemon, page }) => {
+  await page.goto(daemon.url);
+  await prompt(page).fill("変換中");
+  await prompt(page).evaluate((element) => {
+    const enter = { key: "Enter", bubbles: true, cancelable: true };
+    element.dispatchEvent(new KeyboardEvent("keydown", { ...enter, isComposing: true }));
+    element.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    element.dispatchEvent(new KeyboardEvent("keydown", enter));
+  });
+  await expect(page.getByRole("heading", { name: "New session" })).toBeVisible();
+  await expect(prompt(page)).toHaveText("変換中");
+  await prompt(page).fill("");
+});
+
+test("searches, settles, and restores the workspace", async ({ daemon, page }) => {
+  await page.goto(daemon.url);
+  await startSession(page, "コンテキスト圧縮を調べる");
+  await expect(page.getByRole("log")).toContainText("echo: コンテキスト圧縮を調べる");
+  await startSession(page, "rename parseWorktreeList");
+  await expect(page.getByRole("log")).toContainText("echo: rename parseWorktreeList");
+
+  const list = page.getByRole("group", { name: "Active sessions" });
+  const search = page.getByRole("searchbox", { name: "Search sessions" });
+  await search.fill("圧縮");
+  await expect(page.locator(".search-bar")).toHaveCSS("border-color", "rgb(51, 128, 164)");
+  await expect(list.locator(".row-title")).toHaveText(["コンテキスト圧縮を調べる"]);
+  await search.fill("WorktreeLi");
+  await expect(list.locator(".row-title")).toHaveText(["rename parseWorktreeList"]);
+  await search.fill("");
+
+  const japanese = row(page, "コンテキスト圧縮を調べる");
+  expect((await box(japanese)).height).toBe(48);
+  await japanese.hover();
+  await japanese.getByRole("button", { name: "Settle" }).click();
+  await expect(list.getByRole("button", { name: "コンテキスト圧縮を調べる" })).toHaveCount(0);
+  const shelf = page.getByRole("button", { name: "Settled" });
+  await expect(shelf).toContainText("1");
+  await shelf.click();
+  await expect(japanese).toBeVisible();
+
+  await row(page, "rename parseWorktreeList").click({ button: "right" });
+  await expect(page.getByRole("menuitem")).toHaveText(["Rename", "Copy session link", "Archive"]);
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  const title = page.getByRole("textbox", { name: "Session title" });
+  await expect(title).toBeFocused();
+  await title.fill("Parser cleanup");
+  await title.press("Enter");
+  await expect(row(page, "Parser cleanup")).toBeVisible();
+
+  await page.getByRole("button", { name: "Filter" }).click();
+  await page.getByRole("checkbox", { name: "Include Archived" }).click();
+  await page.keyboard.press("Escape");
+  const filter = page.getByRole("button", { name: "Filter" });
+  await expect(filter).toHaveCSS("color", "rgb(120, 181, 212)");
+
+  const saved = page.waitForResponse(
+    (response) => response.request().postData()?.includes("unsent 下書き") ?? false,
+  );
+  await prompt(page).fill("unsent 下書き");
+  await saved;
+  await page.reload();
+
+  await expect(page.getByRole("heading", { name: "Chat" })).toBeVisible();
+  await expect(page.getByRole("log")).toContainText("echo: rename parseWorktreeList");
+  await expect(prompt(page)).toHaveText("unsent 下書き");
+  await expect(filter).toHaveCSS("color", "rgb(120, 181, 212)");
+  await expect(shelf).toHaveAttribute("aria-expanded", "true");
+  await expect(japanese).toBeVisible();
+  expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0);
+
+  await row(page, "Parser cleanup").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Archive" }).click();
+  await expect(row(page, "Parser cleanup")).toContainText("Archived");
+  await filter.click();
+  await page.getByRole("button", { name: "Reset all" }).click();
+  await expect(row(page, "Parser cleanup")).toHaveCount(0);
+});
+
+test("collapses the sidebar without moving the band", async ({ daemon, page }) => {
+  await page.goto(daemon.url);
+  const tab = page.locator(".band-tab");
+  const before = await box(tab);
+  await page.getByRole("button", { name: "Hide sidebar" }).click();
+  await expect(page.locator(".sidebar")).toBeHidden();
+  const after = await box(tab);
+  expect(after.y).toBe(before.y);
+  expect(after.height).toBe(before.height);
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().postDataJSON()?.payload.key === "sidebar.collapsed" &&
+      response.request().postDataJSON()?.payload.value === false,
+  );
+  await page.getByRole("button", { name: "Show sidebar" }).click();
+  await expect(page.locator(".sidebar")).toBeVisible();
+  await saved;
+});
+
+test("resumes the stream from the last event after a disconnect", async ({ daemon, page }) => {
+  const sockets: { url: string; close: () => Promise<void> }[] = [];
+  await page.routeWebSocket(/\/ws\?since=/, (socket) => {
+    socket.connectToServer();
+    sockets.push({ url: socket.url(), close: () => socket.close() });
+  });
+  await page.goto(daemon.url);
+  await startSession(page, "before the disconnect");
+  await expect(page.getByRole("log")).toContainText("echo: before the disconnect");
+
+  await sockets[0]?.close();
+  await expect.poll(() => sockets.length).toBe(2);
+  expect(Number(new URL(sockets[1]!.url).searchParams.get("since"))).toBeGreaterThan(0);
+  await prompt(page).fill("after the disconnect");
+  await prompt(page).press("Enter");
+  await expect(page.getByRole("log")).toContainText("echo: after the disconnect");
+  await expect(page.locator(".user-bubble")).toHaveText([
+    "before the disconnect",
+    "after the disconnect",
+  ]);
+});

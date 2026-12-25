@@ -7,7 +7,11 @@ import { createInterface } from "node:readline";
 
 import { test as base } from "@playwright/test";
 
-export type Daemon = { url: string; origin: string };
+export type Daemon = {
+  url: string;
+  origin: string;
+  repositories: { app: string; library: string };
+};
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 
@@ -17,6 +21,46 @@ const widget = `<!doctype html>
 <script>
   document.querySelector("output").textContent = "inline script ran";
 </script>`;
+
+const agent = {
+  command: process.execPath,
+  args: [resolve(import.meta.dirname, "fake-agent.ts")],
+};
+const targets = { "claude-fixture": agent, "custom-agent": agent };
+
+function createRepositories(root: string): Daemon["repositories"] {
+  const repositories = { app: join(root, "demo-app"), library: join(root, "demo-library") };
+  const identity = ["-c", "user.name=Example", "-c", "user.email=example@example.com"];
+  for (const path of Object.values(repositories)) {
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", path, ...identity, ...args], {
+        env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" },
+      });
+    mkdirSync(path, { recursive: true });
+    git("init", "--quiet", "--initial-branch=main");
+    git("commit", "--quiet", "--allow-empty", "--message=Initial commit");
+  }
+  const divider = join(root, "demo-app-divider");
+  execFileSync("git", ["worktree", "add", "--quiet", "-b", "feature/divider", divider], {
+    cwd: repositories.app,
+  });
+  return repositories;
+}
+
+async function savePreference(url: string, key: string, value: unknown): Promise<void> {
+  const response = await fetch(new URL("api/commands", url), {
+    method: "POST",
+    headers: { Origin: new URL(url).origin },
+    body: JSON.stringify({
+      requestId: crypto.randomUUID(),
+      type: "preferences.save",
+      payload: { key, value },
+    }),
+  });
+  if (response.status !== 202) {
+    throw new Error(`preference was rejected with ${response.status}`);
+  }
+}
 
 export const test = base.extend<object, { daemon: Daemon }>({
   daemon: [
@@ -29,16 +73,14 @@ export const test = base.extend<object, { daemon: Daemon }>({
         mkdirSync(join(dataDir, "widgets"), { recursive: true });
         writeFileSync(join(dataDir, "widgets", "example.html"), widget);
 
+        const repositories = createRepositories(join(workspace, "repositories"));
+        const configDir = join(workspace, "config");
+        mkdirSync(configDir);
+        writeFileSync(join(configDir, "targets.json"), JSON.stringify(targets));
+
         const child = spawn(
           binary,
-          [
-            "--listen",
-            "127.0.0.1:0",
-            "--data-dir",
-            dataDir,
-            "--config-dir",
-            join(workspace, "config"),
-          ],
+          ["--listen", "127.0.0.1:0", "--data-dir", dataDir, "--config-dir", configDir],
           { stdio: ["ignore", "pipe", "inherit"] },
         );
         const exited = once(child, "exit");
@@ -49,7 +91,13 @@ export const test = base.extend<object, { daemon: Daemon }>({
           if (done || !/^http:\/\/127\.0\.0\.1:\d+\/_cap_[\da-f]{32}\/$/.test(url)) {
             throw new Error("daemon did not print its capability URL");
           }
-          await use({ url, origin: new URL(url).origin });
+          const { origin } = new URL(url);
+          await savePreference(url, "repositoryCommand", [
+            "printf",
+            "%s\\n",
+            ...Object.values(repositories),
+          ]);
+          await use({ url, origin, repositories });
         } finally {
           child.kill("SIGTERM");
           [exitCode] = await exited;

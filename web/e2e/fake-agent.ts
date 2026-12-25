@@ -1,0 +1,129 @@
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
+
+type Message = { id?: number | string; method?: string; params?: Record<string, unknown> };
+
+const sessionId = `fixture-${process.pid}`;
+const values: Record<string, string> = { model: "swift", effort: "medium" };
+let modeId = "ask";
+let cancel = () => {};
+
+const answer = `The resize path now coalesces events.
+
+\`\`\`typescript
+const coalesceResize = (sizes: number[]): number => sizes.at(-1) ?? 0;
+\`\`\`
+
+- First size is sent at once.
+- 最後のサイズだけを送信します。
+`;
+
+function send(message: object): void {
+  process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+}
+
+function update(sessionUpdate: string, fields: object): void {
+  send({ method: "session/update", params: { sessionId, update: { sessionUpdate, ...fields } } });
+}
+
+function select(id: string, category: string, choices: string[][]) {
+  return {
+    id,
+    name: id,
+    category,
+    type: "select",
+    currentValue: values[id],
+    options: choices.map(([value, name]) => ({ value, name })),
+  };
+}
+
+function configOptions() {
+  return [
+    select("model", "model", [
+      ["swift", "Swift 1"],
+      ["deep", "Deep 2"],
+    ]),
+    select("effort", "thought_level", [
+      ["medium", "Medium"],
+      ["high", "High"],
+    ]),
+  ];
+}
+
+const modes = () => ({
+  currentModeId: modeId,
+  availableModes: [
+    { id: "ask", name: "Ask first" },
+    { id: "edit", name: "Auto-accept edits" },
+  ],
+});
+
+async function tour(): Promise<void> {
+  update("agent_thought_chunk", { content: { type: "text", text: "Looking at the divider" } });
+  const tools = [
+    ["read-1", "Read src/divider.ts", "read"],
+    ["read-2", "Read src/pty.ts", "read"],
+    ["edit-1", "Edit src/divider.ts", "edit"],
+    ["run-1", "pnpm test divider", "execute"],
+  ];
+  for (const [toolCallId, title, kind] of tools) {
+    update("tool_call", { toolCallId, title, kind, status: "pending" });
+    await delay(40);
+    update("tool_call_update", {
+      toolCallId,
+      status: "completed",
+      content: [{ type: "content", content: { type: "text", text: `${toolCallId} finished` } }],
+    });
+  }
+  for (const piece of answer.match(/[\s\S]{1,12}/g) ?? []) {
+    update("agent_message_chunk", { content: { type: "text", text: piece } });
+    await delay(4);
+  }
+  update("usage_update", { used: 48_000, size: 200_000 });
+  update("session_info_update", { title: "Coalesce resize events" });
+}
+
+async function prompt(text: string): Promise<string> {
+  if (text === "fail") {
+    process.exit(3);
+  }
+  if (text === "wait") {
+    update("tool_call", { toolCallId: "wait-1", title: "Watching the build", kind: "execute" });
+    await new Promise<void>((resolve) => {
+      cancel = resolve;
+    });
+    return "cancelled";
+  }
+  if (text === "tour") {
+    await tour();
+  } else {
+    update("agent_message_chunk", { content: { type: "text", text: `echo: ${text}` } });
+  }
+  return "end_turn";
+}
+
+async function handle({ id, method, params = {} }: Message): Promise<void> {
+  const respond = (result: object) => send({ id, result });
+  switch (method) {
+    case "initialize":
+      return respond({ protocolVersion: 1, agentCapabilities: { loadSession: false } });
+    case "session/new":
+      return respond({ sessionId, configOptions: configOptions(), modes: modes() });
+    case "session/set_config_option":
+      values[String(params.configId)] = String(params.value);
+      return respond({ configOptions: configOptions() });
+    case "session/set_mode":
+      modeId = String(params.modeId);
+      return respond({});
+    case "session/prompt": {
+      const [{ text }] = params.prompt as [{ text: string }];
+      return respond({ stopReason: await prompt(text) });
+    }
+    case "session/cancel":
+      cancel();
+  }
+}
+
+for await (const line of createInterface({ input: process.stdin })) {
+  void handle(JSON.parse(line) as Message);
+}

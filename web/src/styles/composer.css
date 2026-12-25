@@ -1,0 +1,233 @@
+.hero {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  justify-content: center;
+  overflow: auto;
+  min-block-size: 0;
+  padding-block-end: 26dvh;
+}
+
+.hero-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  inline-size: 720px;
+}
+
+.scope-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4) var(--space-12);
+  min-block-size: 26px;
+  padding-inline: var(--space-6);
+  color: var(--text-secondary);
+}
+
+.scope-host {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  padding-inline: var(--space-6);
+}
+
+.scope-trigger {
+  block-size: var(--size-small);
+  max-inline-size: 240px;
+  padding-inline: var(--space-6);
+}
+
+.chip {
+  display: flex;
+  align-items: center;
+  block-size: var(--size-small);
+  max-inline-size: 240px;
+  padding-inline: var(--space-8);
+  border: 1px solid var(--border-secondary);
+  border-radius: var(--radius-small);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+
+  &:is(:hover, :has(:focus-visible)) {
+    padding-inline-start: var(--space-4);
+    background: var(--fill-secondary-hover);
+  }
+}
+
+.chip-clear {
+  display: grid;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  block-size: 16px;
+  inline-size: 0;
+  background: var(--ghost-active);
+
+  .chip:is(:hover, :has(:focus-visible)) & {
+    inline-size: 16px;
+    margin-inline-end: var(--space-6);
+  }
+}
+
+.chip-label {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: 12px 6px 6px;
+  border: 1px solid var(--border-edge);
+  border-radius: var(--radius-small);
+  background: var(--fill-secondary);
+
+  &[data-variant="draft"] {
+    gap: var(--space-24);
+  }
+}
+
+.composer-input > * {
+  --composer-padding: 0px;
+  --composer-indent: 6px;
+  --composer-prompt-padding: 0px;
+}
+
+.composer-controls,
+.composer-cluster {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-inline-size: 0;
+}
+
+.composer-cluster {
+  gap: var(--space-8);
+}
+
+.composer-button {
+  block-size: 28px;
+  inline-size: 28px;
+}
+
+.composer-action {
+  color: var(--text-info);
+}
+
+.context-ring {
+  rotate: -90deg;
+  fill: none;
+  stroke-width: 2;
+}
+
+.context-ring-track {
+  stroke: var(--border-secondary);
+}
+
+.context-ring-value {
+  stroke: var(--fill-selected);
+}
+
+.agent-trigger {
+  block-size: 28px;
+  max-inline-size: 360px;
+  padding-inline: var(--space-8);
+}
+
+.agent-model {
+  font-weight: 500;
+}
+
+.agent-effort {
+  color: var(--text-secondary);
+}
+
+.agent-popover {
+  overflow: hidden;
+  inline-size: 452px;
+}
+
+.agent-columns {
+  display: grid;
+  grid-template-columns: 150fr 165fr 137fr;
+  min-block-size: 208px;
+}
+
+.agent-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  overflow-y: auto;
+  min-inline-size: 0;
+  max-block-size: 310px;
+  padding: var(--space-8);
+
+  & + & {
+    border-inline-start: 1px solid var(--border-secondary);
+  }
+}
+
+.agent-column-title {
+  flex: none;
+  padding: var(--space-2) var(--space-6) var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
+  font-weight: 500;
+}
+
+.agent-option {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-8);
+  inline-size: 100%;
+  block-size: var(--size-medium);
+  padding-inline: var(--space-8);
+  color: var(--text-secondary);
+
+  & > :last-child:not(:first-child) {
+    margin-inline-start: auto;
+  }
+
+  &:hover {
+    background: var(--ghost-hover);
+  }
+
+  &[aria-checked="true"] {
+    background: var(--ghost-active);
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+}
+
+.agent-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-16);
+  block-size: 45px;
+  padding-inline: var(--space-16) var(--space-8);
+  border-block-start: 1px solid var(--border-secondary);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.agent-permission {
+  block-size: var(--size-medium);
+  padding-inline: var(--space-8);
+  color: var(--text-primary);
+}
+
+.agent-empty {
+  padding: var(--space-16);
+  color: var(--text-secondary);
+
+  code {
+    font: var(--type-code) var(--font-mono);
+  }
+}

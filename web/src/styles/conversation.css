@@ -1,0 +1,142 @@
+.conversation {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.conversation-viewport {
+  flex: 1;
+  overflow-y: auto;
+  min-block-size: 0;
+}
+
+.reading-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  max-inline-size: 832px;
+  margin-inline: auto;
+  padding: 28px 32px 12px;
+}
+
+.composer-dock {
+  flex: none;
+  inline-size: 100%;
+  max-inline-size: 832px;
+  margin-inline: auto;
+  padding: 8px 16px 16px;
+}
+
+.turn,
+.assistant-message {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-16);
+  min-inline-size: 0;
+}
+
+.user-message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-6);
+}
+
+.user-bubble {
+  max-inline-size: 80%;
+  padding: 8px 16px;
+  border-radius: var(--radius-small);
+  background: var(--fill-secondary);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.message-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
+  line-height: 16px;
+}
+
+.message-action {
+  display: grid;
+
+  &:hover {
+    color: var(--text-primary);
+  }
+}
+
+.answer {
+  min-inline-size: 0;
+
+  [data-block]:first-child + * {
+    margin-block-start: 0;
+  }
+}
+
+.fold {
+  min-inline-size: 0;
+  color: var(--text-secondary);
+}
+
+.fold-trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  max-inline-size: 100%;
+
+  &:hover:not([data-disabled]) {
+    color: var(--text-primary);
+  }
+}
+
+.fold-elapsed {
+  flex: none;
+  font-size: var(--type-tertiary);
+}
+
+.fold-panel {
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  margin-block: var(--space-8) 0;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.step {
+  color: var(--text-code);
+  font: var(--type-code) / 1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.step-thought {
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+}
+
+.step-title[data-status="failed"] {
+  color: var(--text-negative);
+}
+
+.step-output {
+  overflow: auto;
+  max-block-size: 240px;
+  color: var(--text-secondary);
+  font: inherit;
+  white-space: pre-wrap;
+}
+
+.turn-error {
+  color: var(--text-negative);
+  overflow-wrap: anywhere;
+  user-select: text;
+}

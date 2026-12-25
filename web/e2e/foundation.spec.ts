@@ -1,23 +1,7 @@
-import { expect, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
 
 import { test } from "./daemon";
-
-async function observeProblems(page: Page): Promise<string[]> {
-  const problems: string[] = [];
-  page.on("console", (message) => {
-    if (message.type() === "error") {
-      problems.push(message.text());
-    }
-  });
-  page.on("pageerror", (error) => problems.push(error.message));
-  await page.exposeFunction("reportViolation", (violation: string) => problems.push(violation));
-  await page.addInitScript(() => {
-    document.addEventListener("securitypolicyviolation", (event) => {
-      Reflect.get(globalThis, "reportViolation")(`${event.violatedDirective} ${event.blockedURI}`);
-    });
-  });
-  return problems;
-}
+import { observeProblems } from "./problems";
 
 test("rejects requests without credentials", async ({ daemon, request }) => {
   expect((await request.get(`${daemon.origin}/`)).status()).toBe(401);
@@ -43,7 +27,7 @@ test("renders the shell under the capability path", async ({ daemon, page }) => 
   const problems = await observeProblems(page);
   await page.goto(daemon.url);
 
-  await expect(page.getByRole("status")).toHaveText("接続済み");
+  await expect(page.getByRole("heading", { name: "New session" })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("data-color-scheme", "dark");
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(27, 27, 27)");
   const proseSize = await page.evaluate(() =>

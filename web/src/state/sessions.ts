@@ -1,0 +1,83 @@
+import type { Session } from "./protocol";
+import type { Transcript } from "./transcript";
+
+export type SessionFilter = {
+  host: string | null;
+  includeSettled: boolean;
+  includeArchived: boolean;
+};
+
+export const defaultFilter: SessionFilter = {
+  host: null,
+  includeSettled: false,
+  includeArchived: false,
+};
+
+export function isFiltering(filter: SessionFilter): boolean {
+  return filter.host !== null || filter.includeSettled || filter.includeArchived;
+}
+
+export type Sections = { main: Session[]; working: Session[]; settled: Session[] };
+
+export function sectionSessions(
+  sessions: readonly Session[],
+  filter: SessionFilter,
+  matches: ReadonlySet<string> | null,
+): Sections {
+  const sections: Sections = { main: [], working: [], settled: [] };
+  const visible = sessions
+    .filter(
+      ({ kind, host, id }) =>
+        kind === "main" &&
+        (filter.host === null || filter.host === host) &&
+        (matches === null || matches.has(id)),
+    )
+    .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  for (const session of visible) {
+    if (session.lifecycle === "archived") {
+      if (filter.includeArchived) {
+        sections.main.push(session);
+      }
+    } else if (session.lifecycle === "settled") {
+      sections[filter.includeSettled ? "main" : "settled"].push(session);
+    } else {
+      sections[session.status === "working" ? "working" : "main"].push(session);
+    }
+  }
+  return sections;
+}
+
+export function isRunning({ status }: Session): boolean {
+  return status === "working" || status === "approval" || status === "input";
+}
+
+export function isProminent(session: Session): boolean {
+  return session.lifecycle === "active" && (session.unread || isRunning(session));
+}
+
+export function baseName(path: string): string {
+  return path.replace(/\/+$/, "").split("/").at(-1) ?? path;
+}
+
+function repositoryName({ cwd, branch }: Session): string {
+  const directory = baseName(cwd);
+  const suffix = `-${baseName(branch)}`;
+  return branch.startsWith("chaldea/") && directory.endsWith(suffix)
+    ? directory.slice(0, -suffix.length)
+    : directory;
+}
+
+export function sessionLocation(session: Session, hostName: string, scratchDir: string): string {
+  const repository = session.cwd === scratchDir ? "" : ` · ${repositoryName(session)}`;
+  const extra = session.additionalDirectories.length;
+  return `${hostName}${repository}${extra > 0 ? ` +${extra}` : ""}`;
+}
+
+export function sessionTitle(session: Session, transcript: Transcript | undefined): string {
+  if (session.title !== "") {
+    return session.title;
+  }
+  const first = transcript?.order[0];
+  const text = first === undefined ? undefined : transcript?.turns[first]?.userText;
+  return text?.trim().split("\n")[0] || "Untitled session";
+}
