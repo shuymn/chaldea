@@ -149,7 +149,7 @@
     color: var(--text-negative);
   }
 
-  .session-row:is(:hover, :has(:focus-visible)) & {
+  .session-row:has(.row-action):is(:hover, :has(:focus-visible)) & {
     visibility: hidden;
   }
 }

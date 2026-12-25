@@ -1,5 +1,5 @@
 import { ContextMenu } from "@base-ui/react/context-menu";
-import { Archive, Check, Link, Pencil, Square, Undo2 } from "lucide-react";
+import { Archive, Check, Link, Pencil, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
@@ -46,16 +46,10 @@ function RowAction({ session }: { session: Session }) {
       </button>
     );
   }
-  return isRunning(session) ? (
-    <button
-      type="button"
-      className="row-action"
-      aria-label="Stop"
-      onClick={() => void daemon.attempt("session.cancel", { sessionId })}
-    >
-      <Square size={12} aria-hidden />
-    </button>
-  ) : (
+  if (isRunning(session)) {
+    return null;
+  }
+  return (
     <button
       type="button"
       className="row-action"

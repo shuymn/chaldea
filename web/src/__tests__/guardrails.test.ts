@@ -35,13 +35,20 @@ describe("repository", () => {
     expect(violationsByFile(files, scriptViolations)).toEqual([]);
   });
 
-  test("only the step normalizer reads harness-specific tool fields", () => {
-    const files = sources("src/**/*.{ts,tsx}");
-    const reading = files.filter(({ text }) => /\b(?:rawInput|rawOutput|_meta)\b/.test(text));
-    expect(reading.map(({ path }) => path).toSorted()).toEqual([
-      "src/state/protocol.ts",
-      "src/state/steps.ts",
-    ]);
+  test.each([
+    {
+      responsibility: "harness-specific tool fields",
+      reference: /\b(?:rawInput|rawOutput|_meta)\b/,
+      owners: ["src/state/protocol.ts", "src/state/steps.ts"],
+    },
+    {
+      responsibility: "turn cancellation",
+      reference: /\bsession\.cancel\b/,
+      owners: ["src/components/Conversation.tsx"],
+    },
+  ])("$responsibility stay with their owners", ({ reference, owners }) => {
+    const referring = sources("src/**/*.{ts,tsx}").filter(({ text }) => reference.test(text));
+    expect(referring.map(({ path }) => path).toSorted()).toEqual(owners);
   });
 
   test("tracked files contain no personal paths", () => {

@@ -301,6 +301,12 @@ test("stops a running turn and reports a failed one", async ({ daemon, page }) =
   await expect(page.locator(".fold")).toContainText("Watching the build");
   await expect(page.getByRole("button", { name: "Working" })).toContainText("1");
   await expect(page.locator(".shelves")).toHaveCSS("border-top-width", "0px");
+  await page.getByRole("button", { name: "Working" }).click();
+  const running = row(page, "wait");
+  await running.hover();
+  await expect(running).toHaveCSS("background-color", "rgba(246, 246, 246, 0.14)");
+  await expect(running.getByRole("button", { name: "Stop" })).toHaveCount(0);
+  await expect(running.locator(".row-status")).toBeVisible();
   await composer(page).getByRole("button", { name: "Stop" }).click();
   await expect(composer(page).getByRole("button", { name: "Send" })).toBeVisible();
   await expect(page.locator(".fold")).toContainText(/^Stopped · Ran Watching the build · /);
