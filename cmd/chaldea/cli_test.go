@@ -262,6 +262,41 @@ func TestSocketFollowsTheDaemon(t *testing.T) {
 	startDaemon(t, dataDir).cli("sessions")
 }
 
+func TestSimultaneousDaemonsShareNoDataDirectory(t *testing.T) {
+	dataDir := t.TempDir()
+	const attempts = 8
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started := make(chan string, attempts)
+	finished := make(chan error, attempts)
+	for range attempts {
+		configDir := t.TempDir()
+		reader, writer := io.Pipe()
+		go func() {
+			err := run(ctx, options{listen: "127.0.0.1:0", dataDir: dataDir, configDir: configDir}, writer)
+			writer.CloseWithError(io.EOF)
+			finished <- err
+		}()
+		go func() {
+			if line, err := bufio.NewReader(reader).ReadString('\n'); err == nil {
+				started <- line
+			}
+		}()
+	}
+	for range attempts - 1 {
+		if err := <-finished; err == nil || !strings.Contains(err.Error(), "another daemon") {
+			t.Errorf("a losing daemon ended with %v", err)
+		}
+	}
+	<-started
+	(&daemon{t: t, dataDir: dataDir}).cli("sessions")
+	cancel()
+	if err := <-finished; err != nil {
+		t.Errorf("shutdown: %v", err)
+	}
+	startDaemon(t, dataDir).cli("sessions")
+}
+
 func TestShutdownEndsPendingQuestions(t *testing.T) {
 	d := startDaemon(t, t.TempDir())
 	if status := d.post("session.create", map[string]string{"sessionId": "main-1", "target": "example"}); status != http.StatusAccepted {
