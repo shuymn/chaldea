@@ -19,7 +19,7 @@ import {
 import { HarnessGlyph } from "./HarnessGlyph";
 import { ScrollPane } from "./ScrollPane";
 
-function RowStatus({ session }: { session: Session }) {
+export function RowStatus({ session }: { session: Session }) {
   const now = useNow(30_000);
   if (session.lifecycle === "archived") {
     return <span className="row-status">Archived</span>;

@@ -6,8 +6,8 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { DaemonContext } from "./client/context";
 import { DaemonClient } from "./client/daemon";
-import { ChatPane } from "./components/ChatPane";
-import { registerPane } from "./host/panes";
+import { reflectWindowFocus, trackWindowFocus } from "./host/window-focus";
+import { registerPanes } from "./register-panes";
 import "./styles/index.css";
 import { createHighlighterEngine } from "./workers/highlighter";
 
@@ -16,10 +16,9 @@ if (!root) {
   throw new Error("missing #root");
 }
 
-registerPane("chat", {
-  title: ({ sessionId }) => (sessionId === null ? "New session" : "Chat"),
-  Component: ChatPane,
-});
+registerPanes();
+reflectWindowFocus();
+trackWindowFocus();
 
 const daemon = new DaemonClient();
 daemon.start();

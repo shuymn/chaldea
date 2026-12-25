@@ -103,3 +103,14 @@ export function hasProjection(projection: Projection | undefined): projection is
     ((projection.configOptions?.length ?? 0) > 0 || projection.modes !== null)
   );
 }
+
+export function withPermission(
+  projection: Projection | undefined,
+  selections: Selections,
+  value: string | undefined,
+): Selections {
+  const permission = projection && agentColumns(projection, selections).permission;
+  return permission?.choices.some((choice) => choice.value === value) && value !== undefined
+    ? select(selections, permission.setting, value)
+    : selections;
+}

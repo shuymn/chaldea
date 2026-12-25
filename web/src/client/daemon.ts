@@ -1,4 +1,11 @@
-import type { DaemonEvent, LiveFrame, QueryResults, ServerFrame, Session } from "../state/protocol";
+import type {
+  DaemonEvent,
+  LiveFrame,
+  QueryResults,
+  ServerFrame,
+  Session,
+  Terminal,
+} from "../state/protocol";
 import {
   abandonTranscript,
   applyBootstrap,
@@ -8,7 +15,8 @@ import {
   applyTranscript,
   awaitTranscript,
   initialState,
-  withTarget,
+  applyTarget,
+  targetKey,
   withValue,
   type State,
   type Unsaved,
@@ -61,6 +69,7 @@ export class DaemonClient {
   readonly #inFlight = new Map<string, Promise<unknown>>();
   readonly #loading = new Map<string, Promise<void>>();
   readonly #creations = new Map<string, Waiter<Session>>();
+  readonly #terminals = new Map<string, Waiter<Terminal>>();
   readonly #drafts = new WriteBehind(
     (key, payload) => post("draft.save", { key, payload }, crypto.randomUUID()),
     300,
@@ -132,6 +141,10 @@ export class DaemonClient {
     return this.#request(this.#creations, "session.create", payload);
   }
 
+  createTerminal(sessionId: string): Promise<Terminal> {
+    return this.#request(this.#terminals, "terminal.create", { sessionId });
+  }
+
   ensureTranscript(sessionId: string): Promise<void> {
     if (this.#state.transcripts[sessionId]?.loaded) {
       return Promise.resolve();
@@ -175,20 +188,30 @@ export class DaemonClient {
     return loading;
   }
 
-  async probe(target: string): Promise<void> {
-    if (this.#state.probing.includes(target)) {
+  async probe(host: string, target: string): Promise<void> {
+    const key = targetKey(host, target);
+    if (this.#state.probing.includes(key)) {
       return;
     }
-    this.#update({ ...this.#state, probing: [...this.#state.probing, target] });
+    this.#update({ ...this.#state, probing: [...this.#state.probing, key] });
     try {
-      const info = await this.query("target.probe", { host: "", target });
-      this.#update({ ...this.#state, targets: withTarget(this.#state.targets, info) });
+      const info = await this.query("target.probe", { host, target });
+      this.#update(applyTarget(this.#state, info));
     } catch (error) {
       this.report(error);
     } finally {
-      const probing = this.#state.probing.filter((id) => id !== target);
+      const probing = this.#state.probing.filter((probed) => probed !== key);
       this.#update({ ...this.#state, probing });
     }
+  }
+
+  recordTerminalActivity(terminalId: string): void {
+    const { terminalActivity } = this.#state;
+    const count = (terminalActivity[terminalId] ?? 0) + 1;
+    this.#update({
+      ...this.#state,
+      terminalActivity: { ...terminalActivity, [terminalId]: count },
+    });
   }
 
   saveDraft(key: string, payload: unknown): void {
@@ -297,6 +320,10 @@ export class DaemonClient {
         const { requestId, session } = update.payload;
         this.#creations.get(requestId)?.resolve(session);
         this.#creations.delete(requestId);
+      } else if (update.kind === "terminal/created") {
+        const { requestId, terminal } = update.payload;
+        this.#terminals.get(requestId)?.resolve(terminal);
+        this.#terminals.delete(requestId);
       }
     }
   }

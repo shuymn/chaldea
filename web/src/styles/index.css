@@ -11,6 +11,9 @@
 @import "./sidebar.css";
 @import "./composer.css";
 @import "./conversation.css";
+@import "./workbench.css";
+@import "./terminal.css";
+@import "./settings.css";
 
 @layer reset {
   *,
@@ -20,14 +23,15 @@
   }
 
   body,
-  h1,
+  h2,
   p,
   pre {
     margin: 0;
   }
 
   button,
-  input {
+  input,
+  textarea {
     margin: 0;
     padding: 0;
     border: 0;

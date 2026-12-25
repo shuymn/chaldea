@@ -56,6 +56,7 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
         <div className="composer-input">
           <Composer.Prompt
             aria-label="Message"
+            data-pane-input={autoFocus || undefined}
             placeholder={props.placeholder}
             onCompositionEnd={ime.onCompositionEnd}
             onKeyDown={ime.onKeyDown}

@@ -1,6 +1,5 @@
-import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
-import { Check, ChevronDown, ChevronRight } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
@@ -19,12 +18,15 @@ import {
   type Setting,
 } from "../state/agent-config";
 import type { Projection, Session } from "../state/protocol";
+import { targetInfo } from "../state/reducer";
+import { GhostSelect } from "./GhostSelect";
 import { HarnessGlyph } from "./HarnessGlyph";
 import { ScrollPane } from "./ScrollPane";
 
 export type AgentConfigScope =
   | {
       kind: "draft";
+      host: string;
       target: string;
       selections: Selections;
       onChange: (next: { target: string; selections: Selections }) => void;
@@ -35,6 +37,7 @@ type OnSelect = (setting: Setting, value: string) => void;
 
 type Configuration = {
   target: string;
+  probe: (target: string) => void;
   targets: readonly string[];
   projection: Projection | undefined;
   selections: Selections;
@@ -54,15 +57,22 @@ function useConfiguration(scope: AgentConfigScope): Configuration {
   const daemon = useDaemon();
   const targets = useDaemonState((state) => state.targets);
   const config = scope.kind === "session" ? scope.session.config : null;
-  const target = scope.kind === "session" ? scope.session.target : scope.target;
+  const { host, target } = scope.kind === "session" ? scope.session : scope;
   const requested =
     scope.kind === "session" ? sessionSelections(scope.session.config) : scope.selections;
   const applied = config !== null && hasProjection(config) && appliesSelections(config);
   const { projection, settled, loading } = useTargetProjection(
+    host,
     applied ? "" : target,
     requested.configOptions,
   );
   const offered = projection && settled ? offeredSelections(projection, requested) : requested;
+
+  const probe = (id: string) => {
+    if (!hasProjection(targetInfo(daemon.getState(), host, id))) {
+      void daemon.probe(host, id);
+    }
+  };
 
   useEffect(() => {
     if (scope.kind === "draft" && pruned(requested, offered)) {
@@ -74,6 +84,7 @@ function useConfiguration(scope: AgentConfigScope): Configuration {
     const { session } = scope;
     return {
       target,
+      probe,
       targets: [target],
       projection:
         settled && projection
@@ -92,6 +103,7 @@ function useConfiguration(scope: AgentConfigScope): Configuration {
   }
   return {
     target,
+    probe,
     targets: targets.map(({ id }) => id),
     projection,
     selections: offered,
@@ -100,9 +112,7 @@ function useConfiguration(scope: AgentConfigScope): Configuration {
       if (next !== target) {
         scope.onChange({ target: next, selections: noSelections });
       }
-      if (!hasProjection(targets.find(({ id }) => id === next))) {
-        void daemon.probe(next);
-      }
+      probe(next);
     },
     onSelect: (setting, value) =>
       scope.onChange({ target, selections: select(offered, setting, value) }),
@@ -174,49 +184,55 @@ function Choices(props: {
   );
 }
 
-function Permission(props: { column: Column; onSelect: OnSelect }) {
-  const { column, onSelect } = props;
+function PermissionSelect({ column, onSelect }: { column: Column; onSelect: OnSelect }) {
   return (
-    <Menu.Root>
-      <Menu.Trigger className="ghost-trigger agent-permission" aria-label="Permission">
-        <span className="truncate">{choiceName(column)}</span>
-        <ChevronDown size={12} aria-hidden />
-      </Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Positioner className="floating" align="end" sideOffset={4}>
-          <Menu.Popup className="menu">
-            <ScrollPane fade>
-              <Menu.RadioGroup
-                value={column.current}
-                onValueChange={(value: string) => onSelect(column.setting, value)}
-              >
-                {column.choices.map(({ value, name }) => (
-                  <Menu.RadioItem key={value} value={value} className="menu-item" closeOnClick>
-                    <span className="truncate">{name}</span>
-                    <Menu.RadioItemIndicator className="menu-check">
-                      <Check size={12} aria-hidden />
-                    </Menu.RadioItemIndicator>
-                  </Menu.RadioItem>
-                ))}
-              </Menu.RadioGroup>
-            </ScrollPane>
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
+    <GhostSelect
+      label="Permission"
+      choices={column.choices}
+      value={column.current}
+      onChange={(value) => onSelect(column.setting, value)}
+    />
   );
 }
 
-export function AgentConfig({ scope, side }: { scope: AgentConfigScope; side: "top" | "bottom" }) {
-  const daemon = useDaemon();
-  const { target, targets, projection, selections, loading, onTarget, onSelect } =
+type DefaultPermissionProps = {
+  host: string;
+  target: string;
+  value: string;
+  onChange: (value: string) => void;
+};
+
+export function DefaultPermission({ host, target, value, onChange }: DefaultPermissionProps) {
+  const { projection } = useTargetProjection(host, target, noSelections.configOptions);
+  const permission = projection && agentColumns(projection, noSelections).permission;
+  const choices = permission?.choices ?? [];
+  const offered = choices.some((choice) => choice.value === value);
+  return (
+    <GhostSelect
+      label="Default permission"
+      choices={choices}
+      value={offered ? value : (permission?.current ?? "")}
+      onChange={onChange}
+    />
+  );
+}
+
+type AgentConfigProps = {
+  scope: AgentConfigScope;
+  side: "top" | "bottom";
+  permission?: boolean;
+  indicator?: ReactNode;
+};
+
+export function AgentConfig({ scope, side, permission = true, indicator }: AgentConfigProps) {
+  const { target, probe, targets, projection, selections, loading, onTarget, onSelect } =
     useConfiguration(scope);
   const columns = projection ? agentColumns(projection, selections) : {};
   const model = choiceName(columns.model);
   const effort = choiceName(columns.effort);
   const retry = (open: boolean) => {
     if (open && target !== "" && !hasProjection(projection)) {
-      void daemon.probe(target);
+      probe(target);
     }
   };
   return (
@@ -225,6 +241,7 @@ export function AgentConfig({ scope, side }: { scope: AgentConfigScope; side: "t
         {target !== "" && <HarnessGlyph target={target} />}
         <span className="agent-model truncate">{model || target || "No agent"}</span>
         {effort !== "" && <span className="agent-effort">{effort}</span>}
+        {indicator}
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner className="floating" side={side} align="end" sideOffset={12}>
@@ -269,12 +286,14 @@ export function AgentConfig({ scope, side }: { scope: AgentConfigScope; side: "t
                     onSelect={onSelect}
                   />
                 </div>
-                <div className="agent-footer">
-                  <span>Permission</span>
-                  {columns.permission && (
-                    <Permission column={columns.permission} onSelect={onSelect} />
-                  )}
-                </div>
+                {permission && (
+                  <div className="agent-footer">
+                    <span>Permission</span>
+                    {columns.permission && (
+                      <PermissionSelect column={columns.permission} onSelect={onSelect} />
+                    )}
+                  </div>
+                )}
               </>
             ) : (
               <p className="agent-empty">

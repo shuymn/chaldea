@@ -33,6 +33,7 @@ export type State = {
   probing: readonly string[];
   hosts: readonly Host[];
   terminals: Readonly<Record<string, Terminal>>;
+  terminalActivity: Readonly<Record<string, number>>;
   queues: Readonly<Record<string, readonly QueueItem[]>>;
   scratchDir: string;
   notice: string | null;
@@ -56,6 +57,7 @@ export const initialState: State = {
   probing: [],
   hosts: [],
   terminals: {},
+  terminalActivity: {},
   queues: {},
   scratchDir: "",
   notice: null,
@@ -84,13 +86,32 @@ function withHost(hosts: readonly Host[], updated: Host): readonly Host[] {
   );
 }
 
-export function withTarget(
-  targets: readonly TargetInfo[],
-  updated: TargetInfo,
-): readonly TargetInfo[] {
+function withTarget(targets: readonly TargetInfo[], updated: TargetInfo): readonly TargetInfo[] {
   return [...targets.filter(({ id }) => id !== updated.id), updated].toSorted((a, b) =>
     a.id < b.id ? -1 : 1,
   );
+}
+
+export function applyTarget(state: State, info: TargetInfo): State {
+  const { host } = info;
+  return host === ""
+    ? { ...state, targets: withTarget(state.targets, info) }
+    : {
+        ...state,
+        hostTargets: {
+          ...state.hostTargets,
+          [host]: withTarget(state.hostTargets[host] ?? [], info),
+        },
+      };
+}
+
+export function targetKey(host: string, target: string): string {
+  return JSON.stringify([host, target]);
+}
+
+export function targetInfo(state: State, host: string, target: string): TargetInfo | undefined {
+  const targets = host === "" ? state.targets : state.hostTargets[host];
+  return targets?.find(({ id }) => id === target);
 }
 
 function keepUnsaved(
@@ -188,18 +209,8 @@ function applyMetadata(state: State, event: DaemonEvent, unsaved: Unsaved): Stat
         ? state
         : { ...state, preferences: withValue(state.preferences, key, value) };
     }
-    case "target/updated": {
-      const { host } = event.payload;
-      return host === ""
-        ? { ...state, targets: withTarget(state.targets, event.payload) }
-        : {
-            ...state,
-            hostTargets: {
-              ...state.hostTargets,
-              [host]: withTarget(state.hostTargets[host] ?? [], event.payload),
-            },
-          };
-    }
+    case "target/updated":
+      return applyTarget(state, event.payload);
     case "host/updated":
       return { ...state, hosts: withHost(state.hosts, event.payload) };
     case "host/removed": {

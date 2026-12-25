@@ -1,9 +1,10 @@
 import { Collapsible } from "@base-ui/react/collapsible";
 import { ChevronRight, PanelLeft, Search, Settings, SquarePen } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { useDaemon, useDaemonState } from "../client/context";
-import { openSession } from "../client/route";
+import type { DaemonClient } from "../client/daemon";
 import { useImeGuard } from "../input/useImeGuard";
 import type { Session } from "../state/protocol";
 import { sectionSessions, type HeldSection, type SectionName } from "../state/sessions";
@@ -20,15 +21,25 @@ import { SessionRow } from "./SessionRow";
 
 const searchDelay = 120;
 
+export function toggleSidebar(daemon: DaemonClient): void {
+  const collapsed = daemon.getState().preferences[collapsedPreference] === true;
+  const leaving = document.querySelector(collapsed ? ".band-chrome" : ".sidebar");
+  const focusLeaves = leaving?.contains(document.activeElement) ?? false;
+  flushSync(() => daemon.savePreference(collapsedPreference, !collapsed));
+  if (focusLeaves) {
+    document.querySelector<HTMLElement>(".sidebar-toggle:not([hidden] *)")?.focus();
+  }
+}
+
 export function SidebarToggle({ collapsed }: { collapsed: boolean }) {
   const daemon = useDaemon();
   return (
     <button
       type="button"
-      className="icon-button"
+      className="icon-button sidebar-toggle"
       aria-label={collapsed ? "Show sidebar" : "Hide sidebar"}
       aria-expanded={!collapsed}
-      onClick={() => daemon.savePreference(collapsedPreference, !collapsed)}
+      onClick={() => toggleSidebar(daemon)}
     >
       <PanelLeft size={16} aria-hidden />
     </button>
@@ -113,7 +124,15 @@ function Shelf(props: {
   );
 }
 
-export function Sidebar({ selected, collapsed }: { selected: string | null; collapsed: boolean }) {
+type SidebarProps = {
+  selected: string | null;
+  collapsed: boolean;
+  onNewSession: () => void;
+  onOpenSettings: () => void;
+};
+
+export function Sidebar(props: SidebarProps) {
+  const { selected, collapsed } = props;
   const [query, setQuery] = useState("");
   const [held, setHeld] = useState<HeldSection | null>(null);
   const matches = useSearch(query);
@@ -164,7 +183,7 @@ export function Sidebar({ selected, collapsed }: { selected: string | null; coll
             className="icon-button new-session"
             aria-label="New session"
             aria-pressed={selected === null}
-            onClick={() => openSession(null)}
+            onClick={props.onNewSession}
           >
             <SquarePen size={14} aria-hidden />
           </button>
@@ -200,7 +219,12 @@ export function Sidebar({ selected, collapsed }: { selected: string | null; coll
         </ScrollPane>
       )}
       <footer className="sidebar-footer">
-        <button type="button" className="icon-button" aria-label="Settings" disabled>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Settings"
+          onClick={props.onOpenSettings}
+        >
           <Settings size={16} aria-hidden />
         </button>
       </footer>

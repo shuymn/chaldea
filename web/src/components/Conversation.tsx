@@ -1,9 +1,11 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
@@ -18,9 +20,12 @@ import { AnswerMarkdown } from "./AnswerMarkdown";
 import { ApprovalDock } from "./ApprovalDock";
 import { ComposerSurface, type Message } from "./ComposerSurface";
 import { ContextRing } from "./ContextRing";
+import { FileCard } from "./FileCard";
 import { MessageFooter } from "./MessageFooter";
 import { ScrollPane } from "./ScrollPane";
 import { StepFold, StepStatus } from "./StepFold";
+import { SubagentBar } from "./SubagentBar";
+import { groupByTurn, useSubagents } from "./subagents";
 import { TurnNotice } from "./TurnNotice";
 
 type QuoteProps = { onQuote: (text: string) => void };
@@ -56,7 +61,9 @@ function Segment({ turn, segment, cwd }: { turn: Turn; segment: TurnSegment; cwd
   }
 }
 
-function AssistantMessage({ turn, cwd, onQuote }: { turn: Turn; cwd: string } & QuoteProps) {
+type AssistantMessageProps = { sessionId: string; turn: Turn; cwd: string } & QuoteProps;
+
+function AssistantMessage({ sessionId, turn, cwd, onQuote }: AssistantMessageProps) {
   const { phase, segments, result } = turn;
   const running = phase === "running";
   const text = running ? "" : finalText(turn);
@@ -68,6 +75,13 @@ function AssistantMessage({ turn, cwd, onQuote }: { turn: Turn; cwd: string } & 
       {segments.map((segment) => (
         <Segment key={segment.id} turn={turn} segment={segment} cwd={cwd} />
       ))}
+      {turn.artifacts.length > 0 && (
+        <div className="turn-artifacts">
+          {turn.artifacts.map((artifact) => (
+            <FileCard key={artifact.artifactId} sessionId={sessionId} artifact={artifact} />
+          ))}
+        </div>
+      )}
       {status && <StepStatus running={running} startedAt={turn.startedAt} result={result} />}
       {phase === "failed" && (
         <p className="turn-error" role="alert">
@@ -88,6 +102,7 @@ const TurnView = memo(function TurnView(props: TurnViewProps) {
   const hidden =
     turn?.phase === "detached" &&
     !turn.contextReset &&
+    turn.artifacts.length === 0 &&
     turn.segments.every(({ type }) => type === "activity");
   if (!turn || hidden) {
     return null;
@@ -103,7 +118,12 @@ const TurnView = memo(function TurnView(props: TurnViewProps) {
           <MessageFooter text={turn.userText} time={turn.startedAt} onQuote={props.onQuote} />
         </div>
       )}
-      <AssistantMessage turn={turn} cwd={props.cwd} onQuote={props.onQuote} />
+      <AssistantMessage
+        sessionId={props.sessionId}
+        turn={turn}
+        cwd={props.cwd}
+        onQuote={props.onQuote}
+      />
     </article>
   );
 });
@@ -146,6 +166,7 @@ function useStickToEnd(
 
 function SessionComposer(props: {
   session: Session;
+  focused: boolean;
   actionsRef: RefObject<ComposerActions | null>;
 }) {
   const { session, actionsRef } = props;
@@ -165,7 +186,7 @@ function SessionComposer(props: {
   return (
     <ComposerSurface
       variant="session"
-      autoFocus
+      autoFocus={props.focused}
       historyKey={draftKey}
       placeholder={`Message ${session.target}…`}
       value={draft ?? emptyMessage}
@@ -221,12 +242,29 @@ function EarlierTurns({ sessionId }: { sessionId: string }) {
   );
 }
 
-export function Conversation({ session }: { session: Session }) {
+function SubagentBars(props: { mainId: string; subagents: readonly Session[] | undefined }) {
+  return (
+    props.subagents !== undefined && (
+      <div className="subagent-bars">
+        {props.subagents.map((subagent) => (
+          <SubagentBar key={subagent.id} mainId={props.mainId} subagent={subagent} />
+        ))}
+      </div>
+    )
+  );
+}
+
+export function Conversation({ session, focused }: { session: Session; focused: boolean }) {
   const daemon = useDaemon();
   const order = useDaemonState((state) => state.transcripts[session.id]?.order ?? noTurns);
   const loaded = useDaemonState((state) => state.transcripts[session.id]?.loaded ?? false);
   const hasEarlier = useDaemonState((state) => state.transcripts[session.id]?.hasEarlier ?? false);
   const connected = useDaemonState((state) => state.connection === "open");
+  const subagents = useSubagents(session.kind === "main" ? session.id : null);
+  const spawned = useMemo(
+    () => groupByTurn(subagents, order, daemon.getState().transcripts[session.id]?.turns ?? {}),
+    [daemon, subagents, order, session.id],
+  );
   const viewport = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerActions>(null);
@@ -267,19 +305,17 @@ export function Conversation({ session }: { session: Session }) {
         >
           {hasEarlier && <EarlierTurns sessionId={session.id} />}
           {order.map((turnId) => (
-            <TurnView
-              key={turnId}
-              sessionId={session.id}
-              turnId={turnId}
-              cwd={session.cwd}
-              onQuote={quote}
-            />
+            <Fragment key={turnId}>
+              <TurnView sessionId={session.id} turnId={turnId} cwd={session.cwd} onQuote={quote} />
+              <SubagentBars mainId={session.id} subagents={spawned.get(turnId)} />
+            </Fragment>
           ))}
+          {!hasEarlier && <SubagentBars mainId={session.id} subagents={spawned.get(undefined)} />}
         </div>
       </ScrollPane>
       <div className="composer-dock">
         <ApprovalDock session={session} />
-        <SessionComposer session={session} actionsRef={composer} />
+        <SessionComposer session={session} focused={focused} actionsRef={composer} />
       </div>
     </div>
   );

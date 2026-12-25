@@ -1,16 +1,41 @@
-import { useDaemonState } from "./client/context";
-import { useRoute } from "./client/route";
-import { useSidebarCollapsed } from "./components/preferences";
-import { Sidebar, SidebarToggle } from "./components/Sidebar";
-import { paneRenderer, type Pane } from "./host/panes";
+import { useEffect, useMemo } from "react";
 
-function BandStatus() {
-  const lost = useDaemonState((state) => state.connection === "lost");
-  const notice = useDaemonState((state) => state.notice);
+import { useDaemon, useDaemonState } from "./client/context";
+import { openSession, useRoute } from "./client/route";
+import { useSidebarCollapsed } from "./components/preferences";
+import { Sidebar, toggleSidebar } from "./components/Sidebar";
+import { Workbench } from "./components/Workbench";
+import { onMenuCommand } from "./host/bridge";
+import { WorkbenchContext, WorkbenchController } from "./host/workbench";
+
+function Shell({ sessionId }: { sessionId: string | null }) {
+  const daemon = useDaemon();
+  const collapsed = useSidebarCollapsed();
+  const controller = useMemo(() => new WorkbenchController(daemon, sessionId), [daemon, sessionId]);
+  useEffect(() => {
+    const commands = {
+      "toggle-sidebar": () => toggleSidebar(daemon),
+      "new-terminal": () => void controller.newTerminal(),
+      "open-settings": controller.openSettings,
+      "close-tab": controller.closeActiveTab,
+    };
+    return onMenuCommand((command) => commands[command]());
+  }, [daemon, controller]);
   return (
-    <p className="band-status truncate" role="status" data-negative={notice !== null || undefined}>
-      {notice ?? (lost ? "Reconnecting…" : "")}
-    </p>
+    <WorkbenchContext value={controller}>
+      <div className="shell">
+        <Sidebar
+          selected={sessionId}
+          collapsed={collapsed}
+          onNewSession={() => {
+            new WorkbenchController(daemon, null).open({ kind: "chat", sessionId: null });
+            openSession(null);
+          }}
+          onOpenSettings={controller.openSettings}
+        />
+        <Workbench controller={controller} sidebarCollapsed={collapsed} />
+      </div>
+    </WorkbenchContext>
   );
 }
 
@@ -20,29 +45,5 @@ export function App() {
   const sessionId = useDaemonState((state) =>
     route !== null && state.sessions[route] ? route : null,
   );
-  const collapsed = useSidebarCollapsed();
-  if (!bootstrapped) {
-    return <div className="shell" aria-busy />;
-  }
-  const pane: Pane = { kind: "chat", sessionId };
-  const { title, Component } = paneRenderer(pane.kind);
-  return (
-    <div className="shell">
-      <Sidebar selected={sessionId} collapsed={collapsed} />
-      <main className="workspace">
-        <header className="band">
-          {collapsed && (
-            <div className="band-chrome">
-              <SidebarToggle collapsed />
-            </div>
-          )}
-          <h1 className="band-tab">{title(pane)}</h1>
-          <div className="band-rest">
-            <BandStatus />
-          </div>
-        </header>
-        <Component pane={pane} />
-      </main>
-    </div>
-  );
+  return bootstrapped ? <Shell sessionId={sessionId} /> : <div className="shell" aria-busy />;
 }
