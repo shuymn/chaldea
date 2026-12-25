@@ -19,6 +19,7 @@ import (
 const (
 	defaultRemoteScratch = ".chaldea/scratch"
 	remoteWorktrees      = ".chaldea/worktrees"
+	commandNotFound      = 127
 )
 
 var environmentName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -35,8 +36,10 @@ func (r remote) batch(ctx context.Context, script string) *exec.Cmd {
 }
 
 func (r remote) batchArguments(script string) []string {
-	return []string{"-T", "-o", "BatchMode=yes", "--", r.host.Address, "exec /bin/sh -c " + quote(script)}
+	return []string{"-T", "-o", "BatchMode=yes", "--", r.host.Address, posix(script)}
 }
+
+func posix(script string) string { return "exec /bin/sh -c " + quote(script) }
 
 func (r remote) command(ctx context.Context, dir string, command Command) *exec.Cmd {
 	script := "exec " + quoteAll(command)
@@ -49,9 +52,13 @@ func (r remote) command(ctx context.Context, dir string, command Command) *exec.
 func (r remote) repositories(ctx context.Context, command Command) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	output, err := capture(r.batch(ctx, quoteAll(command)+` | while IFS= read -r p; do
+	output, err := capture(r.batch(ctx, "paths=$("+quoteAll(command)+`) || exit
+printf '%s\n' "$paths" | while IFS= read -r p; do
 case "$p" in /*) if test -d "$p/.git" || test ! -e "$p/.git"; then printf '%s\n' "$p"; fi ;; esac
 done`))
+	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && exit.ExitCode() == commandNotFound {
+		err = errors.Join(exec.ErrNotFound, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list repositories on %s: %w", r.host.Name, err)
 	}
@@ -110,7 +117,7 @@ func (r remote) agent(process Process) (*exec.Cmd, error) {
 
 func (r remote) shell(process Process) *exec.Cmd {
 	script := "cd -- " + quote(process.Cwd) + " && " + strings.Join(terminalEnviron, " ") + ` exec "${SHELL:-/bin/sh}" -l`
-	cmd := exec.Command(r.binary, "-tt", "--", r.host.Address, script)
+	cmd := exec.Command(r.binary, "-tt", "--", r.host.Address, posix(script))
 	cmd.Env = append(config.IsolatedEnviron(os.Environ()), terminalEnviron...)
 	return cmd
 }

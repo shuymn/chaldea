@@ -167,12 +167,12 @@ func (h *HostRunner) Repositories(ctx context.Context) ([]Repository, error) {
 	if err != nil {
 		return nil, err
 	}
-	command := commands.Repositories
-	if command == nil {
+	command, configured := commands.Repositories, commands.Repositories != nil
+	if !configured {
 		command = defaultRepositoryCommand
 	}
 	paths, err := h.repositories(ctx, command)
-	if err != nil {
+	if err != nil && (configured || !errors.Is(err, exec.ErrNotFound)) {
 		return nil, err
 	}
 	repositories := []Repository{}

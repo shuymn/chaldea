@@ -3,6 +3,7 @@ package hostrunner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -34,7 +35,7 @@ func (l local) repositories(ctx context.Context, command Command) ([]string, err
 		return nil, ctx.Err()
 	}
 	if err != nil {
-		return nil, nil
+		return nil, fmt.Errorf("list repositories: %w", err)
 	}
 	return slices.DeleteFunc(absoluteLines(output), isLinkedCheckout), nil
 }

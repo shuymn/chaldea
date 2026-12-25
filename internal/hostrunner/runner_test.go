@@ -101,14 +101,19 @@ func TestRepositories(t *testing.T) {
 		name    string
 		command Command
 		want    []Repository
+		failure bool
 	}{
-		{"listing", Command{"printf", `/workspace/example/demo-app\nrelative\n\n/demo\n`}, []Repository{{"/workspace/example/demo-app", "example/demo-app"}, {"/demo", "demo"}}},
-		{"missing command", Command{"chaldea-missing-command"}, []Repository{}},
-		{"failing command", Command{"false"}, []Repository{}},
+		{"listing", Command{"printf", `/workspace/example/demo-app\nrelative\n\n/demo\n`}, []Repository{{"/workspace/example/demo-app", "example/demo-app"}, {"/demo", "demo"}}, false},
+		{"missing default", nil, []Repository{}, false},
+		{"missing command", Command{"chaldea-missing-command"}, nil, true},
+		{"failing command", Command{"false"}, nil, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.command == nil {
+				t.Setenv("PATH", t.TempDir())
+			}
 			got, err := localRunner(t, t.TempDir(), fixedCommands(Commands{Repositories: tt.command})).Repositories(t.Context())
-			if err != nil || !reflect.DeepEqual(got, tt.want) {
+			if (err != nil) != tt.failure || !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("got %+v, %v; want %+v", got, err, tt.want)
 			}
 		})

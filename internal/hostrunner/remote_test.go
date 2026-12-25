@@ -88,6 +88,22 @@ func TestRemoteScratchFollowsTheHost(t *testing.T) {
 	}
 }
 
+func TestRemoteDiscoveryReportsAConfiguredCommand(t *testing.T) {
+	ssh := sshtest.Install(t)
+	for name, command := range map[string]Command{"missing": {"chaldea-missing-command"}, "failing": {"false"}, "silent": {"true"}} {
+		repositories, err := remoteRunner(t, ssh, store.Host{}, Commands{Repositories: command}).Repositories(t.Context())
+		if (err != nil) != (name != "silent") || len(repositories) != 0 {
+			t.Errorf("%s = %+v, %v", name, repositories, err)
+		}
+	}
+	bin := t.TempDir()
+	t.Setenv("PATH", bin)
+	repositories, err := remoteRunner(t, ssh, store.Host{}, Commands{}).Repositories(t.Context())
+	if err != nil || repositories == nil || len(repositories) != 0 {
+		t.Errorf("missing default = %+v, %v", repositories, err)
+	}
+}
+
 func TestUnreachableHostIsReported(t *testing.T) {
 	ssh := sshtest.Install(t)
 	runner := remoteRunner(t, ssh, store.Host{Address: sshtest.Unreachable}, Commands{})
@@ -167,7 +183,7 @@ func TestShells(t *testing.T) {
 	}})
 	for id, want := range map[string]string{
 		"":           `/bin/sh -l | sh · demo-app`,
-		"remote-dev": `/usr/bin/ssh -tt -- remote-box cd -- '/workspace/demo-app' && TERM=xterm-256color COLORTERM=truecolor exec "${SHELL:-/bin/sh}" -l | ssh · Remote dev`,
+		"remote-dev": `/usr/bin/ssh -tt -- remote-box exec /bin/sh -c 'cd -- '\''/workspace/demo-app'\'' && TERM=xterm-256color COLORTERM=truecolor exec "${SHELL:-/bin/sh}" -l' | ssh · Remote dev`,
 	} {
 		host, err := runner.Host(t.Context(), id)
 		if err != nil {
