@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/auth"
+	"github.com/shuymn/chaldea/internal/cli"
 	"github.com/shuymn/chaldea/internal/config"
 	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/server"
@@ -56,6 +58,12 @@ func main() {
 }
 
 func execute(ctx context.Context, args []string, home string) error {
+	if cli.IsCommand(args) {
+		return cli.Run(ctx, args, cli.Environment{
+			Getenv: os.Getenv, DataDir: cmp.Or(os.Getenv(dataDirVariable), defaultDataDir(home)),
+			Stdout: os.Stdout, Stderr: os.Stderr,
+		})
+	}
 	opts, err := parseOptions(args, os.Getenv, home, os.Stderr)
 	if err != nil {
 		return err
@@ -112,6 +120,13 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 		return err
 	}
 
+	socketPath := filepath.Join(opts.dataDir, cli.SocketName)
+	socket, err := cli.Listen(ctx, socketPath)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, socket.Close()) }()
+
 	hub := server.NewHub()
 	st, err := store.Open(ctx, opts.dataDir, hub.PublishEvents)
 	if err != nil {
@@ -119,7 +134,7 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 	}
 	defer func() { err = errors.Join(err, st.Close()) }()
 	runner := hostrunner.New(hostrunner.Options{
-		DataDir: opts.dataDir, Commands: server.PreferredCommands(st), Hosts: st.Host,
+		DataDir: opts.dataDir, Socket: socketPath, Commands: server.PreferredCommands(st), Hosts: st.Host,
 	})
 	manager, err := acp.NewManager(ctx, acp.Options{
 		Store: st, Targets: cfg.Targets, MCPServers: cfg.MCPServers, Runner: runner,
@@ -165,10 +180,13 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 		Port:        uint16(address.Port),
 		DeviceToken: opts.deviceToken,
 	}, api)}
+	socketServer := &http.Server{ReadHeaderTimeout: readHeaderTimeout, Handler: api}
 	defer httpServer.Close()
+	defer socketServer.Close()
 
-	served := make(chan error, 1)
+	served := make(chan error, 2)
 	go func() { served <- httpServer.Serve(listener) }()
+	go func() { served <- socketServer.Serve(socket) }()
 	if _, err := fmt.Fprintf(stdout, "http://%s:%d%s\n", host, address.Port, capability.Path()); err != nil {
 		return err
 	}
@@ -183,7 +201,7 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 	terminals.Shutdown()
 	shutdown, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	return httpServer.Shutdown(shutdown)
+	return errors.Join(httpServer.Shutdown(shutdown), socketServer.Shutdown(shutdown))
 }
 
 func pairing(address *net.TCPAddr, deviceToken string) server.Pairing {
