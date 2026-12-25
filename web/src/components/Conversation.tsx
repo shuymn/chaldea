@@ -11,7 +11,7 @@ import {
   type RefObject,
 } from "react";
 
-import type { CiteOrigin } from "../cite/citations";
+import type { CiteOrigin, ComposerHandle } from "../cite/citations";
 import { useCitations, useCiteSource } from "../cite/context";
 import { useDaemon, useDaemonState } from "../client/context";
 import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
@@ -226,12 +226,13 @@ function SessionComposer({ session, focused }: { session: Session; focused: bool
   const citations = useCitations();
   const enterWhileRunning = useEnterWhileRunning();
   const actions = useRef<ComposerActions<QuoteChip>>(null);
+  const handle = useRef<ComposerHandle>(null);
   const draftKey = sessionDraftKey(sessionId);
   const draft = useDaemonState((state) => state.drafts[draftKey]);
   const message = useMemo(() => readMessage(draft), [draft]);
   const running = isRunning(session);
 
-  useEffect(() => citations.registerComposer(sessionId, actions), [citations, sessionId]);
+  useEffect(() => citations.registerComposer(sessionId, handle), [citations, sessionId]);
   const editQuote = useCallback(
     (chip: QuoteChip) => citations.edit(sessionId, chip),
     [citations, sessionId],
@@ -266,6 +267,7 @@ function SessionComposer({ session, focused }: { session: Session; focused: bool
         value={message}
         busy={running}
         actionsRef={actions}
+        handleRef={handle}
         onChange={save}
         onSubmit={(submitted, dispatch) => void submit(submitted, dispatch)}
         onStop={() => void stop()}

@@ -5,6 +5,8 @@ import type { Prompt, Quote, QuoteChip } from "./protocol";
 export type Message = ComposerValue<QuoteChip>;
 type Segment = Message[number];
 
+const quoteReference = /\[Quote ([1-9]\d{0,5})\]/g;
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
@@ -42,6 +44,21 @@ function join(segments: readonly Segment[]): Message {
   return joined;
 }
 
+function withInlineChips(text: string, chips: readonly QuoteChip[]): Segment[] {
+  const placed = new Set<QuoteChip>();
+  const inline: Segment[] = [];
+  let written = 0;
+  for (const { 0: reference, 1: position, index } of text.matchAll(quoteReference)) {
+    const chip = chips[Number(position) - 1];
+    if (chip && !placed.has(chip)) {
+      placed.add(chip);
+      inline.push(text.slice(written, index), chip);
+      written = index + reference.length;
+    }
+  }
+  return [...chips.filter((chip) => !placed.has(chip)), ...inline, text.slice(written)];
+}
+
 export function readMessage(draft: unknown): Message {
   if (typeof draft === "string") {
     return join([draft]);
@@ -52,7 +69,8 @@ export function readMessage(draft: unknown): Message {
   }
   if (isRecord(draft) && typeof draft.text === "string") {
     const quotes = Array.isArray(draft.quotes) ? draft.quotes.filter(isQuote) : [];
-    return join([...quotes.map((quote, index) => quoteChip(quote, `quote-${index}`)), draft.text]);
+    const chips = quotes.map((quote, index) => quoteChip(quote, `quote-${index}`));
+    return join(withInlineChips(draft.text, chips));
   }
   return [];
 }
@@ -76,18 +94,32 @@ export function messageText(message: Message): string {
 }
 
 export function promptOf(message: Message): Required<Prompt> {
+  const chips = chipsOf(message);
+  const inline = message
+    .slice(
+      0,
+      message.findLastIndex((segment) => typeof segment !== "string"),
+    )
+    .some((segment) => typeof segment === "string" && segment.trim() !== "");
+  const reference = (chip: QuoteChip) => (inline ? `[Quote ${chips.indexOf(chip) + 1}]` : "");
   return {
     text: message
-      .filter((segment) => typeof segment === "string")
+      .map((segment) => (typeof segment === "string" ? segment : reference(segment)))
       .join("")
       .trim(),
-    quotes: chipsOf(message).map(({ quote }) => quote),
+    quotes: chips.map(({ quote }) => quote),
   };
 }
 
 export function isSubmittable(message: Message): boolean {
   const { text, quotes } = promptOf(message);
   return text !== "" || quotes.length > 0;
+}
+
+export function layoutOf(message: Message): string {
+  return JSON.stringify(
+    message.map((segment) => (typeof segment === "string" ? segment : [segment.id])),
+  );
 }
 
 export function withChip(message: Message, chip: QuoteChip): Message {

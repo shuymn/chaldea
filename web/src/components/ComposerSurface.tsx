@@ -1,10 +1,23 @@
 import { Menu } from "@base-ui/react/menu";
-import { Composer, type ComposerActions } from "@earendil-works/elanor-react";
+import {
+  Composer,
+  type ComposerActions,
+  type ComposerAttachDetails,
+} from "@earendil-works/elanor-react";
 import { ArrowUp, Plus, Square } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
+import type { ComposerHandle } from "../cite/citations";
 import { useImeGuard } from "../input/useImeGuard";
-import { isSubmittable, messageText, type Message } from "../state/message";
+import { isSubmittable, layoutOf, messageText, type Message } from "../state/message";
 import type { QuoteChip } from "../state/protocol";
 import type { EnterWhileRunning } from "./preferences";
 import { QuoteChipView } from "./QuoteChip";
@@ -15,6 +28,8 @@ const dispatches = [
   { dispatch: "queue", label: "Queue" },
 ] as const;
 
+type ActionsRef = RefObject<ComposerActions<QuoteChip> | null>;
+
 type ComposerSurfaceProps = {
   variant: "draft" | "session";
   historyKey: string;
@@ -23,7 +38,8 @@ type ComposerSurfaceProps = {
   autoFocus?: boolean;
   busy?: boolean;
   disabled?: boolean;
-  actionsRef: RefObject<ComposerActions<QuoteChip> | null>;
+  actionsRef: ActionsRef;
+  handleRef?: RefObject<ComposerHandle | null>;
   controls: ReactNode;
   onChange: (value: Message) => void;
   onSubmit: (message: Message, dispatch?: EnterWhileRunning) => void;
@@ -119,10 +135,64 @@ function SendButton({ busy, disabled, onSend, onDispatch }: SendButtonProps) {
   );
 }
 
+const currentLayout = (actionsRef: ActionsRef) => layoutOf(actionsRef.current?.getValue() ?? []);
+
+function useChipInsertion(
+  actionsRef: ActionsRef,
+  handleRef: RefObject<ComposerHandle | null> | undefined,
+) {
+  const incoming = useRef<{ chip: QuoteChip; placed: boolean }>(null);
+  const layoutWhenLeft = useRef<string>(null);
+  useImperativeHandle(handleRef, () => {
+    const caretIsStale = () =>
+      layoutWhenLeft.current !== null && layoutWhenLeft.current !== currentLayout(actionsRef);
+    return {
+      focus: () => actionsRef.current?.focus({ at: caretIsStale() ? "end" : "caret" }),
+      insertChip: (chip) => {
+        const actions = actionsRef.current;
+        if (!actions) {
+          return false;
+        }
+        const insertion = { chip, placed: false };
+        if (caretIsStale()) {
+          insertion.placed = actions.insert(chip, { at: "end", space: true });
+        } else {
+          incoming.current = insertion;
+          actions.attach([new File([], "cite")]);
+          incoming.current = null;
+        }
+        if (layoutWhenLeft.current !== null) {
+          layoutWhenLeft.current = currentLayout(actionsRef);
+        }
+        return insertion.placed;
+      },
+    };
+  }, [actionsRef]);
+  return {
+    onFocus: () => {
+      layoutWhenLeft.current = null;
+    },
+    onBlur: () => {
+      layoutWhenLeft.current = currentLayout(actionsRef);
+    },
+    onAttach: (_files: File[], details: ComposerAttachDetails<QuoteChip>) => {
+      if (details.reason === "api" && incoming.current) {
+        incoming.current.placed = details.insert(incoming.current.chip);
+      } else if (details.reason === "paste") {
+        const text = details.event.clipboardData?.getData("text/plain") ?? "";
+        if (text !== "") {
+          details.insert(text);
+        }
+      }
+    },
+  };
+}
+
 export function ComposerSurface(props: ComposerSurfaceProps) {
   const { value, autoFocus = false, busy = false, disabled = false, actionsRef } = props;
   const { onEditQuote } = props;
   const ime = useImeGuard();
+  const { onAttach, ...caret } = useChipInsertion(actionsRef, props.handleRef);
   const renderChip = useCallback(
     (chip: QuoteChip) => <QuoteChipView chip={chip} onEdit={(edited) => onEditQuote?.(edited)} />,
     [onEditQuote],
@@ -146,6 +216,7 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
       actionsRef={actionsRef}
       onValueChange={props.onChange}
       renderChip={renderChip}
+      onAttach={onAttach}
       onSubmit={(message) => submit(message)}
     >
       <div className="composer" data-variant={props.variant}>
@@ -154,6 +225,7 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
             aria-label="Message"
             data-pane-input={autoFocus || undefined}
             placeholder={props.placeholder}
+            {...caret}
             onCompositionEnd={ime.onCompositionEnd}
             onKeyDown={ime.onKeyDown}
           />

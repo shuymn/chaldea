@@ -1,4 +1,3 @@
-import type { ComposerActions } from "@earendil-works/elanor-react";
 import type { RefObject } from "react";
 
 import type { WorkbenchController } from "../host/workbench";
@@ -25,7 +24,8 @@ export type Picked = { source: CiteSource; quote: Quote };
 export type Editing = { sessionId: string; chipId: string; source: CiteSource | null };
 export type CitationState = { picked: Picked | null; editing: Editing | null; revision: number };
 
-type Composer = RefObject<Pick<ComposerActions<QuoteChip>, "focus"> | null>;
+export type ComposerHandle = { focus: () => void; insertChip: (chip: QuoteChip) => boolean };
+type Composer = RefObject<ComposerHandle | null>;
 
 const pulseDuration = 2000;
 const settleDelay = 300;
@@ -312,7 +312,9 @@ export class Citations {
 
   #insert(sessionId: string, quote: Quote): string {
     const chip = quoteChip(quote);
-    this.#revise(sessionId, (message) => withChip(message, chip));
+    if (!this.#composers.get(sessionId)?.current?.insertChip(chip)) {
+      this.#revise(sessionId, (message) => withChip(message, chip));
+    }
     return chip.id;
   }
 
@@ -329,7 +331,7 @@ export class Citations {
   }
 
   #focusComposer(sessionId: string): void {
-    this.#composers.get(sessionId)?.current?.focus({ at: "end" });
+    this.#composers.get(sessionId)?.current?.focus();
   }
 
   #touch(): void {
