@@ -43,19 +43,38 @@ export type Session = {
   updatedAt: string;
 };
 
-export type ToolContent = {
-  type: string;
-  content?: { type: string; text?: string };
+export type DiffContent = {
+  type: "diff";
   path?: string;
+  oldText?: string | null;
+  newText?: string;
 };
+export type ToolContent =
+  | { type: "content"; content?: { type: string; text?: string } }
+  | DiffContent
+  | { type: "terminal"; terminalId?: string };
+export type ToolLocation = { path: string; line?: number | null };
 export type ToolPayload = {
   toolCallId: string;
+  name?: string | null;
   title?: string | null;
   kind?: string | null;
   status?: string | null;
+  locations?: ToolLocation[] | null;
+  rawInput?: Record<string, unknown> | null;
+  rawOutput?: unknown;
   content?: ToolContent[] | null;
+  _meta?: Record<string, unknown> | null;
 };
-export type ToolCounts = { read: number; edit: number; execute: number; other: number };
+export type PermissionOption = { optionId: string; name: string; kind?: string | null };
+export type PlanEntry = { content: string; status: string; priority?: string };
+export type ToolCounts = {
+  read: number;
+  search?: number;
+  edit: number;
+  execute: number;
+  other: number;
+};
 export type TurnResult = {
   durationMs?: number;
   tools?: ToolCounts;
@@ -63,7 +82,10 @@ export type TurnResult = {
   stopReason?: string;
   error?: string;
 };
-type ChunkPayload = { content?: { type: string; text?: string } | null };
+type ChunkPayload = {
+  messageId?: string | null;
+  content?: { type: string; text?: string } | null;
+};
 
 type EventPayloads = {
   "session/created": { requestId: string; session: Session };
@@ -74,7 +96,17 @@ type EventPayloads = {
   "acp/agent.thought.chunk": ChunkPayload;
   "acp/tool.call": ToolPayload;
   "acp/tool.update": ToolPayload;
-  "acp/permission.requested": { permissionId: string };
+  "acp/plan.updated": { entries?: PlanEntry[] | null };
+  "acp/notice": {
+    severity?: "info" | "warning" | "error";
+    title: string;
+    description?: string | null;
+  };
+  "acp/permission.requested": {
+    permissionId: string;
+    toolCall: ToolPayload;
+    options: PermissionOption[];
+  };
   "acp/permission.resolved": { permissionId: string };
   "acp/config.updated": SessionConfig & { error?: string };
   "acp/usage.updated": Usage;

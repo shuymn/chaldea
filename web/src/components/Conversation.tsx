@@ -1,19 +1,5 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
-import {
-  imageLinks,
-  MarkdownBlock,
-  MarkdownRoot,
-  useMarkdownBlocks,
-} from "@earendil-works/elanor-markdown/react";
-import {
-  Fragment,
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  type RefObject,
-} from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import {
@@ -24,112 +10,97 @@ import {
 } from "../state/agent-config";
 import type { Session } from "../state/protocol";
 import { isRunning } from "../state/sessions";
-import type { Turn } from "../state/transcript";
+import { finalText, type Turn, type TurnSegment } from "../state/transcript";
 import { AgentConfig } from "./AgentConfig";
+import { AnswerMarkdown } from "./AnswerMarkdown";
+import { ApprovalDock } from "./ApprovalDock";
 import { ComposerSurface, type Message } from "./ComposerSurface";
 import { ContextRing } from "./ContextRing";
 import { MessageFooter } from "./MessageFooter";
-import { StepFold } from "./StepFold";
+import { StepFold, StepStatus } from "./StepFold";
+import { TurnNotice } from "./TurnNotice";
 
-type TurnProps = { sessionId: string; turnId: string };
 type QuoteProps = { onQuote: (text: string) => void };
 
 const noTurns: readonly string[] = [];
 const emptyMessage: Message = [];
 const pinnedDistance = 48;
 
-function useTurn<T>({ sessionId, turnId }: TurnProps, selector: (turn: Turn) => T): T | undefined {
-  return useDaemonState((state) => {
-    const turn = state.transcripts[sessionId]?.turns[turnId];
-    return turn && selector(turn);
-  });
-}
-
-function AnswerBlocks({ text, writing }: { text: string; writing: boolean }) {
-  const { settled, open, growing } = useMarkdownBlocks(text, { writing });
-  return [...settled, ...open].map((block) => (
-    <Fragment key={block.start}>
-      <span hidden data-block={block.start} data-block-end={block.start + block.source.length} />
-      <MarkdownBlock block={block} open={block === growing} />
-    </Fragment>
-  ));
-}
-
-function Answer(props: TurnProps) {
-  const text = useTurn(props, (turn) => turn.text) ?? "";
-  const writing = useTurn(props, (turn) => turn.phase === "running") ?? false;
-  return text === "" ? null : (
-    <div className="answer">
-      <MarkdownRoot components={imageLinks}>
-        <AnswerBlocks text={text} writing={writing} />
-      </MarkdownRoot>
-    </div>
-  );
-}
-
-function UserMessage(props: TurnProps & QuoteProps) {
-  const text = useTurn(props, (turn) => turn.userText);
-  const time = useTurn(props, (turn) => turn.startedAt);
-  if (!text || !time) {
-    return null;
+function Segment({ turn, segment, cwd }: { turn: Turn; segment: TurnSegment; cwd: string }) {
+  const running = turn.phase === "running";
+  const last = segment === turn.segments.at(-1);
+  switch (segment.type) {
+    case "activity": {
+      if (turn.phase === "detached") {
+        return null;
+      }
+      const activities = turn.segments.filter(({ type }) => type === "activity");
+      return (
+        <StepFold
+          segment={segment}
+          cwd={cwd}
+          trailing={running && last}
+          running={running}
+          durationMs={activities.length === 1 && !running ? turn.result.durationMs : undefined}
+          stopReason={segment === activities.at(-1) ? turn.result.stopReason : undefined}
+        />
+      );
+    }
+    case "message":
+      return <AnswerMarkdown text={segment.text} writing={running && last} />;
+    case "notice":
+      return <TurnNotice notice={segment} />;
   }
-  return (
-    <div className="user-message">
-      <div className="user-bubble">{text}</div>
-      <MessageFooter text={text} time={time} onQuote={props.onQuote} />
-    </div>
-  );
 }
 
-function Fold(props: TurnProps) {
-  const phase = useTurn(props, (turn) => turn.phase);
-  const startedAt = useTurn(props, (turn) => turn.startedAt);
-  const activity = useTurn(props, (turn) => turn.activity);
-  const steps = useTurn(props, (turn) => turn.steps);
-  const result = useTurn(props, (turn) => turn.result);
-  if (!phase || phase === "detached" || !startedAt || !steps || !result) {
-    return null;
-  }
+function AssistantMessage({ turn, cwd, onQuote }: { turn: Turn; cwd: string } & QuoteProps) {
+  const { phase, segments, result } = turn;
+  const running = phase === "running";
+  const text = running ? "" : finalText(turn);
+  const status = running
+    ? segments.at(-1)?.type !== "activity"
+    : phase !== "detached" && segments.every(({ type }) => type !== "activity");
   return (
-    <StepFold
-      running={phase === "running"}
-      startedAt={startedAt}
-      activity={activity ?? ""}
-      steps={steps}
-      result={result}
-    />
-  );
-}
-
-function AnswerFooter(props: TurnProps & QuoteProps) {
-  const endedAt = useTurn(props, (turn) => (turn.phase === "running" ? "" : turn.endedAt));
-  const error = useTurn(props, (turn) =>
-    turn.phase === "failed" ? (turn.result.error ?? "The turn failed") : "",
-  );
-  const text = useTurn(props, (turn) => (turn.phase === "running" ? "" : turn.text)) ?? "";
-  return (
-    <>
-      {error && (
+    <div className="assistant-message">
+      {segments.map((segment) => (
+        <Segment key={segment.id} turn={turn} segment={segment} cwd={cwd} />
+      ))}
+      {status && <StepStatus running={running} startedAt={turn.startedAt} result={result} />}
+      {phase === "failed" && (
         <p className="turn-error" role="alert">
-          {error}
+          {result.error ?? "The turn failed"}
         </p>
       )}
-      {endedAt && <MessageFooter text={text} time={endedAt} onQuote={props.onQuote} />}
-    </>
+      {!running && (phase !== "detached" || text !== "") && (
+        <MessageFooter text={text} time={turn.endedAt} onQuote={onQuote} />
+      )}
+    </div>
   );
 }
 
-const TurnView = memo(function TurnView(props: TurnProps & QuoteProps) {
-  const contextReset = useTurn(props, (turn) => turn.contextReset);
+type TurnViewProps = { sessionId: string; turnId: string; cwd: string } & QuoteProps;
+
+const TurnView = memo(function TurnView(props: TurnViewProps) {
+  const turn = useDaemonState((state) => state.transcripts[props.sessionId]?.turns[props.turnId]);
+  const hidden =
+    turn?.phase === "detached" &&
+    !turn.contextReset &&
+    turn.segments.every(({ type }) => type === "activity");
+  if (!turn || hidden) {
+    return null;
+  }
   return (
     <article className="turn" data-turn={props.turnId}>
-      {contextReset && <p className="context-reset">Context reset — started a new agent session</p>}
-      <UserMessage {...props} />
-      <div className="assistant-message">
-        <Fold sessionId={props.sessionId} turnId={props.turnId} />
-        <Answer sessionId={props.sessionId} turnId={props.turnId} />
-        <AnswerFooter {...props} />
-      </div>
+      {turn.contextReset && (
+        <p className="context-reset">Context reset — started a new agent session</p>
+      )}
+      {turn.userText && (
+        <div className="user-message">
+          <div className="user-bubble">{turn.userText}</div>
+          <MessageFooter text={turn.userText} time={turn.startedAt} onQuote={props.onQuote} />
+        </div>
+      )}
+      <AssistantMessage turn={turn} cwd={props.cwd} onQuote={props.onQuote} />
     </article>
   );
 });
@@ -243,11 +214,18 @@ export function Conversation({ session }: { session: Session }) {
       <div className="conversation-viewport" ref={viewport}>
         <div className="reading-column" ref={column} role="log" aria-label="Conversation">
           {order.map((turnId) => (
-            <TurnView key={turnId} sessionId={session.id} turnId={turnId} onQuote={quote} />
+            <TurnView
+              key={turnId}
+              sessionId={session.id}
+              turnId={turnId}
+              cwd={session.cwd}
+              onQuote={quote}
+            />
           ))}
         </div>
       </div>
       <div className="composer-dock">
+        <ApprovalDock session={session} />
         <SessionComposer session={session} actionsRef={composer} />
       </div>
     </div>

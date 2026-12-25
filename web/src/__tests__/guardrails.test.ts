@@ -35,6 +35,15 @@ describe("repository", () => {
     expect(violationsByFile(files, scriptViolations)).toEqual([]);
   });
 
+  test("only the step normalizer reads harness-specific tool fields", () => {
+    const files = sources("src/**/*.{ts,tsx}");
+    const reading = files.filter(({ text }) => /\b(?:rawInput|rawOutput|_meta)\b/.test(text));
+    expect(reading.map(({ path }) => path).toSorted()).toEqual([
+      "src/state/protocol.ts",
+      "src/state/steps.ts",
+    ]);
+  });
+
   test("tracked files contain no personal paths", () => {
     const tracked = execFileSync("git", ["ls-files", "-z"], {
       cwd: repositoryRoot,

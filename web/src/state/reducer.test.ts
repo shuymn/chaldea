@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import type { BootstrapFrame, DaemonEvent, Session } from "./protocol";
+import { finalText } from "./transcript";
 import { applyBootstrap, applyEvent, initialState, type State } from "./reducer";
 
 const saved = { drafts: new Set<string>(), preferences: new Set<string>() };
@@ -69,14 +70,24 @@ describe("bootstrap boundary", () => {
       ...events(2, ["acp/turn.started", {}], ["acp/user.message", { text: "hi" }], chunk("yo")),
     ]);
     expect(state.sessions.s1).toEqual(session);
-    expect(state.transcripts.s1?.turns.t1).toMatchObject({ userText: "hi", text: "yo" });
+    expect(state.transcripts.s1?.turns.t1).toMatchObject({
+      userText: "hi",
+      segments: [{ type: "message", text: "yo" }],
+    });
     expect(state.lastSeq).toBe(4);
   });
 
   test("live events derive the session status", () => {
     const started = apply(
       applyBootstrap(initialState, bootstrap(), saved),
-      events(1, ["acp/turn.started", {}], ["acp/permission.requested", { permissionId: "p1" }]),
+      events(
+        1,
+        ["acp/turn.started", {}],
+        [
+          "acp/permission.requested",
+          { permissionId: "p1", toolCall: { toolCallId: "a" }, options: [] },
+        ],
+      ),
     );
     expect(started.sessions.s1).toMatchObject({ status: "approval", unread: true });
     const resumed = apply(started, events(3, ["acp/permission.resolved", { permissionId: "p1" }]));
@@ -102,7 +113,7 @@ describe("bootstrap boundary", () => {
     const unsaved = { drafts: new Set(["a"]), preferences: new Set<string>() };
     const next = applyBootstrap(typing, bootstrap({ seq: 9, drafts: { b: "remote" } }), unsaved);
     expect(next.drafts).toEqual({ a: "local", b: "remote" });
-    expect(next.transcripts.s1?.turns.t1?.text).toBe("kept");
+    expect(finalText(next.transcripts.s1!.turns.t1!)).toBe("kept");
     expect(next.lastSeq).toBe(2);
   });
 
@@ -115,7 +126,7 @@ describe("bootstrap boundary", () => {
 describe("transcript", () => {
   const base = applyBootstrap(initialState, bootstrap(), saved);
 
-  test("joins streamed chunks and separates text around steps", () => {
+  test("joins streamed chunks and orders messages around steps", () => {
     const state = apply(
       base,
       events(
@@ -128,12 +139,18 @@ describe("transcript", () => {
         chunk("Done"),
       ),
     );
-    const turn = state.transcripts.s1?.turns.t1;
-    expect(turn?.text).toBe("ストリーミング\n\nDone");
-    expect(turn?.activity).toBe("Read main.go");
-    expect(turn?.steps).toEqual([
-      { type: "tool", id: "a", title: "Read main.go", kind: "read", status: "completed" },
+    const turn = state.transcripts.s1!.turns.t1!;
+    expect(turn.segments).toMatchObject([
+      { type: "message", text: "ストリーミング" },
+      {
+        type: "activity",
+        steps: [
+          { type: "tool", id: "a", title: "Read main.go", kind: "read", status: "completed" },
+        ],
+      },
+      { type: "message", text: "Done" },
     ]);
+    expect(finalText(turn)).toBe("Done");
   });
 
   test("ignores chunks without text", () => {

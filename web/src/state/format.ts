@@ -1,4 +1,6 @@
 import type { ToolCounts, TurnResult } from "./protocol";
+import { countTools, isSettled, presentStep, type Step } from "./steps";
+import type { ActivitySegment } from "./transcript";
 
 const minute = 60_000;
 const hour = 60 * minute;
@@ -39,6 +41,7 @@ export function formatClock(timestamp: string): string {
 
 const activities: [keyof ToolCounts, verb: string, noun: string][] = [
   ["read", "read", "file"],
+  ["search", "searched", "pattern"],
   ["edit", "edited", "file"],
   ["execute", "ran", "command"],
   ["other", "used", "tool"],
@@ -57,17 +60,53 @@ function endingLabel(stopReason: string | undefined): string {
     : (endings[stopReason] ?? `Ended: ${stopReason}`);
 }
 
-export function foldSummary({ tools, durationMs = 0, stopReason }: TurnResult): string {
-  const duration = formatDuration(durationMs);
+function withEnding(activity: string, { durationMs = 0, stopReason }: TurnResult): string {
+  return [endingLabel(stopReason), activity, formatDuration(durationMs)]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+export function foldSummary(result: TurnResult): string {
+  const { tools, durationMs = 0, stopReason } = result;
   const phrases = activities.flatMap(([key, verb, noun]) => {
     const count = tools?.[key] ?? 0;
     return count === 0 ? [] : [`${verb} ${count} ${noun}${count === 1 ? "" : "s"}`];
   });
-  const ending = endingLabel(stopReason);
-  if (phrases.length === 0) {
-    return ending ? `${ending} · ${duration}` : `Worked for ${duration}`;
-  }
   const activity = phrases.join(", ");
-  const summary = `${activity.charAt(0).toUpperCase()}${activity.slice(1)} · ${duration}`;
-  return ending ? `${ending} · ${summary}` : summary;
+  return activity === "" && endingLabel(stopReason) === ""
+    ? `Worked for ${formatDuration(durationMs)}`
+    : withEnding(`${activity.charAt(0).toUpperCase()}${activity.slice(1)}`, result);
+}
+
+export function activitySummary(
+  steps: readonly Step[],
+  cwd: string,
+  ending: Pick<TurnResult, "durationMs" | "stopReason">,
+): string {
+  const [tool, ...others] = steps.filter((step) => step.type === "tool");
+  if (tool === undefined) {
+    return withEnding(steps.length > 0 ? "Thought" : "Updated plan", ending);
+  }
+  if (others.length > 0) {
+    return foldSummary({ ...ending, tools: countTools(steps) });
+  }
+  const { verb, target } = presentStep(tool, { cwd, active: false });
+  return withEnding(`${verb} ${target}`, ending);
+}
+
+export function liveActivity(
+  { steps, plan }: Pick<ActivitySegment, "steps" | "plan">,
+  cwd: string,
+): string {
+  const current = plan.find(({ status }) => status === "in_progress");
+  if (current) {
+    const done = plan.filter(({ status }) => status === "completed").length;
+    return `${current.content} ${done}/${plan.length}`;
+  }
+  const step = steps.findLast((candidate) => !isSettled(candidate)) ?? steps.at(-1);
+  if (!step) {
+    return "Working…";
+  }
+  const { verb, target } = presentStep(step, { cwd, active: true });
+  return `${verb} ${target}`;
 }

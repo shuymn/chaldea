@@ -1,30 +1,13 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 import { test } from "./daemon";
+import { box, composer, prompt, startSession } from "./page";
 import { observeProblems } from "./problems";
 
-async function box(locator: Locator) {
-  const bounds = await locator.boundingBox();
-  if (!bounds) {
-    throw new Error("element is not rendered");
-  }
-  return bounds;
-}
-
-const composer = (page: Page) => page.locator(".composer");
-const prompt = (page: Page) => page.getByRole("textbox", { name: "Message" });
 const trigger = (page: Page) => page.getByRole("button", { name: "Agent configuration" });
 const configuration = (page: Page) => page.getByRole("dialog", { name: "Agent configuration" });
 const row = (page: Page, title: string) =>
   page.locator(".session-row", { has: page.getByRole("button", { name: title, exact: true }) });
-
-async function startSession(page: Page, text: string): Promise<void> {
-  await page.getByRole("button", { name: "New session" }).click();
-  await expect(page.getByRole("heading", { name: "New session" })).toBeVisible();
-  await prompt(page).fill(text);
-  await prompt(page).press("Enter");
-  await expect(page.getByRole("heading", { name: "Chat" })).toBeVisible();
-}
 
 test("configures a new session", async ({ daemon, page }) => {
   const problems = await observeProblems(page);
@@ -254,14 +237,19 @@ test("renders a finished conversation on the reading keylines", async ({ daemon,
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByText("run-1 finished")).toHaveCount(0);
   await fold.click();
+  const command = page.getByRole("button", { name: /^Ran pnpm test divider/ });
+  await expect(command).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByText("run-1 finished")).toHaveCount(0);
+  await command.click();
   await expect(page.getByText("run-1 finished")).toBeVisible();
   expect((await box(fold)).height).toBe(32);
+  await page.getByRole("button", { name: /^Thought/ }).click();
   const thought = page.locator(".step-thought");
   await expect(thought).toHaveCSS("font-size", "14px");
   await expect(thought).toHaveCSS("font-family", /^"Atkinson Hyperlegible Next Variable"/);
-  const command = page.locator(".step-title").first();
-  await expect(command).toHaveCSS("font-size", "13px");
-  await expect(command).toHaveCSS("font-family", /^"JetBrains Mono Variable"/);
+  const target = command.locator(".step-target");
+  await expect(target).toHaveCSS("font-size", "13px");
+  await expect(target).toHaveCSS("font-family", /^"JetBrains Mono Variable"/);
   const loadedFonts = await page.evaluate(async () => {
     await document.fonts.ready;
     return [...document.fonts]
@@ -297,8 +285,6 @@ test("renders a finished conversation on the reading keylines", async ({ daemon,
   expect(await box(ring)).toMatchObject({ width: 15, height: 15 });
   await expect(ring.locator(".context-ring-value")).toHaveCSS("stroke", "rgb(51, 128, 164)");
 
-  const first = page.locator(".answer [data-block]").first();
-  await expect(first).toHaveAttribute("data-block", "0");
   expect((await box(page.locator(".answer p").first())).y).toBe(answer.y);
 
   await trigger(page).click();
@@ -317,7 +303,7 @@ test("stops a running turn and reports a failed one", async ({ daemon, page }) =
   await expect(page.locator(".shelves")).toHaveCSS("border-top-width", "0px");
   await composer(page).getByRole("button", { name: "Stop" }).click();
   await expect(composer(page).getByRole("button", { name: "Send" })).toBeVisible();
-  await expect(page.locator(".fold")).toContainText(/^Stopped · Ran 1 command · /);
+  await expect(page.locator(".fold")).toContainText(/^Stopped · Ran Watching the build · /);
 
   await prompt(page).fill("fail");
   await prompt(page).press("Enter");

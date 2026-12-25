@@ -13,6 +13,10 @@ describe("fold summary", () => {
     ],
     [{ durationMs: 1400, tools: { read: 0, edit: 0, execute: 0, other: 0 } }, "Worked for 1.4s"],
     [
+      { durationMs: 1400, tools: { read: 0, search: 2, edit: 0, execute: 1, other: 0 } },
+      "Searched 2 patterns, ran 1 command · 1.4s",
+    ],
+    [
       { durationMs: 72_000, tools: { read: 0, edit: 0, execute: 0, other: 3 } },
       "Used 3 tools · 1m 12s",
     ],

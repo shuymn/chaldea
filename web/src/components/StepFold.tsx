@@ -1,32 +1,13 @@
 import { Collapsible } from "@base-ui/react/collapsible";
-import { ChevronRight } from "lucide-react";
+import { Check, ChevronRight, Circle, CircleDot } from "lucide-react";
+import { memo } from "react";
 
-import { foldSummary, formatDuration } from "../state/format";
-import type { ToolContent, TurnResult } from "../state/protocol";
-import type { Step } from "../state/transcript";
+import { activitySummary, foldSummary, formatDuration, liveActivity } from "../state/format";
+import type { PlanEntry, TurnResult } from "../state/protocol";
+import { isSettled } from "../state/steps";
+import type { ActivitySegment } from "../state/transcript";
+import { StepItem } from "./StepItem";
 import { useNow } from "./useNow";
-
-function outputText(content: ToolContent[] | null | undefined): string {
-  return (content ?? [])
-    .map((item) => (item.type === "diff" ? item.path : item.content?.text))
-    .filter(Boolean)
-    .join("\n");
-}
-
-function StepDetail({ step }: { step: Step }) {
-  if (step.type === "thought") {
-    return <li className="step step-thought">{step.text}</li>;
-  }
-  const output = outputText(step.content);
-  return (
-    <li className="step">
-      <div className="step-title" data-status={step.status}>
-        {step.title || step.kind || "Tool"}
-      </div>
-      {output !== "" && <pre className="step-output">{output}</pre>}
-    </li>
-  );
-}
 
 function LiveSummary({ startedAt, activity }: { startedAt: string; activity: string }) {
   const now = useNow(1000);
@@ -34,36 +15,77 @@ function LiveSummary({ startedAt, activity }: { startedAt: string; activity: str
   const elapsed = seconds < 60 ? `${seconds}s` : formatDuration(seconds * 1000);
   return (
     <>
-      <span className="truncate">{activity || "Working…"}</span>
+      <span className="truncate">{activity}</span>
       <span className="fold-elapsed">{elapsed}</span>
     </>
   );
 }
 
+type StepStatusProps = { running: boolean; startedAt: string; result: TurnResult };
+
+export function StepStatus({ running, startedAt, result }: StepStatusProps) {
+  return (
+    <div className="fold fold-status" data-running={running || undefined}>
+      {running ? (
+        <LiveSummary startedAt={startedAt} activity="Working…" />
+      ) : (
+        <span className="truncate">{foldSummary(result)}</span>
+      )}
+    </div>
+  );
+}
+
+const planIcons: Record<string, typeof Circle> = { completed: Check, in_progress: CircleDot };
+
+function PlanItem({ entry }: { entry: PlanEntry }) {
+  const Icon = planIcons[entry.status] ?? Circle;
+  return (
+    <li className="plan-item" data-status={entry.status}>
+      <Icon size={12} aria-hidden />
+      <span className="truncate">{entry.content}</span>
+    </li>
+  );
+}
+
 type StepFoldProps = {
+  segment: ActivitySegment;
+  cwd: string;
   running: boolean;
-  startedAt: string;
-  activity: string;
-  steps: Step[];
-  result: TurnResult;
+  trailing: boolean;
+  durationMs: number | undefined;
+  stopReason: string | undefined;
 };
 
-export function StepFold({ running, startedAt, activity, steps, result }: StepFoldProps) {
+export const StepFold = memo(function StepFold(props: StepFoldProps) {
+  const { segment, cwd, stopReason } = props;
+  const { steps, plan, startedAt, endedAt } = segment;
+  const active = props.trailing || (props.running && !steps.every(isSettled));
+  const durationMs = props.durationMs ?? Date.parse(endedAt) - Date.parse(startedAt);
   return (
-    <Collapsible.Root key={running ? "running" : "finished"} className="fold">
-      <Collapsible.Trigger className="fold-trigger" disabled={steps.length === 0}>
-        {running ? (
-          <LiveSummary startedAt={startedAt} activity={activity} />
+    <Collapsible.Root key={active ? "running" : "finished"} className="fold">
+      <Collapsible.Trigger className="fold-trigger" data-running={active || undefined}>
+        {active ? (
+          <LiveSummary startedAt={startedAt} activity={liveActivity(segment, cwd)} />
         ) : (
-          <span className="truncate">{foldSummary(result)}</span>
+          <span className="truncate">
+            {activitySummary(steps, cwd, { durationMs, stopReason })}
+          </span>
         )}
-        {steps.length > 0 && <ChevronRight size={12} className="chevron" aria-hidden />}
+        <ChevronRight size={12} className="chevron" aria-hidden />
       </Collapsible.Trigger>
       <Collapsible.Panel className="fold-panel" render={<ul />}>
-        {steps.map((step) => (
-          <StepDetail key={step.id} step={step} />
+        {plan.map((entry) => (
+          <PlanItem key={entry.content} entry={entry} />
+        ))}
+        {steps.map((step, index) => (
+          <StepItem
+            key={step.id}
+            step={step}
+            cwd={cwd}
+            active={active && (step.type === "tool" || index === steps.length - 1)}
+          />
         ))}
       </Collapsible.Panel>
     </Collapsible.Root>
   );
-}
+});

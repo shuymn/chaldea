@@ -13,7 +13,7 @@
   color: var(--text-secondary);
 }
 
-[data-panel-open] > .chevron {
+[data-panel-open] .chevron {
   rotate: 90deg;
 }
 

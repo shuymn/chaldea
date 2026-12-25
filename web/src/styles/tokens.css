@@ -25,6 +25,8 @@
   --text-warning: #d6a22f;
   --text-positive: #75be95;
   --text-negative: #e89089;
+  --tint-positive: rgb(117 190 149 / 0.1);
+  --tint-negative: rgb(232 144 137 / 0.1);
   --shadow-popup: 2px 4px 16px rgb(0 0 0 / 0.5);
 
   --font-ui:
