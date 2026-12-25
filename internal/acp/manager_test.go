@@ -131,7 +131,7 @@ func TestStubbornAgentIsStoppedAfterCancel(t *testing.T) {
 		t.Errorf("agent %d still runs", f.pid)
 	}
 	initialize := acptest.Journal(t, f.journal)[0]
-	want := `{"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"session":{"configOptions":{"boolean":{}}},"terminal":false},"clientInfo":{"name":"chaldea","version":"0.1.0"},"protocolVersion":1}`
+	want := `{"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"session":{"configOptions":{"boolean":{}},"notices":{}},"terminal":false},"clientInfo":{"name":"chaldea","version":"0.1.0"},"protocolVersion":1}`
 	if string(initialize.Params) != want {
 		t.Errorf("initialize = %s", initialize.Params)
 	}

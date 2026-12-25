@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"strings"
 	"sync"
 	"time"
 
@@ -77,8 +76,7 @@ func (c *conversation) prompt(ctx context.Context, requestID, text string) error
 		e.session.Status = store.StatusWorking
 		e.touch()
 		if e.session.Title == "" && !e.session.TitleLocked {
-			firstLine, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
-			e.session.Title = strings.TrimSpace(firstLine)
+			e.session.Title = firstLine(text)
 			e.announce(nil)
 		}
 		if err := e.append(store.TurnStarted, t.id, "", map[string]any{"requestId": requestID}); err != nil {

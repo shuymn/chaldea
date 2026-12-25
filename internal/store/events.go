@@ -17,6 +17,8 @@ const (
 	AgentThoughtChunk   Kind = "acp/agent.thought.chunk"
 	ToolCall            Kind = "acp/tool.call"
 	ToolUpdate          Kind = "acp/tool.update"
+	PlanUpdated         Kind = "acp/plan.updated"
+	NoticeReceived      Kind = "acp/notice"
 	PermissionRequested Kind = "acp/permission.requested"
 	PermissionResolved  Kind = "acp/permission.resolved"
 	ConfigUpdated       Kind = "acp/config.updated"

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/shuymn/chaldea/internal/store"
 )
@@ -264,6 +265,14 @@ func (l *link) update(raw json.RawMessage) error {
 			kind = store.ToolUpdate
 		}
 		return l.transcribe(kind, update.Title, raw)
+	case "plan", "plan_update", "plan_removed":
+		return l.transcribe(store.PlanUpdated, "", raw)
+	case "notice":
+		if strings.TrimSpace(update.Title) == "" {
+			slog.Warn("agent sent a notice without a title", "session", c.id)
+			return nil
+		}
+		return l.transcribe(store.NoticeReceived, "", raw)
 	case "config_option_update":
 		return l.reproject(projection{ConfigOptions: update.ConfigOptions})
 	case "current_mode_update":

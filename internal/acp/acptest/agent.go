@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +19,8 @@ const (
 	journalEnv = "CHALDEA_FAKE_ACP_JOURNAL"
 	loadEnv    = "CHALDEA_FAKE_ACP_LOAD"
 	paddingLen = 8 << 10
+
+	tracePrefix = "trace "
 
 	MinimalEnv = "CHALDEA_FAKE_ACP_MINIMAL"
 )
@@ -77,6 +80,15 @@ func Journal(t testing.TB, path string) []Message {
 		messages = append(messages, m)
 	}
 	return messages
+}
+
+func TracePrompt(t testing.TB, name string) string {
+	t.Helper()
+	path, err := filepath.Abs(filepath.Join("..", "..", "testdata", "acp-traces", name+".ndjson"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tracePrefix + path
 }
 
 type object = map[string]any
@@ -261,6 +273,8 @@ func (a *agent) prompt(m Message) error {
 	switch {
 	case text == "tour":
 		err = a.tour()
+	case strings.HasPrefix(text, tracePrefix):
+		err = a.replay(strings.TrimPrefix(text, tracePrefix))
 	case text == "permission":
 		err = a.requestPermission()
 	case text == "wait":
@@ -349,6 +363,32 @@ func (a *agent) request(method string, params any) (Message, error) {
 			return m, err
 		}
 	}
+}
+
+func (a *agent) replay(path string) error {
+	trace, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	for line := range strings.Lines(string(trace)) {
+		var frame struct {
+			Method string `json:"method"`
+			Params object `json:"params"`
+		}
+		if err := json.Unmarshal([]byte(line), &frame); err != nil {
+			return err
+		}
+		frame.Params["sessionId"] = a.sessionID
+		if frame.Method == "session/request_permission" {
+			_, err = a.request(frame.Method, frame.Params)
+		} else {
+			err = a.write(object{"method": frame.Method, "params": frame.Params})
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *agent) requestPermission() error {

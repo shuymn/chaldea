@@ -145,7 +145,10 @@ func (a *agent) initialize(ctx context.Context) error {
 		"clientCapabilities": map[string]any{
 			"fs":       map[string]bool{"readTextFile": false, "writeTextFile": false},
 			"terminal": false,
-			"session":  map[string]any{"configOptions": map[string]any{"boolean": struct{}{}}},
+			"session": map[string]any{
+				"configOptions": map[string]any{"boolean": struct{}{}},
+				"notices":       struct{}{},
+			},
 		},
 		"clientInfo": map[string]string{"name": clientName, "version": clientVersion},
 	}
