@@ -16,7 +16,7 @@ export type Mode = { id: string; name?: string };
 export type Modes = { currentModeId: string; availableModes: Mode[] | null };
 export type Usage = { used: number; size: number };
 export type Projection = { configOptions: ConfigOption[] | null; modes: Modes | null };
-export type TargetInfo = Projection & { id: string };
+export type TargetInfo = Projection & { id: string; host: string };
 export type SessionConfig = Projection & {
   selections: Record<string, Scalar> | null;
   selectedModeId: string;
@@ -39,6 +39,72 @@ export type Session = {
   lifecycle: Lifecycle;
   unread: boolean;
   config: SessionConfig;
+  createdAt: string;
+  updatedAt: string;
+  pendingHandoffFrom: string;
+};
+
+export type Quote = {
+  sourceId: string;
+  kind: string;
+  title: string;
+  startOffset: number;
+  endOffset: number;
+  excerpt: string;
+  comment: string;
+};
+export type QuoteChip = { id: string; label: string; quote: Quote };
+export type Prompt = { text: string; quotes?: Quote[] };
+export type QueueItem = Prompt & {
+  id: string;
+  sessionId: string;
+  position: number;
+  createdAt: string;
+};
+export type Handoff = {
+  fromTarget: string;
+  fromModel: string;
+  toTarget: string;
+  toModel: string;
+  turns: number;
+  summary: string;
+};
+export type QuestionOption = { id: string; label: string; description?: string };
+export type Question = {
+  questionId: string;
+  header: string;
+  question: string;
+  options: QuestionOption[];
+  multiSelect: boolean;
+  allowCustom: boolean;
+};
+export type QuestionOutcome = {
+  outcome: "answered" | "cancelled";
+  selectedIds?: string[];
+  customText?: string;
+};
+export type Artifact = {
+  artifactId: string;
+  kind: "widget" | "markdown";
+  title: string;
+  path: string;
+};
+export type Terminal = {
+  id: string;
+  sessionId: string;
+  title: string;
+  cols: number;
+  rows: number;
+  running: boolean;
+  exitCode: number | null;
+  createdAt: string;
+};
+export type Host = {
+  id: string;
+  name: string;
+  address: string;
+  scratchDir: string;
+  local: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -91,9 +157,16 @@ type TextPayload = {
 
 type EventPayloads = {
   "session/created": { requestId: string; session: Session };
-  "session/updated": { session: Session; error?: string; contextReset?: boolean };
+  "session/updated": {
+    session: Session;
+    error?: string;
+    contextReset?: boolean;
+    cleared?: boolean;
+  };
+  "session/queue.updated": { items: QueueItem[] };
   "acp/turn.started": { requestId: string };
-  "acp/user.message": { text: string };
+  "acp/user.message": Prompt;
+  "acp/handoff": Handoff;
   "acp/agent.message": TextPayload;
   "acp/agent.thought": TextPayload;
   "acp/agent.message.chunk": TextPayload;
@@ -112,14 +185,21 @@ type EventPayloads = {
     options: PermissionOption[];
   };
   "acp/permission.resolved": { permissionId: string; status?: Status };
+  "acp/question.requested": Question;
+  "acp/question.resolved": { questionId: string; outcome: QuestionOutcome; status?: Status };
   "acp/config.updated": SessionConfig & { error?: string };
   "acp/usage.updated": Usage;
   "acp/turn.completed": TurnResult;
   "acp/turn.failed": TurnResult;
-  "artifact/created": unknown;
+  "artifact/registered": Artifact;
   "draft/updated": { key: string; payload: unknown };
   "ui/preferences.updated": { key: string; value: unknown };
   "target/updated": TargetInfo;
+  "host/updated": Host;
+  "host/removed": { id: string };
+  "terminal/created": { requestId: string; terminal: Terminal };
+  "terminal/updated": { terminal: Terminal };
+  "terminal/closed": { terminalId: string; sessionId: string; exitCode: number | null };
 };
 
 export type DaemonEvent = {
@@ -155,7 +235,6 @@ export type TranscriptPage = {
   beforeSeq: number;
 };
 
-export type Host = { id: string; name: string };
 export type BootstrapFrame = {
   type: "bootstrap";
   seq: number;
@@ -164,6 +243,8 @@ export type BootstrapFrame = {
   preferences: Record<string, unknown>;
   targets: TargetInfo[];
   hosts: Host[];
+  terminals: Terminal[];
+  queues: Record<string, QueueItem[]>;
   scratchDir: string;
   initialTranscript?: TranscriptPage;
 };
@@ -186,4 +267,16 @@ export type QueryResults = {
   "session.transcript": TranscriptPage;
   "search.query": { sessionIds: string[] };
   "target.probe": TargetInfo;
+  "session.search": {
+    matches: { seq: number; turnId: string; kind: string; excerpt: string; createdAt: string }[];
+  };
+  "session.handoff.preview": {
+    sessionId: string;
+    turns: number;
+    truncated: boolean;
+    summary: string;
+  };
+  "artifact.read": Artifact & { content: string };
+  "terminal.list": { terminals: Terminal[] };
+  "pairing.info": { listenUrl: string; deviceTokenConfigured: boolean; hostName: string };
 };

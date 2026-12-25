@@ -1,8 +1,12 @@
 import type {
+  Artifact,
   DaemonEvent,
+  Handoff,
   LiveFrame,
   PermissionOption,
   PlanEntry,
+  Question,
+  Quote,
   TranscriptPage,
   TurnResult,
 } from "./protocol";
@@ -32,6 +36,9 @@ export type Turn = {
   startedAt: string;
   endedAt: string;
   userText: string | null;
+  quotes: readonly Quote[];
+  handoff: Handoff | null;
+  artifacts: readonly Artifact[];
   contextReset: boolean;
   segments: TurnSegment[];
   plan: PlanEntry[];
@@ -45,10 +52,13 @@ export type PendingPermission = {
   options: PermissionOption[];
 };
 
+export type PendingQuestion = Question & { turnId: string };
+
 export type Transcript = {
   order: readonly string[];
   turns: Readonly<Record<string, Turn>>;
   permissions: readonly PendingPermission[];
+  questions: readonly PendingQuestion[];
   notices: ReadonlySet<string>;
   loaded: boolean;
   seq: number;
@@ -67,6 +77,7 @@ export const emptyTranscript: Transcript = {
   order: [],
   turns: {},
   permissions: [],
+  questions: [],
   notices: new Set(),
   loaded: false,
   seq: 0,
@@ -112,6 +123,9 @@ function changeTurn(
     startedAt: event.createdAt,
     endedAt: event.createdAt,
     userText: null,
+    quotes: [],
+    handoff: null,
+    artifacts: [],
     contextReset: false,
     segments: [],
     plan: [],
@@ -374,6 +388,7 @@ function markContextReset(transcript: Transcript): Transcript {
   return {
     ...transcript,
     permissions: [],
+    questions: [],
     turns: turn
       ? { ...transcript.turns, [turn.id]: { ...turn, contextReset: true } }
       : transcript.turns,
@@ -387,7 +402,18 @@ export function reduceTranscript(transcript: Transcript, event: Update): Transcr
     case "acp/turn.started":
       return changeTurn(transcript, event, (turn) => turn);
     case "acp/user.message":
-      return changeTurn(transcript, event, (turn) => ({ ...turn, userText: event.payload.text }));
+      return changeTurn(transcript, event, (turn) => ({
+        ...turn,
+        userText: event.payload.text,
+        quotes: event.payload.quotes ?? [],
+      }));
+    case "acp/handoff":
+      return changeTurn(transcript, event, (turn) => ({ ...turn, handoff: event.payload }));
+    case "artifact/registered":
+      return changeTurn(transcript, event, (turn) => ({
+        ...turn,
+        artifacts: [...turn.artifacts, event.payload],
+      }));
     case "acp/agent.message":
     case "acp/agent.message.chunk":
       return writeText(transcript, "message", event);
@@ -429,6 +455,18 @@ export function reduceTranscript(transcript: Transcript, event: Update): Transcr
         ...transcript,
         permissions: transcript.permissions.filter(
           ({ permissionId }) => permissionId !== event.payload.permissionId,
+        ),
+      };
+    case "acp/question.requested":
+      return {
+        ...transcript,
+        questions: [...transcript.questions, { ...event.payload, turnId: event.turnId }],
+      };
+    case "acp/question.resolved":
+      return {
+        ...transcript,
+        questions: transcript.questions.filter(
+          ({ questionId }) => questionId !== event.payload.questionId,
         ),
       };
     default:

@@ -3,8 +3,10 @@ import type {
   DaemonEvent,
   Host,
   LiveFrame,
+  QueueItem,
   Session,
   TargetInfo,
+  Terminal,
   TranscriptPage,
 } from "./protocol";
 import {
@@ -27,8 +29,11 @@ export type State = {
   drafts: Readonly<Record<string, unknown>>;
   preferences: Readonly<Record<string, unknown>>;
   targets: readonly TargetInfo[];
+  hostTargets: Readonly<Record<string, readonly TargetInfo[]>>;
   probing: readonly string[];
   hosts: readonly Host[];
+  terminals: Readonly<Record<string, Terminal>>;
+  queues: Readonly<Record<string, readonly QueueItem[]>>;
   scratchDir: string;
   notice: string | null;
 };
@@ -47,22 +52,36 @@ export const initialState: State = {
   drafts: {},
   preferences: {},
   targets: [],
+  hostTargets: {},
   probing: [],
   hosts: [],
+  terminals: {},
+  queues: {},
   scratchDir: "",
   notice: null,
 };
+
+function without<T>(values: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> {
+  const { [key]: _removed, ...rest } = values;
+  return rest;
+}
 
 export function withValue(
   values: Readonly<Record<string, unknown>>,
   key: string,
   value: unknown,
 ): Readonly<Record<string, unknown>> {
-  if (value === null || value === undefined) {
-    const { [key]: _removed, ...rest } = values;
-    return rest;
-  }
-  return { ...values, [key]: value };
+  return value === null || value === undefined ? without(values, key) : { ...values, [key]: value };
+}
+
+function order(a: string, b: string): number {
+  return a === b ? 0 : a < b ? -1 : 1;
+}
+
+function withHost(hosts: readonly Host[], updated: Host): readonly Host[] {
+  return [...hosts.filter(({ id }) => id !== updated.id), updated].toSorted(
+    (a, b) => Number(b.local) - Number(a.local) || order(a.name, b.name) || order(a.id, b.id),
+  );
 }
 
 export function withTarget(
@@ -107,6 +126,8 @@ export function applyBootstrap(state: State, frame: BootstrapFrame, unsaved: Uns
     preferences: keepUnsaved(frame.preferences, state.preferences, unsaved.preferences),
     targets: frame.targets,
     hosts: frame.hosts,
+    terminals: Object.fromEntries(frame.terminals.map((terminal) => [terminal.id, terminal])),
+    queues: frame.queues,
     scratchDir: frame.scratchDir,
   };
 }
@@ -122,6 +143,9 @@ function changedSession(session: Session, event: DaemonEvent): Session {
       return { ...touched, status: "failed", unread: true };
     case "acp/permission.requested":
       return { ...touched, status: "approval", unread: true };
+    case "acp/question.requested":
+      return { ...touched, status: "input", unread: true };
+    case "acp/question.resolved":
     case "acp/permission.resolved":
       return {
         ...session,
@@ -164,8 +188,45 @@ function applyMetadata(state: State, event: DaemonEvent, unsaved: Unsaved): Stat
         ? state
         : { ...state, preferences: withValue(state.preferences, key, value) };
     }
-    case "target/updated":
-      return { ...state, targets: withTarget(state.targets, event.payload) };
+    case "target/updated": {
+      const { host } = event.payload;
+      return host === ""
+        ? { ...state, targets: withTarget(state.targets, event.payload) }
+        : {
+            ...state,
+            hostTargets: {
+              ...state.hostTargets,
+              [host]: withTarget(state.hostTargets[host] ?? [], event.payload),
+            },
+          };
+    }
+    case "host/updated":
+      return { ...state, hosts: withHost(state.hosts, event.payload) };
+    case "host/removed": {
+      const { id } = event.payload;
+      return {
+        ...state,
+        hosts: state.hosts.filter((host) => host.id !== id),
+        hostTargets: without(state.hostTargets, id),
+      };
+    }
+    case "terminal/created":
+    case "terminal/updated": {
+      const { terminal } = event.payload;
+      return event.kind === "terminal/created" || state.terminals[terminal.id]
+        ? { ...state, terminals: { ...state.terminals, [terminal.id]: terminal } }
+        : state;
+    }
+    case "terminal/closed":
+      return { ...state, terminals: without(state.terminals, event.payload.terminalId) };
+    case "session/queue.updated": {
+      const { items } = event.payload;
+      const queues = without(state.queues, event.sessionId);
+      return {
+        ...state,
+        queues: items.length === 0 ? queues : { ...queues, [event.sessionId]: items },
+      };
+    }
     default: {
       const session = state.sessions[event.sessionId];
       if (!session) {

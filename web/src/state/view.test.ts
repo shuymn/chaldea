@@ -179,6 +179,7 @@ test("held sidebar rows stay in their shelf until interaction ends", () => {
     config: { configOptions: [], modes: null, selections: null, selectedModeId: "", usage: null },
     createdAt: "2026-01-01T00:00:00Z",
     updatedAt: "2026-01-01T00:00:00Z",
+    pendingHandoffFrom: "",
   };
   const held = sectionSessions([base], defaultFilter, null, { id: "S1", section: "working" });
   expect(held.working.map(({ id }) => id)).toEqual(["S1"]);

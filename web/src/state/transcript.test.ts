@@ -290,3 +290,40 @@ describe("streamed segments", () => {
     expect(stepsOf(settled)).toMatchObject([{ terminalOutput: "1\n2\n3\n" }]);
   });
 });
+
+test("a turn keeps its quotes, handoff and artifacts", () => {
+  const quote = {
+    sourceId: "m1",
+    kind: "message",
+    title: "Answer",
+    startOffset: 0,
+    endOffset: 4,
+    excerpt: "text",
+    comment: "",
+  };
+  const handoff = {
+    fromTarget: "one",
+    fromModel: "small",
+    toTarget: "two",
+    toModel: "large",
+    turns: 1,
+    summary: "briefing",
+  };
+  const artifact = { artifactId: "a1", kind: "widget", title: "Latency Widget", path: "/x.html" };
+  const transcript = reduceAll(
+    sequence([
+      ["acp/turn.started", {}],
+      ["acp/handoff", handoff],
+      ["acp/user.message", { text: "why?", quotes: [quote] }],
+      ["artifact/registered", artifact],
+      ["acp/turn.completed", {}],
+    ]),
+  );
+  expect(turnOf(transcript)).toMatchObject({
+    userText: "why?",
+    quotes: [quote],
+    handoff,
+    artifacts: [artifact],
+    segments: [],
+  });
+});
