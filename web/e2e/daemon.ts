@@ -10,7 +10,7 @@ import { test as base } from "@playwright/test";
 export type Daemon = {
   url: string;
   origin: string;
-  repositories: { app: string; library: string };
+  repositories: { app: string; library: string; webapp: string; server: string };
 };
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
@@ -29,7 +29,12 @@ const agent = {
 const targets = { "claude-fixture": agent, "custom-agent": agent };
 
 function createRepositories(root: string): Daemon["repositories"] {
-  const repositories = { app: join(root, "demo-app"), library: join(root, "demo-library") };
+  const repositories = {
+    app: join(root, "demo-app"),
+    library: join(root, "demo-library"),
+    webapp: join(root, "acme", "webapp"),
+    server: join(root, "acme", "api-server"),
+  };
   const identity = ["-c", "user.name=Example", "-c", "user.email=example@example.com"];
   for (const path of Object.values(repositories)) {
     const git = (...args: string[]) =>

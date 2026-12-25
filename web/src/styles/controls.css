@@ -22,6 +22,9 @@
 .agent-option,
 .chip-clear,
 .chip-label,
+.scope-added,
+.picker-clear,
+.picker-added-item,
 .message-action,
 .fold-trigger,
 .shelf-trigger,
@@ -73,6 +76,11 @@
   &[data-popup-open] {
     background: var(--ghost-active);
   }
+}
+
+.scroll-pane {
+  flex: 0 1 auto;
+  min-block-size: 0;
 }
 
 .floating {
@@ -149,6 +157,7 @@
   flex-direction: column;
   overflow: hidden;
   inline-size: 320px;
+  padding: 0;
 }
 
 .picker-search {
@@ -157,7 +166,8 @@
   align-items: center;
   gap: var(--space-8);
   block-size: var(--size-medium);
-  padding-inline: var(--space-8);
+  padding-inline: var(--space-12);
+  border-block-end: 1px solid var(--border-secondary);
   color: var(--text-secondary);
 }
 
@@ -169,7 +179,44 @@
 }
 
 .picker-list {
-  overflow: auto;
+  padding: 3px;
+}
+
+.picker-added {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-block-size: 168px;
+  padding: var(--space-4) 3px 3px;
+  border-block-end: 1px solid var(--border-secondary);
+}
+
+.picker-added-heading {
+  display: flex;
+  flex: none;
+  justify-content: space-between;
+  padding: var(--space-4) var(--space-8);
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
+  font-weight: 500;
+}
+
+.picker-clear {
+  color: var(--text-info);
+}
+
+.picker-added-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  inline-size: 100%;
+  block-size: var(--size-medium);
+  padding-inline: var(--space-8);
+
+  &:hover {
+    background: var(--fill-secondary-hover);
+  }
 }
 
 .checkbox {

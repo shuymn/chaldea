@@ -37,17 +37,32 @@ function select(id: string, category: string, choices: string[][]) {
   };
 }
 
+const archivedModels = Array.from({ length: 12 }, (_, index) => [
+  `archived-${index + 1}`,
+  `Archived ${index + 1}`,
+]);
+
 function configOptions() {
   return [
-    select("model", "model", [
-      ["swift", "Swift 1"],
-      ["deep", "Deep 2"],
-    ]),
+    select("model", "model", [["swift", "Swift 1"], ["deep", "Deep 2"], ...archivedModels]),
     select("effort", "thought_level", [
       ["medium", "Medium"],
       ["high", "High"],
+      ...(values.model === "swift" ? [["persistent", "Persistent"]] : []),
     ]),
   ];
+}
+
+function configure(id: string, value: string): boolean {
+  const option = configOptions().find((candidate) => candidate.id === id);
+  if (!option?.options.some((choice) => choice.value === value)) {
+    return false;
+  }
+  values[id] = value;
+  if (values.model !== "swift" && values.effort === "persistent") {
+    values.effort = "medium";
+  }
+  return true;
 }
 
 const modes = () => ({
@@ -116,8 +131,9 @@ async function handle({ id, method, params = {} }: Message): Promise<void> {
     case "session/new":
       return respond({ sessionId, configOptions: configOptions(), modes: modes() });
     case "session/set_config_option":
-      values[String(params.configId)] = String(params.value);
-      return respond({ configOptions: configOptions() });
+      return configure(String(params.configId), String(params.value))
+        ? respond({ configOptions: configOptions() })
+        : send({ id, error: { code: -32602, message: "value is not offered" } });
     case "session/set_mode":
       modeId = String(params.modeId);
       return respond({});

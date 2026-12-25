@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { useDaemonState } from "../client/context";
 import { choiceName, type AgentColumns, type Column, type Setting } from "../state/agent-config";
 import { HarnessGlyph } from "./HarnessGlyph";
+import { ScrollPane } from "./ScrollPane";
 
 type AgentConfigProps = {
   target: string;
@@ -38,6 +39,17 @@ function Option(props: {
   );
 }
 
+function AgentColumn({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="agent-column" role="radiogroup" aria-label={title}>
+      <span className="agent-column-title">{title}</span>
+      <ScrollPane>
+        <div className="agent-options">{children}</div>
+      </ScrollPane>
+    </div>
+  );
+}
+
 function Choices(props: {
   title: string;
   column: Column | undefined;
@@ -45,8 +57,7 @@ function Choices(props: {
 }) {
   const { title, column, onSelect } = props;
   return (
-    <div className="agent-column" role="radiogroup" aria-label={title}>
-      <span className="agent-column-title">{title}</span>
+    <AgentColumn title={title}>
       {column?.choices.map(({ value, name }) => {
         const selected = value === column.current;
         return (
@@ -59,7 +70,7 @@ function Choices(props: {
           />
         );
       })}
-    </div>
+    </AgentColumn>
   );
 }
 
@@ -112,19 +123,18 @@ export function AgentConfig(props: AgentConfigProps) {
             {configured || target !== "" ? (
               <>
                 <div className="agent-columns">
-                  <div className="agent-column" role="radiogroup" aria-label="Provider">
-                    <span className="agent-column-title">Provider</span>
+                  <AgentColumn title="Provider">
                     {targets.map((id) => (
                       <Option
                         key={id}
                         selected={id === target}
                         icon={<HarnessGlyph target={id} />}
                         name={id}
-                        mark={<ChevronRight size={12} aria-hidden />}
+                        mark={<ChevronRight size={12} className="chevron" aria-hidden />}
                         onSelect={() => onTarget?.(id)}
                       />
                     ))}
-                  </div>
+                  </AgentColumn>
                   <Choices title="Model" column={columns.model} onSelect={onSelect} />
                   <Choices title="Effort" column={columns.effort} onSelect={onSelect} />
                 </div>

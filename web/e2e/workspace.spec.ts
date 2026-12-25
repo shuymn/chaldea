@@ -95,6 +95,134 @@ test("chooses and clears the project scope", async ({ daemon, page }) => {
   await expect(worktree).toHaveCount(0);
 });
 
+test("follows the selected model's effort choices", async ({ daemon, page }) => {
+  const problems = await observeProblems(page);
+  await page.goto(daemon.url);
+  await trigger(page).click();
+  const models = configuration(page).getByRole("radiogroup", { name: "Model" });
+  const efforts = configuration(page).getByRole("radiogroup", { name: "Effort" });
+  await models.getByRole("radio", { name: "Swift 1" }).click();
+  await efforts.getByRole("radio", { name: "Persistent" }).click();
+  await expect(trigger(page)).toHaveText("Swift 1Persistent");
+
+  await models.getByRole("radio", { name: "Deep 2" }).click();
+  await expect(efforts.getByRole("radio")).toHaveText(["Medium", "High"]);
+  await expect(efforts.getByRole("radio", { name: "Medium" })).toBeChecked();
+  await expect(trigger(page)).toHaveText("Deep 2Medium");
+
+  await models.getByRole("radio", { name: "Swift 1" }).click();
+  await expect(efforts.getByRole("radio", { name: "Persistent" })).not.toBeChecked();
+  await models.getByRole("radio", { name: "Deep 2" }).click();
+  await expect(efforts.getByRole("radio")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+
+  await prompt(page).fill("follow the model");
+  await prompt(page).press("Enter");
+  await expect(page.getByRole("log")).toContainText("echo: follow the model");
+  await expect(trigger(page)).toHaveText("Deep 2Medium");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
+test("keeps column titles in place while choices scroll", async ({ daemon, page }) => {
+  const problems = await observeProblems(page);
+  await page.goto(daemon.url);
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+  await trigger(page).click();
+  const models = configuration(page).getByRole("radiogroup", { name: "Model" });
+  const title = models.getByText("Model", { exact: true });
+  const last = models.getByRole("radio", { name: "Archived 12" });
+  const before = await box(title);
+  await expect(last).not.toBeInViewport();
+  await expect(last).toHaveCSS("color", "rgb(246, 246, 246)");
+  await expect(last).toHaveCSS("font-weight", "400");
+  await expect(title).toHaveCSS("color", "rgb(171, 171, 171)");
+  await models.getByRole("radio", { name: "Archived 1", exact: true }).hover();
+  await page.mouse.wheel(0, 1000);
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(title).toBeInViewport({ ratio: 1 });
+  expect(await box(title)).toEqual(before);
+  expect((await box(models)).height).toBeLessThanOrEqual(310);
+  expect(problems).toEqual([]);
+});
+
+test("keeps the project chip still while it is hovered", async ({ daemon, page }) => {
+  await page.goto(daemon.url);
+  await page.getByRole("combobox", { name: "Project" }).click();
+  await page.getByRole("option", { name: "acme/webapp" }).click();
+  const chip = page.locator(".chip");
+  const slot = page.getByRole("button", { name: "Work without a project" });
+  const worktree = page.getByRole("button", { name: /^Worktree/ });
+  await expect(worktree).toHaveText("main");
+  await expect(page.locator(".chip-label")).toHaveCSS("font-weight", "400");
+  await prompt(page).hover();
+  await expect(slot.locator(".chip-icon")).toBeVisible();
+  await expect(slot.locator(".chip-clear-icon")).toBeHidden();
+  const before = { chip: await box(chip), slot: await box(slot), worktree: await box(worktree) };
+  expect(before.slot).toMatchObject({ width: 16, height: 16 });
+
+  await chip.hover();
+  await expect(slot.locator(".chip-icon")).toBeHidden();
+  await expect(slot.locator(".chip-clear-icon")).toBeVisible();
+  const after = { chip: await box(chip), slot: await box(slot), worktree: await box(worktree) };
+  expect(after.chip.width - before.chip.width).toBe(0);
+  expect(after).toEqual(before);
+  await slot.click();
+});
+
+test("collects additional directories in one chip", async ({ daemon, page }) => {
+  const problems = await observeProblems(page);
+  await page.goto(daemon.url);
+  const project = page.getByRole("combobox", { name: "Project" });
+  const additional = page.getByRole("combobox", { name: "Additional directories" });
+  await expect(project).toHaveText("No project");
+  await expect(additional).toHaveCount(0);
+  await project.click();
+  await page.getByRole("option", { name: "acme/webapp" }).click();
+  const bar = page.locator(".scope-bar");
+  const height = (await box(bar)).height;
+  expect(height).toBeLessThanOrEqual(26);
+  expect(await box(additional)).toMatchObject({ width: 24, height: 24 });
+
+  await additional.click();
+  await expect(page.getByRole("option", { name: "acme/webapp" })).toHaveCount(0);
+  for (const name of ["acme/api-server", "demo-app", "demo-library"]) {
+    await page.getByRole("option", { name }).click();
+  }
+  const added = page.getByRole("group", { name: "Added repositories" });
+  await expect(added).toContainText("Added · 3");
+  await expect(additional).toHaveText("+3");
+  expect((await box(additional)).height).toBe(24);
+  expect((await box(bar)).height).toBe(height);
+  const search = await box(page.locator(".picker-search"));
+  expect((await box(added)).y).toBe(search.y + search.height);
+
+  await added.getByRole("button", { name: "Remove acme/api-server" }).click();
+  await expect(additional).toHaveText("+2");
+  await expect(page.getByPlaceholder("Search repositories")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(added).toHaveCount(0);
+  await prompt(page).hover();
+  await additional.hover();
+  await expect(page.locator(".tooltip")).toHaveText(/demo-app · .*demo-library$/);
+
+  await additional.click();
+  await added.getByRole("button", { name: "Clear all" }).click();
+  await expect(added).toHaveCount(0);
+  await expect(additional).toHaveText("");
+  await page.getByRole("option", { name: "demo-library" }).click();
+  await expect(additional).toHaveText("+1");
+  await page.keyboard.press("Escape");
+  await page.locator(".chip").hover();
+  await page.getByRole("button", { name: "Work without a project" }).click();
+  await expect(additional).toHaveCount(0);
+  await project.click();
+  await page.getByRole("option", { name: "acme/webapp" }).click();
+  await expect(additional).toHaveText("");
+  await page.getByRole("button", { name: "Work without a project" }).click();
+  expect(problems).toEqual([]);
+});
+
 test("starts an isolated worktree session with an additional directory", async ({
   daemon,
   page,
@@ -107,7 +235,7 @@ test("starts an isolated worktree session with an additional directory", async (
   await page.getByRole("combobox", { name: "Additional directories" }).click();
   await page.getByRole("option", { name: "demo-library" }).click();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("button", { name: "Remove demo-library" })).toBeAttached();
+  await expect(page.getByRole("combobox", { name: "Additional directories" })).toHaveText("+1");
 
   await prompt(page).fill("isolated work");
   await prompt(page).press("Enter");
@@ -186,6 +314,7 @@ test("stops a running turn and reports a failed one", async ({ daemon, page }) =
   await startSession(page, "wait");
   await expect(page.locator(".fold")).toContainText("Watching the build");
   await expect(page.getByRole("button", { name: "Working" })).toContainText("1");
+  await expect(page.locator(".shelves")).toHaveCSS("border-top-width", "0px");
   await composer(page).getByRole("button", { name: "Stop" }).click();
   await expect(composer(page).getByRole("button", { name: "Send" })).toBeVisible();
   await expect(page.locator(".fold")).toContainText(/^Stopped · Ran 1 command · /);

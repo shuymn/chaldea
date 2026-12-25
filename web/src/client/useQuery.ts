@@ -5,7 +5,7 @@ import { useDaemon, useDaemonState } from "./context";
 
 export function useQuery<K extends keyof QueryResults>(
   type: K,
-  payload: Record<string, string> | null,
+  payload: Record<string, unknown> | null,
 ): QueryResults[K] | null {
   const daemon = useDaemon();
   const connected = useDaemonState((state) => state.connection === "open");

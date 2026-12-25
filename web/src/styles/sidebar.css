@@ -182,7 +182,6 @@
   overflow-y: auto;
   max-block-size: 50%;
   padding: var(--space-6) var(--space-8);
-  border-block-start: 1px solid var(--border-secondary);
 
   &:empty {
     display: none;

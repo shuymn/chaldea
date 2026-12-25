@@ -1,4 +1,6 @@
 :root {
+  color-scheme: dark;
+
   --bg-canvas: #1b1b1b;
   --bg-surface: #161616;
   --bg-shell: #121212;

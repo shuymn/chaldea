@@ -1,11 +1,12 @@
 import { Tooltip } from "@base-ui/react/tooltip";
 import type { ComposerActions } from "@earendil-works/elanor-react";
-import { Folder, Plus, Server, X } from "lucide-react";
+import { Folder, FolderPlus, Plus, Server, X } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { openSession, parseRoute } from "../client/route";
 import { useQuery } from "../client/useQuery";
+import { useTargetProjection } from "../client/useTargetProjection";
 import {
   agentColumns,
   hasProjection,
@@ -18,7 +19,7 @@ import type { Repository } from "../state/protocol";
 import { baseName } from "../state/sessions";
 import { AgentConfig } from "./AgentConfig";
 import { ComposerSurface, type Message } from "./ComposerSurface";
-import { RepositoryPicker } from "./RepositoryPicker";
+import { RepositoryPicker, repositoryNames } from "./RepositoryPicker";
 import { WorktreePicker } from "./WorktreePicker";
 
 type AgentChoice = { target: string; selections: Selections };
@@ -34,30 +35,86 @@ type Draft = {
 const draftKey = "draft:new";
 const agentPreference = "newSessionAgent";
 const host = "";
-const noProject = { repository: "", worktree: "", newWorktree: false };
-const emptyDraft: Draft = { ...noProject, message: [], additionalDirectories: [], agent: null };
+const noWorktree = { worktree: "", newWorktree: false };
+const noProject = { ...noWorktree, repository: "", additionalDirectories: [] };
+const emptyDraft: Draft = { ...noProject, message: [], agent: null };
 const noRepositories: Repository[] = [];
 
-function ClearableChip(props: { clearLabel: string; onClear: () => void; children: ReactNode }) {
+function ProjectChip(props: {
+  repository: string;
+  repositories: readonly Repository[];
+  onChange: (repository: string) => void;
+  onClear: () => void;
+}) {
+  const { repository, repositories, onChange, onClear } = props;
   return (
     <div className="chip">
       <Tooltip.Root>
         <Tooltip.Trigger
           delay={0}
           className="chip-clear"
-          aria-label={props.clearLabel}
-          onClick={props.onClear}
+          aria-label="Work without a project"
+          onClick={onClear}
         >
-          <X size={12} aria-hidden />
+          <Folder size={14} className="chip-icon" aria-hidden />
+          <X size={12} className="chip-clear-icon" aria-hidden />
         </Tooltip.Trigger>
-        <Tooltip.Portal>
-          <Tooltip.Positioner className="floating" side="top" sideOffset={8}>
-            <Tooltip.Popup className="tooltip">{props.clearLabel}</Tooltip.Popup>
-          </Tooltip.Positioner>
-        </Tooltip.Portal>
+        <TooltipPopup>Work without a project</TooltipPopup>
       </Tooltip.Root>
-      {props.children}
+      <RepositoryPicker
+        label="Project"
+        repositories={repositories}
+        value={repository}
+        onChange={onChange}
+        trigger={
+          <button type="button" className="chip-label" title={repository}>
+            {baseName(repository)}
+          </button>
+        }
+      />
     </div>
+  );
+}
+
+function TooltipPopup({ children }: { children: ReactNode }) {
+  return (
+    <Tooltip.Portal>
+      <Tooltip.Positioner className="floating" side="top" sideOffset={8}>
+        <Tooltip.Popup className="tooltip">{children}</Tooltip.Popup>
+      </Tooltip.Positioner>
+    </Tooltip.Portal>
+  );
+}
+
+function AdditionalDirectories(props: {
+  repositories: readonly Repository[];
+  value: string[];
+  onChange: (paths: string[]) => void;
+}) {
+  const { repositories, value, onChange } = props;
+  const empty = value.length === 0;
+  return (
+    <Tooltip.Root disabled={empty}>
+      <RepositoryPicker
+        multiple
+        label="Additional directories"
+        repositories={repositories}
+        value={value}
+        onChange={onChange}
+        trigger={
+          <Tooltip.Trigger delay={0} className={empty ? "icon-button" : "scope-added"}>
+            {empty ? (
+              <Plus size={14} aria-hidden />
+            ) : (
+              <>
+                <FolderPlus size={12} aria-hidden />+{value.length}
+              </>
+            )}
+          </Tooltip.Trigger>
+        }
+      />
+      <TooltipPopup>{value.map(repositoryNames(repositories)).join(" · ")}</TooltipPopup>
+    </Tooltip.Root>
   );
 }
 
@@ -71,7 +128,7 @@ function ScopeBar({ draft, change }: { draft: Draft; change: (changes: Partial<D
     )?.worktrees ?? [];
   const openRepository = (repository: string) =>
     change({
-      ...noProject,
+      ...noWorktree,
       repository,
       additionalDirectories: draft.additionalDirectories.filter((path) => path !== repository),
     });
@@ -97,49 +154,20 @@ function ScopeBar({ draft, change }: { draft: Draft; change: (changes: Partial<D
         />
       ) : (
         <>
-          <ClearableChip clearLabel="Work without a project" onClear={() => change(noProject)}>
-            <RepositoryPicker
-              label="Project"
-              repositories={repositories}
-              value={draft.repository}
-              onChange={openRepository}
-              trigger={
-                <button type="button" className="chip-label" title={draft.repository}>
-                  {baseName(draft.repository)}
-                </button>
-              }
-            />
-          </ClearableChip>
+          <ProjectChip
+            repository={draft.repository}
+            repositories={repositories}
+            onChange={openRepository}
+            onClear={() => change(noProject)}
+          />
           <WorktreePicker worktrees={worktrees} choice={draft} onChange={change} />
+          <AdditionalDirectories
+            repositories={repositories.filter(({ path }) => path !== draft.repository)}
+            value={draft.additionalDirectories}
+            onChange={(additionalDirectories) => change({ additionalDirectories })}
+          />
         </>
       )}
-      {draft.additionalDirectories.map((path) => (
-        <ClearableChip
-          key={path}
-          clearLabel={`Remove ${baseName(path)}`}
-          onClear={() =>
-            change({
-              additionalDirectories: draft.additionalDirectories.filter((other) => other !== path),
-            })
-          }
-        >
-          <span className="chip-label" title={path}>
-            {baseName(path)}
-          </span>
-        </ClearableChip>
-      ))}
-      <RepositoryPicker
-        multiple
-        label="Additional directories"
-        repositories={repositories.filter(({ path }) => path !== draft.repository)}
-        value={draft.additionalDirectories}
-        onChange={(additionalDirectories) => change({ additionalDirectories })}
-        trigger={
-          <button type="button" className="icon-button scope-add">
-            <Plus size={14} aria-hidden />
-          </button>
-        }
-      />
     </div>
   );
 }
@@ -155,15 +183,21 @@ export function NewSession() {
   const [submitting, setSubmitting] = useState(false);
   const composer = useRef<ComposerActions>(null);
 
-  const draft: Draft = { ...emptyDraft, ...stored };
+  const restored: Draft = { ...emptyDraft, ...stored };
+  const draft = restored.repository === "" ? { ...restored, ...noProject } : restored;
   const chosen = [draft.agent, remembered].find((choice) =>
     targets.some(({ id }) => id === choice?.target),
   ) ?? { target: targets[0]?.id ?? "", selections: noSelections };
-  const projection = targets.find(({ id }) => id === chosen.target);
-  const agent = hasProjection(projection)
-    ? { ...chosen, selections: offeredSelections(projection, chosen.selections) }
-    : chosen;
-  const needsProbe = connected && projection !== undefined && !hasProjection(projection);
+  const { projection, settled } = useTargetProjection(
+    chosen.target,
+    chosen.selections.configOptions,
+  );
+  const agent =
+    settled && hasProjection(projection)
+      ? { ...chosen, selections: offeredSelections(projection, chosen.selections) }
+      : chosen;
+  const baseline = targets.find(({ id }) => id === chosen.target);
+  const needsProbe = connected && baseline !== undefined && !hasProjection(baseline);
 
   useEffect(() => {
     if (needsProbe) {
@@ -173,8 +207,7 @@ export function NewSession() {
 
   useEffect(() => composer.current?.focus(), []);
 
-  const change = (changes: Partial<Draft>) =>
-    daemon.saveDraft(draftKey, { ...emptyDraft, ...stored, ...changes });
+  const change = (changes: Partial<Draft>) => daemon.saveDraft(draftKey, { ...draft, ...changes });
 
   const submit = async (text: string) => {
     if (agent.target === "") {
