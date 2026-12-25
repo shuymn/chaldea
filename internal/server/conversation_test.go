@@ -69,6 +69,8 @@ func startDaemon(t *testing.T, options daemonOptions) *daemon {
 		Targets:    options.targets,
 		MCPServers: []json.RawMessage{json.RawMessage(`{"name":"docs","command":"docs-server","args":[],"env":[]}`)},
 		ScratchDir: runner.ScratchDir(),
+
+		PublishLive: d.hub.PublishLive,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -77,7 +79,7 @@ func startDaemon(t *testing.T, options daemonOptions) *daemon {
 	httpServer := httptest.NewServer(New(Options{
 		Assets:   fstest.MapFS{},
 		Commands: dispatcher,
-		Events:   &Stream{Hub: d.hub, Store: st, Targets: manager.Targets, ScratchDir: runner.ScratchDir(), heartbeat: 20 * time.Millisecond},
+		Events:   &Stream{Hub: d.hub, Store: st, Manager: manager, ScratchDir: runner.ScratchDir(), heartbeat: 20 * time.Millisecond},
 	}))
 	d.url = httpServer.URL
 	stopped := false
@@ -137,10 +139,11 @@ type frame struct {
 	Drafts      map[string]json.RawMessage `json:"drafts"`
 	Preferences map[string]json.RawMessage `json:"preferences"`
 
-	Event store.Event `json:"event"`
+	InitialTranscript *acp.Transcript `json:"initialTranscript"`
+	Events            []store.Event   `json:"events"`
+	acp.LiveFrame
 
 	RequestID string          `json:"requestId"`
-	Kind      string          `json:"kind"`
 	Data      json.RawMessage `json:"data"`
 	Error     string          `json:"error"`
 }
@@ -151,11 +154,15 @@ type stream struct {
 	bootstrap frame
 	last      int64
 	events    []store.Event
+	unread    []store.Event
+	live      []acp.LiveFrame
 }
 
-func (d *daemon) connect(since int64) *stream {
+func (d *daemon) connect(since int64) *stream { return d.open(since, "") }
+
+func (d *daemon) open(since int64, sessionID string) *stream {
 	d.t.Helper()
-	socket, _, err := websocket.Dial(d.t.Context(), fmt.Sprintf("%s/ws?since=%d", d.url, since), nil)
+	socket, _, err := websocket.Dial(d.t.Context(), fmt.Sprintf("%s/ws?since=%d&session=%s", d.url, since, sessionID), nil)
 	if err != nil {
 		d.t.Fatal(err)
 	}
@@ -165,6 +172,9 @@ func (d *daemon) connect(since int64) *stream {
 	s.bootstrap = s.read()
 	if s.bootstrap.Type != "bootstrap" {
 		d.t.Fatalf("first frame = %+v", s.bootstrap)
+	}
+	if since == 0 || since > s.bootstrap.Seq {
+		s.last = s.bootstrap.Seq
 	}
 	return s
 }
@@ -181,14 +191,29 @@ func (s *stream) read() frame {
 	if err := json.Unmarshal(content, &f); err != nil {
 		s.t.Fatal(err)
 	}
-	if f.Type == "event" {
-		if f.Event.Seq != s.last+1 {
-			s.t.Fatalf("seq %d follows %d", f.Event.Seq, s.last)
+	switch f.Type {
+	case "events":
+		for _, event := range f.Events {
+			if event.Seq != s.last+1 {
+				s.t.Fatalf("seq %d follows %d", event.Seq, s.last)
+			}
+			s.last = event.Seq
 		}
-		s.last = f.Event.Seq
-		s.events = append(s.events, f.Event)
+		s.events = append(s.events, f.Events...)
+		s.unread = append(s.unread, f.Events...)
+	case "live":
+		s.live = append(s.live, f.LiveFrame)
 	}
 	return f
+}
+
+func (s *stream) untilLive(kind store.Kind) acp.LiveFrame {
+	s.t.Helper()
+	for {
+		if f := s.read(); f.Type == "live" && f.LiveFrame.Kind == kind {
+			return f.LiveFrame
+		}
+	}
 }
 
 func (s *stream) until(kind store.Kind) store.Event {
@@ -199,9 +224,14 @@ func (s *stream) until(kind store.Kind) store.Event {
 func (s *stream) untilMatch(match func(store.Event) bool) store.Event {
 	s.t.Helper()
 	for {
-		if f := s.read(); f.Type == "event" && match(f.Event) {
-			return f.Event
+		for len(s.unread) > 0 {
+			event := s.unread[0]
+			s.unread = s.unread[1:]
+			if match(event) {
+				return event
+			}
 		}
+		s.read()
 	}
 }
 
@@ -322,7 +352,7 @@ func TestConversationStreamsAndResumes(t *testing.T) {
 	completed := live.until(store.TurnCompleted)
 
 	want := []store.Kind{
-		store.AgentThoughtChunk, store.AgentMessageChunk, store.AgentMessageChunk,
+		store.AgentThought, store.AgentMessage,
 		store.ToolCall, store.ToolUpdate, store.ToolCall, store.ToolCall, store.ToolUpdate,
 		store.UsageUpdated, store.SessionUpdated, store.ConfigUpdated, store.ConfigUpdated, store.TurnCompleted,
 	}
@@ -383,13 +413,13 @@ func TestConversationStreamsAndResumes(t *testing.T) {
 
 	for _, query := range []string{"ストリーミング描画", "描画", "echo: again"} {
 		found := resumed.result(d.command("search.query", map[string]string{"query": query}))
-		if string(found.Data) != fmt.Sprintf(`{"sessionIds":[%q]}`, session.ID) || found.Kind != "search.query" {
+		if string(found.Data) != fmt.Sprintf(`{"sessionIds":[%q]}`, session.ID) || found.LiveFrame.Kind != "search.query" {
 			t.Errorf("search %q = %+v", query, found)
 		}
 	}
-	replayedAll := d.connect(resumed.last + 1000)
-	replayedAll.last = 0
-	if event := replayedAll.until(store.SessionCreated); event.Seq != 1 {
+	ahead := d.connect(resumed.last + 1000)
+	d.command("session.rename", map[string]string{"sessionId": session.ID, "title": "Renamed"})
+	if event := ahead.until(store.SessionUpdated); event.Seq != resumed.last+1 {
 		t.Errorf("future cursor resumed at %d", event.Seq)
 	}
 }
@@ -428,8 +458,10 @@ func TestPermissionResponse(t *testing.T) {
 	if status, _ := d.post("answer-2", "permission.respond", answer); status != http.StatusBadRequest {
 		t.Errorf("answered twice = %d", status)
 	}
-	s.until(store.PermissionResolved)
-	chunk := s.until(store.AgentMessageChunk)
+	if resolved := s.until(store.PermissionResolved); !strings.Contains(string(resolved.Payload), `"status":"working"`) {
+		t.Errorf("resolved = %s", resolved.Payload)
+	}
+	chunk := s.until(store.AgentMessage)
 	if !strings.Contains(string(chunk.Payload), `{\"outcome\":{\"outcome\":\"selected\",\"optionId\":\"allow\"}}`) {
 		t.Errorf("agent received %s", chunk.Payload)
 	}
@@ -447,17 +479,21 @@ func TestCancel(t *testing.T) {
 		wait   store.Kind
 	}{
 		{"immediately", store.UserMessage},
-		{"wait", store.AgentMessageChunk},
+		{"wait", ""},
 		{"permission", store.PermissionRequested},
 	} {
 		d.command("session.prompt", prompt(id, tt.prompt))
-		s.until(tt.wait)
+		if tt.wait == "" {
+			s.untilLive(store.AgentMessageChunk)
+		} else {
+			s.until(tt.wait)
+		}
 		d.command("session.cancel", map[string]string{"sessionId": id})
 		if tt.wait == store.PermissionRequested {
 			if resolved := s.until(store.PermissionResolved); !strings.Contains(string(resolved.Payload), `"outcome":"cancelled"`) {
 				t.Errorf("resolved = %s", resolved.Payload)
 			}
-			if chunk := s.until(store.AgentMessageChunk); !strings.Contains(string(chunk.Payload), "cancelled") {
+			if chunk := s.until(store.AgentMessage); !strings.Contains(string(chunk.Payload), "cancelled") {
 				t.Errorf("agent received %s", chunk.Payload)
 			}
 		}
@@ -474,7 +510,7 @@ func TestCancel(t *testing.T) {
 
 func TestSlowClientResynchronizesFromStore(t *testing.T) {
 	const flood = 2000
-	d := startDaemon(t, daemonOptions{eventBuffer: 16})
+	d := startDaemon(t, daemonOptions{eventBuffer: 512})
 	slow := d.connect(0)
 	fast := d.connect(0)
 	d.command("session.create", map[string]string{"target": "example"})
@@ -536,7 +572,7 @@ func TestRestart(t *testing.T) {
 			first.command("session.create", map[string]any{"target": "example", "configOptions": map[string]string{"model": "large"}})
 			opened := s.ready()
 			first.command("session.prompt", prompt(opened.ID, "wait"))
-			s.until(store.AgentMessageChunk)
+			s.untilLive(store.AgentMessageChunk)
 			first.stop()
 
 			second := startDaemon(t, daemonOptions{dataDir: dataDir, load: tt.load})
@@ -594,11 +630,11 @@ func TestUncleanExitIsRecovered(t *testing.T) {
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	s := startDaemon(t, daemonOptions{dataDir: dataDir}).connect(0)
+	s := startDaemon(t, daemonOptions{dataDir: dataDir}).connect(1)
 	if s.bootstrap.Sessions[0].Status != store.StatusFailed || s.until(store.TurnFailed).TurnID != "turn-1" {
 		t.Errorf("bootstrap = %+v", s.bootstrap.Sessions)
 	}
-	recovered := s.events[4:]
+	recovered := s.events[3:]
 	if got, want := kinds(recovered), []store.Kind{store.PermissionResolved, store.TurnFailed}; !slices.Equal(got, want) {
 		t.Fatalf("recovered = %v, want %v", got, want)
 	}
@@ -674,7 +710,7 @@ func TestDeviceTokenIsNotInherited(t *testing.T) {
 	s := d.connect(0)
 	d.command("session.create", map[string]string{"target": "example"})
 	d.command("session.prompt", prompt(s.created().ID, "device token"))
-	if chunk := s.until(store.AgentMessageChunk); !strings.Contains(string(chunk.Payload), "device token inherited: false") {
+	if chunk := s.until(store.AgentMessage); !strings.Contains(string(chunk.Payload), "device token inherited: false") {
 		t.Errorf("agent reported %s", chunk.Payload)
 	}
 }
@@ -686,7 +722,7 @@ func TestMalformedChunksAreDropped(t *testing.T) {
 	d.command("session.prompt", prompt(s.created().ID, "malformed chunks"))
 	s.until(store.TurnCompleted)
 	for _, event := range s.events {
-		if event.Kind == store.AgentMessageChunk || event.Kind == store.AgentThoughtChunk {
+		if event.Kind == store.AgentMessage || event.Kind == store.AgentThought {
 			t.Errorf("recorded %s %s", event.Kind, event.Payload)
 		}
 	}

@@ -80,7 +80,7 @@ func TestTracesAreTranscribed(t *testing.T) {
 		{
 			trace: "codex-interleaved-heredoc",
 			counts: map[store.Kind]int{
-				store.NoticeReceived: 3, store.AgentThoughtChunk: 2, store.ToolCall: 2, store.ToolUpdate: 4,
+				store.NoticeReceived: 3, store.AgentThought: 1, store.AgentMessage: 3, store.ToolCall: 2, store.ToolUpdate: 2,
 			},
 			tools:     toolCounts{Execute: 2},
 			lastTitle: "/bin/zsh -lc 'pnpm test --filter auth'",
@@ -88,7 +88,7 @@ func TestTracesAreTranscribed(t *testing.T) {
 		{
 			trace: "antigravity-tools-and-approval",
 			counts: map[store.Kind]int{
-				store.AgentThoughtChunk: 1, store.ToolCall: 2, store.ToolUpdate: 3,
+				store.AgentThought: 1, store.ToolCall: 2, store.ToolUpdate: 3,
 				store.PermissionRequested: 1, store.PermissionResolved: 1,
 			},
 			tools:     toolCounts{Execute: 1},

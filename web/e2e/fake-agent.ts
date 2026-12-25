@@ -145,6 +145,16 @@ async function prompt(text: string): Promise<string> {
     });
     return "cancelled";
   }
+  if (text === "hold") {
+    for (const piece of ["streamed ", "before ", "the end"]) {
+      update("agent_message_chunk", { content: { type: "text", text: piece } });
+      await delay(20);
+    }
+    await new Promise<void>((resolve) => {
+      cancel = resolve;
+    });
+    return "cancelled";
+  }
   const trace = traces[text];
   if (trace) {
     await replay(trace);

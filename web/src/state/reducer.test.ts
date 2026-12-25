@@ -1,8 +1,17 @@
 import { describe, expect, test } from "vitest";
 
-import type { BootstrapFrame, DaemonEvent, Session } from "./protocol";
+import type { BootstrapFrame, DaemonEvent, LiveFrame, Session, TranscriptPage } from "./protocol";
 import { finalText } from "./transcript";
-import { applyBootstrap, applyEvent, initialState, type State } from "./reducer";
+import {
+  applyBootstrap,
+  applyEarlier,
+  applyEvent,
+  applyLive,
+  applyTranscript,
+  awaitTranscript,
+  initialState,
+  type State,
+} from "./reducer";
 
 const saved = { drafts: new Set<string>(), preferences: new Set<string>() };
 
@@ -55,6 +64,26 @@ function events(first: number, ...parts: [DaemonEvent["kind"], unknown][]): Daem
   );
 }
 
+const page = (changes: Partial<TranscriptPage> = {}): TranscriptPage => ({
+  sessionId: "s1",
+  seq: 0,
+  events: [],
+  live: [],
+  hasEarlier: false,
+  beforeSeq: 0,
+  ...changes,
+});
+
+const live = (segmentId: string, offset: number, text: string): LiveFrame => ({
+  type: "live",
+  sessionId: "s1",
+  turnId: "t1",
+  kind: "acp/agent.message.chunk",
+  offset,
+  payload: { segmentId, messageId: "", content: { type: "text", text } },
+  createdAt: "2026-01-01T00:01:00Z",
+});
+
 const apply = (state: State, list: DaemonEvent[]) =>
   list.reduce((current, event) => applyEvent(current, event, saved), state);
 
@@ -83,17 +112,18 @@ test("an updated target replaces its predecessor in order", () => {
 });
 
 describe("bootstrap boundary", () => {
-  test("replayed events rebuild the transcript without reverting metadata", () => {
-    const state = apply(applyBootstrap(initialState, bootstrap({ seq: 4 }), saved), [
-      ...events(1, ["session/updated", { session: { ...session, title: "Old" } }]),
-      ...events(2, ["acp/turn.started", {}], ["acp/user.message", { text: "hi" }], chunk("yo")),
+  test("events missed while disconnected extend the transcript without reverting metadata", () => {
+    const opened = applyBootstrap(initialState, bootstrap({ initialTranscript: page() }), saved);
+    const state = apply(applyBootstrap({ ...opened, lastSeq: 1 }, bootstrap({ seq: 5 }), saved), [
+      ...events(2, ["session/updated", { session: { ...session, title: "Old" } }]),
+      ...events(3, ["acp/turn.started", {}], ["acp/user.message", { text: "hi" }], chunk("yo")),
     ]);
     expect(state.sessions.s1).toEqual(session);
     expect(state.transcripts.s1?.turns.t1).toMatchObject({
       userText: "hi",
       segments: [{ type: "message", text: "yo" }],
     });
-    expect(state.lastSeq).toBe(4);
+    expect(state.lastSeq).toBe(5);
   });
 
   test("live events derive the session status", () => {
@@ -125,7 +155,7 @@ describe("bootstrap boundary", () => {
 
   test("reconnecting keeps the transcript and unsaved drafts", () => {
     const state = apply(
-      applyBootstrap(initialState, bootstrap(), saved),
+      applyBootstrap(initialState, bootstrap({ initialTranscript: page() }), saved),
       events(1, ["acp/turn.started", {}], chunk("kept")),
     );
     const typing = { ...state, drafts: { a: "local", b: "stale" } };
@@ -137,13 +167,14 @@ describe("bootstrap boundary", () => {
   });
 
   test("starts over when the daemon has a shorter history", () => {
-    const state = { ...initialState, lastSeq: 40 };
-    expect(applyBootstrap(state, bootstrap({ seq: 3 }), saved).lastSeq).toBe(0);
+    const opened = applyBootstrap(initialState, bootstrap({ initialTranscript: page() }), saved);
+    const state = applyBootstrap({ ...opened, lastSeq: 40 }, bootstrap({ seq: 3 }), saved);
+    expect([state.lastSeq, state.transcripts]).toEqual([3, {}]);
   });
 });
 
 describe("transcript", () => {
-  const base = applyBootstrap(initialState, bootstrap(), saved);
+  const base = applyBootstrap(initialState, bootstrap({ initialTranscript: page() }), saved);
 
   test("joins streamed chunks and orders messages around steps", () => {
     const state = apply(
@@ -208,5 +239,96 @@ describe("transcript", () => {
     const streamed = apply(second, [{ ...events(4, chunk("x"))[0]!, turnId: "t2" } as DaemonEvent]);
     expect(streamed.transcripts.s1?.order).toBe(second.transcripts.s1?.order);
     expect(streamed.transcripts.s1?.turns.t1).toBe(first.transcripts.s1?.turns.t1);
+  });
+});
+
+const assembled = (segmentId: string, text: string): [DaemonEvent["kind"], unknown] => [
+  "acp/agent.message",
+  { segmentId, messageId: "", content: { type: "text", text } },
+];
+
+const segmentsOf = (state: State) => state.transcripts.s1?.turns.t1?.segments;
+
+const turnEvents = (turnId: string, seq: number) =>
+  events(seq, ["acp/turn.started", {}], ["acp/user.message", { text: turnId }]).map(
+    (event) => ({ ...event, turnId }) as DaemonEvent,
+  );
+
+describe("on-demand transcripts", () => {
+  test("the first bootstrap hydrates the open session and its live tail", () => {
+    const initialTranscript = page({
+      seq: 2,
+      events: events(1, ["acp/turn.started", {}], ["acp/user.message", { text: "hi" }]),
+      live: [live("a", 0, "so far")],
+    });
+    const state = applyBootstrap(initialState, bootstrap({ seq: 2, initialTranscript }), saved);
+    expect(state.transcripts.s1).toMatchObject({ loaded: true, order: ["t1"] });
+    expect(segmentsOf(state)).toMatchObject([{ id: "a", text: "so far" }]);
+    expect(state.lastSeq).toBe(2);
+  });
+
+  test("closed sessions keep their status but no partial transcript", () => {
+    const closed = applyBootstrap(initialState, bootstrap(), saved);
+    const requested = { permissionId: "p1", toolCall: { toolCallId: "a" }, options: [] };
+    const state = apply(
+      applyLive(closed, live("a", 0, "x")),
+      events(1, ["acp/turn.started", {}], ["acp/permission.requested", requested]),
+    );
+    expect(state.transcripts).toEqual({});
+    const resolve = (status: string) =>
+      apply(state, events(3, ["acp/permission.resolved", { permissionId: "p1", status }]));
+    expect(resolve("working").sessions.s1?.status).toBe("working");
+    expect(resolve("approval").sessions.s1?.status).toBe("approval");
+  });
+
+  test("updates that arrive while loading are applied once and in order", () => {
+    let state = applyBootstrap(initialState, bootstrap(), saved);
+    state = apply(awaitTranscript(state, "s1"), events(1, ["acp/turn.started", {}]));
+    state = applyLive(state, live("a", 3, "two"));
+    state = apply(state, events(2, assembled("a", "onetwo")));
+    state = applyLive(state, live("b", 0, "next"));
+    state = apply(state, events(3, ["acp/tool.call", { toolCallId: "t" }]));
+    state = applyTranscript(
+      state,
+      page({
+        seq: 2,
+        events: events(1, ["acp/turn.started", {}], assembled("a", "onetwo")),
+        live: [live("b", 0, "nex")],
+      }),
+    );
+    expect(segmentsOf(state)).toMatchObject([
+      { id: "a", text: "onetwo" },
+      { id: "b", text: "next" },
+      { type: "activity" },
+    ]);
+    expect(state.arrivals).toEqual({});
+  });
+
+  test("a session created in this tab needs no request", () => {
+    const created = events(1, ["session/created", { requestId: "r", session }]);
+    const state = apply(applyBootstrap(initialState, bootstrap(), saved), created);
+    expect(state.transcripts.s1?.loaded).toBe(true);
+  });
+
+  test("earlier turns are prepended once", () => {
+    const initialTranscript = page({
+      seq: 6,
+      events: turnEvents("t3", 5),
+      hasEarlier: true,
+      beforeSeq: 5,
+    });
+    const state = applyBootstrap(initialState, bootstrap({ seq: 6, initialTranscript }), saved);
+    const earlier = page({
+      events: [...turnEvents("t1", 1), ...turnEvents("t2", 3)],
+      beforeSeq: 1,
+    });
+    const extended = applyEarlier(state, 5, earlier);
+    expect(extended.transcripts.s1).toMatchObject({
+      order: ["t1", "t2", "t3"],
+      hasEarlier: false,
+      beforeSeq: 1,
+    });
+    expect(extended.transcripts.s1?.turns.t3).toBe(state.transcripts.s1?.turns.t3);
+    expect(applyEarlier(extended, 5, earlier)).toBe(extended);
   });
 });

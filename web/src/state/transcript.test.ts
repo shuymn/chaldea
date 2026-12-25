@@ -3,7 +3,14 @@ import { describe, expect, test } from "vitest";
 import { reduceAll, sequence, stepsOf, traceEvents, traceNames } from "../__tests__/traces";
 import { activitySummary, liveActivity } from "./format";
 import { presentStep } from "./steps";
-import { finalText, type ActivitySegment, type Transcript } from "./transcript";
+import type { LiveFrame } from "./protocol";
+import {
+  finalText,
+  reduceTranscript,
+  type ActivitySegment,
+  type Transcript,
+  type Update,
+} from "./transcript";
 
 const cwd = "/workspace/acme-web";
 const turnOf = (transcript: Transcript) => transcript.turns.t1!;
@@ -204,5 +211,82 @@ describe("permissions", () => {
       ]),
     );
     expect(transcript.permissions).toEqual([]);
+  });
+});
+
+const live = (kind: LiveFrame["kind"], offset: number, payload: unknown) =>
+  ({
+    type: "live",
+    sessionId: "s1",
+    turnId: "t1",
+    kind,
+    offset,
+    payload,
+    createdAt: "2026-01-01T00:00:01Z",
+  }) as LiveFrame;
+
+const written = (text: string, segmentId: string) => ({ segmentId, ...chunk(text) });
+
+const reduce = (updates: Update[], from = reduceAll(sequence([["acp/turn.started", {}]]))) =>
+  updates.reduce<Transcript>(reduceTranscript, from);
+
+const output = (field: string, data: string) => ({
+  toolCallId: "a",
+  _meta: { [field]: { data } },
+});
+
+describe("streamed segments", () => {
+  test("a committed message replaces its streamed text in place", () => {
+    const streamed = reduce([
+      live("acp/agent.message.chunk", 0, written("ストリー", "a")),
+      live("acp/agent.message.chunk", 4, written("ミング", "a")),
+    ]);
+    expect(turnOf(streamed).segments).toMatchObject([{ id: "a", text: "ストリーミング" }]);
+    const committed = reduce(
+      sequence([["acp/agent.message", written("ストリーミング描画", "a")]], { first: 5 }),
+      streamed,
+    );
+    expect(turnOf(committed).segments).toMatchObject([{ id: "a", text: "ストリーミング描画" }]);
+    const late = [live("acp/agent.message.chunk", 4, written("ミング", "a"))];
+    expect(reduce(late, committed)).toBe(committed);
+  });
+
+  test("a committed thought keeps its step and start", () => {
+    const streamed = reduce([live("acp/agent.thought.chunk", 0, written("plan", "a"))]);
+    const thought = { ...written("planned", "a"), startedAt: "2026-01-01T00:00:01Z" };
+    const committed = sequence([["acp/agent.thought", thought]], { first: 50 });
+    for (const from of [streamed, undefined]) {
+      expect(stepsOf(reduce(committed, from))).toMatchObject([
+        { id: "a", text: "planned", startedAt: "2026-01-01T00:00:01Z" },
+      ]);
+    }
+  });
+
+  test("overlapping and disconnected chunks never repeat or misplace text", () => {
+    const transcript = reduce([
+      live("acp/agent.message.chunk", 3, written("lost", "a")),
+      live("acp/agent.message.chunk", 0, written("one two", "a")),
+      live("acp/agent.message.chunk", 4, written("two three", "a")),
+      live("acp/agent.message.chunk", 40, written("lost", "a")),
+    ]);
+    expect(turnOf(transcript).segments).toMatchObject([{ text: "one two three" }]);
+  });
+
+  test("terminal output streams into its step and settles to the snapshot", () => {
+    const called = reduceAll(sequence([["acp/tool.call", { toolCallId: "a", title: "make" }]]));
+    const streamed = reduce(
+      [
+        live("acp/tool.update", 0, output("terminal_output_delta", "1\n")),
+        live("acp/tool.update", 2, output("terminal_output_delta", "2\n")),
+        live("acp/tool.update", 0, output("terminal_output_delta", "1\n2\n")),
+      ],
+      called,
+    );
+    expect(stepsOf(streamed)).toMatchObject([{ title: "make", terminalOutput: "1\n2\n" }]);
+    const settled = reduce(
+      sequence([["acp/tool.update", output("terminal_output", "1\n2\n3\n")]], { first: 9 }),
+      streamed,
+    );
+    expect(stepsOf(settled)).toMatchObject([{ terminalOutput: "1\n2\n3\n" }]);
   });
 });

@@ -1,8 +1,10 @@
 package server
 
 import (
+	"slices"
 	"sync"
 
+	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/store"
 )
 
@@ -26,22 +28,22 @@ func NewHub() *Hub {
 type client struct {
 	mu       sync.Mutex
 	limit    int
-	events   []store.Event
+	queue    []any
+	streamed int
+	results  int
 	lagging  bool
-	frames   []any
 	overrun  bool
 	incoming chan struct{}
 }
 
 type delivery struct {
-	events  []store.Event
+	queue   []any
 	lagging bool
-	frames  []any
 	overrun bool
 }
 
-func (h *Hub) join() *client {
-	c := &client{limit: h.eventBuffer, lagging: true, incoming: make(chan struct{}, 1)}
+func (h *Hub) join(behind bool) *client {
+	c := &client{limit: h.eventBuffer, lagging: behind, incoming: make(chan struct{}, 1)}
 	c.incoming <- struct{}{}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -61,6 +63,10 @@ func (h *Hub) PublishEvents(events []store.Event) {
 	h.each(func(c *client) { c.offerEvents(events) })
 }
 
+func (h *Hub) PublishLive(frame acp.LiveFrame) {
+	h.each(func(c *client) { c.offerLive(frame) })
+}
+
 func (h *Hub) PublishFrame(frame any) {
 	h.each(func(c *client) { c.offerFrame(frame) })
 }
@@ -76,24 +82,46 @@ func (h *Hub) each(offer func(*client)) {
 func (c *client) offerEvents(events []store.Event) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.stream(events, len(events))
+}
+
+func (c *client) offerLive(frame acp.LiveFrame) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stream(frame, 1)
+}
+
+func (c *client) stream(item any, size int) {
 	if c.lagging {
 		return
 	}
-	if len(c.events)+len(events) > c.limit {
-		c.events, c.lagging = nil, true
+	if c.streamed+size > c.limit {
+		c.queue = slices.DeleteFunc(c.queue, isStreamed)
+		c.streamed, c.lagging = 0, true
 	} else {
-		c.events = append(c.events, events...)
+		c.queue = append(c.queue, item)
+		c.streamed += size
 	}
 	c.wake()
+}
+
+func isStreamed(item any) bool {
+	switch item.(type) {
+	case []store.Event, acp.LiveFrame:
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *client) offerFrame(frame any) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if len(c.frames) >= clientFrameBuffer {
+	if c.results >= clientFrameBuffer {
 		c.overrun = true
 	} else {
-		c.frames = append(c.frames, frame)
+		c.queue = append(c.queue, frame)
+		c.results++
 	}
 	c.wake()
 }
@@ -108,7 +136,7 @@ func (c *client) wake() {
 func (c *client) take() delivery {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	taken := delivery{events: c.events, lagging: c.lagging, frames: c.frames, overrun: c.overrun}
-	c.events, c.lagging, c.frames = nil, false, nil
+	taken := delivery{queue: c.queue, lagging: c.lagging, overrun: c.overrun}
+	c.queue, c.streamed, c.results, c.lagging = nil, 0, 0, false
 	return taken
 }

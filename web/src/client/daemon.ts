@@ -1,13 +1,19 @@
-import type { DaemonEvent, QueryResults, ServerFrame, Session } from "../state/protocol";
+import type { DaemonEvent, LiveFrame, QueryResults, ServerFrame, Session } from "../state/protocol";
 import {
+  abandonTranscript,
   applyBootstrap,
+  applyEarlier,
   applyEvent,
+  applyLive,
+  applyTranscript,
+  awaitTranscript,
   initialState,
   withTarget,
   withValue,
   type State,
   type Unsaved,
 } from "../state/reducer";
+import { parseRoute } from "./route";
 import { WriteBehind } from "./write-behind";
 
 const frameInterval = 16;
@@ -19,6 +25,10 @@ type Waiter<T> = { resolve: (value: T) => void; reject: (reason: Error) => void 
 
 export function socketUrl(since: number, page: string): string {
   const url = new URL(`./ws?since=${since}`, page);
+  const sessionId = since === 0 ? parseRoute(new URL(page).hash) : null;
+  if (sessionId !== null) {
+    url.searchParams.set("session", sessionId);
+  }
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   return url.href;
 }
@@ -42,10 +52,11 @@ async function post(type: string, payload: unknown, requestId: string): Promise<
 export class DaemonClient {
   #state = initialState;
   readonly #listeners = new Set<() => void>();
-  #incoming: DaemonEvent[] = [];
+  #incoming: (DaemonEvent | LiveFrame)[] = [];
   #flushTimer: ReturnType<typeof setTimeout> | undefined;
   #retryDelay = shortestRetry;
   readonly #queries = new Map<string, Waiter<unknown>>();
+  readonly #loading = new Map<string, Promise<void>>();
   readonly #creations = new Map<string, Waiter<Session>>();
   readonly #drafts = new WriteBehind(
     (key, payload) => post("draft.save", { key, payload }, crypto.randomUUID()),
@@ -103,6 +114,49 @@ export class DaemonClient {
 
   createSession(payload: unknown): Promise<Session> {
     return this.#request(this.#creations, "session.create", payload);
+  }
+
+  ensureTranscript(sessionId: string): Promise<void> {
+    if (this.#state.transcripts[sessionId]?.loaded) {
+      return Promise.resolve();
+    }
+    return this.#loadOnce(sessionId, async () => {
+      this.#flush();
+      this.#update(awaitTranscript(this.#state, sessionId));
+      try {
+        const page = await this.query("session.transcript", { sessionId });
+        this.#update(applyTranscript(this.#state, page));
+      } catch (error) {
+        this.#update(abandonTranscript(this.#state, sessionId));
+        this.report(error);
+      }
+    });
+  }
+
+  loadEarlierTranscript(sessionId: string): Promise<void> {
+    const transcript = this.#state.transcripts[sessionId];
+    if (!transcript?.hasEarlier) {
+      return Promise.resolve();
+    }
+    const { beforeSeq } = transcript;
+    return this.#loadOnce(sessionId, async () => {
+      try {
+        const page = await this.query("session.transcript", { sessionId, beforeSeq });
+        this.#update(applyEarlier(this.#state, beforeSeq, page));
+      } catch (error) {
+        this.report(error);
+      }
+    });
+  }
+
+  #loadOnce(sessionId: string, load: () => Promise<void>): Promise<void> {
+    const pending = this.#loading.get(sessionId);
+    if (pending) {
+      return pending;
+    }
+    const loading = load().finally(() => this.#loading.delete(sessionId));
+    this.#loading.set(sessionId, loading);
+    return loading;
   }
 
   async probe(target: string): Promise<void> {
@@ -178,10 +232,16 @@ export class DaemonClient {
         this.#preferences.retry();
         return;
       case "event":
-        this.#incoming.push(frame.event);
-        this.#flushTimer ??= setTimeout(() => this.#flush(), frameInterval);
+        this.#enqueue([frame.event]);
+        return;
+      case "events":
+        this.#enqueue(frame.events);
+        return;
+      case "live":
+        this.#enqueue([frame]);
         return;
       case "query.result": {
+        this.#flush();
         const waiter = this.#queries.get(frame.requestId);
         this.#queries.delete(frame.requestId);
         if (frame.error) {
@@ -193,19 +253,25 @@ export class DaemonClient {
     }
   }
 
+  #enqueue(updates: (DaemonEvent | LiveFrame)[]): void {
+    this.#incoming.push(...updates);
+    this.#flushTimer ??= setTimeout(() => this.#flush(), frameInterval);
+  }
+
   #flush(): void {
     clearTimeout(this.#flushTimer);
     this.#flushTimer = undefined;
-    const events = this.#incoming;
+    const updates = this.#incoming;
     this.#incoming = [];
     let state = this.#state;
-    for (const event of events) {
-      state = applyEvent(state, event, this.#unsaved);
+    for (const update of updates) {
+      state =
+        "type" in update ? applyLive(state, update) : applyEvent(state, update, this.#unsaved);
     }
     this.#update(state);
-    for (const event of events) {
-      if (event.kind === "session/created") {
-        const { requestId, session } = event.payload;
+    for (const update of updates) {
+      if (update.kind === "session/created") {
+        const { requestId, session } = update.payload;
         this.#creations.get(requestId)?.resolve(session);
         this.#creations.delete(requestId);
       }

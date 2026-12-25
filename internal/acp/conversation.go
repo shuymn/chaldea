@@ -51,6 +51,7 @@ type conversation struct {
 	choosing    int
 	turn        *turn
 	permissions map[string]permission
+	live        liveBuffer
 }
 
 func (c *conversation) record(change func(*editor) error) error {
@@ -68,6 +69,9 @@ func (c *conversation) apply(ctx context.Context, requestID string, change func(
 func (c *conversation) prompt(ctx context.Context, requestID, text string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.flushDetached(); err != nil {
+		return err
+	}
 	t := &turn{id: rand.Text(), text: text, startedAt: time.Now(), sent: make(chan struct{}), done: make(chan struct{})}
 	applied, err := c.apply(ctx, requestID, func(e *editor) error {
 		if c.turn != nil {
@@ -160,8 +164,13 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 	payload["tools"] = t.tools.counts()
 	payload["lastToolTitle"] = t.tools.lastTitle
 	open := c.takePermissions()
+	streamed := c.live.all(c.id, t.id)
+	c.live = liveBuffer{}
 	inactive := false
 	err := c.record(func(e *editor) error {
+		if err := appendAll(e.tx, streamed); err != nil {
+			return err
+		}
 		inactive = e.session.Lifecycle != store.LifecycleActive
 		if err := e.cancelPermissions(open); err != nil {
 			return err
@@ -280,7 +289,9 @@ func (c *conversation) respond(ctx context.Context, requestID, permissionID, opt
 		if len(c.permissions) == 1 {
 			e.session.Status = c.runningStatus()
 		}
-		return e.resolvePermission(permissionID, p.turnID, selected)
+		return e.append(store.PermissionResolved, p.turnID, "", map[string]any{
+			"permissionId": permissionID, "outcome": selected, "status": e.session.Status,
+		})
 	})
 	if err != nil || !applied {
 		return err
@@ -437,6 +448,7 @@ func (c *conversation) release() {
 	} else {
 		c.link = nil
 	}
+	c.abandon()
 	c.mu.Unlock()
 	if l != nil {
 		l.agent.stop()
@@ -446,6 +458,7 @@ func (c *conversation) release() {
 func (c *conversation) shutdown() {
 	c.starting <- struct{}{}
 	c.mu.Lock()
+	c.abandon()
 	l := c.link
 	c.mu.Unlock()
 	if l != nil {

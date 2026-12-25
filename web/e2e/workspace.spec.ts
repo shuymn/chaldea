@@ -617,3 +617,151 @@ test("resumes the stream from the last event after a disconnect", async ({ daemo
     "after the disconnect",
   ]);
 });
+
+type Received = { type: string; [key: string]: unknown };
+
+function recordFrames(page: Page): Received[] {
+  const frames: Received[] = [];
+  page.on("websocket", (socket) =>
+    socket.on("framereceived", ({ payload }) => frames.push(JSON.parse(String(payload)))),
+  );
+  return frames;
+}
+
+const transcriptRequests = (page: Page): string[] => {
+  const requests: string[] = [];
+  page.on("request", (request) => {
+    const body = request.postData();
+    if (body?.includes('"session.transcript"')) {
+      requests.push(body);
+    }
+  });
+  return requests;
+};
+
+test("loads only the opened conversation and keeps it in memory", async ({
+  isolatedDaemon: daemon,
+  page,
+}) => {
+  await page.goto(daemon.url);
+  const log = page.getByRole("log");
+  const ids: Record<string, string> = {};
+  for (const text of ["first session", "second session", "newest session"]) {
+    await startSession(page, text);
+    await expect(log).toContainText(`echo: ${text}`);
+    ids[text] = (await row(page, text).getAttribute("data-session")) ?? "";
+  }
+  await prompt(page).fill("follow-up");
+  await prompt(page).press("Enter");
+  await expect(log).toContainText("echo: follow-up");
+  await expect(composer(page).getByRole("button", { name: "Send" })).toBeVisible();
+
+  const problems = await observeProblems(page);
+  const frames = recordFrames(page);
+  const requests = transcriptRequests(page);
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      if (document.querySelector(".sidebar")) {
+        document.documentElement.dataset.firstAnswers = String(
+          document.querySelectorAll(".answer").length,
+        );
+        observer.disconnect();
+      }
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto("about:blank");
+  await page.goto(`${daemon.url}#/sessions/${ids["newest session"]}`);
+  await expect(page.locator(".answer")).toHaveText(["echo: newest session", "echo: follow-up"]);
+  await expect(page.locator("html")).toHaveAttribute("data-first-answers", "2");
+  await page.waitForTimeout(300);
+  const [{ sessions: _sessions, ...bootstrap } = { type: "" }, ...later] = frames;
+  expect(bootstrap.type).toBe("bootstrap");
+  const received = JSON.stringify([bootstrap, later]);
+  expect(received).toContain(ids["newest session"]);
+  expect(received).not.toContain(ids["first session"]);
+  expect(received).not.toContain(ids["second session"]);
+  expect(requests).toEqual([]);
+
+  await row(page, "first session").click();
+  await expect(page.locator(".answer")).toHaveText(["echo: first session"]);
+  expect(requests).toHaveLength(1);
+  for (const [title, answers] of [
+    ["newest session", 2],
+    ["first session", 1],
+  ] as const) {
+    const rendered = await row(page, title)
+      .locator(".row-open")
+      .evaluate(async (button: HTMLButtonElement) => {
+        button.click();
+        await Promise.resolve();
+        return document.querySelectorAll(".answer").length;
+      });
+    expect(rendered).toBe(answers);
+  }
+  await page.goBack();
+  await expect(page.locator(".answer")).toHaveCount(2);
+  expect(requests).toHaveLength(1);
+  expect(problems).toEqual([]);
+});
+
+test("streams before a turn ends and settles without repeating", async ({ daemon, page }) => {
+  await page.goto(daemon.url);
+  const frames = recordFrames(page);
+  await startSession(page, "hold");
+  const answer = page.locator(".answer");
+  await expect(answer).toHaveText(["streamed before the end"]);
+  await expect(composer(page).getByRole("button", { name: "Stop" })).toBeVisible();
+
+  await page.reload();
+  await expect(answer).toHaveText(["streamed before the end"]);
+  await answer.evaluate((element) => element.setAttribute("data-kept", ""));
+  await composer(page).getByRole("button", { name: "Stop" }).click();
+  await expect(composer(page).getByRole("button", { name: "Send" })).toBeVisible();
+  await expect(answer).toHaveText(["streamed before the end"]);
+  await expect(answer).toHaveAttribute("data-kept", "");
+  expect(JSON.stringify(frames)).toContain('"acp/agent.message"');
+
+  await page.reload();
+  await expect(answer).toHaveText(["streamed before the end"]);
+});
+
+test("prepends earlier turns without moving the reader", async ({ daemon, page }) => {
+  await page.goto(daemon.url);
+  await startSession(page, "turn 1");
+  await expect(page.getByRole("log")).toContainText("echo: turn 1");
+  const sessionId = await row(page, "turn 1").getAttribute("data-session");
+  for (let turn = 2; turn <= 53; turn++) {
+    await expect
+      .poll(
+        async () =>
+          (
+            await page.request.post(`${daemon.url}api/commands`, {
+              headers: { Origin: daemon.origin },
+              data: {
+                requestId: `earlier-${turn}`,
+                type: "session.prompt",
+                payload: { sessionId, text: `turn ${turn}` },
+              },
+            })
+          ).status(),
+        { intervals: [5] },
+      )
+      .toBe(202);
+  }
+  await expect(page.locator(".answer")).toHaveCount(53);
+
+  await page.reload();
+  await expect(page.locator(".answer")).toHaveCount(50);
+  const earlier = page.getByRole("button", { name: "Load earlier turns" });
+  await earlier.scrollIntoViewIfNeeded();
+  const reading = page.locator('.turn:has-text("turn 4")').first();
+  const before = await box(reading);
+  await earlier.click();
+  await expect(page.locator(".answer")).toHaveCount(53);
+  await expect(page.locator(".user-bubble").first()).toHaveText("turn 1");
+  await expect(earlier).toHaveCount(0);
+  const kept = page.locator(".turn").nth(3);
+  await expect(kept).toContainText("echo: turn 4");
+  expect(Math.abs((await box(kept)).y - before.y)).toBeLessThanOrEqual(1);
+});

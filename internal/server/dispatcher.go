@@ -103,6 +103,16 @@ func (d *Dispatcher) dispatch(ctx context.Context, command Command) error {
 		return decoded(command, func(p sessionPayload) error {
 			return d.manager.MarkRead(ctx, command.RequestID, p.SessionID)
 		})
+	case "session.transcript":
+		return decoded(command, func(p struct {
+			SessionID string `json:"sessionId"`
+			BeforeSeq int64  `json:"beforeSeq"`
+			Limit     int    `json:"limit"`
+		}) error {
+			return d.query(command, localHost.ID, func(ctx context.Context) (any, error) {
+				return d.manager.Transcript(ctx, p.SessionID, p.BeforeSeq, p.Limit)
+			})
+		})
 	case "permission.respond":
 		return decoded(command, func(p struct {
 			SessionID    string `json:"sessionId"`

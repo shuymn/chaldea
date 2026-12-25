@@ -133,6 +133,9 @@ describe("agent columns", () => {
 });
 
 test("socket addresses stay relative to the page", () => {
+  expect(socketUrl(0, "http://127.0.0.1:80/_cap_00/#/sessions/a%2Fb")).toBe(
+    "ws://127.0.0.1/_cap_00/ws?since=0&session=a%2Fb",
+  );
   expect(socketUrl(7, "http://127.0.0.1:80/_cap_00/#/sessions/a")).toBe(
     "ws://127.0.0.1/_cap_00/ws?since=7",
   );

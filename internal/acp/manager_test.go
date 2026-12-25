@@ -26,13 +26,14 @@ type fixture struct {
 	dataDir string
 	journal string
 	events  chan store.Event
+	live    chan LiveFrame
 	id      string
 	pid     int
 }
 
 func openManager(t *testing.T, dataDir string) *fixture {
 	t.Helper()
-	f := &fixture{t: t, dataDir: dataDir, journal: filepath.Join(dataDir, "journal"), events: make(chan store.Event, 64)}
+	f := &fixture{t: t, dataDir: dataDir, journal: filepath.Join(dataDir, "journal"), events: make(chan store.Event, 64), live: make(chan LiveFrame, 1024)}
 	st, err := store.Open(t.Context(), dataDir, func(committed []store.Event) {
 		for _, event := range committed {
 			f.events <- event
@@ -47,6 +48,8 @@ func openManager(t *testing.T, dataDir string) *fixture {
 		Targets: map[string]config.Target{"example": acptest.Target(t, f.journal, acptest.LoadUnsupported)},
 
 		ScratchDir: filepath.Join(dataDir, "scratch"),
+
+		PublishLive: func(frame LiveFrame) { f.live <- frame },
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -173,14 +176,18 @@ func TestArchiveStopsRunningTurnAndAgent(t *testing.T) {
 		grace  time.Duration
 		wait   store.Kind
 	}{
-		{"wait", time.Hour, store.AgentMessageChunk},
+		{"wait", time.Hour, ""},
 		{"permission", time.Hour, store.PermissionRequested},
 		{"ignore cancel", time.Millisecond, store.UserMessage},
 	} {
 		t.Run(tt.prompt, func(t *testing.T) {
 			f := openSession(t, tt.grace)
 			f.prompt("prompt", tt.prompt)
-			f.until(tt.wait)
+			if tt.wait == "" {
+				<-f.live
+			} else {
+				f.until(tt.wait)
+			}
 			if err := f.SetLifecycle(t.Context(), "archive", f.id, store.LifecycleArchived); err != nil {
 				t.Fatal(err)
 			}

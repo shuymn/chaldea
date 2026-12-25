@@ -82,8 +82,10 @@ export type TurnResult = {
   stopReason?: string;
   error?: string;
 };
-type ChunkPayload = {
+type TextPayload = {
+  segmentId?: string;
   messageId?: string | null;
+  startedAt?: string;
   content?: { type: string; text?: string } | null;
 };
 
@@ -92,8 +94,10 @@ type EventPayloads = {
   "session/updated": { session: Session; error?: string; contextReset?: boolean };
   "acp/turn.started": { requestId: string };
   "acp/user.message": { text: string };
-  "acp/agent.message.chunk": ChunkPayload;
-  "acp/agent.thought.chunk": ChunkPayload;
+  "acp/agent.message": TextPayload;
+  "acp/agent.thought": TextPayload;
+  "acp/agent.message.chunk": TextPayload;
+  "acp/agent.thought.chunk": TextPayload;
   "acp/tool.call": ToolPayload;
   "acp/tool.update": ToolPayload;
   "acp/plan.updated": { entries?: PlanEntry[] | null };
@@ -107,7 +111,7 @@ type EventPayloads = {
     toolCall: ToolPayload;
     options: PermissionOption[];
   };
-  "acp/permission.resolved": { permissionId: string };
+  "acp/permission.resolved": { permissionId: string; status?: Status };
   "acp/config.updated": SessionConfig & { error?: string };
   "acp/usage.updated": Usage;
   "acp/turn.completed": TurnResult;
@@ -130,6 +134,27 @@ export type DaemonEvent = {
   };
 }[keyof EventPayloads];
 
+type LiveKind = "acp/agent.message.chunk" | "acp/agent.thought.chunk" | "acp/tool.update";
+export type LiveFrame = {
+  [Kind in LiveKind]: {
+    type: "live";
+    sessionId: string;
+    turnId: string;
+    kind: Kind;
+    offset?: number;
+    payload: EventPayloads[Kind];
+    createdAt: string;
+  };
+}[LiveKind];
+export type TranscriptPage = {
+  sessionId: string;
+  seq: number;
+  events: DaemonEvent[];
+  live: LiveFrame[];
+  hasEarlier: boolean;
+  beforeSeq: number;
+};
+
 export type Host = { id: string; name: string };
 export type BootstrapFrame = {
   type: "bootstrap";
@@ -140,8 +165,10 @@ export type BootstrapFrame = {
   targets: TargetInfo[];
   hosts: Host[];
   scratchDir: string;
+  initialTranscript?: TranscriptPage;
 };
 export type EventFrame = { type: "event"; event: DaemonEvent };
+export type EventsFrame = { type: "events"; events: DaemonEvent[] };
 export type QueryResultFrame = {
   type: "query.result";
   requestId: string;
@@ -149,13 +176,14 @@ export type QueryResultFrame = {
   data: unknown;
   error?: string;
 };
-export type ServerFrame = BootstrapFrame | EventFrame | QueryResultFrame;
+export type ServerFrame = BootstrapFrame | EventFrame | EventsFrame | LiveFrame | QueryResultFrame;
 
 export type Repository = { path: string; name: string };
 export type Worktree = { path: string; branch: string; isMain: boolean };
 export type QueryResults = {
   "discovery.repos": { repositories: Repository[] };
   "discovery.worktrees": { worktrees: Worktree[] };
+  "session.transcript": TranscriptPage;
   "search.query": { sessionIds: string[] };
   "target.probe": TargetInfo;
 };

@@ -1,5 +1,13 @@
 import type { ComposerActions } from "@earendil-works/elanor-react";
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import type { Session } from "../state/protocol";
@@ -175,13 +183,60 @@ function SessionComposer(props: {
   );
 }
 
+function useStableReading(viewport: RefObject<HTMLElement | null>, first: string | undefined) {
+  const anchor = useRef<{ turnId: string; top: number }>(null);
+  useLayoutEffect(() => {
+    const scroller = viewport.current;
+    const topOf = (turnId: string) =>
+      scroller?.querySelector<HTMLElement>(`[data-turn="${CSS.escape(turnId)}"]`)?.offsetTop;
+    const previous = anchor.current;
+    const moved = previous && topOf(previous.turnId);
+    if (
+      scroller &&
+      previous &&
+      previous.turnId !== first &&
+      moved !== undefined &&
+      moved !== null
+    ) {
+      scroller.scrollBy({ top: moved - previous.top, behavior: "instant" });
+    }
+    const top = first === undefined ? undefined : topOf(first);
+    anchor.current = first === undefined || top === undefined ? null : { turnId: first, top };
+  }, [viewport, first]);
+}
+
+function EarlierTurns({ sessionId }: { sessionId: string }) {
+  const daemon = useDaemon();
+  const [loading, setLoading] = useState(false);
+  const load = async () => {
+    setLoading(true);
+    await daemon.loadEarlierTranscript(sessionId);
+    setLoading(false);
+  };
+  return (
+    <button type="button" className="earlier-turns" disabled={loading} onClick={() => void load()}>
+      Load earlier turns
+    </button>
+  );
+}
+
 export function Conversation({ session }: { session: Session }) {
   const daemon = useDaemon();
   const order = useDaemonState((state) => state.transcripts[session.id]?.order ?? noTurns);
+  const loaded = useDaemonState((state) => state.transcripts[session.id]?.loaded ?? false);
+  const hasEarlier = useDaemonState((state) => state.transcripts[session.id]?.hasEarlier ?? false);
+  const connected = useDaemonState((state) => state.connection === "open");
   const viewport = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerActions>(null);
   useStickToEnd(viewport, column);
+  useStableReading(viewport, order[0]);
+
+  useEffect(() => {
+    if (connected && !loaded) {
+      void daemon.ensureTranscript(session.id);
+    }
+  }, [daemon, connected, loaded, session.id]);
 
   const quote = useCallback((text: string) => {
     const quoted = text.replace(/^/gm, "> ");
@@ -203,7 +258,14 @@ export function Conversation({ session }: { session: Session }) {
         viewportClassName="conversation-viewport"
         viewportRef={viewport}
       >
-        <div className="reading-column" ref={column} role="log" aria-label="Conversation">
+        <div
+          className="reading-column"
+          ref={column}
+          role="log"
+          aria-label="Conversation"
+          aria-busy={!loaded}
+        >
+          {hasEarlier && <EarlierTurns sessionId={session.id} />}
           {order.map((turnId) => (
             <TurnView
               key={turnId}

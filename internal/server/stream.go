@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -33,7 +34,7 @@ var localHost = Host{ID: "", Name: "Local"}
 type Stream struct {
 	Hub        *Hub
 	Store      *store.Store
-	Targets    func() []acp.TargetInfo
+	Manager    *acp.Manager
 	ScratchDir string
 
 	heartbeat time.Duration
@@ -45,11 +46,12 @@ type bootstrapFrame struct {
 	Hosts      []Host           `json:"hosts"`
 	ScratchDir string           `json:"scratchDir"`
 	store.Snapshot
+	InitialTranscript *acp.Transcript `json:"initialTranscript,omitempty"`
 }
 
-type eventFrame struct {
-	Type  string      `json:"type"`
-	Event store.Event `json:"event"`
+type eventsFrame struct {
+	Type   string        `json:"type"`
+	Events []store.Event `json:"events"`
 }
 
 func (s *Stream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -67,9 +69,9 @@ func (s *Stream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	go s.beat(ctx, cancel, socket)
 
-	c := s.Hub.join()
+	c := s.Hub.join(since > 0)
 	defer s.Hub.leave(c)
-	switch err := s.pump(ctx, socket, c, since); {
+	switch err := s.pump(ctx, socket, c, since, r.URL.Query().Get("session")); {
 	case err == nil:
 		socket.Close(websocket.StatusGoingAway, "daemon stopped")
 	case errors.Is(err, errOverrun):
@@ -108,23 +110,31 @@ func (s *Stream) beat(ctx context.Context, disconnect context.CancelFunc, socket
 	}
 }
 
-func (s *Stream) pump(ctx context.Context, socket *websocket.Conn, c *client, since int64) error {
+func (s *Stream) pump(ctx context.Context, socket *websocket.Conn, c *client, since int64, sessionID string) error {
 	snapshot, err := s.Store.Snapshot(ctx)
 	if err != nil {
 		return err
 	}
-	if err := send(ctx, socket, bootstrapFrame{
+	last := since
+	if since == 0 || since > snapshot.Seq {
+		last = snapshot.Seq
+	}
+	bootstrap := bootstrapFrame{
 		Type:       "bootstrap",
 		Snapshot:   snapshot,
-		Targets:    s.Targets(),
+		Targets:    s.Manager.Targets(),
 		Hosts:      []Host{localHost},
 		ScratchDir: s.ScratchDir,
-	}); err != nil {
-		return err
 	}
-	last := since
-	if last > snapshot.Seq {
-		last = 0
+	if slices.ContainsFunc(snapshot.Sessions, func(session store.Session) bool { return session.ID == sessionID }) {
+		transcript, err := s.Manager.Transcript(ctx, sessionID, 0, 0)
+		if err != nil {
+			return err
+		}
+		bootstrap.InitialTranscript = &transcript
+	}
+	if err := send(ctx, socket, bootstrap); err != nil {
+		return err
 	}
 
 	for {
@@ -140,12 +150,15 @@ func (s *Stream) pump(ctx context.Context, socket *websocket.Conn, c *client, si
 			if last, err = s.replay(ctx, socket, last); err != nil {
 				return err
 			}
+			s.Manager.DeliverLive(c.offerLive)
 		}
-		if last, err = sendEvents(ctx, socket, pending.events, last); err != nil {
-			return err
-		}
-		for _, frame := range pending.frames {
-			if err := send(ctx, socket, frame); err != nil {
+		for _, item := range pending.queue {
+			if events, ok := item.([]store.Event); ok {
+				last, err = sendEvents(ctx, socket, events, last)
+			} else {
+				err = send(ctx, socket, item)
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -168,16 +181,14 @@ func (s *Stream) replay(ctx context.Context, socket *websocket.Conn, last int64)
 }
 
 func sendEvents(ctx context.Context, socket *websocket.Conn, events []store.Event, last int64) (int64, error) {
-	for _, event := range events {
-		if event.Seq <= last {
-			continue
-		}
-		if err := send(ctx, socket, eventFrame{Type: "event", Event: event}); err != nil {
-			return last, err
-		}
-		last = event.Seq
+	missed := slices.IndexFunc(events, func(event store.Event) bool { return event.Seq > last })
+	if missed < 0 {
+		return last, nil
 	}
-	return last, nil
+	if err := send(ctx, socket, eventsFrame{Type: "events", Events: events[missed:]}); err != nil {
+		return last, err
+	}
+	return events[len(events)-1].Seq, nil
 }
 
 func send(ctx context.Context, socket *websocket.Conn, frame any) error {

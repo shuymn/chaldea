@@ -22,6 +22,9 @@ const (
 
 	tracePrefix = "trace "
 
+	BurstChunks = 300
+	BurstDeltas = 50
+
 	MinimalEnv = "CHALDEA_FAKE_ACP_MINIMAL"
 )
 
@@ -301,6 +304,8 @@ func (a *agent) prompt(m Message) error {
 				}
 			}
 		}
+	case text == "burst":
+		err = a.burst()
 	case text == "crash":
 		return fmt.Errorf("simulated crash")
 	default:
@@ -346,6 +351,25 @@ func (a *agent) tour() error {
 		}
 	}
 	return nil
+}
+
+func (a *agent) burst() error {
+	if err := a.update("tool_call", object{"toolCallId": "run-1", "title": "make", "kind": "execute", "status": "in_progress"}); err != nil {
+		return err
+	}
+	for i := range BurstChunks {
+		if err := a.say(fmt.Sprintf("word%03d ", i)); err != nil {
+			return err
+		}
+		if i%(BurstChunks/BurstDeltas) != 0 {
+			continue
+		}
+		delta := object{"terminal_output_delta": object{"terminal_id": "run-1", "data": fmt.Sprintf("line %d\n", i)}}
+		if err := a.update("tool_call_update", object{"toolCallId": "run-1", "_meta": delta}); err != nil {
+			return err
+		}
+	}
+	return a.update("tool_call_update", object{"toolCallId": "run-1", "status": "completed", "_meta": object{"terminal_exit": object{"exit_code": 0}}})
 }
 
 func (a *agent) request(method string, params any) (Message, error) {

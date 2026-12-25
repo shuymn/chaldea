@@ -37,6 +37,8 @@ type Options struct {
 	Targets    map[string]config.Target
 	MCPServers []json.RawMessage
 	ScratchDir string
+
+	PublishLive func(LiveFrame)
 }
 
 type TargetInfo struct {
@@ -267,6 +269,46 @@ func (m *Manager) conversation(id string) *conversation {
 		m.conversations[id] = c
 	}
 	return c
+}
+
+type Transcript struct {
+	store.TranscriptPage
+	Live []LiveFrame `json:"live"`
+}
+
+func (m *Manager) Transcript(ctx context.Context, sessionID string, beforeSeq int64, maxTurns int) (Transcript, error) {
+	c, err := m.existing(ctx, sessionID)
+	if err != nil {
+		return Transcript{}, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	page, err := m.Store.SessionTranscript(ctx, sessionID, beforeSeq, maxTurns)
+	if err != nil || beforeSeq > 0 {
+		return Transcript{TranscriptPage: page, Live: []LiveFrame{}}, err
+	}
+	live, err := c.liveSnapshot()
+	return Transcript{TranscriptPage: page, Live: live}, err
+}
+
+func (m *Manager) LiveSnapshot(sessionID string) []LiveFrame {
+	frames := []LiveFrame{}
+	m.mu.Lock()
+	c := m.conversations[sessionID]
+	m.mu.Unlock()
+	if c != nil {
+		c.deliverLive(func(frame LiveFrame) { frames = append(frames, frame) })
+	}
+	return frames
+}
+
+func (m *Manager) DeliverLive(deliver func(LiveFrame)) {
+	m.mu.Lock()
+	conversations := slices.Collect(maps.Values(m.conversations))
+	m.mu.Unlock()
+	for _, c := range conversations {
+		c.deliverLive(deliver)
+	}
 }
 
 func (m *Manager) existing(ctx context.Context, id string) (*conversation, error) {

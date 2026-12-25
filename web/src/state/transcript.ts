@@ -1,5 +1,12 @@
-import type { DaemonEvent, PermissionOption, PlanEntry, TurnResult } from "./protocol";
-import { mergeTool, type Step, type ToolStep } from "./steps";
+import type {
+  DaemonEvent,
+  LiveFrame,
+  PermissionOption,
+  PlanEntry,
+  TranscriptPage,
+  TurnResult,
+} from "./protocol";
+import { mergeTool, spliceText, type Step, type ThoughtStep, type ToolStep } from "./steps";
 
 export type ActivitySegment = {
   type: "activity";
@@ -43,40 +50,58 @@ export type Transcript = {
   turns: Readonly<Record<string, Turn>>;
   permissions: readonly PendingPermission[];
   notices: ReadonlySet<string>;
+  loaded: boolean;
+  seq: number;
+  hasEarlier: boolean;
+  beforeSeq: number;
 };
 
-type EventOf<Kind extends DaemonEvent["kind"]> = Extract<DaemonEvent, { kind: Kind }>;
+export type Update = DaemonEvent | LiveFrame;
+type EventOf<Kind extends DaemonEvent["kind"]> = Extract<Update, { kind: Kind }>;
+type TextKind = "message" | "thought";
+type TextUpdate = EventOf<
+  "acp/agent.message" | "acp/agent.message.chunk" | "acp/agent.thought" | "acp/agent.thought.chunk"
+>;
 
 export const emptyTranscript: Transcript = {
   order: [],
   turns: {},
   permissions: [],
   notices: new Set(),
+  loaded: false,
+  seq: 0,
+  hasEarlier: false,
+  beforeSeq: 0,
 };
 
-export function runningTurn(transcript: Transcript | undefined): Turn | undefined {
-  const last = transcript?.order.at(-1);
-  const turn = last === undefined ? undefined : transcript?.turns[last];
-  return turn?.phase === "running" ? turn : undefined;
+const isLive = (update: Update): update is LiveFrame => "type" in update;
+
+function markOf(update: Update): string {
+  if (!isLive(update)) {
+    return String(update.seq);
+  }
+  return update.kind === "acp/tool.update"
+    ? `${update.payload.toolCallId}:${update.createdAt}`
+    : (update.payload.segmentId ?? update.createdAt);
 }
 
 export function finalText(turn: Turn): string {
   return turn.segments.findLast((segment) => segment.type === "message")?.text ?? "";
 }
 
-function turnKey(transcript: Transcript, event: DaemonEvent): string {
+function turnKey(transcript: Transcript, event: Update): string {
   if (event.turnId !== "") {
     return event.turnId;
   }
   const last = transcript.order.at(-1);
   return last !== undefined && transcript.turns[last]?.phase === "detached"
     ? last
-    : `detached:${event.seq}`;
+    : `detached:${markOf(event)}`;
 }
 
 function changeTurn(
   transcript: Transcript,
-  event: DaemonEvent,
+  event: Update,
   change: (turn: Turn) => Turn,
 ): Transcript {
   const id = turnKey(transcript, event);
@@ -92,23 +117,27 @@ function changeTurn(
     plan: [],
     result: {},
   };
-  return {
-    ...transcript,
-    order: existing ? transcript.order : [...transcript.order, id],
-    turns: { ...transcript.turns, [id]: change(turn) },
-  };
+  const changed = change(turn);
+  return changed === existing
+    ? transcript
+    : {
+        ...transcript,
+        order: existing ? transcript.order : [...transcript.order, id],
+        turns: { ...transcript.turns, [id]: changed },
+      };
 }
 
 function changeActivity(
   turn: Turn,
-  { seq, createdAt }: DaemonEvent,
+  event: Update,
   change: (activity: ActivitySegment) => Partial<ActivitySegment>,
 ): Turn {
   const last = turn.segments.at(-1);
   const open = last?.type === "activity" ? last : undefined;
+  const { createdAt } = event;
   const activity = open ?? {
     type: "activity",
-    id: `activity:${seq}`,
+    id: `activity:${markOf(event)}`,
     startedAt: createdAt,
     endedAt: createdAt,
     steps: [],
@@ -123,7 +152,7 @@ function changeActivity(
   };
 }
 
-function appendMessage(turn: Turn, messageId: string, text: string, seq: number): Turn {
+function appendMessage(turn: Turn, messageId: string, text: string, mark: string): Turn {
   const last = turn.segments.at(-1);
   if (
     last?.type === "message" &&
@@ -137,34 +166,118 @@ function appendMessage(turn: Turn, messageId: string, text: string, seq: number)
     return { ...turn, segments: [...turn.segments.slice(0, -1), joined] };
   }
   const taken = turn.segments.some(({ id }) => id === messageId);
-  const id = messageId === "" || taken ? `msg:${seq}` : messageId;
+  const id = messageId === "" || taken ? `msg:${mark}` : messageId;
   return { ...turn, segments: [...turn.segments, { type: "message", id, messageId, text }] };
 }
 
-function appendThought(turn: Turn, event: EventOf<"acp/agent.thought.chunk">): Turn {
-  const text = event.payload.content?.text ?? "";
+function appendThought(turn: Turn, event: TextUpdate, text: string): Turn {
+  if (!continuesThought(turn)) {
+    return openSegment(turn, "thought", `thought:${markOf(event)}`, event, text);
+  }
   const messageId = event.payload.messageId ?? "";
-  const { createdAt: endedAt, seq } = event;
-  return changeActivity(turn, event, ({ steps }) => {
-    const last = steps.at(-1);
-    if (last?.type !== "thought") {
-      const thought = { type: "thought" as const, id: `thought:${seq}`, messageId, text };
-      return { steps: [...steps, { ...thought, startedAt: endedAt, endedAt }] };
-    }
-    const separator = messageId === last.messageId ? "" : "\n\n";
-    const joined = { ...last, messageId, text: last.text + separator + text, endedAt };
-    return { steps: [...steps.slice(0, -1), joined] };
-  });
+  const { createdAt: endedAt } = event;
+  return changeActivity(turn, event, ({ steps }) => ({
+    steps: steps.map((step, index) => {
+      if (step.type !== "thought" || index < steps.length - 1) {
+        return step;
+      }
+      const separator = messageId === step.messageId ? "" : "\n\n";
+      return { ...step, messageId, text: step.text + separator + text, endedAt };
+    }),
+  }));
 }
 
-function isBlankThought(transcript: Transcript, event: EventOf<"acp/agent.thought.chunk">) {
-  const text = event.payload.content?.text;
-  if (typeof text !== "string") {
-    return true;
+function continuesThought(turn: Turn | undefined): boolean {
+  const last = turn?.segments.at(-1);
+  return last?.type === "activity" && last.steps.at(-1)?.type === "thought";
+}
+
+function writtenText(turn: Turn | undefined, id: string): string | undefined {
+  for (const segment of turn?.segments ?? []) {
+    if (segment.type === "message" && segment.id === id) {
+      return segment.text;
+    }
+    const thought =
+      segment.type === "activity"
+        ? segment.steps.find((step) => step.type === "thought" && step.id === id)
+        : undefined;
+    if (thought?.type === "thought") {
+      return thought.text;
+    }
   }
-  const last = transcript.turns[turnKey(transcript, event)]?.segments.at(-1);
-  const open = last?.type === "activity" && last.steps.at(-1)?.type === "thought";
-  return text === "" || (!open && text.trim() === "");
+  return undefined;
+}
+
+function rewriteText(turn: Turn, id: string, text: string, endedAt: string): Turn {
+  return {
+    ...turn,
+    segments: turn.segments.map((segment) => {
+      if (segment.type === "message") {
+        return segment.id === id ? { ...segment, text } : segment;
+      }
+      if (segment.type !== "activity" || !segment.steps.some((step) => step.id === id)) {
+        return segment;
+      }
+      const steps = segment.steps.map((step) =>
+        step.type === "thought" && step.id === id ? { ...step, text, endedAt } : step,
+      );
+      return { ...segment, endedAt, steps };
+    }),
+  };
+}
+
+function openSegment(
+  turn: Turn,
+  kind: TextKind,
+  id: string,
+  event: TextUpdate,
+  text: string,
+): Turn {
+  const messageId = event.payload.messageId ?? "";
+  if (kind === "message") {
+    return { ...turn, segments: [...turn.segments, { type: "message", id, messageId, text }] };
+  }
+  const { createdAt: endedAt } = event;
+  const startedAt = event.payload.startedAt ?? endedAt;
+  const thought: ThoughtStep = { type: "thought", id, messageId, text, startedAt, endedAt };
+  return changeActivity(turn, event, ({ steps, startedAt: opened }) => ({
+    startedAt: steps.length === 0 ? startedAt : opened,
+    steps: [...steps, thought],
+  }));
+}
+
+function writeText(transcript: Transcript, kind: TextKind, event: TextUpdate): Transcript {
+  const { content, segmentId, messageId } = event.payload;
+  const text = content?.text;
+  if (!text) {
+    return transcript;
+  }
+  const turn = transcript.turns[turnKey(transcript, event)];
+  if (segmentId === undefined) {
+    if (kind === "message") {
+      return changeTurn(transcript, event, (current) =>
+        appendMessage(current, messageId ?? "", text, markOf(event)),
+      );
+    }
+    return text.trim() === "" && !continuesThought(turn)
+      ? transcript
+      : changeTurn(transcript, event, (current) => appendThought(current, event, text));
+  }
+  const written = writtenText(turn, segmentId);
+  const offset = isLive(event) ? event.offset : undefined;
+  if (written === undefined) {
+    return offset
+      ? transcript
+      : changeTurn(transcript, event, (current) =>
+          openSegment(current, kind, segmentId, event, text),
+        );
+  }
+  const next = isLive(event) ? spliceText(written, text, offset) : text;
+  return next === written
+    ? transcript
+    : changeTurn(transcript, event, (current) =>
+        rewriteText(current, segmentId, next, event.createdAt),
+      );
 }
 
 function findTool(turn: Turn | undefined, id: string): ToolStep | undefined {
@@ -180,9 +293,12 @@ function findTool(turn: Turn | undefined, id: string): ToolStep | undefined {
   return undefined;
 }
 
+const offsetOf = (event: EventOf<"acp/tool.call" | "acp/tool.update">) =>
+  isLive(event) ? event.offset : undefined;
+
 function updateTool(turn: Turn, event: EventOf<"acp/tool.call" | "acp/tool.update">): Turn {
   const existing = findTool(turn, event.payload.toolCallId);
-  const merged = mergeTool(existing, event.payload, event.createdAt);
+  const merged = mergeTool(existing, event.payload, event.createdAt, offsetOf(event));
   if (!existing) {
     return changeActivity(turn, event, ({ steps }) => ({ steps: [...steps, merged] }));
   }
@@ -212,7 +328,10 @@ function updatePermissions(
         ...transcript,
         permissions: transcript.permissions.map((permission) =>
           concerns(permission)
-            ? { ...permission, toolCall: mergeTool(permission.toolCall, payload, createdAt) }
+            ? {
+                ...permission,
+                toolCall: mergeTool(permission.toolCall, payload, createdAt, offsetOf(event)),
+              }
             : permission,
         ),
       }
@@ -235,7 +354,7 @@ function appendNotice(transcript: Transcript, event: EventOf<"acp/notice">): Tra
   }
   const notice: NoticeSegment = {
     type: "notice",
-    id: `notice:${event.seq}`,
+    id: `notice:${markOf(event)}`,
     severity,
     title,
     ...(description ? { description } : {}),
@@ -261,7 +380,7 @@ function markContextReset(transcript: Transcript): Transcript {
   };
 }
 
-export function reduceTranscript(transcript: Transcript, event: DaemonEvent): Transcript {
+export function reduceTranscript(transcript: Transcript, event: Update): Transcript {
   switch (event.kind) {
     case "session/updated":
       return event.payload.contextReset ? markContextReset(transcript) : transcript;
@@ -269,19 +388,12 @@ export function reduceTranscript(transcript: Transcript, event: DaemonEvent): Tr
       return changeTurn(transcript, event, (turn) => turn);
     case "acp/user.message":
       return changeTurn(transcript, event, (turn) => ({ ...turn, userText: event.payload.text }));
-    case "acp/agent.message.chunk": {
-      const { content, messageId } = event.payload;
-      const text = content?.text;
-      return text
-        ? changeTurn(transcript, event, (turn) =>
-            appendMessage(turn, messageId ?? "", text, event.seq),
-          )
-        : transcript;
-    }
+    case "acp/agent.message":
+    case "acp/agent.message.chunk":
+      return writeText(transcript, "message", event);
+    case "acp/agent.thought":
     case "acp/agent.thought.chunk":
-      return isBlankThought(transcript, event)
-        ? transcript
-        : changeTurn(transcript, event, (turn) => appendThought(turn, event));
+      return writeText(transcript, "thought", event);
     case "acp/tool.call":
     case "acp/tool.update":
       return changeTurn(updatePermissions(transcript, event), event, (turn) =>
@@ -322,4 +434,26 @@ export function reduceTranscript(transcript: Transcript, event: DaemonEvent): Tr
     default:
       return transcript;
   }
+}
+
+export function hydrateTranscript(page: TranscriptPage, arrivals: readonly Update[]): Transcript {
+  const { events, live, seq, hasEarlier, beforeSeq } = page;
+  const later = arrivals.filter((update) => isLive(update) || update.seq > seq);
+  const transcript = [...events, ...live, ...later].reduce<Transcript>(
+    reduceTranscript,
+    emptyTranscript,
+  );
+  return { ...transcript, loaded: true, seq, hasEarlier, beforeSeq };
+}
+
+export function prependTranscript(transcript: Transcript, page: TranscriptPage): Transcript {
+  const earlier = page.events.reduce<Transcript>(reduceTranscript, emptyTranscript);
+  return {
+    ...transcript,
+    order: [...earlier.order.filter((id) => !transcript.turns[id]), ...transcript.order],
+    turns: { ...earlier.turns, ...transcript.turns },
+    notices: new Set([...earlier.notices, ...transcript.notices]),
+    hasEarlier: page.hasEarlier,
+    beforeSeq: page.beforeSeq,
+  };
 }

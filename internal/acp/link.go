@@ -202,6 +202,7 @@ func (l *link) lost() {
 		return
 	}
 	c.link = nil
+	c.abandon()
 	if c.turn != nil || len(c.permissions) == 0 {
 		return
 	}
@@ -252,26 +253,29 @@ func (l *link) update(raw json.RawMessage) error {
 	c := l.conversation
 	switch update.SessionUpdate {
 	case "agent_message_chunk":
-		return l.transcribeChunk(store.AgentMessageChunk, raw)
+		return l.streamChunk(store.AgentMessage, raw)
 	case "agent_thought_chunk":
-		return l.transcribeChunk(store.AgentThoughtChunk, raw)
+		return l.streamChunk(store.AgentThought, raw)
 	case "tool_call", "tool_call_update":
-		if c.turn != nil && !l.restoring {
+		if l.restoring {
+			return nil
+		}
+		if c.turn != nil {
 			c.turn.tools.observe(update.ToolCallID, update.Kind, update.Title)
 		}
 		kind := store.ToolCall
 		if update.SessionUpdate == "tool_call_update" {
 			kind = store.ToolUpdate
 		}
-		return l.transcribe(kind, update.Title, raw)
+		return c.tool(kind, update.ToolCallID, update.Title, raw)
 	case "plan", "plan_update", "plan_removed":
-		return l.transcribe(store.PlanUpdated, "", raw)
+		return l.transcribe(store.PlanUpdated, raw)
 	case "notice":
 		if strings.TrimSpace(update.Title) == "" {
 			slog.Warn("agent sent a notice without a title", "session", c.id)
 			return nil
 		}
-		return l.transcribe(store.NoticeReceived, "", raw)
+		return l.transcribe(store.NoticeReceived, raw)
 	case "config_option_update":
 		return l.reproject(projection{ConfigOptions: update.ConfigOptions})
 	case "current_mode_update":
@@ -301,9 +305,13 @@ func (c *conversation) turnID() string {
 	return c.turn.id
 }
 
-func (l *link) transcribeChunk(kind store.Kind, raw json.RawMessage) error {
+func (l *link) streamChunk(kind store.Kind, raw json.RawMessage) error {
+	if l.restoring {
+		return nil
+	}
 	var chunk struct {
-		Content struct {
+		MessageID string `json:"messageId"`
+		Content   struct {
 			Text *string `json:"text"`
 		} `json:"content"`
 	}
@@ -311,17 +319,15 @@ func (l *link) transcribeChunk(kind store.Kind, raw json.RawMessage) error {
 		slog.Warn("agent sent a chunk without text", "session", l.conversation.id, "error", err)
 		return nil
 	}
-	return l.transcribe(kind, "", raw)
+	return l.conversation.stream(kind, chunk.MessageID, *chunk.Content.Text)
 }
 
-func (l *link) transcribe(kind store.Kind, searchText string, payload json.RawMessage) error {
+func (l *link) transcribe(kind store.Kind, payload json.RawMessage) error {
 	if l.restoring {
 		return nil
 	}
 	c := l.conversation
-	return c.manager.Store.Update(context.Background(), func(tx *store.Tx) error {
-		return tx.Append(store.NewEvent{SessionID: c.id, TurnID: c.turnID(), Kind: kind, SearchText: searchText, Payload: payload})
-	})
+	return c.commitAll(store.NewEvent{SessionID: c.id, TurnID: c.turnID(), Kind: kind, Payload: payload})
 }
 
 func (l *link) request(peer *conn, id json.RawMessage, method string, params json.RawMessage) error {
@@ -355,6 +361,9 @@ func (l *link) request(peer *conn, id json.RawMessage, method string, params jso
 	}
 	p.turnID = c.turnID()
 	permissionID := rand.Text()
+	if err := c.commitAll(); err != nil {
+		return err
+	}
 	c.permissions[permissionID] = p
 	return c.record(func(e *editor) error {
 		e.session.Status = store.StatusApproval

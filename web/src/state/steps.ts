@@ -182,10 +182,16 @@ function newStep(id: string, startedAt: string): ToolStep {
   };
 }
 
+export function spliceText(text: string, chunk: string, offset = text.length): string {
+  const covered = offset + chunk.length <= text.length;
+  return covered || offset > text.length ? text : text.slice(0, offset) + chunk;
+}
+
 export function mergeTool(
   existing: ToolStep | undefined,
   payload: ToolPayload,
   createdAt: string,
+  offset?: number,
 ): ToolStep {
   const step = existing ?? newStep(payload.toolCallId, createdAt);
   const { _meta } = payload;
@@ -208,7 +214,7 @@ export function mergeTool(
       step.toolResponse,
     terminalOutput:
       terminalText(meta.terminal_output) ||
-      step.terminalOutput + terminalText(meta.terminal_output_delta),
+      spliceText(step.terminalOutput, terminalText(meta.terminal_output_delta), offset),
     exitCode:
       numberOf(fieldsOf(meta.terminal_exit).exit_code) ??
       numberOf(fieldsOf(payload.rawOutput).exit_code) ??

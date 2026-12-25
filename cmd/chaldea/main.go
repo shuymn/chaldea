@@ -111,6 +111,7 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 	runner := hostrunner.NewLocal(opts.dataDir, server.PreferredCommands(st))
 	manager, err := acp.NewManager(ctx, acp.Options{
 		Store: st, Targets: cfg.Targets, MCPServers: cfg.MCPServers, ScratchDir: runner.ScratchDir(),
+		PublishLive: hub.PublishLive,
 	})
 	if err != nil {
 		return err
@@ -141,7 +142,7 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 		Assets:   web.DistFS,
 		Widgets:  server.FileWidgets{Root: os.DirFS(filepath.Join(opts.dataDir, "widgets"))},
 		Commands: dispatcher,
-		Events:   &server.Stream{Hub: hub, Store: st, Targets: manager.Targets, ScratchDir: runner.ScratchDir()},
+		Events:   &server.Stream{Hub: hub, Store: st, Manager: manager, ScratchDir: runner.ScratchDir()},
 	}))
 	httpServer := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout}
 
