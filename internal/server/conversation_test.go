@@ -510,7 +510,7 @@ func TestCancel(t *testing.T) {
 
 func TestSlowClientResynchronizesFromStore(t *testing.T) {
 	const flood = 2000
-	d := startDaemon(t, daemonOptions{eventBuffer: 512})
+	d := startDaemon(t, daemonOptions{eventBuffer: 16})
 	slow := d.connect(0)
 	fast := d.connect(0)
 	d.command("session.create", map[string]string{"target": "example"})
@@ -519,16 +519,16 @@ func TestSlowClientResynchronizesFromStore(t *testing.T) {
 	completed := fast.until(store.TurnCompleted)
 
 	d.hub.mu.Lock()
-	lagging := 0
+	resynced := 0
 	for c := range d.hub.clients {
 		c.mu.Lock()
-		if c.lagging {
-			lagging++
+		if c.resyncs > 0 {
+			resynced++
 		}
 		c.mu.Unlock()
 	}
 	d.hub.mu.Unlock()
-	if lagging == 0 {
+	if resynced == 0 {
 		t.Error("no client fell behind its buffer")
 	}
 

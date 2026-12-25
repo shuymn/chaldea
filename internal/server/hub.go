@@ -31,6 +31,7 @@ type client struct {
 	queue    []any
 	streamed int
 	results  int
+	resyncs  int
 	lagging  bool
 	overrun  bool
 	incoming chan struct{}
@@ -98,6 +99,7 @@ func (c *client) stream(item any, size int) {
 	if c.streamed+size > c.limit {
 		c.queue = slices.DeleteFunc(c.queue, isStreamed)
 		c.streamed, c.lagging = 0, true
+		c.resyncs++
 	} else {
 		c.queue = append(c.queue, item)
 		c.streamed += size
