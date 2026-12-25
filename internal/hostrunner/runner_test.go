@@ -33,8 +33,8 @@ func repository(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(root, "demo-app")
-	if err := os.Mkdir(path, 0o700); err != nil {
+	path := filepath.Join(root, "acme", "webapp")
+	if err := os.MkdirAll(path, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	git(t, path, "init", "--initial-branch=main")
@@ -103,6 +103,30 @@ func TestRepositories(t *testing.T) {
 				t.Errorf("got %+v, %v; want %+v", got, err, tt.want)
 			}
 		})
+	}
+}
+
+func TestRepositoriesOmitsLinkedCheckouts(t *testing.T) {
+	repo := repository(t)
+	library := repository(t)
+	root := filepath.Dir(repo)
+	flat := filepath.Join(root, "webapp-topic")
+	nested := filepath.Join(root, "demo-worktrees", "chore", "topic")
+	git(t, repo, "worktree", "add", "-b", "topic", flat)
+	git(t, repo, "worktree", "add", "-b", "chore/topic", nested)
+	git(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", library, "vendor/library")
+	submodule := filepath.Join(repo, "vendor", "library")
+	for _, linked := range []string{flat, nested, submodule} {
+		if info, err := os.Stat(filepath.Join(linked, ".git")); err != nil || info.IsDir() {
+			t.Fatalf("%s is not a linked checkout: %v", linked, err)
+		}
+	}
+
+	command := Command{"printf", `%s\n`, flat, repo, nested, submodule}
+	got, err := NewLocal(t.TempDir(), fixedCommands(Commands{Repositories: command})).Repositories(t.Context())
+	want := []Repository{{Path: repo, Name: "acme/webapp"}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, %v; want %+v", got, err, want)
 	}
 }
 

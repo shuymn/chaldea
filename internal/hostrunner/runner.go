@@ -112,11 +112,16 @@ func (l *Local) Repositories(ctx context.Context) ([]Repository, error) {
 	}
 	for line := range strings.Lines(output) {
 		path := strings.TrimSpace(line)
-		if filepath.IsAbs(path) {
+		if filepath.IsAbs(path) && !isLinkedCheckout(path) {
 			repositories = append(repositories, Repository{Path: path, Name: displayName(path)})
 		}
 	}
 	return repositories, nil
+}
+
+func isLinkedCheckout(path string) bool {
+	info, err := os.Stat(filepath.Join(path, ".git"))
+	return err == nil && !info.IsDir()
 }
 
 func displayName(path string) string {
