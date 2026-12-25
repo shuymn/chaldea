@@ -149,7 +149,7 @@ const outerFence = /^(`{3,})[^\n]*\n([\s\S]*?)\n?\1$/;
 const shellInvocation =
   /^(?:\/usr\/bin\/env\s+)?(?:\/bin\/)?(?:z|ba)?sh\s+-(?:l?c|cl)\s+([\s\S]+)$/;
 const leadingVerb =
-  /^(?:read(?:ing)?|search(?:ed|ing)?(?: for)?|fetch(?:ed|ing)?|edit(?:ed|ing)?|writ(?:e|ing)|wrote|delet(?:e|ed|ing)|mov(?:e|ed|ing))\s+/i;
+  /^(?:read(?:ing)?|search(?:ed|ing)?(?: for)?|(?:fetch|fetched|fetching)|edit(?:ed|ing)?|writ(?:e|ing)|wrote|delet(?:e|ed|ing)|mov(?:e|ed|ing))\s+/i;
 const heredocMarker = /\s*<<-?\s*(['"]?)\w+\1\s*$/;
 const titleRange = /\s*\((\d+)\s*-\s*(\d+)\)\s*$/;
 

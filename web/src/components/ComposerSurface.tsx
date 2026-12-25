@@ -14,10 +14,11 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { flushSync } from "react-dom";
 
 import type { ComposerHandle } from "../cite/citations";
 import { useImeGuard } from "../input/useImeGuard";
-import { isSubmittable, layoutOf, messageText, type Message } from "../state/message";
+import { chipsOf, isSubmittable, layoutOf, messageText, type Message } from "../state/message";
 import type { QuoteChip } from "../state/protocol";
 import type { EnterWhileRunning } from "./preferences";
 import { QuoteChipView } from "./QuoteChip";
@@ -28,8 +29,6 @@ const dispatches = [
   { dispatch: "queue", label: "Queue" },
 ] as const;
 
-type ActionsRef = RefObject<ComposerActions<QuoteChip> | null>;
-
 type ComposerSurfaceProps = {
   variant: "draft" | "session";
   historyKey: string;
@@ -38,8 +37,7 @@ type ComposerSurfaceProps = {
   autoFocus?: boolean;
   busy?: boolean;
   disabled?: boolean;
-  actionsRef: ActionsRef;
-  handleRef?: RefObject<ComposerHandle | null>;
+  composerRef?: RefObject<ComposerHandle | null>;
   controls: ReactNode;
   onChange: (value: Message) => void;
   onSubmit: (message: Message, dispatch?: EnterWhileRunning) => void;
@@ -135,67 +133,68 @@ function SendButton({ busy, disabled, onSend, onDispatch }: SendButtonProps) {
   );
 }
 
-const currentLayout = (actionsRef: ActionsRef) => layoutOf(actionsRef.current?.getValue() ?? []);
-
-function useChipInsertion(
-  actionsRef: ActionsRef,
-  handleRef: RefObject<ComposerHandle | null> | undefined,
-) {
-  const incoming = useRef<{ chip: QuoteChip; placed: boolean }>(null);
+function useComposer(composerRef: RefObject<ComposerHandle | null> | undefined) {
+  const actionsRef = useRef<ComposerActions<QuoteChip>>(null);
+  const [citing, setCiting] = useState<QuoteChip | null>(null);
+  const placed = useRef(false);
   const layoutWhenLeft = useRef<string>(null);
-  useImperativeHandle(handleRef, () => {
+  const layout = () => layoutOf(actionsRef.current?.getValue() ?? []);
+  useImperativeHandle(composerRef, () => {
     const caretIsStale = () =>
-      layoutWhenLeft.current !== null && layoutWhenLeft.current !== currentLayout(actionsRef);
+      layoutWhenLeft.current !== null && layoutWhenLeft.current !== layout();
+    const place = (actions: ComposerActions<QuoteChip>, chip: QuoteChip) => {
+      if (caretIsStale()) {
+        return actions.insert(chip, { at: "end", space: true });
+      }
+      placed.current = false;
+      flushSync(() => setCiting(chip));
+      actions.attach([new File([], "citation")]);
+      flushSync(() => setCiting(null));
+      return placed.current;
+    };
     return {
       focus: () => actionsRef.current?.focus({ at: caretIsStale() ? "end" : "caret" }),
       insertChip: (chip) => {
-        const actions = actionsRef.current;
-        if (!actions) {
-          return false;
-        }
-        const insertion = { chip, placed: false };
-        if (caretIsStale()) {
-          insertion.placed = actions.insert(chip, { at: "end", space: true });
-        } else {
-          incoming.current = insertion;
-          actions.attach([new File([], "cite")]);
-          incoming.current = null;
-        }
+        const cited = actionsRef.current !== null && place(actionsRef.current, chip);
         if (layoutWhenLeft.current !== null) {
-          layoutWhenLeft.current = currentLayout(actionsRef);
+          layoutWhenLeft.current = layout();
         }
-        return insertion.placed;
+        return cited;
       },
     };
-  }, [actionsRef]);
+  }, []);
   return {
-    onFocus: () => {
-      layoutWhenLeft.current = null;
-    },
-    onBlur: () => {
-      layoutWhenLeft.current = currentLayout(actionsRef);
-    },
-    onAttach: (_files: File[], details: ComposerAttachDetails<QuoteChip>) => {
-      if (details.reason === "api" && incoming.current) {
-        incoming.current.placed = details.insert(incoming.current.chip);
-      } else if (details.reason === "paste") {
-        const text = details.event.clipboardData?.getData("text/plain") ?? "";
-        if (text !== "") {
-          details.insert(text);
-        }
-      }
+    actionsRef,
+    onAttach:
+      citing === null
+        ? undefined
+        : (_files: File[], details: ComposerAttachDetails<QuoteChip>) => {
+            placed.current = details.insert(citing);
+          },
+    caret: {
+      onFocus: () => {
+        layoutWhenLeft.current = null;
+      },
+      onBlur: () => {
+        layoutWhenLeft.current = layout();
+      },
     },
   };
 }
 
 export function ComposerSurface(props: ComposerSurfaceProps) {
-  const { value, autoFocus = false, busy = false, disabled = false, actionsRef } = props;
+  const { value, autoFocus = false, busy = false, disabled = false } = props;
   const { onEditQuote } = props;
   const ime = useImeGuard();
-  const { onAttach, ...caret } = useChipInsertion(actionsRef, props.handleRef);
+  const { actionsRef, onAttach, caret } = useComposer(props.composerRef);
   const renderChip = useCallback(
-    (chip: QuoteChip) => <QuoteChipView chip={chip} onEdit={(edited) => onEditQuote?.(edited)} />,
-    [onEditQuote],
+    (shown: QuoteChip) => (
+      <QuoteChipView
+        chip={chipsOf(value).find(({ id }) => id === shown.id) ?? shown}
+        onEdit={(edited) => onEditQuote?.(edited)}
+      />
+    ),
+    [value, onEditQuote],
   );
   const submit = (message: Message, dispatch?: EnterWhileRunning) => {
     if (isSubmittable(message)) {

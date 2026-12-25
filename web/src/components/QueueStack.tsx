@@ -3,8 +3,10 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEven
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { useImeGuard } from "../input/useImeGuard";
+import { normalized, quotesOf, summaryOf } from "../state/prompt";
 import type { QueueItem } from "../state/protocol";
 import { inOrder, moved } from "../state/queue";
+import { QuoteSummary } from "./QuoteSummary";
 import { ScrollPane } from "./ScrollPane";
 
 const rowSize = 32;
@@ -14,18 +16,22 @@ type Drag = { id: string; from: number; to: number; distance: number };
 
 function QueueEditor({ item, onClose }: { item: QueueItem; onClose: () => void }) {
   const daemon = useDaemon();
-  const [text, setText] = useState(item.text);
+  const { id: itemId, sessionId, prompt } = item;
+  const [parts, setParts] = useState(() =>
+    prompt.parts.some((part) => "text" in part) ? prompt.parts : [...prompt.parts, { text: "" }],
+  );
   const closed = useRef(false);
-  const input = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => input.current?.focus(), []);
+  const editor = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => editor.current?.querySelector("input")?.focus(), []);
   const close = (save: boolean) => {
     if (closed.current) {
       return;
     }
     closed.current = true;
-    const { id: itemId, sessionId, quotes = [] } = item;
-    if (save && text !== item.text && (text.trim() !== "" || quotes.length > 0)) {
-      void daemon.attempt("session.queue.update", { sessionId, itemId, text, quotes });
+    const edited = normalized(parts);
+    const changed = JSON.stringify(edited) !== JSON.stringify(prompt);
+    if (save && changed && summaryOf(edited) !== "") {
+      void daemon.attempt("session.queue.update", { sessionId, itemId, ...edited });
     }
     onClose();
   };
@@ -36,15 +42,32 @@ function QueueEditor({ item, onClose }: { item: QueueItem; onClose: () => void }
     }
   });
   return (
-    <input
-      ref={input}
-      className="queue-input"
-      aria-label="Queued message"
-      value={text}
-      onChange={(event) => setText(event.target.value)}
-      onBlur={() => close(true)}
-      {...ime}
-    />
+    <div
+      ref={editor}
+      className="queue-editor"
+      onBlur={({ currentTarget, relatedTarget }) => {
+        if (!currentTarget.contains(relatedTarget)) {
+          close(true);
+        }
+      }}
+    >
+      {parts.map((part, index) =>
+        "quote" in part ? (
+          // oxlint-disable-next-line react/no-array-index-key -- Parts keep their places while they are edited.
+          <QuoteSummary key={index} quote={part.quote} />
+        ) : (
+          <input
+            // oxlint-disable-next-line react/no-array-index-key -- Parts keep their places while they are edited.
+            key={index}
+            className="queue-input"
+            aria-label="Queued message"
+            value={part.text}
+            onChange={({ target }) => setParts(parts.with(index, { text: target.value }))}
+            {...ime}
+          />
+        ),
+      )}
+    </div>
   );
 }
 
@@ -64,7 +87,8 @@ function QueueRow(props: QueueRowProps) {
   const [leaving, setLeaving] = useState(false);
   const grip = useRef<HTMLButtonElement>(null);
   const grabbed = useRef(0);
-  const { id: itemId, sessionId, text, quotes = [] } = item;
+  const { id: itemId, sessionId, prompt } = item;
+  const quotes = quotesOf(prompt);
   const dragged = drag?.id === itemId;
   const drop =
     drag?.to === index && !dragged ? (drag.from < index ? "after" : "before") : undefined;
@@ -123,9 +147,7 @@ function QueueRow(props: QueueRowProps) {
       {editing ? (
         <QueueEditor item={item} onClose={() => setEditing(false)} />
       ) : (
-        <span className="queue-text truncate">
-          {text || quotes[0]?.comment || quotes[0]?.excerpt}
-        </span>
+        <span className="queue-text truncate">{summaryOf(prompt)}</span>
       )}
       {quotes.length > 0 && (
         <span className="queue-quotes" role="img" aria-label={`Quotes: ${quotes.length}`}>

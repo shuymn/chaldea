@@ -95,7 +95,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, command Command) error {
 			return d.Manager.Enqueue(ctx, command.RequestID, p.SessionID, p.Prompt)
 		})
 	case "session.queue.update":
-		return decoded(command, func(p queuedPayload) error {
+		return decoded(command, func(p promptPayload) error {
 			return d.Manager.UpdateQueued(ctx, command.RequestID, p.SessionID, p.ItemID, p.Prompt)
 		})
 	case "session.queue.reorder":
@@ -106,11 +106,11 @@ func (d *Dispatcher) dispatch(ctx context.Context, command Command) error {
 			return d.Manager.ReorderQueue(ctx, command.RequestID, p.SessionID, p.ItemIDs)
 		})
 	case "session.queue.remove":
-		return decoded(command, func(p queuedPayload) error {
+		return decoded(command, func(p promptPayload) error {
 			return d.Manager.RemoveQueued(ctx, command.RequestID, p.SessionID, p.ItemID)
 		})
 	case "session.steer":
-		return decoded(command, func(p queuedPayload) error {
+		return decoded(command, func(p promptPayload) error {
 			return d.Manager.Steer(ctx, command.RequestID, p.SessionID, p.ItemID, p.Prompt)
 		})
 	case "session.cancel":
@@ -212,14 +212,21 @@ type sessionPayload struct {
 	SessionID string `json:"sessionId"`
 }
 
-type promptPayload struct {
+type promptAddress struct {
 	SessionID string `json:"sessionId"`
-	store.Prompt
+	ItemID    string `json:"itemId"`
 }
 
-type queuedPayload struct {
-	ItemID string `json:"itemId"`
-	promptPayload
+type promptPayload struct {
+	promptAddress
+	Prompt store.Prompt
+}
+
+func (p *promptPayload) UnmarshalJSON(raw []byte) error {
+	if err := json.Unmarshal(raw, &p.promptAddress); err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, &p.Prompt)
 }
 
 type createPayload struct {

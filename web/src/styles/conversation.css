@@ -163,6 +163,10 @@
   white-space: pre-wrap;
 }
 
+.user-text + .message-quote {
+  margin-block-start: var(--space-8);
+}
+
 .message-quote {
   display: flex;
   flex-direction: column;

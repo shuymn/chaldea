@@ -74,7 +74,18 @@
   }
 }
 
+.queue-editor {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.queue-editor .quote-summary {
+  flex: 0 1 auto;
+}
+
 .queue-text,
+.queue-editor,
 .queue-input {
   flex: 1;
   min-inline-size: 0;

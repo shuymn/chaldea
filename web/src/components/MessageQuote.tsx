@@ -2,14 +2,10 @@ import { useCitations } from "../cite/context";
 import type { Quote } from "../state/protocol";
 import { QuoteSummary } from "./QuoteSummary";
 
-type MessageQuotesProps = { sessionId: string; quotes: readonly Quote[] };
-
-export function MessageQuotes({ sessionId, quotes }: MessageQuotesProps) {
+export function MessageQuote({ sessionId, quote }: { sessionId: string; quote: Quote }) {
   const citations = useCitations();
-  return quotes.map((quote, index) => (
+  return (
     <button
-      // oxlint-disable-next-line react/no-array-index-key -- Sent quotes never reorder and may repeat.
-      key={index}
       type="button"
       className="message-quote"
       aria-label={`Show quote from ${quote.title}`}
@@ -20,5 +16,5 @@ export function MessageQuotes({ sessionId, quotes }: MessageQuotesProps) {
         <span className="message-quote-comment">{quote.comment}</span>
       )}
     </button>
-  ));
+  );
 }

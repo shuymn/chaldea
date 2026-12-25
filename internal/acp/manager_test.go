@@ -98,7 +98,7 @@ func (f *fixture) until(kind store.Kind) store.Event {
 
 func (f *fixture) prompt(requestID, text string) {
 	f.t.Helper()
-	if err := f.Prompt(f.t.Context(), requestID, f.id, store.Prompt{Text: text}); err != nil {
+	if err := f.Prompt(f.t.Context(), requestID, f.id, store.TextPrompt(text)); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -124,7 +124,7 @@ func (f *fixture) exited() bool { return errors.Is(syscall.Kill(f.pid, 0), sysca
 func TestStubbornAgentIsStoppedAfterCancel(t *testing.T) {
 	f := openSession(t, time.Millisecond)
 	f.prompt("prompt", "ignore cancel")
-	if err := f.Prompt(t.Context(), "second", f.id, store.Prompt{Text: "hello"}); !errors.Is(err, ErrBusy) {
+	if err := f.Prompt(t.Context(), "second", f.id, store.TextPrompt("hello")); !errors.Is(err, ErrBusy) {
 		t.Errorf("concurrent prompt: %v", err)
 	}
 	if err := f.Cancel(t.Context(), "cancel", f.id); err != nil {

@@ -1,3 +1,4 @@
+import { summaryOf } from "./prompt";
 import type { Session } from "./protocol";
 import type { Transcript } from "./transcript";
 
@@ -84,6 +85,6 @@ export function sessionTitle(session: Session, transcript: Transcript | undefine
     return session.title;
   }
   const first = transcript?.order[0];
-  const text = first === undefined ? undefined : transcript?.turns[first]?.userText;
-  return text?.trim().split("\n")[0] || "Untitled session";
+  const prompt = first === undefined ? undefined : transcript?.turns[first]?.prompt;
+  return (prompt && summaryOf(prompt).split("\n")[0]) || "Untitled session";
 }

@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  followedBy,
   isSubmittable,
   layoutOf,
-  mergeRestored,
+  messageOf,
   messageText,
   promptOf,
   quoteChip,
@@ -12,6 +13,7 @@ import {
   withComment,
   withoutChip,
 } from "./message";
+import { proseOf, summaryOf } from "./prompt";
 import type { Quote } from "./protocol";
 
 const quote = (excerpt: string, changes: Partial<Quote> = {}): Quote => ({
@@ -38,7 +40,7 @@ describe("stored drafts", () => {
     expect(readMessage(JSON.parse(JSON.stringify(message)))).toEqual(message);
   });
 
-  test("reads the draft that a stopped queue returns", () => {
+  test("reads a draft of mixed segments", () => {
     const restored = [
       "typed\n\none\n\n",
       { id: "x", label: "Answer", quote: quote("text", { title: "Answer" }) },
@@ -47,8 +49,11 @@ describe("stored drafts", () => {
     const message = readMessage(restored);
     expect(message).toBe(restored);
     expect(promptOf(message)).toEqual({
-      text: "typed\n\none\n\n[Quote 1]two",
-      quotes: [quote("text", { title: "Answer" })],
+      parts: [
+        { text: "typed\n\none\n\n" },
+        { quote: quote("text", { title: "Answer" }) },
+        { text: "two" },
+      ],
     });
   });
 
@@ -65,79 +70,56 @@ describe("stored drafts", () => {
     expect(readMessage(draft)).toEqual(message);
   });
 
-  test("turns a prompt into quotes followed by its text", () => {
+  test("reads earlier prompts as quotes followed by their text", () => {
     const quotes = [quote("one"), quote("two")];
-    expect(promptOf(readMessage({ text: "text", quotes }))).toEqual({ text: "text", quotes });
+    expect(promptOf(readMessage({ text: "text", quotes }))).toEqual({
+      parts: [...quotes.map((item) => ({ quote: item })), { text: "text" }],
+    });
   });
 });
 
-describe("quote positions", () => {
+describe("messages and prompts", () => {
   const one = quoteChip(quote("one"), "quote-0");
-  const two = quoteChip(quote("two"), "quote-1");
-  const quotes = [one.quote, two.quote];
+  const literal = quoteChip(quote("[Quote 1]\n\n🧭", { comment: "[Quote 2]" }), "quote-1");
 
   test.each([
-    { message: [one], text: "" },
-    { message: [one, " ", two, "\nCompare both."], text: "Compare both." },
-    { message: ["Replace ", one, " with ", two], text: "Replace [Quote 1] with [Quote 2]" },
-    { message: ["  ", one, "Replace ", two], text: "[Quote 1]Replace [Quote 2]" },
-    { message: ["Explain ", one], text: "Explain [Quote 1]" },
-  ])("writes $text", ({ message, text }) => {
+    { message: [] },
+    { message: ["[Quote 1]"] },
+    { message: [one, literal, "Compare [Quote 2] and [Quote 1]."] },
+    { message: ["\n\n", one, "\n\n[Quote 1]\n\n", literal, literal, "👩‍👩‍👧"] },
+    { message: ["Replace ", one, " with ", literal] },
+    { message: ["  ", one, " "] },
+  ])("carry $message both ways", ({ message }) => {
     const prompt = promptOf(message);
-    expect(prompt).toEqual({ text, quotes: quotes.slice(0, prompt.quotes.length) });
-    expect(promptOf(readMessage(prompt))).toEqual(prompt);
+    expect(promptOf(messageOf(prompt))).toEqual(prompt);
+    expect(promptOf(readMessage(JSON.parse(JSON.stringify(prompt))))).toEqual(prompt);
+    expect(messageOf(prompt).map((part) => (typeof part === "string" ? part : part.quote))).toEqual(
+      message.map((part) => (typeof part === "string" ? part : part.quote)),
+    );
   });
 
-  test("restores citations where they were written", () => {
-    const message = ["Replace ", one, " with ", two, "."];
-    expect(readMessage(promptOf(message))).toEqual(message);
+  test("drops empty text and joins neighbours", () => {
+    expect(promptOf(["", "a", "", "b", one, "", literal])).toEqual({
+      parts: [{ text: "ab" }, { quote: one.quote }, { quote: literal.quote }],
+    });
   });
 
-  test("keeps unknown and repeated references as text", () => {
-    const text = "[Quote 2] or [Quote 2], not [Quote 3] or [Quote 0]";
-    expect(readMessage({ text, quotes })).toEqual([
-      one,
-      two,
-      " or [Quote 2], not [Quote 3] or [Quote 0]",
-    ]);
-    expect(readMessage({ text: "[Quote 1]" })).toEqual(["[Quote 1]"]);
+  test("summarizes prompts without reference tokens", () => {
+    expect(summaryOf(promptOf([one, " ", "Compare both."]))).toBe("Compare both.");
+    expect(summaryOf(promptOf(["Replace ", one, "\nnow"]))).toBe("Replace “one”\nnow");
+    expect(summaryOf(promptOf([literal]))).toBe("[Quote 2]");
+    expect(proseOf(promptOf([literal]))).toBe("");
+  });
+
+  test("separates joined messages only when both have content", () => {
+    expect(followedBy(["a", one], ["b"])).toEqual(["a", one, "\n\nb"]);
+    expect(followedBy([], ["b"])).toEqual(["b"]);
+    expect(followedBy(["a"], [])).toEqual(["a"]);
   });
 
   test("ignores comments in the layout", () => {
     expect(layoutOf(withComment(["a", one], one.id, "why?"))).toBe(layoutOf(["a", one]));
     expect(layoutOf(["a", one])).not.toBe(layoutOf([one, "a"]));
-  });
-});
-
-describe("returned queues", () => {
-  const chip = quoteChip(quote("one"), "a");
-
-  test.each([
-    { saved: undefined, local: ["typing"], merged: ["queued\ntyping"], restored: ["queued"] },
-    { saved: ["ty"], local: ["typing"], merged: ["queued\ntyping"], restored: ["ty\n\nqueued"] },
-    { saved: ["ty"], local: ["ty"], merged: ["ty\n\nqueued"], restored: ["ty\n\nqueued"] },
-    { saved: ["ty"], local: null, merged: ["queued"], restored: ["ty\n\nqueued"] },
-    {
-      saved: ["see ", chip],
-      local: ["see ", chip, " now"],
-      merged: ["queued\nsee ", chip, " now"],
-      restored: ["see ", chip, "\n\nqueued"],
-    },
-    {
-      saved: ["ty"],
-      local: ["typing"],
-      merged: [chip, "queued\ntyping"],
-      restored: ["ty\n\n", chip, "queued"],
-    },
-    {
-      saved: [chip],
-      local: withComment([chip], "a", "why?"),
-      merged: ["queued\n", ...withComment([chip], "a", "why?")],
-      restored: [chip, "\n\nqueued"],
-    },
-    { saved: ["old"], local: ["typing"], merged: ["queued\ntyping"], restored: ["queued"] },
-  ])("joins $restored with $local over $saved", ({ saved, local, merged, restored }) => {
-    expect(mergeRestored(restored, saved, local)).toEqual(merged);
   });
 });
 
@@ -159,11 +141,10 @@ describe("composed messages", () => {
     expect(withoutChip(["before ", first, "after"], "a")).toEqual(["before after"]);
   });
 
-  test("submits text and quotes apart", () => {
+  test("submits text and quotes in order", () => {
     const message = [first, " compare ", second];
     expect(promptOf(message)).toEqual({
-      text: "[Quote 1] compare [Quote 2]",
-      quotes: [first.quote, second.quote],
+      parts: [{ quote: first.quote }, { text: " compare " }, { quote: second.quote }],
     });
     expect(messageText(message)).toBe("one compare two");
     expect(isSubmittable([first])).toBe(true);

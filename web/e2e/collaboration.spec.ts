@@ -275,12 +275,47 @@ test("cites into the middle of a sentence", async ({ isolatedDaemon: daemon, pag
   await expect(chips(page)).toHaveText(["resize path", "First size"]);
   await prompt(page).press("Enter");
   const bubble = page.locator(".user-bubble").last();
-  await expect(bubble.locator(".user-text")).toHaveText("Replace [Quote 1] with [Quote 2]");
-  await expect(bubble.locator(".quote-summary")).toHaveText([
+  await expect(bubble.locator(".user-text, .message-quote")).toHaveText([
+    "Replace",
     "Chat · resize path",
+    "with",
     "Chat · First size",
   ]);
+  await expect(bubble).not.toContainText("[Quote");
   await expect(page.locator(".answer").last()).toContainText("Replace [Quote 1] with [Quote 2]");
+});
+
+test("cites after a selection and pastes text beside a file", async ({
+  isolatedDaemon: daemon,
+  page,
+}) => {
+  await openSession(page, daemon, "tour");
+  const answer = page.locator(".answer").first();
+  await expect(answer).toContainText("First size is sent at once.");
+  await prompt(page).pressSequentially("keep this text");
+  for (let step = 0; step < " text".length; step++) {
+    await page.keyboard.press("ArrowLeft");
+  }
+  for (let step = 0; step < "this".length; step++) {
+    await page.keyboard.press("Shift+ArrowLeft");
+  }
+  await selectText(page, answer, "resize path");
+  await cite(page);
+  await expect(comment(page)).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(prompt(page)).toHaveText(/^keep this\W+resize path\W+text$/);
+
+  await prompt(page).fill("");
+  const pasted = "  a\tb,(c)  d ";
+  await prompt(page).evaluate((element, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File(["x"], "shot.png", { type: "image/png" }));
+    clipboardData.setData("text/plain", text);
+    element.dispatchEvent(
+      new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }),
+    );
+  }, pasted);
+  await expect.poll(() => prompt(page).evaluate((element) => element.textContent)).toBe(pasted);
 });
 
 test("keeps unsaved typing when a queue returns", async ({ isolatedDaemon: daemon, page }) => {
@@ -289,10 +324,20 @@ test("keeps unsaved typing when a queue returns", async ({ isolatedDaemon: daemo
   const quote = { sourceId: "x", kind: "message", title: "Chat", startOffset: 0, endOffset: 5 };
   await command(page, daemon, "session.queue.add", {
     sessionId,
-    text: "Explain [Quote 1] first",
-    quotes: [{ ...quote, excerpt: "alpha", comment: "" }],
+    parts: [
+      { text: "Explain " },
+      { quote: { ...quote, excerpt: "alpha", comment: "" } },
+      { text: " first" },
+    ],
   });
-  await expect(rows(page)).toHaveCount(1);
+  await expect(texts(page)).toHaveText(["Explain “alpha” first"]);
+  await rows(page).getByRole("button", { name: "Edit queued message" }).click();
+  const editors = page.getByRole("textbox", { name: "Queued message" });
+  await expect(editors).toHaveCount(2);
+  await editors.last().click();
+  await editors.last().fill(" thoroughly");
+  await editors.last().press("Enter");
+  await expect(texts(page)).toHaveText(["Explain “alpha” thoroughly"]);
   await page.route("**/api/commands", async (route) => {
     if (route.request().postDataJSON().type === "draft.save") {
       await new Promise((resolve) => setTimeout(resolve, 800));
@@ -301,7 +346,7 @@ test("keeps unsaved typing when a queue returns", async ({ isolatedDaemon: daemo
   });
   await prompt(page).pressSequentially("still typing");
   await command(page, daemon, "session.cancel", { sessionId });
-  const restored = /^Explain\W+alpha\W+first\s*still typing$/;
+  const restored = /^Explain\W+alpha\W+thoroughly\s*still typing$/;
   await expect(prompt(page)).toHaveText(restored);
   await page.waitForTimeout(2500);
   await page.reload();

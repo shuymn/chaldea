@@ -54,11 +54,13 @@ export type Quote = {
   comment: string;
 };
 export type QuoteChip = { id: string; label: string; quote: Quote };
-export type Prompt = { text: string; quotes?: Quote[] };
-export type QueueItem = Prompt & {
+export type PromptPart = { text: string } | { quote: Quote };
+export type Prompt = { parts: PromptPart[] };
+export type QueueItem = {
   id: string;
   sessionId: string;
   position: number;
+  prompt: Prompt;
   createdAt: string;
 };
 export type Handoff = {
@@ -163,7 +165,7 @@ type EventPayloads = {
     contextReset?: boolean;
     cleared?: boolean;
   };
-  "session/queue.updated": { items: QueueItem[] };
+  "session/queue.updated": { items: QueueItem[]; returned?: Prompt[] };
   "acp/turn.started": { requestId: string; status?: Status };
   "acp/user.message": Prompt;
   "acp/handoff": Handoff;
@@ -192,7 +194,7 @@ type EventPayloads = {
   "acp/turn.completed": TurnResult;
   "acp/turn.failed": TurnResult;
   "artifact/registered": Artifact;
-  "draft/updated": { key: string; payload: unknown; restored?: boolean };
+  "draft/updated": { key: string; payload: unknown };
   "ui/preferences.updated": { key: string; value: unknown };
   "target/updated": TargetInfo;
   "host/updated": Host;

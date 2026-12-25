@@ -79,8 +79,7 @@ CREATE TABLE IF NOT EXISTS queue_items (
   id TEXT PRIMARY KEY CHECK (id <> ''),
   session_id TEXT NOT NULL REFERENCES sessions (id),
   position INTEGER NOT NULL CHECK (position >= 0),
-  text TEXT NOT NULL,
-  quotes_json TEXT NOT NULL CHECK (json_type(quotes_json) = 'array'),
+  parts_json TEXT NOT NULL CHECK (json_type(parts_json) = 'array'),
   created_at TEXT NOT NULL,
   UNIQUE (session_id, position)
 ) STRICT;

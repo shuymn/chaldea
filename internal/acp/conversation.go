@@ -170,12 +170,11 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 	return nil
 }
 
-func (c *conversation) cancel(ctx context.Context, requestID string, change func(*editor)) (bool, error) {
+func (c *conversation) cancel(ctx context.Context, requestID string, change func(*editor) error) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	applied, err := c.apply(ctx, requestID, func(e *editor) error {
-		change(e)
-		if err := e.restoreQueueToDraft(); err != nil {
+		if err := change(e); err != nil {
 			return err
 		}
 		return c.dismissRequests(e)

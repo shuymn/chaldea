@@ -19,6 +19,10 @@ func initialize(ctx context.Context, writer *sql.DB) error {
 	if err != nil {
 		return err
 	}
+	queueWithoutParts, err := lacksColumn(ctx, tx, "queue_items", "parts_json")
+	if err != nil {
+		return err
+	}
 	var statements []string
 	if sessionsWithoutHandoff {
 		statements = append(statements,
@@ -32,6 +36,20 @@ func initialize(ctx context.Context, writer *sql.DB) error {
 			`INSERT INTO target_projections (target, selections_key, projection_json, updated_at)
 				SELECT target, selections_key, projection_json, updated_at FROM unhosted_target_projections`,
 			`DROP TABLE unhosted_target_projections`)
+	}
+	if queueWithoutParts {
+		statements = append(statements,
+			`ALTER TABLE queue_items RENAME TO partless_queue_items`,
+			schema,
+			`INSERT INTO queue_items (id, session_id, position, parts_json, created_at)
+				SELECT id, session_id, position, (
+					SELECT json_group_array(json(part)) FROM (
+						SELECT json_object('quote', json(value)) AS part FROM json_each(quotes_json)
+						UNION ALL
+						SELECT json_object('text', text) WHERE text <> ''
+					)
+				), created_at FROM partless_queue_items`,
+			`DROP TABLE partless_queue_items`)
 	}
 	for _, statement := range append(statements, schema) {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {

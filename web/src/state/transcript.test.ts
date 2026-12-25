@@ -320,8 +320,7 @@ test("a turn keeps its quotes, handoff and artifacts", () => {
     ]),
   );
   expect(turnOf(transcript)).toMatchObject({
-    userText: "why?",
-    quotes: [quote],
+    prompt: { parts: [{ quote }, { text: "why?" }] },
     handoff,
     artifacts: [artifact],
     segments: [],

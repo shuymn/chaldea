@@ -144,7 +144,13 @@ describe("workbench slices", () => {
     exitCode: null,
     createdAt: "",
   };
-  const item = { id: "q1", sessionId: "s1", position: 0, text: "next", createdAt: "" };
+  const item = {
+    id: "q1",
+    sessionId: "s1",
+    position: 0,
+    prompt: { parts: [{ text: "next" }] },
+    createdAt: "",
+  };
   const opened = applyBootstrap(
     initialState,
     bootstrap({ terminals: [terminal], queues: { s1: [item] }, initialTranscript: page() }),
@@ -215,7 +221,7 @@ describe("bootstrap boundary", () => {
     ]);
     expect(state.sessions.s1).toEqual(session);
     expect(state.transcripts.s1?.turns.t1).toMatchObject({
-      userText: "hi",
+      prompt: { parts: [{ text: "hi" }] },
       segments: [{ type: "message", text: "yo" }],
     });
     expect(state.lastSeq).toBe(5);
@@ -258,26 +264,21 @@ describe("bootstrap boundary", () => {
     expect(started.sessions.s1?.status).toBe(expected);
   });
 
-  test("a returned queue joins unsaved typing, also when it was missed offline", () => {
+  test("a returned queue goes before the current draft once", () => {
     const returned = events(5, [
-      "draft/updated",
-      { key: "session:s1", payload: ["ty\n\nqueued"], restored: true },
-    ]);
-    const typing = {
-      ...applyBootstrap(initialState, bootstrap({ drafts: { "session:s1": ["ty"] } }), saved),
-      lastSeq: 1,
-      drafts: { "session:s1": ["typing"] },
-    };
-    const unsaved = { drafts: new Set(["session:s1"]), preferences: new Set<string>() };
-    const merged = { "session:s1": ["queued\ntyping"] };
-    expect(applyEvent(typing, returned[0]!, unsaved).drafts).toEqual(merged);
-    expect(applyEvent(typing, returned[0]!, saved).drafts).toEqual(merged);
-
-    const frame = bootstrap({ seq: 5, drafts: { "session:s1": ["ty\n\nqueued"] } });
-    const reconnected = applyBootstrap(typing, frame, unsaved);
-    expect(applyEvent(reconnected, returned[0]!, unsaved).drafts).toEqual(merged);
-    const idle = applyBootstrap(typing, frame, saved);
-    expect(applyEvent(idle, returned[0]!, saved).drafts).toEqual(frame.drafts);
+      "session/queue.updated",
+      { items: [], returned: [{ parts: [{ text: "one" }] }, { parts: [{ text: "two" }] }] },
+    ])[0]!;
+    const typing = applyBootstrap(
+      initialState,
+      bootstrap({ seq: 4, drafts: { "session:s1": ["typing"] } }),
+      saved,
+    );
+    const next = applyEvent(typing, returned, saved);
+    expect(next.drafts).toEqual({ "session:s1": ["one\n\ntwo\n\ntyping"] });
+    expect(applyEvent(next, returned, saved)).toBe(next);
+    const cold = applyBootstrap(initialState, bootstrap({ seq: 5 }), saved);
+    expect(applyEvent({ ...cold, lastSeq: 4 }, returned, saved).drafts).toEqual({});
   });
 
   test("reconnecting keeps the transcript and unsaved drafts", () => {

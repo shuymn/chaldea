@@ -63,53 +63,69 @@ class FakeSocket extends EventTarget {
   }
 }
 
+const queueReturned = {
+  type: "events",
+  events: [
+    {
+      seq: 2,
+      sessionId: "s1",
+      turnId: "",
+      kind: "session/queue.updated",
+      payload: { items: [], returned: [{ parts: [{ text: "queued" }] }] },
+    },
+  ],
+};
+
+function connect(drafts: Record<string, unknown>, onSave: (socket: FakeSocket) => void) {
+  vi.useFakeTimers();
+  vi.stubGlobal("WebSocket", FakeSocket);
+  vi.stubGlobal(
+    "window",
+    Object.assign(new EventTarget(), { location: { href: "http://127.0.0.1/" } }),
+  );
+  const client = new DaemonClient();
+  client.start();
+  const socket = FakeSocket.opened.at(-1)!;
+  const sent: unknown[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(String(init.body)).payload.payload);
+      onSave(socket);
+      return new Response("{}", { status: 202 });
+    }),
+  );
+  socket.receive({
+    type: "bootstrap",
+    seq: 1,
+    sessions: [],
+    drafts,
+    preferences: {},
+    terminals: [],
+    queues: {},
+  });
+  return { client, socket, sent };
+}
+
 describe("DaemonClient drafts", () => {
-  test("sends a returned queue back together with unsaved typing", async () => {
-    vi.useFakeTimers();
-    const sent: unknown[] = [];
-    vi.stubGlobal("WebSocket", FakeSocket);
-    vi.stubGlobal(
-      "window",
-      Object.assign(new EventTarget(), { location: { href: "http://127.0.0.1/" } }),
-    );
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (_url: string, init: RequestInit) => {
-        sent.push(JSON.parse(String(init.body)).payload);
-        return new Response("{}", { status: 202 });
-      }),
-    );
-    try {
-      const client = new DaemonClient();
-      client.start();
-      const socket = FakeSocket.opened.at(-1)!;
-      socket.receive({
-        type: "bootstrap",
-        seq: 1,
-        sessions: [],
-        drafts: {},
-        preferences: {},
-        terminals: [],
-      });
-      client.saveDraft("session:s1", ["typing"]);
-      socket.receive({
-        type: "events",
-        events: [
-          {
-            seq: 2,
-            sessionId: "",
-            turnId: "",
-            kind: "draft/updated",
-            payload: { key: "session:s1", payload: ["queued"], restored: true },
-          },
-        ],
-      });
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(client.getState().drafts["session:s1"]).toEqual(["queued\ntyping"]);
-      expect(sent).toEqual([{ key: "session:s1", payload: ["queued\ntyping"] }]);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("sends a queue that returned during a save back with the draft", async () => {
+    const { client, sent } = connect({}, (socket) => socket.receive(queueReturned));
+    client.saveDraft("session:s1", ["typing"]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(client.getState().drafts["session:s1"]).toEqual(["queued\n\ntyping"]);
+    expect(sent).toEqual([["typing"], ["queued\n\ntyping"]]);
+  });
+
+  test("leaves a stored draft to the server", async () => {
+    const { client, socket, sent } = connect({ "session:s1": ["typing"] }, () => {});
+    socket.receive(queueReturned);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(client.getState().drafts["session:s1"]).toEqual(["queued\n\ntyping"]);
+    expect(sent).toEqual([]);
   });
 });
 

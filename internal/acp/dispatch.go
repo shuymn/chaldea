@@ -1,15 +1,11 @@
 package acp
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
-	"unicode"
 
 	"github.com/shuymn/chaldea/internal/store"
 )
@@ -89,17 +85,17 @@ func (c *conversation) prompt(ctx context.Context, requestID string, prompt stor
 }
 
 func (c *conversation) dispatch(e *editor, requestID string, prompt store.Prompt) (next continuation, err error) {
-	command, rest := splitCommand(prompt.Text)
+	command, rest := prompt.SplitCommand()
 	status := c.statusOver(store.StatusWorking)
 	switch {
-	case command == clearCommand && rest == "" && len(prompt.Quotes) == 0:
+	case command == clearCommand && rest.Validate() != nil:
 		return continuation{replace: true, cleared: true}, c.clear(e)
 	case command == handoffCommand:
 		if err := c.requestHandoff(e); err != nil {
 			return next, err
 		}
 		next.replace, status = true, store.StatusWorking
-		prompt.Text = rest
+		prompt = rest
 		if prompt.Validate() != nil {
 			e.announce(nil)
 			return next, nil
@@ -109,21 +105,12 @@ func (c *conversation) dispatch(e *editor, requestID string, prompt store.Prompt
 	return next, err
 }
 
-func splitCommand(text string) (command, rest string) {
-	text = strings.TrimSpace(text)
-	end := strings.IndexFunc(text, unicode.IsSpace)
-	if end < 0 {
-		return text, ""
-	}
-	return text[:end], strings.TrimSpace(text[end:])
-}
-
 func (c *conversation) begin(e *editor, requestID string, prompt store.Prompt, status store.Status) (*turn, error) {
 	t := &turn{id: rand.Text(), prompt: prompt, startedAt: time.Now(), sent: make(chan struct{}), done: make(chan struct{})}
 	e.session.Status = status
 	e.touch()
 	if e.session.Title == "" && !e.session.TitleLocked {
-		e.session.Title = firstLine(prompt.SearchText())
+		e.session.Title = firstLine(prompt.Summary())
 		e.announce(nil)
 	}
 	if err := e.append(store.TurnStarted, t.id, "", map[string]any{"requestId": requestID, "status": status}); err != nil {
@@ -319,64 +306,6 @@ func reordered(queue []store.QueueItem, itemIDs []string) ([]store.QueueItem, er
 		queue = slices.Delete(queue, index, index+1)
 	}
 	return ordered, nil
-}
-
-type quoteChip struct {
-	ID    string      `json:"id"`
-	Label string      `json:"label"`
-	Quote store.Quote `json:"quote"`
-}
-
-func (e *editor) restoreQueueToDraft() error {
-	queue, err := e.tx.Queue(e.session.ID)
-	if err != nil || len(queue) == 0 {
-		return err
-	}
-	key := "session:" + e.session.ID
-	stored, err := e.tx.Draft(key)
-	if err != nil {
-		return err
-	}
-	var draft []any
-	if len(stored) > 0 && json.Unmarshal(stored, &draft) != nil {
-		draft = []any{string(stored)}
-	}
-	for _, item := range queue {
-		if len(draft) > 0 {
-			draft = appendText(draft, "\n\n")
-		}
-		for _, segment := range item.Segments() {
-			if quote := segment.Quote; quote != nil {
-				draft = append(draft, quoteChip{ID: rand.Text(), Label: cmp.Or(quote.Title, firstLine(quote.Excerpt)), Quote: *quote})
-			} else {
-				draft = appendText(draft, segment.Text)
-			}
-		}
-	}
-	payload, err := json.Marshal(draft)
-	if err != nil {
-		return err
-	}
-	if err := e.tx.SaveDraft(key, payload); err != nil {
-		return err
-	}
-	if err := e.tx.Append(store.NewEvent{Kind: store.DraftUpdated, Payload: map[string]any{"key": key, "payload": json.RawMessage(payload), "restored": true}}); err != nil {
-		return err
-	}
-	return e.tx.ReplaceQueue(e.session.ID, nil)
-}
-
-func appendText(draft []any, text string) []any {
-	if text == "" {
-		return draft
-	}
-	if last := len(draft) - 1; last >= 0 {
-		if previous, ok := draft[last].(string); ok {
-			draft[last] = previous + text
-			return draft
-		}
-	}
-	return append(draft, text)
 }
 
 func (c *conversation) register(ctx context.Context, requestID, turnID string, artifact store.Artifact) (bool, error) {

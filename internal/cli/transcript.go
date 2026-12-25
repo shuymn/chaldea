@@ -11,7 +11,6 @@ import (
 )
 
 type transcriptPayload struct {
-	store.Prompt
 	store.TextPayload
 	ToolCallID   string `json:"toolCallId"`
 	Title        string `json:"title"`
@@ -51,7 +50,8 @@ func writeTranscript(w io.Writer, transcript acp.Transcript) error {
 func transcriptBlock(kind store.Kind, raw json.RawMessage) (string, error) {
 	var payload transcriptPayload
 	switch kind {
-	case store.UserMessage, store.AgentMessage, store.AgentMessageChunk, store.ToolCall, store.HandoffRecorded,
+	case store.UserMessage:
+	case store.AgentMessage, store.AgentMessageChunk, store.ToolCall, store.HandoffRecorded,
 		store.ArtifactRegistered, store.TurnFailed, store.SessionUpdated:
 		if err := json.Unmarshal(raw, &payload); err != nil {
 			return "", err
@@ -61,7 +61,9 @@ func transcriptBlock(kind store.Kind, raw json.RawMessage) (string, error) {
 	}
 	switch kind {
 	case store.UserMessage:
-		return "User:\n" + payload.Prompt.AgentText(), nil
+		var prompt store.Prompt
+		err := json.Unmarshal(raw, &prompt)
+		return "User:\n" + prompt.AgentText(), err
 	case store.AgentMessage, store.AgentMessageChunk:
 		return "Assistant:\n" + payload.Content.Text, nil
 	case store.ToolCall:

@@ -1,3 +1,4 @@
+import { sessionDraftKey } from "../state/message";
 import type {
   DaemonEvent,
   LiveFrame,
@@ -70,10 +71,10 @@ export class DaemonClient {
   readonly #loading = new Map<string, Promise<void>>();
   readonly #creations = new Map<string, Waiter<Session>>();
   readonly #terminals = new Map<string, Waiter<Terminal>>();
-  readonly #drafts = new WriteBehind(
-    (key, payload) => post("draft.save", { key, payload }, crypto.randomUUID()),
-    300,
-  );
+  readonly #drafts = new WriteBehind(async (key, payload) => {
+    await post("draft.save", { key, payload }, crypto.randomUUID());
+    this.#flush();
+  }, 300);
   readonly #preferences = new WriteBehind(
     (key, value) => post("preferences.save", { key, value }, crypto.randomUUID()),
     0,
@@ -318,10 +319,10 @@ export class DaemonClient {
       const { drafts } = state;
       state =
         "type" in update ? applyLive(state, update) : applyEvent(state, update, this.#unsaved);
-      if (update.kind === "draft/updated" && update.payload.restored && state.drafts !== drafts) {
-        const { key, payload } = update.payload;
-        if (this.#drafts.has(key) || state.drafts[key] !== payload) {
-          this.#drafts.set(key, state.drafts[key] ?? null);
+      if (update.kind === "session/queue.updated" && state.drafts !== drafts) {
+        const key = sessionDraftKey(update.sessionId);
+        if (this.#drafts.has(key)) {
+          this.#drafts.set(key, state.drafts[key]);
         }
       }
     }

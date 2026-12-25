@@ -5,11 +5,12 @@ import type {
   LiveFrame,
   PermissionOption,
   PlanEntry,
+  Prompt,
   Question,
-  Quote,
   TranscriptPage,
   TurnResult,
 } from "./protocol";
+import { readPrompt } from "./prompt";
 import { mergeTool, spliceText, type Step, type ThoughtStep, type ToolStep } from "./steps";
 
 export type ActivitySegment = {
@@ -35,8 +36,7 @@ export type Turn = {
   phase: "running" | "completed" | "failed" | "detached";
   startedAt: string;
   endedAt: string;
-  userText: string | null;
-  quotes: readonly Quote[];
+  prompt: Prompt | null;
   handoff: Handoff | null;
   artifacts: readonly Artifact[];
   contextReset: boolean;
@@ -122,8 +122,7 @@ function changeTurn(
     phase: event.turnId === "" ? "detached" : "running",
     startedAt: event.createdAt,
     endedAt: event.createdAt,
-    userText: null,
-    quotes: [],
+    prompt: null,
     handoff: null,
     artifacts: [],
     contextReset: false,
@@ -404,8 +403,7 @@ export function reduceTranscript(transcript: Transcript, event: Update): Transcr
     case "acp/user.message":
       return changeTurn(transcript, event, (turn) => ({
         ...turn,
-        userText: event.payload.text,
-        quotes: event.payload.quotes ?? [],
+        prompt: readPrompt(event.payload),
       }));
     case "acp/handoff":
       return changeTurn(transcript, event, (turn) => ({ ...turn, handoff: event.payload }));

@@ -1,15 +1,14 @@
 package store
 
 import (
+	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
+	"unicode"
 )
-
-var quoteReference = regexp.MustCompile(`\[Quote ([1-9][0-9]{0,5})\]`)
 
 type Quote struct {
 	SourceID    string `json:"sourceId"`
@@ -21,16 +20,65 @@ type Quote struct {
 	Comment     string `json:"comment"`
 }
 
+type PromptPart struct {
+	Text  string `json:"text,omitempty"`
+	Quote *Quote `json:"quote,omitempty"`
+}
+
 type Prompt struct {
-	Text   string  `json:"text"`
-	Quotes []Quote `json:"quotes,omitempty"`
+	Parts []PromptPart `json:"parts"`
+}
+
+func NewPrompt(parts ...PromptPart) Prompt {
+	normalized := []PromptPart{}
+	for _, part := range parts {
+		last := len(normalized) - 1
+		switch {
+		case part.Quote != nil:
+			normalized = append(normalized, PromptPart{Quote: part.Quote})
+		case part.Text == "":
+		case last >= 0 && normalized[last].Quote == nil:
+			normalized[last].Text += part.Text
+		default:
+			normalized = append(normalized, part)
+		}
+	}
+	return Prompt{Parts: normalized}
+}
+
+func TextPrompt(text string) Prompt { return NewPrompt(PromptPart{Text: text}) }
+
+func (p *Prompt) UnmarshalJSON(raw []byte) error {
+	var stored struct {
+		Parts  []PromptPart `json:"parts"`
+		Text   string       `json:"text"`
+		Quotes []Quote      `json:"quotes"`
+	}
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return err
+	}
+	if len(stored.Parts) == 0 {
+		for i := range stored.Quotes {
+			stored.Parts = append(stored.Parts, PromptPart{Quote: &stored.Quotes[i]})
+		}
+		stored.Parts = append(stored.Parts, PromptPart{Text: stored.Text})
+	}
+	if slices.ContainsFunc(stored.Parts, func(part PromptPart) bool { return part.Text != "" && part.Quote != nil }) {
+		return errors.New("a prompt part is either text or a quote")
+	}
+	*p = NewPrompt(stored.Parts...)
+	return nil
 }
 
 func (p Prompt) Validate() error {
-	if strings.TrimSpace(p.Text) == "" && len(p.Quotes) == 0 {
-		return errors.New("text is required")
-	}
-	for _, quote := range p.Quotes {
+	blank := true
+	for _, part := range p.Parts {
+		quote := part.Quote
+		if quote == nil {
+			blank = blank && strings.TrimSpace(part.Text) == ""
+			continue
+		}
+		blank = false
 		if strings.TrimSpace(quote.Excerpt) == "" {
 			return errors.New("a quote needs an excerpt")
 		}
@@ -38,78 +86,98 @@ func (p Prompt) Validate() error {
 			return errors.New("quote offsets must be an ascending range")
 		}
 	}
+	if blank {
+		return errors.New("text is required")
+	}
 	return nil
 }
 
-type Segment struct {
-	Text  string
-	Quote *Quote
-}
-
-func (p Prompt) Segments() []Segment {
-	var inline []Segment
-	referenced := make([]bool, len(p.Quotes))
-	written := 0
-	for _, match := range quoteReference.FindAllStringSubmatchIndex(p.Text, -1) {
-		index := p.quoteAt(p.Text[match[2]:match[3]])
-		if index < 0 || referenced[index] {
-			continue
-		}
-		referenced[index] = true
-		inline = append(inline, Segment{Text: p.Text[written:match[0]]}, Segment{Quote: &p.Quotes[index]})
-		written = match[1]
-	}
-	inline = append(inline, Segment{Text: p.Text[written:]})
-	var segments []Segment
-	for index := range p.Quotes {
-		if !referenced[index] {
-			segments = append(segments, Segment{Quote: &p.Quotes[index]})
-		}
-	}
-	return append(segments, inline...)
-}
-
-func (p Prompt) quoteAt(number string) int {
-	if position, err := strconv.Atoi(number); err == nil && position <= len(p.Quotes) {
-		return position - 1
-	}
-	return -1
-}
-
 func (p Prompt) Then(next Prompt) Prompt {
-	text := quoteReference.ReplaceAllStringFunc(next.Text, func(reference string) string {
-		index := next.quoteAt(quoteReference.FindStringSubmatch(reference)[1])
-		if index < 0 {
-			return reference
-		}
-		return fmt.Sprintf("[Quote %d]", len(p.Quotes)+index+1)
-	})
-	if p.Text != "" && text != "" {
-		text = "\n\n" + text
+	if len(p.Parts) == 0 || len(next.Parts) == 0 {
+		return NewPrompt(slices.Concat(p.Parts, next.Parts)...)
 	}
-	return Prompt{Text: p.Text + text, Quotes: slices.Concat(p.Quotes, next.Quotes)}
+	return NewPrompt(slices.Concat(p.Parts, []PromptPart{{Text: "\n\n"}}, next.Parts)...)
+}
+
+func (p Prompt) proseStart() int {
+	return slices.IndexFunc(p.Parts, func(part PromptPart) bool { return strings.TrimSpace(part.Text) != "" })
+}
+
+func (p Prompt) SplitCommand() (command string, rest Prompt) {
+	start := p.proseStart()
+	if start < 0 {
+		return "", p
+	}
+	text := strings.TrimSpace(p.Parts[start].Text)
+	command = text
+	if end := strings.IndexFunc(text, unicode.IsSpace); end >= 0 {
+		command = text[:end]
+	}
+	_, remainder, _ := strings.Cut(p.Parts[start].Text, command)
+	parts := slices.Clone(p.Parts)
+	parts[start].Text = strings.TrimLeftFunc(remainder, unicode.IsSpace)
+	return command, NewPrompt(parts...)
+}
+
+func (p Prompt) Summary() string {
+	start := p.proseStart()
+	if start < 0 {
+		for _, part := range p.Parts {
+			if part.Quote != nil {
+				return part.Quote.summary()
+			}
+		}
+		return ""
+	}
+	var b strings.Builder
+	for _, part := range p.Parts[start:] {
+		if part.Quote != nil {
+			b.WriteString("“" + part.Quote.summary() + "”")
+		} else {
+			b.WriteString(part.Text)
+		}
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func (p Prompt) SearchText() string {
-	parts := []string{p.Text}
-	for _, quote := range p.Quotes {
-		parts = append(parts, quote.Comment)
+	var text strings.Builder
+	var comments []string
+	for _, part := range p.Parts {
+		if part.Quote != nil {
+			comments = append(comments, part.Quote.Comment)
+		} else {
+			text.WriteString(part.Text)
+		}
 	}
-	return strings.TrimSpace(strings.Join(parts, "\n"))
+	return strings.TrimSpace(strings.Join(append([]string{text.String()}, comments...), "\n"))
 }
 
 func (p Prompt) AgentText() string {
-	var b strings.Builder
-	for i, quote := range p.Quotes {
-		fmt.Fprintf(&b, "Quote %d from %s %q (source %q, characters %d-%d):\n%s\n",
-			i+1, quote.kind(), quote.Title, quote.SourceID, quote.StartOffset, quote.EndOffset, prefixLines("> ", quote.Excerpt))
-		if comment := strings.TrimSpace(quote.Comment); comment != "" {
-			fmt.Fprintf(&b, "Comment on quote %d:\n%s\n", i+1, prefixLines("  ", comment))
+	var references, body strings.Builder
+	start, number := p.proseStart(), 0
+	for i, part := range p.Parts {
+		quote := part.Quote
+		if quote == nil {
+			body.WriteString(part.Text)
+			continue
 		}
-		b.WriteByte('\n')
+		number++
+		if start >= 0 && i > start {
+			fmt.Fprintf(&body, "[Quote %d]", number)
+		}
+		fmt.Fprintf(&references, "Quote %d from %s %q (source %q, characters %d-%d):\n%s\n",
+			number, quote.kind(), quote.Title, quote.SourceID, quote.StartOffset, quote.EndOffset, prefixLines("> ", quote.Excerpt))
+		if comment := strings.TrimSpace(quote.Comment); comment != "" {
+			fmt.Fprintf(&references, "Comment on quote %d:\n%s\n", number, prefixLines("  ", comment))
+		}
+		references.WriteByte('\n')
 	}
-	b.WriteString(p.Text)
-	return b.String()
+	return references.String() + strings.TrimSpace(body.String())
+}
+
+func (q Quote) summary() string {
+	return strings.Join(strings.Fields(cmp.Or(strings.TrimSpace(q.Comment), q.Excerpt)), " ")
 }
 
 func (q Quote) kind() string {

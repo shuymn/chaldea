@@ -24,15 +24,6 @@ func (t *Tx) SaveDraft(key string, payload json.RawMessage) error {
 	return err
 }
 
-func (t *Tx) Draft(key string) (json.RawMessage, error) {
-	var raw string
-	err := t.tx.QueryRowContext(t.ctx, `SELECT payload_json FROM drafts WHERE key = ?`, key).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	return json.RawMessage(raw), err
-}
-
 func (t *Tx) DeleteDraft(key string) error {
 	_, err := t.tx.ExecContext(t.ctx, `DELETE FROM drafts WHERE key = ?`, key)
 	return err

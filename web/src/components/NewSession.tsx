@@ -1,13 +1,12 @@
 import { Tooltip } from "@base-ui/react/tooltip";
-import type { ComposerActions } from "@earendil-works/elanor-react";
 import { Folder, FolderPlus, Plus, Server, X } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { openSession, parseRoute } from "../client/route";
 import { useQuery } from "../client/useQuery";
 import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
-import type { QuoteChip, Repository } from "../state/protocol";
+import type { Repository } from "../state/protocol";
 import { baseName } from "../state/sessions";
 import { AgentConfig } from "./AgentConfig";
 import { ComposerSurface } from "./ComposerSurface";
@@ -187,7 +186,6 @@ export function NewSession({ focused }: { focused: boolean }) {
   const hosts = useDaemonState((state) => state.hosts);
   const defaultHost = useDefaultHost();
   const [submitting, setSubmitting] = useState(false);
-  const composer = useRef<ComposerActions<QuoteChip>>(null);
 
   const restored: Draft = {
     ...emptyDraft,
@@ -247,7 +245,6 @@ export function NewSession({ focused }: { focused: boolean }) {
           placeholder="Ask anything…"
           value={draft.message}
           disabled={submitting}
-          actionsRef={composer}
           onChange={(message) => change({ message })}
           onSubmit={(message) => void submit(message)}
           controls={

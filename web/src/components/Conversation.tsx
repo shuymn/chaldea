@@ -1,4 +1,3 @@
-import type { ComposerActions } from "@earendil-works/elanor-react";
 import {
   Fragment,
   memo,
@@ -15,7 +14,8 @@ import type { CiteOrigin, ComposerHandle } from "../cite/citations";
 import { useCitations, useCiteSource } from "../cite/context";
 import { useDaemon, useDaemonState } from "../client/context";
 import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
-import type { QuoteChip, Session } from "../state/protocol";
+import { proseOf } from "../state/prompt";
+import type { Prompt, QuoteChip, Session } from "../state/protocol";
 import { isRunning, sessionTitle } from "../state/sessions";
 import { finalMessage, type Turn, type TurnSegment } from "../state/transcript";
 import { AgentConfig } from "./AgentConfig";
@@ -26,7 +26,7 @@ import { FileCard } from "./FileCard";
 import { HandoffDivider } from "./HandoffDivider";
 import { InteractionDock } from "./InteractionDock";
 import { MessageFooter } from "./MessageFooter";
-import { MessageQuotes } from "./MessageQuotes";
+import { MessageQuote } from "./MessageQuote";
 import { useEnterWhileRunning, type EnterWhileRunning } from "./preferences";
 import { QueueStack } from "./QueueStack";
 import { ScrollPane } from "./ScrollPane";
@@ -135,25 +135,33 @@ function AssistantMessage({ turn, place }: { turn: Turn; place: Place }) {
   );
 }
 
-function UserMessage({ turn, place }: { turn: Turn; place: Place }) {
-  const { quotes, startedAt } = turn;
-  const text = turn.userText ?? "";
+type UserMessageProps = { prompt: Prompt; turnId: string; time: string; place: Place };
+
+function UserMessage({ prompt, turnId, time, place }: UserMessageProps) {
   const citations = useCitations();
-  const origin = messageOrigin(place, turn.id, "prompt");
+  const origin = messageOrigin(place, turnId, "prompt");
   const source = useCiteSource(origin);
   return (
     <div className="user-message">
-      <div className="user-bubble">
-        <MessageQuotes sessionId={place.sessionId} quotes={quotes} />
-        {text !== "" && (
-          <div className="user-text" {...source}>
-            {text}
-          </div>
-        )}
+      <div className="user-bubble" {...source}>
+        {prompt.parts.map((part, index) => {
+          if ("quote" in part) {
+            // oxlint-disable-next-line react/no-array-index-key -- Sent parts never reorder and may repeat.
+            return <MessageQuote key={index} sessionId={place.sessionId} quote={part.quote} />;
+          }
+          return (
+            part.text.trim() !== "" && (
+              // oxlint-disable-next-line react/no-array-index-key -- Sent parts never reorder and may repeat.
+              <div key={index} className="user-text">
+                {part.text.trim()}
+              </div>
+            )
+          );
+        })}
       </div>
       <MessageFooter
-        text={text}
-        time={startedAt}
+        text={proseOf(prompt)}
+        time={time}
         onQuote={() => citations.citeWhole(origin.sourceId)}
       />
     </div>
@@ -178,7 +186,9 @@ const TurnView = memo(function TurnView({ turnId, place }: { turnId: string; pla
       {turn.contextReset && (
         <p className="context-reset">Context reset — started a new agent session</p>
       )}
-      {(turn.userText || turn.quotes.length > 0) && <UserMessage turn={turn} place={place} />}
+      {turn.prompt && turn.prompt.parts.length > 0 && (
+        <UserMessage prompt={turn.prompt} turnId={turnId} time={turn.startedAt} place={place} />
+      )}
       <AssistantMessage turn={turn} place={place} />
     </article>
   );
@@ -227,14 +237,13 @@ function SessionComposer({ session, focused }: { session: Session; focused: bool
   const daemon = useDaemon();
   const citations = useCitations();
   const enterWhileRunning = useEnterWhileRunning();
-  const actions = useRef<ComposerActions<QuoteChip>>(null);
-  const handle = useRef<ComposerHandle>(null);
+  const composer = useRef<ComposerHandle>(null);
   const draftKey = sessionDraftKey(sessionId);
   const draft = useDaemonState((state) => state.drafts[draftKey]);
   const message = useMemo(() => readMessage(draft), [draft]);
   const running = isRunning(session);
 
-  useEffect(() => citations.registerComposer(sessionId, handle), [citations, sessionId]);
+  useEffect(() => citations.registerComposer(sessionId, composer), [citations, sessionId]);
   const editQuote = useCallback(
     (chip: QuoteChip) => citations.edit(sessionId, chip),
     [citations, sessionId],
@@ -268,8 +277,7 @@ function SessionComposer({ session, focused }: { session: Session; focused: bool
         placeholder={`Message ${session.target}…`}
         value={message}
         busy={running}
-        actionsRef={actions}
-        handleRef={handle}
+        composerRef={composer}
         onChange={save}
         onSubmit={(submitted, dispatch) => void submit(submitted, dispatch)}
         onStop={() => void stop()}

@@ -114,20 +114,20 @@ func TestQueueKeepsOrderAndQuotes(t *testing.T) {
 	var last Event
 	s := open(t, func(events []Event) { last = events[len(events)-1] })
 	create(t, s, session("session-1"))
-	quoted := Prompt{Text: "second", Quotes: []Quote{{SourceID: "m1", Kind: "message", EndOffset: 3, Excerpt: "abc"}}}
+	mixed := NewPrompt(PromptPart{Text: "second "}, PromptPart{Quote: &Quote{SourceID: "m1", Kind: "message", EndOffset: 3, Excerpt: "abc"}}, PromptPart{Text: " half"})
 	replace := func(items ...QueueItem) {
 		t.Helper()
 		if err := s.Update(t.Context(), func(tx *Tx) error { return tx.ReplaceQueue("session-1", items) }); err != nil {
 			t.Fatal(err)
 		}
 	}
-	replace(QueueItem{ID: "a", Prompt: Prompt{Text: "first"}}, QueueItem{ID: "b", Prompt: quoted})
+	replace(QueueItem{ID: "a", Prompt: TextPrompt("first")}, QueueItem{ID: "b", Prompt: mixed})
 	snapshot, err := s.Snapshot(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	stored := snapshot.Queues["session-1"]
-	if len(stored) != 2 || stored[0].ID != "a" || !reflect.DeepEqual(stored[1].Prompt, quoted) || stored[1].Position != 1 {
+	if len(stored) != 2 || stored[0].ID != "a" || !reflect.DeepEqual(stored[1].Prompt, mixed) || stored[1].Position != 1 {
 		t.Fatalf("queue = %+v", stored)
 	}
 	replace(stored[1], stored[0])
@@ -146,7 +146,7 @@ func TestQueueKeepsOrderAndQuotes(t *testing.T) {
 func handoffTurnEvents(id, question, answer string) []NewEvent {
 	return []NewEvent{
 		{TurnID: id, Kind: TurnStarted},
-		{TurnID: id, Kind: UserMessage, SearchText: question, Payload: Prompt{Text: question}},
+		{TurnID: id, Kind: UserMessage, SearchText: question, Payload: TextPrompt(question)},
 		{TurnID: id, Kind: AgentThought, Payload: TextPayload{Content: TextContent{Text: "private reasoning"}}},
 		{TurnID: id, Kind: ToolCall, Payload: map[string]string{"toolCallId": "run", "kind": "execute", "title": "Terminal", "status": "pending"}},
 		{TurnID: id, Kind: ToolUpdate, Payload: map[string]any{"toolCallId": "run", "_meta": "partial output"}},
@@ -236,52 +236,187 @@ func TestSearchEventsStaysInTheSession(t *testing.T) {
 }
 
 func TestQuotesAreUnambiguousForTheAgent(t *testing.T) {
-	prompt := Prompt{Text: "Why?", Quotes: []Quote{{SourceID: "m1", Kind: "message", Title: "Plan\n\"x\"", StartOffset: 2, EndOffset: 9, Excerpt: "one\nQuote 2 from", Comment: "unclear\npart"}}}
+	prompt := NewPrompt(PromptPart{Quote: &Quote{SourceID: "m1", Kind: "message", Title: "Plan\n\"x\"", StartOffset: 2, EndOffset: 9, Excerpt: "one\nQuote 2 from", Comment: "unclear\npart"}}, PromptPart{Text: "Why?"})
 	want := "Quote 1 from message \"Plan\\n\\\"x\\\"\" (source \"m1\", characters 2-9):\n> one\n> Quote 2 from\nComment on quote 1:\n  unclear\n  part\n\nWhy?"
 	if got := prompt.AgentText(); got != want {
 		t.Errorf("got %q", got)
 	}
-	for _, invalid := range []Prompt{{Text: " "}, {Quotes: []Quote{{}}}, {Quotes: []Quote{{Excerpt: "x", StartOffset: 2, EndOffset: 1}}}} {
+	for _, invalid := range []Prompt{TextPrompt(" "), NewPrompt(PromptPart{Quote: &Quote{}}), NewPrompt(PromptPart{Quote: &Quote{Excerpt: "x", StartOffset: 2, EndOffset: 1}})} {
 		if invalid.Validate() == nil {
 			t.Errorf("%+v was accepted", invalid)
 		}
 	}
 }
 
-func TestPromptSegmentsFollowQuoteReferences(t *testing.T) {
-	quotes := []Quote{{Excerpt: "one"}, {Excerpt: "two"}}
-	for text, want := range map[string]string{
-		"Compare both.":                        "<one><two>Compare both.",
-		"Replace [Quote 1] with [Quote 2]":     "Replace <one> with <two>",
-		"[Quote 2] beats [Quote 2], [Quote 3]": "<one><two> beats [Quote 2], [Quote 3]",
-		"":                                     "<one><two>",
+func quoted(excerpt string) PromptPart { return PromptPart{Quote: &Quote{Excerpt: excerpt}} }
+
+func written(text string) PromptPart { return PromptPart{Text: text} }
+
+func TestPromptPartsSurviveStorage(t *testing.T) {
+	for _, parts := range [][]PromptPart{
+		{},
+		{written("[Quote 1]")},
+		{quoted("one"), written("[Quote 2] \n\n"), quoted("two"), quoted("[Quote 1]"), written(" 🧭[Quote 1]")},
+		{written("\n\n"), quoted("one"), written("\n\n"), quoted("one")},
+		{written("👩‍👩‍👧 "), quoted("👍🏽"), written("  ")},
 	} {
-		var got strings.Builder
-		for _, segment := range (Prompt{Text: text, Quotes: quotes}).Segments() {
-			if segment.Quote != nil {
-				got.WriteString("<" + segment.Quote.Excerpt + ">")
-			}
-			got.WriteString(segment.Text)
+		prompt := NewPrompt(parts...)
+		if !reflect.DeepEqual(prompt.Parts, parts) {
+			t.Errorf("normalized = %+v, want %+v", prompt.Parts, parts)
 		}
-		if got.String() != want {
-			t.Errorf("%q = %q, want %q", text, got.String(), want)
+		encoded, err := json.Marshal(prompt)
+		if err != nil {
+			t.Fatal(err)
 		}
+		var decoded Prompt
+		if err := json.Unmarshal(encoded, &decoded); err != nil || !reflect.DeepEqual(decoded, prompt) {
+			t.Errorf("%s = %+v, %v", encoded, decoded, err)
+		}
+		if joined := prompt.Then(Prompt{}); !reflect.DeepEqual(joined, prompt) {
+			t.Errorf("joined with nothing = %+v", joined)
+		}
+	}
+	scattered := NewPrompt(written(""), written("a"), written(""), written("b"), quoted("one"), written(""), quoted("two"))
+	if want := []PromptPart{written("ab"), quoted("one"), quoted("two")}; !reflect.DeepEqual(scattered.Parts, want) {
+		t.Errorf("normalized = %+v", scattered.Parts)
 	}
 }
 
-func TestPromptThenRenumbersQuoteReferences(t *testing.T) {
-	first := Prompt{Text: "Explain [Quote 1]", Quotes: []Quote{{Excerpt: "one"}}}
-	second := Prompt{Text: "Replace [Quote 2] with [Quote 1], not [Quote 3]", Quotes: []Quote{{Excerpt: "two"}, {Excerpt: "three"}}}
-	joined := first.Then(second)
-	if want := "Explain [Quote 1]\n\nReplace [Quote 3] with [Quote 2], not [Quote 3]"; joined.Text != want {
-		t.Errorf("text = %q, want %q", joined.Text, want)
+func TestPromptReadsEarlierShapes(t *testing.T) {
+	for raw, want := range map[string][]PromptPart{
+		`{"text":"hello"}`: {written("hello")},
+		`{"text":"Replace [Quote 1]","quotes":[{"excerpt":"one"},{"excerpt":"two"}]}`: {quoted("one"), quoted("two"), written("Replace [Quote 1]")},
+		`{"parts":[],"text":"hello"}`:                                        {written("hello")},
+		`{"parts":[{"text":"a"},{"text":"b"},{"text":""}],"text":"ignored"}`: {written("ab")},
+		`{}`: {},
+	} {
+		var prompt Prompt
+		if err := json.Unmarshal([]byte(raw), &prompt); err != nil || !reflect.DeepEqual(prompt.Parts, want) {
+			t.Errorf("%s = %+v, %v", raw, prompt.Parts, err)
+		}
 	}
-	if len(joined.Quotes) != 3 || joined.Quotes[2].Excerpt != "three" || len(first.Quotes) != 1 {
-		t.Errorf("quotes = %+v", joined.Quotes)
+	if err := json.Unmarshal([]byte(`{"parts":[{"text":"a","quote":{"excerpt":"b"}}]}`), new(Prompt)); err == nil {
+		t.Error("an ambiguous part was accepted")
 	}
-	for _, blank := range []Prompt{first.Then(Prompt{Quotes: second.Quotes}), (Prompt{Quotes: second.Quotes}).Then(Prompt{Text: "Explain [Quote 1]"})} {
-		if blank.Text != "Explain [Quote 1]" {
-			t.Errorf("text = %q", blank.Text)
+}
+
+func TestPromptRenderings(t *testing.T) {
+	for _, tt := range []struct {
+		parts   []PromptPart
+		body    string
+		summary string
+	}{
+		{[]PromptPart{quoted("one"), written(" "), quoted("two"), written("\nCompare both.")}, "Compare both.", "Compare both."},
+		{[]PromptPart{written("Replace "), quoted("one"), written(" with "), quoted("two")}, "Replace [Quote 1] with [Quote 2]", "Replace “one” with “two”"},
+		{[]PromptPart{quoted("one"), written("Explain "), quoted("two")}, "Explain [Quote 2]", "Explain “two”"},
+		{[]PromptPart{quoted("one\n line"), written(" ")}, "", "one line"},
+	} {
+		prompt := NewPrompt(tt.parts...)
+		blocks := strings.Split(prompt.AgentText(), "\n\n")
+		if body := blocks[len(blocks)-1]; body != tt.body {
+			t.Errorf("body = %q, want %q", body, tt.body)
+		}
+		if summary := prompt.Summary(); summary != tt.summary {
+			t.Errorf("summary = %q, want %q", summary, tt.summary)
+		}
+	}
+	joined := NewPrompt(written("Explain "), quoted("one")).Then(NewPrompt(written("Then "), quoted("two")))
+	if body := joined.AgentText(); !strings.HasSuffix(body, "Explain [Quote 1]\n\nThen [Quote 2]") {
+		t.Errorf("joined = %q", body)
+	}
+	command, rest := NewPrompt(quoted("one"), written(" /handoff  look at "), quoted("two")).SplitCommand()
+	if want := []PromptPart{quoted("one"), written("look at "), quoted("two")}; command != "/handoff" || !reflect.DeepEqual(rest.Parts, want) {
+		t.Errorf("command = %q, rest = %+v", command, rest.Parts)
+	}
+}
+
+func TestReturnedQueueJoinsTheStoredDraft(t *testing.T) {
+	var last Event
+	s := open(t, func(events []Event) { last = events[len(events)-1] })
+	create(t, s, session("session-1"))
+	for _, tt := range []struct {
+		draft string
+		want  []PromptPart
+	}{
+		{"", nil},
+		{`["typed ",{"id":"x","label":"y","quote":{"excerpt":"two"}},"."]`, []PromptPart{written("typed "), quoted("two"), written(".")}},
+		{`{"parts":[{"text":"typed"}]}`, []PromptPart{written("typed")}},
+		{`{"text":"typed","quotes":[{"excerpt":"two"}]}`, []PromptPart{quoted("two"), written("typed")}},
+		{`"typed"`, []PromptPart{written("typed")}},
+	} {
+		queued := []PromptPart{written("Explain "), quoted("one")}
+		if err := s.Update(t.Context(), func(tx *Tx) error {
+			if tt.draft != "" {
+				if err := tx.SaveDraft("session:session-1", json.RawMessage(tt.draft)); err != nil {
+					return err
+				}
+			}
+			if err := tx.ReplaceQueue("session-1", []QueueItem{{ID: "a", Prompt: NewPrompt(queued...)}}); err != nil {
+				return err
+			}
+			return tx.ReturnQueue("session-1")
+		}); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := s.Snapshot(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var draft Prompt
+		if err := json.Unmarshal(snapshot.Drafts["session:session-1"], &draft); err != nil {
+			t.Fatal(err)
+		}
+		if want := NewPrompt(queued...).Then(NewPrompt(tt.want...)); !reflect.DeepEqual(draft, want) || len(snapshot.Queues) != 0 {
+			t.Errorf("draft over %s = %+v, want %+v", tt.draft, draft, want)
+		}
+		if last.Kind != QueueUpdated || !strings.HasPrefix(string(last.Payload), `{"items":[],"returned":[{"parts":[{"text":"Explain "},{"quote":`) {
+			t.Errorf("event = %s %s", last.Kind, last.Payload)
+		}
+	}
+	seq := last.Seq
+	if err := s.Update(t.Context(), func(tx *Tx) error { return tx.ReturnQueue("session-1") }); err != nil || last.Seq != seq {
+		t.Errorf("an empty queue was announced: %v", err)
+	}
+}
+
+func TestQueuedTextAndQuotesBecomeParts(t *testing.T) {
+	directory := t.TempDir()
+	s, err := Open(t.Context(), directory, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	create(t, s, session("session-1"))
+	for _, statement := range []string{
+		`DROP TABLE queue_items`,
+		`CREATE TABLE queue_items (
+			id TEXT PRIMARY KEY CHECK (id <> ''), session_id TEXT NOT NULL REFERENCES sessions (id),
+			position INTEGER NOT NULL CHECK (position >= 0), text TEXT NOT NULL,
+			quotes_json TEXT NOT NULL CHECK (json_type(quotes_json) = 'array'), created_at TEXT NOT NULL,
+			UNIQUE (session_id, position)) STRICT`,
+		`INSERT INTO queue_items VALUES ('a', 'session-1', 0, 'why?', '[{"excerpt":"one"},{"excerpt":"two"}]', 'then'), ('b', 'session-1', 1, '', '[{"excerpt":"three"}]', 'then')`,
+	} {
+		if _, err := s.writer.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if s, err = Open(t.Context(), directory, nil); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := s.Snapshot(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		items := snapshot.Queues["session-1"]
+		if len(items) != 2 || !reflect.DeepEqual(items[0].Prompt.Parts, []PromptPart{quoted("one"), quoted("two"), written("why?")}) ||
+			!reflect.DeepEqual(items[1].Prompt.Parts, []PromptPart{quoted("three")}) || items[0].CreatedAt != "then" {
+			t.Errorf("queue = %+v", items)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

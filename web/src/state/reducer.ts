@@ -9,7 +9,7 @@ import type {
   Terminal,
   TranscriptPage,
 } from "./protocol";
-import { mergeRestored, sameDraft } from "./message";
+import { followedBy, messageOf, readMessage, sessionDraftKey } from "./message";
 import {
   emptyTranscript,
   hydrateTranscript,
@@ -28,7 +28,6 @@ export type State = {
   transcripts: Readonly<Record<string, Transcript>>;
   arrivals: Readonly<Record<string, readonly Update[]>>;
   drafts: Readonly<Record<string, unknown>>;
-  savedDrafts: Readonly<Record<string, unknown>>;
   preferences: Readonly<Record<string, unknown>>;
   targets: readonly TargetInfo[];
   hostTargets: Readonly<Record<string, readonly TargetInfo[]>>;
@@ -53,7 +52,6 @@ export const initialState: State = {
   transcripts: {},
   arrivals: {},
   drafts: {},
-  savedDrafts: {},
   preferences: {},
   targets: [],
   hostTargets: {},
@@ -147,7 +145,6 @@ export function applyBootstrap(state: State, frame: BootstrapFrame, unsaved: Uns
       : transcripts,
     sessions: Object.fromEntries(frame.sessions.map((session) => [session.id, session])),
     drafts: keepUnsaved(frame.drafts, state.drafts, unsaved.drafts),
-    savedDrafts: fresh ? frame.drafts : state.savedDrafts,
     preferences: keepUnsaved(frame.preferences, state.preferences, unsaved.preferences),
     targets: frame.targets,
     hosts: frame.hosts,
@@ -189,28 +186,6 @@ function changedSession(session: Session, event: DaemonEvent): Session {
   }
 }
 
-function applyDraft(
-  state: State,
-  {
-    seq,
-    payload: { key, payload, restored = false },
-  }: Extract<DaemonEvent, { kind: "draft/updated" }>,
-  unsaved: Keys,
-): State {
-  const local = state.drafts[key];
-  const saved = state.savedDrafts[key];
-  const next = { ...state, savedDrafts: withValue(state.savedDrafts, key, payload) };
-  const write = (value: unknown) => ({ ...next, drafts: withValue(state.drafts, key, value) });
-  if (unsaved.has(key)) {
-    return restored ? write(mergeRestored(payload, saved, local)) : next;
-  }
-  if (seq <= state.bootstrapSeq) {
-    return next;
-  }
-  const diverged = restored && !sameDraft(local, saved);
-  return write(diverged ? mergeRestored(payload, saved, local) : payload);
-}
-
 function applyMetadata(state: State, event: DaemonEvent, unsaved: Unsaved): State {
   switch (event.kind) {
     case "session/created":
@@ -222,6 +197,12 @@ function applyMetadata(state: State, event: DaemonEvent, unsaved: Unsaved): Stat
         sessions: { ...state.sessions, [session.id]: session },
         notice: error ?? state.notice,
       };
+    }
+    case "draft/updated": {
+      const { key, payload } = event.payload;
+      return unsaved.drafts.has(key)
+        ? state
+        : { ...state, drafts: withValue(state.drafts, key, payload) };
     }
     case "ui/preferences.updated": {
       const { key, value } = event.payload;
@@ -251,10 +232,16 @@ function applyMetadata(state: State, event: DaemonEvent, unsaved: Unsaved): Stat
     case "terminal/closed":
       return { ...state, terminals: without(state.terminals, event.payload.terminalId) };
     case "session/queue.updated": {
-      const { items } = event.payload;
+      const { items, returned = [] } = event.payload;
       const queues = without(state.queues, event.sessionId);
+      const key = sessionDraftKey(event.sessionId);
+      const draft = [
+        ...returned.map((prompt, index) => messageOf(prompt, `returned-${event.seq}-${index}`)),
+        readMessage(state.drafts[key]),
+      ].reduce(followedBy);
       return {
         ...state,
+        drafts: returned.length === 0 ? state.drafts : withValue(state.drafts, key, draft),
         queues: items.length === 0 ? queues : { ...queues, [event.sessionId]: items },
       };
     }
@@ -338,9 +325,6 @@ export function applyEvent(state: State, event: DaemonEvent, unsaved: Unsaved): 
   let next: State = { ...state, lastSeq: event.seq };
   if (event.sessionId !== "") {
     next = applyUpdate(next, event);
-  }
-  if (event.kind === "draft/updated") {
-    return applyDraft(next, event, unsaved.drafts);
   }
   if (event.seq > state.bootstrapSeq) {
     next = applyMetadata(next, event, unsaved);

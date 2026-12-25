@@ -362,12 +362,12 @@ func (m *Manager) Prompt(ctx context.Context, requestID, sessionID string, promp
 }
 
 func (m *Manager) Clear(ctx context.Context, requestID, sessionID string) error {
-	return m.Prompt(ctx, requestID, sessionID, store.Prompt{Text: clearCommand})
+	return m.Prompt(ctx, requestID, sessionID, store.TextPrompt(clearCommand))
 }
 
 func (m *Manager) HandOff(ctx context.Context, requestID, sessionID string, prompt store.Prompt) error {
-	prompt.Text = handoffCommand + " " + prompt.Text
-	return m.Prompt(ctx, requestID, sessionID, prompt)
+	command := store.PromptPart{Text: handoffCommand + " "}
+	return m.Prompt(ctx, requestID, sessionID, store.NewPrompt(slices.Concat([]store.PromptPart{command}, prompt.Parts)...))
 }
 
 func (m *Manager) SetTarget(ctx context.Context, requestID, sessionID, target string, selections map[string]json.RawMessage, modeID string) error {
@@ -447,7 +447,7 @@ func (m *Manager) Cancel(ctx context.Context, requestID, sessionID string) error
 	if err != nil {
 		return err
 	}
-	_, err = c.cancel(ctx, requestID, func(*editor) {})
+	_, err = c.cancel(ctx, requestID, func(e *editor) error { return e.tx.ReturnQueue(e.session.ID) })
 	return err
 }
 
@@ -504,18 +504,19 @@ func (m *Manager) SetLifecycle(ctx context.Context, requestID, sessionID string,
 	if err != nil {
 		return err
 	}
-	change := func(e *editor) {
+	change := func(e *editor) error {
 		e.session.Lifecycle = lifecycle
 		e.announce(nil)
+		if lifecycle == store.LifecycleArchived {
+			return e.tx.ReplaceQueue(e.session.ID, nil)
+		}
+		return nil
 	}
 	var applied bool
 	if lifecycle == store.LifecycleArchived {
 		applied, err = c.cancel(ctx, requestID, change)
 	} else {
-		applied, err = c.apply(ctx, requestID, func(e *editor) error {
-			change(e)
-			return nil
-		})
+		applied, err = c.apply(ctx, requestID, change)
 	}
 	if applied && lifecycle != store.LifecycleActive {
 		m.spawn(c.release)
