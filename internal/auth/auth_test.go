@@ -72,6 +72,9 @@ func TestMiddleware(t *testing.T) {
 		{name: "bearer without device token", cfg: withoutDevice, path: "/", peer: remote, headers: map[string]string{"Authorization": "Bearer something"}, wantStatus: 401},
 		{name: "empty bearer without device token", cfg: withoutDevice, path: "/", peer: remote, headers: map[string]string{"Authorization": "Bearer "}, wantStatus: 401},
 
+		{name: "bearer with unverifiable access", cfg: base, path: "/", peer: remote, headers: map[string]string{"Authorization": "Bearer " + deviceToken, accessHeader: assertion}, wantStatus: 401},
+		{name: "bearer with empty unverifiable access", cfg: base, path: "/", peer: remote, headers: map[string]string{"Authorization": "Bearer " + deviceToken, accessHeader: ""}, wantStatus: 401},
+		{name: "capability with unverifiable access", cfg: base, path: root, peer: loopback, headers: map[string]string{accessHeader: assertion}, wantStatus: 401},
 		{name: "access and bearer", cfg: withAccess, path: "/", peer: remote, headers: map[string]string{"Authorization": "Bearer " + deviceToken, accessHeader: assertion}, wantStatus: 200, wantPath: "/"},
 		{name: "bearer without access", cfg: withAccess, path: "/", peer: remote, headers: map[string]string{"Authorization": "Bearer " + deviceToken}, wantStatus: 401},
 		{name: "bearer with invalid access", cfg: withAccess, path: "/", peer: remote, headers: map[string]string{"Authorization": "Bearer " + deviceToken, accessHeader: "forged"}, wantStatus: 401},

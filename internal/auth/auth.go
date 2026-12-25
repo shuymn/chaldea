@@ -49,6 +49,10 @@ type Config struct {
 
 func Middleware(cfg Config, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if cfg.AccessVerifier == nil && len(r.Header.Values(accessHeader)) > 0 {
+			unauthorized(w)
+			return
+		}
 		if len(r.Header.Values("Authorization")) > 0 {
 			if !cfg.bearerAllowed(r) {
 				unauthorized(w)
