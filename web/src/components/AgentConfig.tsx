@@ -43,7 +43,7 @@ function AgentColumn({ title, children }: { title: string; children: ReactNode }
   return (
     <div className="agent-column" role="radiogroup" aria-label={title}>
       <span className="agent-column-title">{title}</span>
-      <ScrollPane>
+      <ScrollPane fade>
         <div className="agent-options">{children}</div>
       </ScrollPane>
     </div>
@@ -85,19 +85,21 @@ function Permission(props: { column: Column; onSelect: AgentConfigProps["onSelec
       <Menu.Portal>
         <Menu.Positioner className="floating" align="end" sideOffset={4}>
           <Menu.Popup className="menu">
-            <Menu.RadioGroup
-              value={column.current}
-              onValueChange={(value: string) => onSelect(column.setting, value)}
-            >
-              {column.choices.map(({ value, name }) => (
-                <Menu.RadioItem key={value} value={value} className="menu-item" closeOnClick>
-                  <span className="truncate">{name}</span>
-                  <Menu.RadioItemIndicator className="menu-check">
-                    <Check size={12} aria-hidden />
-                  </Menu.RadioItemIndicator>
-                </Menu.RadioItem>
-              ))}
-            </Menu.RadioGroup>
+            <ScrollPane fade>
+              <Menu.RadioGroup
+                value={column.current}
+                onValueChange={(value: string) => onSelect(column.setting, value)}
+              >
+                {column.choices.map(({ value, name }) => (
+                  <Menu.RadioItem key={value} value={value} className="menu-item" closeOnClick>
+                    <span className="truncate">{name}</span>
+                    <Menu.RadioItemIndicator className="menu-check">
+                      <Check size={12} aria-hidden />
+                    </Menu.RadioItemIndicator>
+                  </Menu.RadioItem>
+                ))}
+              </Menu.RadioGroup>
+            </ScrollPane>
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

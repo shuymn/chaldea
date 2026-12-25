@@ -3,6 +3,7 @@ import { Check, ChevronDown, GitBranch, Plus } from "lucide-react";
 
 import type { Worktree } from "../state/protocol";
 import { baseName } from "../state/sessions";
+import { ScrollPane } from "./ScrollPane";
 
 export type WorktreeChoice = { worktree: string; newWorktree: boolean };
 
@@ -33,42 +34,44 @@ export function WorktreePicker({ worktrees, choice, onChange }: WorktreePickerPr
       <Menu.Portal>
         <Menu.Positioner className="floating" align="start" sideOffset={4}>
           <Menu.Popup className="menu" aria-label="Worktree">
-            <Menu.RadioGroup
-              value={choice.newWorktree ? createValue : (selected?.path ?? choice.worktree)}
-              onValueChange={(path: string) =>
-                onChange(
-                  path === createValue
-                    ? { worktree: "", newWorktree: true }
-                    : { worktree: path, newWorktree: false },
-                )
-              }
-            >
-              {worktrees.map((worktree) => (
-                <Menu.RadioItem
-                  key={worktree.path}
-                  value={worktree.path}
-                  className="menu-item"
-                  title={worktree.path}
-                  closeOnClick
-                >
-                  <span className="truncate">
-                    {worktreeName(worktree)}
-                    {worktree.isMain && " (Local)"}
-                  </span>
+            <ScrollPane fade>
+              <Menu.RadioGroup
+                value={choice.newWorktree ? createValue : (selected?.path ?? choice.worktree)}
+                onValueChange={(path: string) =>
+                  onChange(
+                    path === createValue
+                      ? { worktree: "", newWorktree: true }
+                      : { worktree: path, newWorktree: false },
+                  )
+                }
+              >
+                {worktrees.map((worktree) => (
+                  <Menu.RadioItem
+                    key={worktree.path}
+                    value={worktree.path}
+                    className="menu-item"
+                    title={worktree.path}
+                    closeOnClick
+                  >
+                    <span className="truncate">
+                      {worktreeName(worktree)}
+                      {worktree.isMain && " (Local)"}
+                    </span>
+                    <Menu.RadioItemIndicator className="menu-check">
+                      <Check size={12} aria-hidden />
+                    </Menu.RadioItemIndicator>
+                  </Menu.RadioItem>
+                ))}
+                <Menu.Separator className="menu-separator" />
+                <Menu.RadioItem value={createValue} className="menu-item" closeOnClick>
+                  <Plus size={14} aria-hidden />
+                  <span className="truncate">New worktree</span>
                   <Menu.RadioItemIndicator className="menu-check">
                     <Check size={12} aria-hidden />
                   </Menu.RadioItemIndicator>
                 </Menu.RadioItem>
-              ))}
-              <Menu.Separator className="menu-separator" />
-              <Menu.RadioItem value={createValue} className="menu-item" closeOnClick>
-                <Plus size={14} aria-hidden />
-                <span className="truncate">New worktree</span>
-                <Menu.RadioItemIndicator className="menu-check">
-                  <Check size={12} aria-hidden />
-                </Menu.RadioItemIndicator>
-              </Menu.RadioItem>
-            </Menu.RadioGroup>
+              </Menu.RadioGroup>
+            </ScrollPane>
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

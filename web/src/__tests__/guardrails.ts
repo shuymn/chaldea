@@ -3,6 +3,8 @@ export type Source = { path: string; text: string };
 const storageGlobals = /\b(?:localStorage|sessionStorage|indexedDB)\b/g;
 const forbiddenPackages = /["'](?:xterm|@xterm|@wterm\/dom)(?:\/[^"']*)?["']/g;
 const forbiddenRadius = /(?<![\d.])(?:6|999|9999)px\b/;
+const rawScroll = /^overflow(?:-(?:x|y|block|inline))?\s*:[^;]*\b(?:auto|scroll)\b/i;
+const blockingStatus = /\.(?:row-status|approval-header|question-header)(?![\w-])/;
 const allowedIconSizes = new Set(["12", "14", "16"]);
 
 export function cssViolations({ path, text }: Source): string[] {
@@ -17,8 +19,14 @@ export function cssViolations({ path, text }: Source): string[] {
     if (/^font-kerning\s*:\s*none\b/i.test(value) || /^descent-override\s*:/i.test(value)) {
       violations.push(value);
     }
+    if (rawScroll.test(value)) {
+      violations.push(value);
+    }
     if (definesTokens || value.startsWith("@")) {
       return;
+    }
+    if (/--text-warning\b/.test(value) && !scopes.some(targetsBlockingStatus)) {
+      violations.push(value);
     }
     if (/#[\da-f]{3,8}\b/i.test(value)) {
       violations.push(value);
@@ -51,6 +59,15 @@ export function cssViolations({ path, text }: Source): string[] {
     }
   }
   return violations;
+}
+
+function targetsBlockingStatus(scope: string): boolean {
+  return (
+    !scope.startsWith("@") &&
+    splitSelectors(scope).every((selector) =>
+      blockingStatus.test(selector.replaceAll(/:not\([^)]*\)/g, "")),
+    )
+  );
 }
 
 function exemptsElementSelectors(scope: string): boolean {

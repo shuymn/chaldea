@@ -20,6 +20,7 @@ import {
   type StepDetail,
   type StepView,
 } from "../state/steps";
+import { ScrollPane } from "./ScrollPane";
 
 const icons = {
   file: FileText,
@@ -60,7 +61,7 @@ function DiffPanel({ rows }: { rows: DiffRow[] }) {
   return (
     <Clamped items={rows} limit={diffLimit} more={`Show all ${rows.length} lines`}>
       {(visible) => (
-        <div className="step-diff">
+        <ScrollPane axes="x" className="step-diff">
           <div className="step-diff-rows">
             {visible.map(({ type, text }, index) => (
               <div key={index} className="diff-row" data-type={type}>
@@ -68,7 +69,7 @@ function DiffPanel({ rows }: { rows: DiffRow[] }) {
               </div>
             ))}
           </div>
-        </div>
+        </ScrollPane>
       )}
     </Clamped>
   );

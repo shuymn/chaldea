@@ -5,10 +5,8 @@
   min-block-size: 0;
 }
 
-.conversation-viewport {
+.conversation-scroll {
   flex: 1;
-  overflow-y: auto;
-  min-block-size: 0;
 }
 
 .reading-column {
@@ -324,7 +322,6 @@
 }
 
 .step-diff {
-  overflow-x: auto;
   color: var(--text-code);
   font: var(--type-code) / 1.5 var(--font-mono);
   tab-size: 2;
@@ -432,9 +429,11 @@
   user-select: text;
 }
 
-.approval-command {
-  overflow-y: auto;
+.approval-scroll {
   max-block-size: 120px;
+}
+
+.approval-command {
   font: var(--type-code) / 1.5 var(--font-mono);
   white-space: pre-wrap;
 }

@@ -5,6 +5,7 @@ import { useDaemon, useDaemonState } from "../client/context";
 import type { PermissionOption, Session } from "../state/protocol";
 import { presentStep } from "../state/steps";
 import type { PendingPermission } from "../state/transcript";
+import { ScrollPane } from "./ScrollPane";
 
 const choices = [
   { variant: "decline", label: "Decline" },
@@ -47,7 +48,9 @@ function Approval(props: { session: Session; permission: PendingPermission; tota
         {total > 1 && <span className="approval-count">1 of {total}</span>}
       </header>
       <div className="approval-subject">
-        <pre className="approval-command">{view.detail.fullCommand || view.target}</pre>
+        <ScrollPane fade className="approval-scroll">
+          <pre className="approval-command">{view.detail.fullCommand || view.target}</pre>
+        </ScrollPane>
         <div className="approval-cwd">cwd: {session.cwd}</div>
       </div>
       <div className="approval-actions">

@@ -35,7 +35,7 @@ function AddedRepositories(props: Selection & { nameOf: NameOf }) {
           Clear all
         </button>
       </div>
-      <ScrollPane>
+      <ScrollPane fade>
         {value.map((path) => {
           const name = nameOf(path);
           return (
@@ -89,7 +89,7 @@ function PickerPopup(props: { label: string; nameOf: NameOf; added?: Selection }
           <Combobox.Empty>
             <div className="menu-empty">No repositories found</div>
           </Combobox.Empty>
-          <ScrollPane>
+          <ScrollPane fade>
             <Combobox.List className="picker-list">
               {(path: string) => (
                 <Combobox.Item key={path} value={path} className="menu-item" title={path}>

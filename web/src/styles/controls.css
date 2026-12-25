@@ -83,6 +83,10 @@
   min-block-size: 0;
 }
 
+.scroll-content {
+  padding: 0;
+}
+
 .floating {
   z-index: 10;
 }
@@ -98,9 +102,12 @@
 }
 
 .menu {
-  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  inline-size: max-content;
   min-inline-size: 184px;
-  max-inline-size: 360px;
+  max-inline-size: min(420px, calc(100vw - 32px));
   max-block-size: min(400px, var(--available-height));
   padding: 3px;
   background: var(--bg-surface);
@@ -153,10 +160,7 @@
 }
 
 .picker {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  inline-size: 320px;
+  inline-size: min(384px, calc(100vw - 32px));
   padding: 0;
 }
 

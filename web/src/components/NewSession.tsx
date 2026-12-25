@@ -20,6 +20,7 @@ import { baseName } from "../state/sessions";
 import { AgentConfig } from "./AgentConfig";
 import { ComposerSurface, type Message } from "./ComposerSurface";
 import { RepositoryPicker, repositoryNames } from "./RepositoryPicker";
+import { ScrollPane } from "./ScrollPane";
 import { WorktreePicker } from "./WorktreePicker";
 
 type AgentChoice = { target: string; selections: Selections };
@@ -243,7 +244,7 @@ export function NewSession() {
   };
 
   return (
-    <div className="hero">
+    <ScrollPane className="hero-scroll" viewportClassName="hero">
       <div className="hero-column">
         <ScopeBar draft={draft} change={change} />
         <ComposerSurface
@@ -276,6 +277,6 @@ export function NewSession() {
           }
         />
       </div>
-    </div>
+    </ScrollPane>
   );
 }

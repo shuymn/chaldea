@@ -15,6 +15,7 @@ import {
   useShelves,
   type Shelves,
 } from "./preferences";
+import { ScrollPane } from "./ScrollPane";
 import { SessionRow } from "./SessionRow";
 
 const searchDelay = 120;
@@ -139,17 +140,21 @@ export function Sidebar({ selected, collapsed }: { selected: string | null; coll
           </button>
         </div>
       </header>
-      <div className="session-list" role="group" aria-label="Active sessions">
-        <Rows sessions={sections.main} selected={selected} />
-      </div>
-      <div className="shelves">
-        {(!searching || sections.working.length > 0) && (
-          <Shelf name="working" title="Working" sessions={sections.working} selected={selected} />
-        )}
-        {!filter.includeSettled && (!searching || sections.settled.length > 0) && (
-          <Shelf name="settled" title="Settled" sessions={sections.settled} selected={selected} />
-        )}
-      </div>
+      <ScrollPane fade className="session-scroll" role="group" aria-label="Active sessions">
+        <div className="session-list">
+          <Rows sessions={sections.main} selected={selected} />
+        </div>
+      </ScrollPane>
+      <ScrollPane fade className="shelves">
+        <div className="shelf-list">
+          {(!searching || sections.working.length > 0) && (
+            <Shelf name="working" title="Working" sessions={sections.working} selected={selected} />
+          )}
+          {!filter.includeSettled && (!searching || sections.settled.length > 0) && (
+            <Shelf name="settled" title="Settled" sessions={sections.settled} selected={selected} />
+          )}
+        </div>
+      </ScrollPane>
       <footer className="sidebar-footer">
         <button type="button" className="icon-button" aria-label="Settings" disabled>
           <Settings size={16} aria-hidden />

@@ -17,6 +17,7 @@ import { ApprovalDock } from "./ApprovalDock";
 import { ComposerSurface, type Message } from "./ComposerSurface";
 import { ContextRing } from "./ContextRing";
 import { MessageFooter } from "./MessageFooter";
+import { ScrollPane } from "./ScrollPane";
 import { StepFold, StepStatus } from "./StepFold";
 import { TurnNotice } from "./TurnNotice";
 
@@ -216,7 +217,11 @@ export function Conversation({ session }: { session: Session }) {
 
   return (
     <div className="conversation">
-      <div className="conversation-viewport" ref={viewport}>
+      <ScrollPane
+        className="conversation-scroll"
+        viewportClassName="conversation-viewport"
+        viewportRef={viewport}
+      >
         <div className="reading-column" ref={column} role="log" aria-label="Conversation">
           {order.map((turnId) => (
             <TurnView
@@ -228,7 +233,7 @@ export function Conversation({ session }: { session: Session }) {
             />
           ))}
         </div>
-      </div>
+      </ScrollPane>
       <div className="composer-dock">
         <ApprovalDock session={session} />
         <SessionComposer session={session} actionsRef={composer} />

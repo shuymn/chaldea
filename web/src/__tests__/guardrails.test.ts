@@ -81,6 +81,15 @@ describe("rules", () => {
     ":is(input, textarea) { margin: 0; }",
     "@media (width > 40rem) { span { margin: 0; } }",
     "@layer elanor { p { margin: 0; } }",
+    ".card { overflow: auto; }",
+    ".card { overflow-x: scroll }",
+    ".card { overflow-y: auto; }",
+    ".card { overflow-block: auto; }",
+    ".card { overflow: hidden auto; }",
+    ".card { color: var(--text-warning); }",
+    ".row-status, .card { color: var(--text-warning); }",
+    ".card:not(.row-status) { color: var(--text-warning); }",
+    ".row-status-icon { color: var(--text-warning); }",
   ])("rejects stylesheet %s", (text) => {
     expect(cssViolations({ path: "src/card.css", text })).toHaveLength(1);
   });
@@ -94,8 +103,16 @@ describe("rules", () => {
     ".card:nth-child(odd) { margin: 0; }",
     "@keyframes fade { from { opacity: 0; } to { opacity: 1; } }",
     "/* div { color: #fff; } */",
+    ".menu { overflow: hidden; }",
+    '.row-status { &[data-status="input"] { color: var(--text-warning); } }',
+    ".approval-header, .question-header { color: var(--text-warning); }",
   ])("accepts stylesheet %s", (text) => {
     expect(cssViolations({ path: "src/card.css", text })).toEqual([]);
+  });
+
+  test("allows no raw scrolling in the token definitions either", () => {
+    const text = ":root { overflow: auto; }";
+    expect(cssViolations({ path: "src/styles/tokens.css", text })).toHaveLength(1);
   });
 
   test("keeps raw colors in the token definitions", () => {

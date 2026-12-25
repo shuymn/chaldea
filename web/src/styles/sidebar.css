@@ -64,13 +64,14 @@
   color: var(--text-primary);
 }
 
+.session-scroll {
+  flex: 1;
+}
+
 .session-list {
   display: flex;
-  flex: 1;
   flex-direction: column;
   gap: var(--space-2);
-  overflow-y: auto;
-  min-block-size: 0;
   padding: var(--space-8);
 }
 
@@ -175,12 +176,14 @@
 }
 
 .shelves {
-  display: flex;
   flex: none;
+  max-block-size: 50%;
+}
+
+.shelf-list {
+  display: flex;
   flex-direction: column;
   gap: 1px;
-  overflow-y: auto;
-  max-block-size: 50%;
   padding: var(--space-6) var(--space-8);
 
   &:empty {

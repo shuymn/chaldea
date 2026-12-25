@@ -10,6 +10,7 @@ import { formatElapsed } from "../state/format";
 import type { Session } from "../state/protocol";
 import { isProminent, isRunning, sessionLocation, sessionTitle } from "../state/sessions";
 import { HarnessGlyph } from "./HarnessGlyph";
+import { ScrollPane } from "./ScrollPane";
 import { useNow } from "./useNow";
 
 function RowStatus({ session }: { session: Session }) {
@@ -153,31 +154,33 @@ export function SessionRow({ session, selected }: { session: Session; selected: 
             className="menu"
             finalFocus={() => !document.querySelector(".row-rename")}
           >
-            <ContextMenu.Item className="menu-item" onClick={() => setRenaming(true)}>
-              <Pencil size={14} aria-hidden />
-              Rename
-            </ContextMenu.Item>
-            <ContextMenu.Item className="menu-item" onClick={() => void copyLink()}>
-              <Link size={14} aria-hidden />
-              Copy session link
-            </ContextMenu.Item>
-            {session.lifecycle !== "archived" && (
-              <>
-                <ContextMenu.Separator className="menu-separator" />
-                <ContextMenu.Item
-                  className="menu-item menu-item-negative"
-                  onClick={() =>
-                    void daemon.attempt("session.lifecycle.set", {
-                      sessionId: session.id,
-                      lifecycle: "archived",
-                    })
-                  }
-                >
-                  <Archive size={14} aria-hidden />
-                  Archive
-                </ContextMenu.Item>
-              </>
-            )}
+            <ScrollPane fade>
+              <ContextMenu.Item className="menu-item" onClick={() => setRenaming(true)}>
+                <Pencil size={14} aria-hidden />
+                Rename
+              </ContextMenu.Item>
+              <ContextMenu.Item className="menu-item" onClick={() => void copyLink()}>
+                <Link size={14} aria-hidden />
+                Copy session link
+              </ContextMenu.Item>
+              {session.lifecycle !== "archived" && (
+                <>
+                  <ContextMenu.Separator className="menu-separator" />
+                  <ContextMenu.Item
+                    className="menu-item menu-item-negative"
+                    onClick={() =>
+                      void daemon.attempt("session.lifecycle.set", {
+                        sessionId: session.id,
+                        lifecycle: "archived",
+                      })
+                    }
+                  >
+                    <Archive size={14} aria-hidden />
+                    Archive
+                  </ContextMenu.Item>
+                </>
+              )}
+            </ScrollPane>
           </ContextMenu.Popup>
         </ContextMenu.Positioner>
       </ContextMenu.Portal>
