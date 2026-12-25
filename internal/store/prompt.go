@@ -3,8 +3,13 @@ package store
 import (
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 )
+
+var quoteReference = regexp.MustCompile(`\[Quote ([1-9][0-9]{0,5})\]`)
 
 type Quote struct {
 	SourceID    string `json:"sourceId"`
@@ -34,6 +39,55 @@ func (p Prompt) Validate() error {
 		}
 	}
 	return nil
+}
+
+type Segment struct {
+	Text  string
+	Quote *Quote
+}
+
+func (p Prompt) Segments() []Segment {
+	var inline []Segment
+	referenced := make([]bool, len(p.Quotes))
+	written := 0
+	for _, match := range quoteReference.FindAllStringSubmatchIndex(p.Text, -1) {
+		index := p.quoteAt(p.Text[match[2]:match[3]])
+		if index < 0 || referenced[index] {
+			continue
+		}
+		referenced[index] = true
+		inline = append(inline, Segment{Text: p.Text[written:match[0]]}, Segment{Quote: &p.Quotes[index]})
+		written = match[1]
+	}
+	inline = append(inline, Segment{Text: p.Text[written:]})
+	var segments []Segment
+	for index := range p.Quotes {
+		if !referenced[index] {
+			segments = append(segments, Segment{Quote: &p.Quotes[index]})
+		}
+	}
+	return append(segments, inline...)
+}
+
+func (p Prompt) quoteAt(number string) int {
+	if position, err := strconv.Atoi(number); err == nil && position <= len(p.Quotes) {
+		return position - 1
+	}
+	return -1
+}
+
+func (p Prompt) Then(next Prompt) Prompt {
+	text := quoteReference.ReplaceAllStringFunc(next.Text, func(reference string) string {
+		index := next.quoteAt(quoteReference.FindStringSubmatch(reference)[1])
+		if index < 0 {
+			return reference
+		}
+		return fmt.Sprintf("[Quote %d]", len(p.Quotes)+index+1)
+	})
+	if p.Text != "" && text != "" {
+		text = "\n\n" + text
+	}
+	return Prompt{Text: p.Text + text, Quotes: slices.Concat(p.Quotes, next.Quotes)}
 }
 
 func (p Prompt) SearchText() string {

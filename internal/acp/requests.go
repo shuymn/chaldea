@@ -152,7 +152,7 @@ func requestIdentity(isQuestion bool) (key string, resolved store.Kind) {
 
 func (e *editor) resolve(isQuestion bool, id, turnID string, details map[string]any) error {
 	key, kind := requestIdentity(isQuestion)
-	details[key] = id
+	details[key], details["status"] = id, e.session.Status
 	return e.append(kind, turnID, "", details)
 }
 
@@ -194,10 +194,13 @@ func (c *conversation) open(r request) (id string, err error) {
 }
 
 func (c *conversation) status(except ...string) store.Status {
-	status := store.StatusIdle
 	if c.turn != nil {
-		status = store.StatusWorking
+		return c.statusOver(store.StatusWorking, except...)
 	}
+	return c.statusOver(store.StatusIdle, except...)
+}
+
+func (c *conversation) statusOver(status store.Status, except ...string) store.Status {
 	for id, r := range c.requests {
 		if slices.Contains(except, id) {
 			continue
@@ -244,7 +247,7 @@ func (c *conversation) respond(ctx context.Context, requestID, id string, questi
 			return err
 		}
 		e.session.Status = c.status(id)
-		return e.resolve(question, id, r.turnID, map[string]any{"outcome": answer, "status": e.session.Status})
+		return e.resolve(question, id, r.turnID, map[string]any{"outcome": answer})
 	})
 	if err != nil || !applied {
 		return err

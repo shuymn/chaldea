@@ -28,8 +28,10 @@ type turn struct {
 	link      *link
 	delivered bool
 	cancelled bool
-	steered   int
 	tools     toolLog
+
+	steered    int
+	superseded bool
 }
 
 type conversation struct {
@@ -131,6 +133,7 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 	open := c.takeRequests()
 	streamed := c.live.all(c.id, t.id)
 	c.live = liveBuffer{}
+	status := c.status()
 	inactive := false
 	var next continuation
 	err := c.record(func(e *editor) error {
@@ -138,6 +141,7 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 			return err
 		}
 		inactive = e.session.Lifecycle != store.LifecycleActive
+		e.session.Status = status
 		if err := e.cancelRequests(open); err != nil {
 			return err
 		}
@@ -148,8 +152,13 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 			return err
 		}
 		var err error
-		next, err = c.drain(e)
-		return err
+		if next, err = c.drain(e); err != nil {
+			return err
+		}
+		if t.superseded && !t.delivered && next.turn != nil && !next.cleared {
+			next.turn.prompt = t.prompt.Then(next.turn.prompt)
+		}
+		return nil
 	})
 	if err != nil {
 		return err
@@ -173,6 +182,9 @@ func (c *conversation) cancel(ctx context.Context, requestID string, change func
 	})
 	if err != nil || !applied {
 		return false, err
+	}
+	if c.turn != nil {
+		c.turn.steered, c.turn.superseded = 0, false
 	}
 	c.halt()
 	return true, nil

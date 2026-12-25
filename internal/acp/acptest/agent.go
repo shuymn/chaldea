@@ -28,6 +28,7 @@ const (
 
 	MinimalEnv = "CHALDEA_FAKE_ACP_MINIMAL"
 	ModelEnv   = "CHALDEA_FAKE_ACP_MODEL"
+	DelayEnv   = "CHALDEA_FAKE_ACP_START_DELAY"
 )
 
 type Load string
@@ -193,6 +194,9 @@ func modes() object {
 func (a *agent) handle(m Message) error {
 	switch m.Method {
 	case "initialize":
+		if delay, err := time.ParseDuration(os.Getenv(DelayEnv)); err == nil {
+			time.Sleep(delay)
+		}
 		capabilities := object{"loadSession": os.Getenv(loadEnv) != string(LoadUnsupported)}
 		if os.Getenv(MinimalEnv) == "" {
 			capabilities["mcpCapabilities"] = object{"http": true, "sse": false}

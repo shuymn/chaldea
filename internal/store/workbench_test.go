@@ -247,3 +247,41 @@ func TestQuotesAreUnambiguousForTheAgent(t *testing.T) {
 		}
 	}
 }
+
+func TestPromptSegmentsFollowQuoteReferences(t *testing.T) {
+	quotes := []Quote{{Excerpt: "one"}, {Excerpt: "two"}}
+	for text, want := range map[string]string{
+		"Compare both.":                        "<one><two>Compare both.",
+		"Replace [Quote 1] with [Quote 2]":     "Replace <one> with <two>",
+		"[Quote 2] beats [Quote 2], [Quote 3]": "<one><two> beats [Quote 2], [Quote 3]",
+		"":                                     "<one><two>",
+	} {
+		var got strings.Builder
+		for _, segment := range (Prompt{Text: text, Quotes: quotes}).Segments() {
+			if segment.Quote != nil {
+				got.WriteString("<" + segment.Quote.Excerpt + ">")
+			}
+			got.WriteString(segment.Text)
+		}
+		if got.String() != want {
+			t.Errorf("%q = %q, want %q", text, got.String(), want)
+		}
+	}
+}
+
+func TestPromptThenRenumbersQuoteReferences(t *testing.T) {
+	first := Prompt{Text: "Explain [Quote 1]", Quotes: []Quote{{Excerpt: "one"}}}
+	second := Prompt{Text: "Replace [Quote 2] with [Quote 1], not [Quote 3]", Quotes: []Quote{{Excerpt: "two"}, {Excerpt: "three"}}}
+	joined := first.Then(second)
+	if want := "Explain [Quote 1]\n\nReplace [Quote 3] with [Quote 2], not [Quote 3]"; joined.Text != want {
+		t.Errorf("text = %q, want %q", joined.Text, want)
+	}
+	if len(joined.Quotes) != 3 || joined.Quotes[2].Excerpt != "three" || len(first.Quotes) != 1 {
+		t.Errorf("quotes = %+v", joined.Quotes)
+	}
+	for _, blank := range []Prompt{first.Then(Prompt{Quotes: second.Quotes}), (Prompt{Quotes: second.Quotes}).Then(Prompt{Text: "Explain [Quote 1]"})} {
+		if blank.Text != "Explain [Quote 1]" {
+			t.Errorf("text = %q", blank.Text)
+		}
+	}
+}

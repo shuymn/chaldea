@@ -23,6 +23,7 @@ type continuation struct {
 	turn    *turn
 	replace bool
 	halt    bool
+	cleared bool
 }
 
 type handoff struct {
@@ -65,6 +66,7 @@ func (c *conversation) submit(ctx context.Context, requestID string, decide func
 func (c *conversation) proceed(next continuation) {
 	if next.halt {
 		c.turn.steered++
+		c.turn.superseded = c.turn.superseded || !c.turn.cancelled
 		c.halt()
 	}
 	if next.replace {
@@ -88,21 +90,22 @@ func (c *conversation) prompt(ctx context.Context, requestID string, prompt stor
 
 func (c *conversation) dispatch(e *editor, requestID string, prompt store.Prompt) (next continuation, err error) {
 	command, rest := splitCommand(prompt.Text)
+	status := c.statusOver(store.StatusWorking)
 	switch {
 	case command == clearCommand && rest == "" && len(prompt.Quotes) == 0:
-		return continuation{replace: true}, c.clear(e)
+		return continuation{replace: true, cleared: true}, c.clear(e)
 	case command == handoffCommand:
 		if err := c.requestHandoff(e); err != nil {
 			return next, err
 		}
-		next.replace = true
+		next.replace, status = true, store.StatusWorking
 		prompt.Text = rest
 		if prompt.Validate() != nil {
 			e.announce(nil)
 			return next, nil
 		}
 	}
-	next.turn, err = c.begin(e, requestID, prompt)
+	next.turn, err = c.begin(e, requestID, prompt, status)
 	return next, err
 }
 
@@ -115,15 +118,15 @@ func splitCommand(text string) (command, rest string) {
 	return text[:end], strings.TrimSpace(text[end:])
 }
 
-func (c *conversation) begin(e *editor, requestID string, prompt store.Prompt) (*turn, error) {
+func (c *conversation) begin(e *editor, requestID string, prompt store.Prompt, status store.Status) (*turn, error) {
 	t := &turn{id: rand.Text(), prompt: prompt, startedAt: time.Now(), sent: make(chan struct{}), done: make(chan struct{})}
-	e.session.Status = store.StatusWorking
+	e.session.Status = status
 	e.touch()
 	if e.session.Title == "" && !e.session.TitleLocked {
 		e.session.Title = firstLine(prompt.SearchText())
 		e.announce(nil)
 	}
-	if err := e.append(store.TurnStarted, t.id, "", map[string]any{"requestId": requestID}); err != nil {
+	if err := e.append(store.TurnStarted, t.id, "", map[string]any{"requestId": requestID, "status": status}); err != nil {
 		return nil, err
 	}
 	if e.session.PendingHandoffFrom != "" {
@@ -226,7 +229,7 @@ func (c *conversation) drain(e *editor) (next continuation, err error) {
 		if err != nil {
 			return next, err
 		}
-		next.turn, next.replace = followed.turn, next.replace || followed.replace
+		next.turn, next.replace, next.cleared = followed.turn, next.replace || followed.replace, next.cleared || followed.cleared
 	}
 	return next, e.tx.ReplaceQueue(c.id, queue)
 }
@@ -342,10 +345,13 @@ func (e *editor) restoreQueueToDraft() error {
 		if len(draft) > 0 {
 			draft = appendText(draft, "\n\n")
 		}
-		for _, quote := range item.Quotes {
-			draft = append(draft, quoteChip{ID: rand.Text(), Label: cmp.Or(quote.Title, firstLine(quote.Excerpt)), Quote: quote})
+		for _, segment := range item.Segments() {
+			if quote := segment.Quote; quote != nil {
+				draft = append(draft, quoteChip{ID: rand.Text(), Label: cmp.Or(quote.Title, firstLine(quote.Excerpt)), Quote: *quote})
+			} else {
+				draft = appendText(draft, segment.Text)
+			}
 		}
-		draft = appendText(draft, item.Text)
 	}
 	payload, err := json.Marshal(draft)
 	if err != nil {
@@ -354,7 +360,7 @@ func (e *editor) restoreQueueToDraft() error {
 	if err := e.tx.SaveDraft(key, payload); err != nil {
 		return err
 	}
-	if err := e.tx.Append(store.NewEvent{Kind: store.DraftUpdated, Payload: map[string]any{"key": key, "payload": json.RawMessage(payload)}}); err != nil {
+	if err := e.tx.Append(store.NewEvent{Kind: store.DraftUpdated, Payload: map[string]any{"key": key, "payload": json.RawMessage(payload), "restored": true}}); err != nil {
 		return err
 	}
 	return e.tx.ReplaceQueue(e.session.ID, nil)

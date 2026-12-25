@@ -115,13 +115,13 @@ func (m *Manager) recover(ctx context.Context, session store.Session) error {
 			return err
 		}
 		return edit(tx, session.ID, func(e *editor) error {
+			e.session.Status = store.StatusIdle
 			for _, r := range unresolved {
 				if err := e.resolve(r.IsQuestion, r.ID, r.TurnID, map[string]any{"outcome": cancelledOutcome}); err != nil {
 					return err
 				}
 			}
 			if turnID == "" {
-				e.session.Status = store.StatusIdle
 				return nil
 			}
 			return e.finish(turnID, store.TurnFailed, map[string]any{"error": errStopped.Error()})
