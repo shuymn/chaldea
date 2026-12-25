@@ -1,0 +1,260 @@
+import { ChevronRight, MessageSquare, ShieldAlert } from "lucide-react";
+import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+
+import { useDaemon, useDaemonState } from "../client/context";
+import { useImeGuard } from "../input/useImeGuard";
+import { awaitsOperator, needsTargets, waitingTargets } from "../state/interactions";
+import type { PermissionOption, Session } from "../state/protocol";
+import { sessionTitle } from "../state/sessions";
+import { presentStep } from "../state/steps";
+import type { PendingPermission, PendingQuestion } from "../state/transcript";
+import { useOpenBeside } from "./FileCard";
+import { HarnessGlyph } from "./HarnessGlyph";
+import { ScrollPane } from "./ScrollPane";
+import { useSubagents } from "./subagents";
+
+const choices = [
+  { variant: "decline", label: "Decline" },
+  { variant: "remember", label: "Allow for session" },
+  { variant: "approve", label: "Approve" },
+] as const;
+
+function variantOf({ kind }: PermissionOption): (typeof choices)[number]["variant"] {
+  switch (kind) {
+    case "reject_once":
+    case "reject_always":
+      return "decline";
+    case "allow_always":
+      return "remember";
+    default:
+      return "approve";
+  }
+}
+
+function Approval({ session, permission }: { session: Session; permission: PendingPermission }) {
+  const daemon = useDaemon();
+  const [answering, setAnswering] = useState(false);
+  const view = presentStep(permission.toolCall, { cwd: session.cwd, active: true });
+
+  const respond = async (optionId: string) => {
+    setAnswering(true);
+    const { permissionId } = permission;
+    const answer = { sessionId: session.id, permissionId, optionId };
+    if (!(await daemon.attempt("permission.respond", answer))) {
+      setAnswering(false);
+    }
+  };
+
+  return (
+    <>
+      <header className="approval-header">
+        <ShieldAlert size={14} aria-hidden />
+        <span className="approval-title">{view.request}</span>
+      </header>
+      <div className="approval-subject">
+        <ScrollPane fade className="approval-scroll">
+          <pre className="approval-command">{view.detail.fullCommand || view.target}</pre>
+        </ScrollPane>
+        <div className="approval-cwd">cwd: {session.cwd}</div>
+      </div>
+      <div className="approval-actions">
+        {choices.flatMap(({ variant, label }) => {
+          const options = permission.options.filter((option) => variantOf(option) === variant);
+          return options.map((option) => (
+            <button
+              key={option.optionId}
+              type="button"
+              className="approval-action"
+              data-variant={variant}
+              title={option.name}
+              disabled={answering}
+              onClick={() => void respond(option.optionId)}
+            >
+              {options.length > 1 ? option.name : label}
+            </button>
+          ));
+        })}
+      </div>
+    </>
+  );
+}
+
+function QuestionForm({ session, question }: { session: Session; question: PendingQuestion }) {
+  const { questionId, options, multiSelect, allowCustom } = question;
+  const daemon = useDaemon();
+  const [answering, setAnswering] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
+  const [custom, setCustom] = useState("");
+  const customText = custom.trim();
+  const answerable = !answering && (selectedIds.length > 0 || customText !== "");
+
+  const toggle = (id: string) =>
+    setSelectedIds((selected) => {
+      const others = selected.filter((other) => other !== id);
+      if (others.length < selected.length) {
+        return others;
+      }
+      return multiSelect ? [...selected, id] : [id];
+    });
+  const answer = async () => {
+    if (!answerable) {
+      return;
+    }
+    setAnswering(true);
+    const response = { sessionId: session.id, questionId, selectedIds, customText };
+    if (!(await daemon.attempt("question.respond", response))) {
+      setAnswering(false);
+    }
+  };
+  const ime = useImeGuard((event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void answer();
+    }
+  });
+  const chooseByNumber = ({ key, metaKey, ctrlKey, altKey }: KeyboardEvent) => {
+    const option = /^[1-9]$/.test(key) ? options[Number(key) - 1] : undefined;
+    if (option && !metaKey && !ctrlKey && !altKey) {
+      toggle(option.id);
+    }
+  };
+
+  return (
+    <>
+      <header className="question-header">
+        <MessageSquare size={14} aria-hidden />
+        <span className="question-title">{question.question}</span>
+      </header>
+      {options.length > 0 && (
+        <ScrollPane fade className="question-scroll">
+          <div
+            className="question-options"
+            role={multiSelect ? "group" : "radiogroup"}
+            aria-label={question.header || question.question}
+            onKeyDown={chooseByNumber}
+          >
+            {options.map(({ id, label, description }, index) => (
+              <button
+                key={id}
+                type="button"
+                role={multiSelect ? "checkbox" : "radio"}
+                aria-checked={selectedIds.includes(id)}
+                className="question-option"
+                onClick={() => toggle(id)}
+              >
+                <span className="question-key" aria-hidden>
+                  {index + 1}
+                </span>
+                <span className="question-label">{label}</span>
+                {description && <span className="question-description">{description}</span>}
+              </button>
+            ))}
+          </div>
+        </ScrollPane>
+      )}
+      <div className="question-actions">
+        {allowCustom && (
+          <input
+            className="question-custom"
+            aria-label="Custom answer"
+            placeholder="Or type a custom answer or extra constraint…"
+            value={custom}
+            onChange={(event) => setCustom(event.target.value)}
+            {...ime}
+          />
+        )}
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          disabled={!answerable}
+          onClick={() => void answer()}
+        >
+          Answer
+        </button>
+      </div>
+    </>
+  );
+}
+
+function TargetPill(props: { session: Session; active: boolean; onSelect: () => void }) {
+  const { session, active, onSelect } = props;
+  const title = useDaemonState((state) => sessionTitle(session, state.transcripts[session.id]));
+  return (
+    <button type="button" className="dock-target" aria-pressed={active} onClick={onSelect}>
+      <HarnessGlyph target={session.target} />
+      <span className="truncate">{title}</span>
+    </button>
+  );
+}
+
+export function InteractionDock({ session }: { session: Session }) {
+  const daemon = useDaemon();
+  const openBeside = useOpenBeside(session.id);
+  const subagents = useSubagents(session.id);
+  const transcripts = useDaemonState((state) => state.transcripts);
+  const connected = useDaemonState((state) => state.connection === "open");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const waiting = useMemo(
+    () => waitingTargets([session, ...subagents], transcripts),
+    [session, subagents, transcripts],
+  );
+
+  useEffect(() => {
+    if (connected) {
+      for (const { id } of subagents.filter(awaitsOperator)) {
+        void daemon.ensureTranscript(id);
+      }
+    }
+  }, [daemon, connected, subagents]);
+
+  const selected = waiting.find((target) => target.session.id === selectedId) ?? waiting[0];
+  if (!selected) {
+    return null;
+  }
+  const { session: owner, interaction } = selected;
+  return (
+    <section
+      className="dock-card"
+      aria-label={interaction.kind === "approval" ? "Approval request" : "Question"}
+    >
+      {needsTargets(waiting, session.id) && (
+        <div className="dock-targets">
+          <div className="dock-target-list" role="group" aria-label="Waiting agents">
+            {waiting.map((target) => (
+              <TargetPill
+                key={target.session.id}
+                session={target.session}
+                active={target === selected}
+                onSelect={() => setSelectedId(target.session.id)}
+              />
+            ))}
+          </div>
+          {owner.id !== session.id && (
+            <button
+              type="button"
+              className="dock-open"
+              onClick={() => openBeside({ kind: "subagents", openSessionId: owner.id })}
+            >
+              Open tab
+              <ChevronRight size={12} aria-hidden />
+            </button>
+          )}
+        </div>
+      )}
+      {interaction.kind === "approval" ? (
+        <Approval
+          key={interaction.permission.permissionId}
+          session={owner}
+          permission={interaction.permission}
+        />
+      ) : (
+        <QuestionForm
+          key={interaction.question.questionId}
+          session={owner}
+          question={interaction.question}
+        />
+      )}
+    </section>
+  );
+}

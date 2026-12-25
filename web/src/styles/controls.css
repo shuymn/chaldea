@@ -39,7 +39,10 @@
 .shelf-trigger,
 .row-open,
 .row-action,
-.filter-reset {
+.filter-reset,
+.dock-target,
+.dock-open,
+.question-option {
   border-radius: var(--radius-small);
   cursor: pointer;
 
@@ -103,8 +106,12 @@
     background: var(--fill-primary);
     font-weight: 500;
 
-    &:hover {
+    &:hover:enabled {
       background: var(--fill-primary-hover);
+    }
+
+    &:disabled {
+      opacity: 0.5;
     }
   }
 

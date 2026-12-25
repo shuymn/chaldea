@@ -17,10 +17,10 @@ import { isRunning } from "../state/sessions";
 import { finalText, type Turn, type TurnSegment } from "../state/transcript";
 import { AgentConfig } from "./AgentConfig";
 import { AnswerMarkdown } from "./AnswerMarkdown";
-import { ApprovalDock } from "./ApprovalDock";
 import { ComposerSurface, type Message } from "./ComposerSurface";
 import { ContextRing } from "./ContextRing";
 import { FileCard } from "./FileCard";
+import { InteractionDock } from "./InteractionDock";
 import { MessageFooter } from "./MessageFooter";
 import { ScrollPane } from "./ScrollPane";
 import { StepFold, StepStatus } from "./StepFold";
@@ -319,7 +319,7 @@ export function Conversation({ session, focused }: { session: Session; focused: 
         </div>
       </ScrollPane>
       <div className="composer-dock">
-        <ApprovalDock session={session} />
+        <InteractionDock session={session} />
         <SessionComposer session={session} focused={focused} actionsRef={composer} />
       </div>
     </div>
