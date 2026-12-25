@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/shuymn/chaldea/internal/config"
 )
 
 func fixedCommands(commands Commands) func(context.Context) (Commands, error) {
@@ -38,6 +40,18 @@ func repository(t *testing.T) string {
 	git(t, path, "init", "--initial-branch=main")
 	git(t, path, "commit", "--allow-empty", "--message=initial")
 	return path
+}
+
+func TestCommandsDoNotInheritTheDeviceToken(t *testing.T) {
+	t.Setenv(config.DeviceTokenVariable, "generic-device-token")
+	t.Setenv("CHALDEA_TEST_INHERITED", "yes")
+	output, err := run(t.Context(), t.TempDir(), Command{"env"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output, config.DeviceTokenVariable) || !strings.Contains(output, "CHALDEA_TEST_INHERITED=yes") {
+		t.Errorf("environment = %s", output)
+	}
 }
 
 func TestParseWorktrees(t *testing.T) {

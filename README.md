@@ -27,7 +27,7 @@ CGO_ENABLED=0 go build ./cmd/chaldea
 
 オペレータ設定は設定ディレクトリの次のファイルだけから読み込みます。どちらも省略できます。
 
-`targets.json` は ACP（Agent Client Protocol）v1 を標準入出力で話すエージェントを定義します。`env` はデーモンの環境変数に上書きで追加します。
+`targets.json` は ACP（Agent Client Protocol）v1 を標準入出力で話すエージェントを定義します。`env` はデーモンの環境変数に上書きで追加します。`CHALDEA_DEVICE_TOKEN` は、エージェントや `git` などの子プロセスには引き継ぎません。
 
 ```json
 {
@@ -35,7 +35,7 @@ CGO_ENABLED=0 go build ./cmd/chaldea
 }
 ```
 
-`mcp.json` は、すべてのセッションに渡す MCP サーバを ACP の `mcpServers` と同じ形式の配列で定義します。
+`mcp.json` は、すべてのセッションに渡す MCP サーバを ACP の `mcpServers` と同じ形式の配列で定義します。HTTP と SSE の MCP サーバは、対応を宣言したエージェントにだけ渡します。
 
 リポジトリの列挙と worktree の作成に使うコマンドは、`preferences.save` で次のキーに文字列の配列を保存すると変更できます。`{branch}`、`{path}`、`{repository}` は実行時に置き換えます。
 

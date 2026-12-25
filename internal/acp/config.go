@@ -142,8 +142,12 @@ func (c *SessionConfig) adopt(ids ...string) {
 
 func (c *SessionConfig) discard(s selection) {
 	if s.configID == modeSelection {
-		c.SelectedModeID = ""
+		if c.SelectedModeID == s.modeID {
+			c.SelectedModeID = ""
+		}
 		return
 	}
-	delete(c.Selections, s.configID)
+	if scalar(c.Selections[s.configID]) == scalar(s.value) {
+		delete(c.Selections, s.configID)
+	}
 }

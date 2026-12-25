@@ -69,7 +69,7 @@ func parseOptions(args []string, getenv func(string) string, home string, stderr
 	flags.StringVar(&opts.listen, "listen", "127.0.0.1:0", "listen address")
 	flags.StringVar(&opts.dataDir, "data-dir", envOr("CHALDEA_DATA_DIR", filepath.Join(home, ".local", "share", "chaldea")), "data directory (CHALDEA_DATA_DIR)")
 	flags.StringVar(&opts.configDir, "config-dir", envOr("CHALDEA_CONFIG_DIR", filepath.Join(home, ".config", "chaldea")), "configuration directory (CHALDEA_CONFIG_DIR)")
-	flags.StringVar(&opts.deviceToken, "device-token", "", "bearer token for remote access (CHALDEA_DEVICE_TOKEN)")
+	flags.StringVar(&opts.deviceToken, "device-token", "", "bearer token for remote access ("+config.DeviceTokenVariable+")")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -77,7 +77,7 @@ func parseOptions(args []string, getenv func(string) string, home string, stderr
 		return options{}, fmt.Errorf("unexpected argument: %s", flags.Arg(0))
 	}
 	if opts.deviceToken == "" {
-		opts.deviceToken = getenv("CHALDEA_DEVICE_TOKEN")
+		opts.deviceToken = getenv(config.DeviceTokenVariable)
 	}
 
 	for _, dir := range []*string{&opts.dataDir, &opts.configDir} {

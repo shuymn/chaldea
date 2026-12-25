@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shuymn/chaldea/internal/config"
 )
@@ -17,6 +18,8 @@ const (
 	journalEnv = "CHALDEA_FAKE_ACP_JOURNAL"
 	loadEnv    = "CHALDEA_FAKE_ACP_LOAD"
 	paddingLen = 8 << 10
+
+	MinimalEnv = "CHALDEA_FAKE_ACP_MINIMAL"
 )
 
 type Load string
@@ -169,10 +172,12 @@ func modes() object {
 func (a *agent) handle(m Message) error {
 	switch m.Method {
 	case "initialize":
-		return a.respond(m, object{
-			"protocolVersion":   1,
-			"agentCapabilities": object{"loadSession": os.Getenv(loadEnv) != string(LoadUnsupported)},
-		})
+		capabilities := object{"loadSession": os.Getenv(loadEnv) != string(LoadUnsupported)}
+		if os.Getenv(MinimalEnv) == "" {
+			capabilities["mcpCapabilities"] = object{"http": true, "sse": false}
+			capabilities["sessionCapabilities"] = object{"additionalDirectories": object{}}
+		}
+		return a.respond(m, object{"protocolVersion": 1, "agentCapabilities": capabilities})
 	case "session/new":
 		a.sessionID = fmt.Sprintf("agent-session-%d", os.Getpid())
 		return a.respond(m, object{"sessionId": a.sessionID, "configOptions": a.options(), "modes": modes()})
@@ -258,6 +263,22 @@ func (a *agent) prompt(m Message) error {
 		for {
 			if _, err := a.read(); err != nil {
 				return err
+			}
+		}
+	case text == "stop reading":
+		if err := a.respond(m, object{"stopReason": stopReason}); err != nil {
+			return err
+		}
+		time.Sleep(time.Hour)
+	case text == "device token":
+		_, inherited := os.LookupEnv(config.DeviceTokenVariable)
+		err = a.say(fmt.Sprintf("device token inherited: %t", inherited))
+	case text == "malformed chunks":
+		for _, fields := range []object{{}, {"content": nil}, {"content": object{"type": "text"}}, {"content": object{"type": "text", "text": 1}}} {
+			for _, kind := range []string{"agent_message_chunk", "agent_thought_chunk"} {
+				if err := a.update(kind, fields); err != nil {
+					return err
+				}
 			}
 		}
 	case text == "crash":

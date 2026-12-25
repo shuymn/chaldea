@@ -7,7 +7,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 )
+
+const DeviceTokenVariable = "CHALDEA_DEVICE_TOKEN"
 
 const (
 	targetsFile = "targets.json"
@@ -42,6 +46,12 @@ func Load(configDir string) (Config, error) {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+func ChildEnviron(environ []string) []string {
+	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {
+		return strings.HasPrefix(entry, DeviceTokenVariable+"=")
+	})
 }
 
 func readJSON(path string, dst any) error {

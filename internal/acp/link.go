@@ -4,16 +4,18 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 
 	"github.com/shuymn/chaldea/internal/store"
 )
 
+var errUnreadableSetting = errors.New("agent returned an unreadable setting")
+
 type link struct {
 	conversation *conversation
 	agent        *agent
-	target       string
 	acpSessionID string
 	restoring    bool
 }
@@ -27,7 +29,7 @@ func (c *conversation) establish(ctx context.Context) (*link, error) {
 	if err != nil {
 		return nil, err
 	}
-	if session.ACPSessionID != "" && l.agent.loadSession {
+	if session.ACPSessionID != "" && l.agent.capabilities.LoadSession {
 		loadErr := l.load(ctx, session)
 		if loadErr == nil {
 			return l, nil
@@ -58,7 +60,7 @@ func (c *conversation) launch(ctx context.Context, session store.Session) (*link
 	if !ok {
 		return nil, fmt.Errorf("target %q is not configured", session.Target)
 	}
-	l := &link{conversation: c, target: session.Target}
+	l := &link{conversation: c}
 	a, err := startAgent(ctx, target, session.Cwd, l)
 	if err != nil {
 		return nil, err
@@ -73,7 +75,10 @@ func (c *conversation) launch(ctx context.Context, session store.Session) (*link
 
 func (l *link) open(ctx context.Context, session store.Session) error {
 	c := l.conversation
-	params := c.manager.sessionParams(session.Cwd, session.AdditionalDirectories)
+	params, err := l.agent.capabilities.sessionParams(session.Cwd, session.AdditionalDirectories, c.manager.MCPServers)
+	if err != nil {
+		return err
+	}
 	return l.agent.call(ctx, "session/new", params, func(raw json.RawMessage) error {
 		var result struct {
 			SessionID string `json:"sessionId"`
@@ -89,10 +94,10 @@ func (l *link) open(ctx context.Context, session store.Session) error {
 		defer c.mu.Unlock()
 		l.acpSessionID, l.restoring = result.SessionID, false
 		c.link = l
+		c.manager.remember(session.Target, result.projection)
 		return c.record(func(e *editor) error {
 			e.config.ConfigOptions, e.config.Modes, e.config.Usage = []json.RawMessage{}, nil, nil
 			e.config.project(result.projection)
-			c.manager.remember(l.target, e.config)
 			e.announce(map[string]any{"contextReset": e.session.ACPSessionID != ""})
 			e.session.ACPSessionID = result.SessionID
 			return nil
@@ -102,11 +107,14 @@ func (l *link) open(ctx context.Context, session store.Session) error {
 
 func (l *link) load(ctx context.Context, session store.Session) error {
 	c := l.conversation
+	params, err := l.agent.capabilities.sessionParams(session.Cwd, session.AdditionalDirectories, c.manager.MCPServers)
+	if err != nil {
+		return err
+	}
 	c.mu.Lock()
 	l.acpSessionID, l.restoring = session.ACPSessionID, true
 	c.link = l
 	c.mu.Unlock()
-	params := c.manager.sessionParams(session.Cwd, session.AdditionalDirectories)
 	params["sessionId"] = session.ACPSessionID
 	return l.agent.call(ctx, "session/load", params, func(raw json.RawMessage) error {
 		var result projection
@@ -127,7 +135,6 @@ func (l *link) reproject(update projection, adopted ...string) error {
 		if len(adopted) > 0 || c.choosing == 0 {
 			e.config.adopt(adopted...)
 		}
-		c.manager.remember(l.target, e.config)
 		return e.configUpdated(nil)
 	})
 }
@@ -142,35 +149,41 @@ func (l *link) enterMode(modeID string) error {
 		if c.choosing == 0 {
 			e.config.adopt()
 		}
-		c.manager.remember(l.target, e.config)
 		return e.configUpdated(nil)
 	})
 }
 
-func (l *link) synchronize(ctx context.Context) (selection, error) {
+func (l *link) synchronize(ctx context.Context) (*selection, error) {
 	c := l.conversation
 	attempted := map[string]bool{}
 	for {
 		session, err := c.manager.Store.Session(ctx, c.id)
 		if err != nil {
-			return selection{}, err
+			return nil, err
 		}
 		var cfg SessionConfig
 		if err := json.Unmarshal(session.Config, &cfg); err != nil {
-			return selection{}, err
+			return nil, err
 		}
 		wanted, ok := cfg.next(attempted)
 		if !ok {
-			return selection{}, nil
+			return nil, nil
 		}
 		attempted[wanted.configID] = true
 		method, params := wanted.request(l.acpSessionID)
 		if err := l.agent.call(ctx, method, params, func(raw json.RawMessage) error {
 			return l.selected(wanted, raw)
-		}); err != nil {
-			return wanted, err
+		}); refused(err) {
+			return &wanted, err
+		} else if err != nil {
+			return nil, err
 		}
 	}
+}
+
+func refused(err error) bool {
+	var answered *rpcError
+	return errors.As(err, &answered) || errors.Is(err, errUnreadableSetting)
 }
 
 func (l *link) selected(s selection, raw json.RawMessage) error {
@@ -182,7 +195,7 @@ func (l *link) selected(s selection, raw json.RawMessage) error {
 	}
 	var result projection
 	if err := json.Unmarshal(raw, &result); err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errUnreadableSetting, err)
 	}
 	return l.reproject(projection{ConfigOptions: result.ConfigOptions}, s.configID)
 }
@@ -245,9 +258,9 @@ func (l *link) update(raw json.RawMessage) error {
 	c := l.conversation
 	switch update.SessionUpdate {
 	case "agent_message_chunk":
-		return l.transcribe(store.AgentMessageChunk, "", raw)
+		return l.transcribeChunk(store.AgentMessageChunk, raw)
 	case "agent_thought_chunk":
-		return l.transcribe(store.AgentThoughtChunk, "", raw)
+		return l.transcribeChunk(store.AgentThoughtChunk, raw)
 	case "tool_call", "tool_call_update":
 		if c.turn != nil && !l.restoring {
 			c.turn.tools.observe(update.ToolCallID, update.Kind, update.Title)
@@ -284,6 +297,19 @@ func (c *conversation) turnID() string {
 		return ""
 	}
 	return c.turn.id
+}
+
+func (l *link) transcribeChunk(kind store.Kind, raw json.RawMessage) error {
+	var chunk struct {
+		Content struct {
+			Text *string `json:"text"`
+		} `json:"content"`
+	}
+	if err := json.Unmarshal(raw, &chunk); err != nil || chunk.Content.Text == nil {
+		slog.Warn("agent sent a chunk without text", "session", l.conversation.id, "error", err)
+		return nil
+	}
+	return l.transcribe(kind, "", raw)
 }
 
 func (l *link) transcribe(kind store.Kind, searchText string, payload json.RawMessage) error {

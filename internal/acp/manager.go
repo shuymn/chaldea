@@ -65,13 +65,6 @@ func NewManager(ctx context.Context, options Options) (*Manager, error) {
 		return nil, err
 	}
 	for _, session := range sessions {
-		var cfg SessionConfig
-		if err := json.Unmarshal(session.Config, &cfg); err != nil {
-			return nil, fmt.Errorf("session %s: %w", session.ID, err)
-		}
-		if _, known := m.projections[session.Target]; !known {
-			m.remember(session.Target, cfg)
-		}
 		if err := m.recover(ctx, session); err != nil {
 			return nil, err
 		}
@@ -90,7 +83,16 @@ func (m *Manager) recover(ctx context.Context, session store.Session) error {
 		if err != nil {
 			return err
 		}
+		unresolved, err := tx.UnresolvedPermissions(session.ID)
+		if err != nil {
+			return err
+		}
 		return edit(tx, session.ID, func(e *editor) error {
+			for _, p := range unresolved {
+				if err := e.resolvePermission(p.ID, p.TurnID, cancelledOutcome); err != nil {
+					return err
+				}
+			}
 			return e.finish(turnID, store.TurnFailed, map[string]any{"error": errStopped.Error()})
 		})
 	})
@@ -123,13 +125,13 @@ func (m *Manager) spawn(task func()) {
 	}
 }
 
-func (m *Manager) remember(target string, cfg SessionConfig) {
-	if len(cfg.ConfigOptions) == 0 && cfg.Modes == nil {
+func (m *Manager) remember(target string, initial projection) {
+	if len(initial.ConfigOptions) == 0 && initial.Modes == nil {
 		return
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.projections[target] = projection{ConfigOptions: cfg.ConfigOptions, Modes: cfg.Modes}
+	m.projections[target] = initial
 }
 
 func (m *Manager) Targets() []TargetInfo {
@@ -162,8 +164,12 @@ func (m *Manager) Probe(ctx context.Context, targetID string) (TargetInfo, error
 		return TargetInfo{}, err
 	}
 	defer a.stop()
+	params, err := a.capabilities.sessionParams(m.ScratchDir, nil, m.MCPServers)
+	if err != nil {
+		return TargetInfo{}, err
+	}
 	var opened projection
-	if err := a.call(ctx, "session/new", m.sessionParams(m.ScratchDir, nil), func(raw json.RawMessage) error {
+	if err := a.call(ctx, "session/new", params, func(raw json.RawMessage) error {
 		return json.Unmarshal(raw, &opened)
 	}); err != nil {
 		return TargetInfo{}, err
@@ -171,7 +177,7 @@ func (m *Manager) Probe(ctx context.Context, targetID string) (TargetInfo, error
 	if opened.ConfigOptions == nil {
 		opened.ConfigOptions = []json.RawMessage{}
 	}
-	m.remember(targetID, SessionConfig{ConfigOptions: opened.ConfigOptions, Modes: opened.Modes})
+	m.remember(targetID, opened)
 	return TargetInfo{ID: targetID, projection: opened}, nil
 }
 
@@ -181,18 +187,6 @@ func (silentHandler) notification(string, json.RawMessage) error { return nil }
 
 func (silentHandler) request(c *conn, id json.RawMessage, method string, _ json.RawMessage) error {
 	return c.reject(id, codeMethodNotFound, "method not found: "+method)
-}
-
-func (m *Manager) sessionParams(cwd string, additionalDirectories []string) map[string]any {
-	servers := m.MCPServers
-	if servers == nil {
-		servers = []json.RawMessage{}
-	}
-	params := map[string]any{"cwd": cwd, "mcpServers": servers}
-	if len(additionalDirectories) > 0 {
-		params["additionalDirectories"] = additionalDirectories
-	}
-	return params
 }
 
 type NewSession struct {
@@ -315,7 +309,8 @@ func (m *Manager) Cancel(ctx context.Context, requestID, sessionID string) error
 	if err != nil {
 		return err
 	}
-	return c.cancel(ctx, requestID)
+	_, err = c.cancel(ctx, requestID, func(*editor) {})
+	return err
 }
 
 func (m *Manager) Respond(ctx context.Context, requestID, sessionID, permissionID, optionID string) error {
@@ -367,7 +362,19 @@ func (m *Manager) SetLifecycle(ctx context.Context, requestID, sessionID string,
 	if err != nil {
 		return err
 	}
-	applied, err := m.modify(ctx, requestID, sessionID, func(session *store.Session) { session.Lifecycle = lifecycle })
+	change := func(e *editor) {
+		e.session.Lifecycle = lifecycle
+		e.announce(nil)
+	}
+	var applied bool
+	if lifecycle == store.LifecycleArchived {
+		applied, err = c.cancel(ctx, requestID, change)
+	} else {
+		applied, err = c.apply(ctx, requestID, func(e *editor) error {
+			change(e)
+			return nil
+		})
+	}
 	if applied && lifecycle != store.LifecycleActive {
 		m.spawn(c.release)
 	}
@@ -379,23 +386,22 @@ func (m *Manager) Rename(ctx context.Context, requestID, sessionID, title string
 	if title == "" {
 		return fmt.Errorf("%w: title is required", ErrInvalid)
 	}
-	_, err := m.modify(ctx, requestID, sessionID, func(session *store.Session) {
+	return m.modify(ctx, requestID, sessionID, func(session *store.Session) {
 		session.Title, session.TitleLocked = title, true
 	})
-	return err
 }
 
 func (m *Manager) MarkRead(ctx context.Context, requestID, sessionID string) error {
-	_, err := m.modify(ctx, requestID, sessionID, func(session *store.Session) { session.Unread = false })
-	return err
+	return m.modify(ctx, requestID, sessionID, func(session *store.Session) { session.Unread = false })
 }
 
-func (m *Manager) modify(ctx context.Context, requestID, sessionID string, change func(*store.Session)) (bool, error) {
-	return m.Store.Apply(ctx, requestID, func(tx *store.Tx) error {
+func (m *Manager) modify(ctx context.Context, requestID, sessionID string, change func(*store.Session)) error {
+	_, err := m.Store.Apply(ctx, requestID, func(tx *store.Tx) error {
 		return edit(tx, sessionID, func(e *editor) error {
 			change(&e.session)
 			e.announce(nil)
 			return nil
 		})
 	})
+	return err
 }

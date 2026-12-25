@@ -99,6 +99,32 @@ func (t *Tx) LatestTurn(sessionID string) (string, error) {
 	return turnID, err
 }
 
+type UnresolvedPermission struct {
+	ID     string
+	TurnID string
+}
+
+func (t *Tx) UnresolvedPermissions(sessionID string) ([]UnresolvedPermission, error) {
+	rows, err := t.tx.QueryContext(t.ctx, `
+		SELECT payload_json ->> '$.permissionId', turn_id FROM events
+		WHERE session_id = ?1 AND kind = ?2 AND payload_json ->> '$.permissionId' NOT IN (
+			SELECT payload_json ->> '$.permissionId' FROM events WHERE session_id = ?1 AND kind = ?3
+		) ORDER BY seq`, sessionID, PermissionRequested, PermissionResolved)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var unresolved []UnresolvedPermission
+	for rows.Next() {
+		var p UnresolvedPermission
+		if err := rows.Scan(&p.ID, &p.TurnID); err != nil {
+			return nil, err
+		}
+		unresolved = append(unresolved, p)
+	}
+	return unresolved, rows.Err()
+}
+
 func (s *Store) EventsAfter(ctx context.Context, seq int64, limit int) ([]Event, error) {
 	rows, err := s.reader.QueryContext(ctx, `
 		SELECT seq, session_id, turn_id, kind, in_handoff, search_text, payload_json, created_at

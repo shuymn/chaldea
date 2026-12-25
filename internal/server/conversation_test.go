@@ -373,6 +373,11 @@ func TestConversationStreamsAndResumes(t *testing.T) {
 	if resumed.bootstrap.Seq < completed.Seq || len(resumed.bootstrap.Sessions) != 1 || len(resumed.bootstrap.Targets[0].ConfigOptions) != 3 {
 		t.Errorf("bootstrap = %+v", resumed.bootstrap)
 	}
+	if target := resumed.bootstrap.Targets[0]; target.Modes.CurrentModeID != "ask" {
+		t.Errorf("new session defaults follow another session: %+v", target)
+	} else if values := currentValues(t, acp.SessionConfig{ConfigOptions: target.ConfigOptions}); values["model"] != "small" || values["effort"] != "medium" || values["search"] != false {
+		t.Errorf("new session defaults follow another session: %v", values)
+	}
 	resumed.until(store.TurnCompleted)
 	resumed.until(store.TurnCompleted)
 
@@ -537,7 +542,7 @@ func TestRestart(t *testing.T) {
 			second := startDaemon(t, daemonOptions{dataDir: dataDir, load: tt.load})
 			resumed := second.connect(s.last)
 			resumed.until(store.TurnFailed)
-			if b := resumed.bootstrap; b.Sessions[0].Status != store.StatusFailed || len(b.Targets[0].ConfigOptions) != 3 {
+			if b := resumed.bootstrap; b.Sessions[0].Status != store.StatusFailed || len(b.Targets[0].ConfigOptions) != 0 {
 				t.Errorf("bootstrap = %+v", b)
 			}
 			second.command("session.prompt", prompt(opened.ID, "hello"))
@@ -571,7 +576,18 @@ func TestUncleanExitIsRecovered(t *testing.T) {
 		}); err != nil {
 			return err
 		}
-		return tx.Append(store.NewEvent{SessionID: "session-1", TurnID: "turn-1", Kind: store.TurnStarted})
+		for _, event := range []store.NewEvent{
+			{Kind: store.TurnStarted},
+			{Kind: store.PermissionRequested, Payload: map[string]string{"permissionId": "answered"}},
+			{Kind: store.PermissionResolved, Payload: map[string]string{"permissionId": "answered"}},
+			{Kind: store.PermissionRequested, Payload: map[string]string{"permissionId": "open"}},
+		} {
+			event.SessionID, event.TurnID = "session-1", "turn-1"
+			if err := tx.Append(event); err != nil {
+				return err
+			}
+		}
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -581,6 +597,13 @@ func TestUncleanExitIsRecovered(t *testing.T) {
 	s := startDaemon(t, daemonOptions{dataDir: dataDir}).connect(0)
 	if s.bootstrap.Sessions[0].Status != store.StatusFailed || s.until(store.TurnFailed).TurnID != "turn-1" {
 		t.Errorf("bootstrap = %+v", s.bootstrap.Sessions)
+	}
+	recovered := s.events[4:]
+	if got, want := kinds(recovered), []store.Kind{store.PermissionResolved, store.TurnFailed}; !slices.Equal(got, want) {
+		t.Fatalf("recovered = %v, want %v", got, want)
+	}
+	if resolved := recovered[0]; resolved.TurnID != "turn-1" || string(resolved.Payload) != `{"outcome":{"outcome":"cancelled"},"permissionId":"open"}` {
+		t.Errorf("resolved = %+v", resolved)
 	}
 }
 
@@ -611,6 +634,97 @@ func TestAgentFailures(t *testing.T) {
 		if updated := sessionOf(t, s.until(store.SessionUpdated)); updated.ID != created.ID || updated.Status != store.StatusFailed {
 			t.Errorf("%s = %+v", target, updated)
 		}
+	}
+}
+
+func TestRejectedSelectionsDoNotBlockPrompts(t *testing.T) {
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	d.command("session.create", map[string]any{
+		"target":        "example",
+		"configOptions": map[string]string{"model": "unavailable", "effort": "high"},
+	})
+	id := s.created().ID
+	d.command("session.prompt", prompt(id, "hello"))
+	rejected := s.untilMatch(func(event store.Event) bool {
+		return event.Kind == store.ConfigUpdated && strings.Contains(string(event.Payload), `"error"`)
+	})
+	if !strings.Contains(string(rejected.Payload), "value is unavailable") {
+		t.Errorf("rejected = %s", rejected.Payload)
+	}
+	s.until(store.TurnCompleted)
+	d.command("session.prompt", prompt(id, "again"))
+	s.until(store.TurnCompleted)
+
+	stored, cfg := d.session(id)
+	if _, selected := cfg.Selections["model"]; selected || stored.Status != store.StatusIdle {
+		t.Errorf("stored = %+v, selections = %v", stored, cfg.Selections)
+	}
+	if values := currentValues(t, cfg); values["model"] != "small" || values["effort"] != "high" {
+		t.Errorf("values = %v", values)
+	}
+	if slices.Contains(kinds(s.events), store.TurnFailed) {
+		t.Errorf("events = %v", kinds(s.events))
+	}
+}
+
+func TestDeviceTokenIsNotInherited(t *testing.T) {
+	t.Setenv(config.DeviceTokenVariable, "generic-device-token")
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	d.command("session.create", map[string]string{"target": "example"})
+	d.command("session.prompt", prompt(s.created().ID, "device token"))
+	if chunk := s.until(store.AgentMessageChunk); !strings.Contains(string(chunk.Payload), "device token inherited: false") {
+		t.Errorf("agent reported %s", chunk.Payload)
+	}
+}
+
+func TestMalformedChunksAreDropped(t *testing.T) {
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	d.command("session.create", map[string]string{"target": "example"})
+	d.command("session.prompt", prompt(s.created().ID, "malformed chunks"))
+	s.until(store.TurnCompleted)
+	for _, event := range s.events {
+		if event.Kind == store.AgentMessageChunk || event.Kind == store.AgentThoughtChunk {
+			t.Errorf("recorded %s %s", event.Kind, event.Payload)
+		}
+	}
+}
+
+func TestFirstPromptNamesTheSession(t *testing.T) {
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	d.command("session.create", map[string]string{"target": "example"})
+	id := s.created().ID
+	for _, text := range []string{"\n  Fix the parser \r\nwith details", "second prompt"} {
+		d.command("session.prompt", prompt(id, text))
+		s.until(store.TurnCompleted)
+		if stored, _ := d.session(id); stored.Title != "Fix the parser" || stored.TitleLocked {
+			t.Errorf("after %q: title %q, locked %t", text, stored.Title, stored.TitleLocked)
+		}
+	}
+	d.command("session.prompt", prompt(id, "tour"))
+	s.until(store.TurnCompleted)
+	if stored, _ := d.session(id); stored.Title != "Suggested title" {
+		t.Errorf("title = %q", stored.Title)
+	}
+}
+
+func TestAdditionalDirectoriesNeedAgentSupport(t *testing.T) {
+	journal := filepath.Join(t.TempDir(), "journal")
+	target := acptest.Target(t, journal, acptest.LoadUnsupported)
+	target.Env[acptest.MinimalEnv] = "1"
+	d := startDaemon(t, daemonOptions{targets: map[string]config.Target{"example": target}})
+	s := d.connect(0)
+	d.command("session.create", map[string]any{"target": "example", "additionalDirectories": []string{"/workspace/shared"}})
+	s.created()
+	updated := s.until(store.SessionUpdated)
+	if sessionOf(t, updated).Status != store.StatusFailed || !strings.Contains(string(updated.Payload), "agent does not support additional directories") {
+		t.Errorf("updated = %s", updated.Payload)
+	}
+	if methods := acptest.Journal(t, journal); len(methods) != 1 {
+		t.Errorf("agent received %+v", methods)
 	}
 }
 

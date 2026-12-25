@@ -106,7 +106,13 @@ async function handle({ id, method, params = {} }: Message): Promise<void> {
   const respond = (result: object) => send({ id, result });
   switch (method) {
     case "initialize":
-      return respond({ protocolVersion: 1, agentCapabilities: { loadSession: false } });
+      return respond({
+        protocolVersion: 1,
+        agentCapabilities: {
+          loadSession: false,
+          sessionCapabilities: { additionalDirectories: {} },
+        },
+      });
     case "session/new":
       return respond({ sessionId, configOptions: configOptions(), modes: modes() });
     case "session/set_config_option":

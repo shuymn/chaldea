@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/shuymn/chaldea/internal/config"
 )
 
 const (
@@ -239,6 +241,7 @@ func run(ctx context.Context, dir string, command Command) (string, error) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 	cmd.Dir = dir
+	cmd.Env = config.ChildEnviron(cmd.Environ())
 	cmd.WaitDelay = outputWaitDelay
 	output, err := cmd.Output()
 	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
