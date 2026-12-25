@@ -77,6 +77,11 @@ export function agentColumns(projection: Projection, requested: Selections): Age
   return columns;
 }
 
+export function modelName(projection: Projection | undefined, model: string): string {
+  const choices = projection && agentColumns(projection, noSelections).model?.choices;
+  return choices?.find(({ value }) => value === model)?.name ?? model;
+}
+
 export function choiceName(column: Column | undefined): string {
   return column?.choices.find(({ value }) => value === column.current)?.name ?? "";
 }

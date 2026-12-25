@@ -4,6 +4,7 @@ import { parseRoute, sessionHash, sessionLink } from "../client/route";
 import { socketUrl } from "../client/daemon";
 import {
   agentColumns,
+  modelName,
   appliesSelections,
   choiceName,
   noSelections,
@@ -94,6 +95,12 @@ describe("agent columns", () => {
     expect(choiceName(columns.model)).toBe("Small");
     expect(choiceName(columns.effort)).toBe("Medium");
     expect(choiceName(columns.permission)).toBe("ask");
+  });
+
+  test("names a model by its offered choice", () => {
+    expect(modelName(projection, "small")).toBe("Small");
+    expect(modelName(projection, "retired")).toBe("retired");
+    expect(modelName(undefined, "small")).toBe("small");
   });
 
   test("selections override the agent's current values", () => {

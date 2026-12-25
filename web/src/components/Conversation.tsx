@@ -172,7 +172,9 @@ const TurnView = memo(function TurnView({ turnId, place }: { turnId: string; pla
   }
   return (
     <article className="turn" data-turn={turnId}>
-      {turn.handoff && <HandoffDivider handoff={turn.handoff} time={turn.startedAt} />}
+      {turn.handoff && (
+        <HandoffDivider sessionId={place.sessionId} handoff={turn.handoff} time={turn.startedAt} />
+      )}
       {turn.contextReset && (
         <p className="context-reset">Context reset — started a new agent session</p>
       )}

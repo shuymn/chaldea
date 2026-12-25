@@ -31,7 +31,9 @@ function variantOf({ kind }: PermissionOption): (typeof choices)[number]["varian
   }
 }
 
-function Approval({ session, permission }: { session: Session; permission: PendingPermission }) {
+type ApprovalProps = { session: Session; permission: PendingPermission; headed: boolean };
+
+function Approval({ session, permission, headed }: ApprovalProps) {
   const daemon = useDaemon();
   const [answering, setAnswering] = useState(false);
   const view = presentStep(permission.toolCall, { cwd: session.cwd, active: true });
@@ -47,10 +49,12 @@ function Approval({ session, permission }: { session: Session; permission: Pendi
 
   return (
     <>
-      <header className="approval-header">
-        <ShieldAlert size={14} aria-hidden />
-        <span className="approval-title">{view.request}</span>
-      </header>
+      {headed && (
+        <header className="approval-header">
+          <ShieldAlert size={14} aria-hidden />
+          <span className="approval-title">{view.request}</span>
+        </header>
+      )}
       <div className="approval-subject">
         <ScrollPane fade className="approval-scroll">
           <pre className="approval-command">{view.detail.fullCommand || view.target}</pre>
@@ -79,7 +83,9 @@ function Approval({ session, permission }: { session: Session; permission: Pendi
   );
 }
 
-function QuestionForm({ session, question }: { session: Session; question: PendingQuestion }) {
+type QuestionFormProps = { session: Session; question: PendingQuestion; headed: boolean };
+
+function QuestionForm({ session, question, headed }: QuestionFormProps) {
   const { questionId, options, multiSelect, allowCustom } = question;
   const daemon = useDaemon();
   const [answering, setAnswering] = useState(false);
@@ -122,7 +128,7 @@ function QuestionForm({ session, question }: { session: Session; question: Pendi
   return (
     <>
       <header className="question-header">
-        <MessageSquare size={14} aria-hidden />
+        {headed && <MessageSquare size={14} aria-hidden />}
         <span className="question-title">{question.question}</span>
       </header>
       {options.length > 0 && (
@@ -213,13 +219,14 @@ export function InteractionDock({ session }: { session: Session }) {
     return null;
   }
   const { session: owner, interaction } = selected;
+  const approving = interaction.kind === "approval";
+  const targeted = needsTargets(waiting, session.id);
+  const StatusIcon = approving ? ShieldAlert : MessageSquare;
   return (
-    <section
-      className="dock-card"
-      aria-label={interaction.kind === "approval" ? "Approval request" : "Question"}
-    >
-      {needsTargets(waiting, session.id) && (
-        <div className="dock-targets">
+    <section className="dock-card" aria-label={approving ? "Approval request" : "Question"}>
+      {targeted && (
+        <header className={`dock-targets ${approving ? "approval-header" : "question-header"}`}>
+          <StatusIcon size={14} className="dock-status" aria-hidden />
           <div className="dock-target-list" role="group" aria-label="Waiting agents">
             {waiting.map((target) => (
               <TargetPill
@@ -240,19 +247,21 @@ export function InteractionDock({ session }: { session: Session }) {
               <ChevronRight size={12} aria-hidden />
             </button>
           )}
-        </div>
+        </header>
       )}
       {interaction.kind === "approval" ? (
         <Approval
           key={interaction.permission.permissionId}
           session={owner}
           permission={interaction.permission}
+          headed={!targeted}
         />
       ) : (
         <QuestionForm
           key={interaction.question.questionId}
           session={owner}
           question={interaction.question}
+          headed={!targeted}
         />
       )}
     </section>

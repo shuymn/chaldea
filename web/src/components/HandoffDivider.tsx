@@ -1,12 +1,26 @@
 import { Collapsible } from "@base-ui/react/collapsible";
 import { ArrowRight, ChevronRight } from "lucide-react";
 
+import { useDaemonState } from "../client/context";
+import { modelName } from "../state/agent-config";
 import { formatClock } from "../state/format";
 import type { Handoff } from "../state/protocol";
+import { targetInfo } from "../state/reducer";
 import { HarnessGlyph } from "./HarnessGlyph";
 
-export function HandoffDivider({ handoff, time }: { handoff: Handoff; time: string }) {
+function useModelName(sessionId: string, target: string, model: string): string {
+  return useDaemonState((state) => {
+    const host = state.sessions[sessionId]?.host ?? "";
+    return modelName(targetInfo(state, host, target) ?? targetInfo(state, "", target), model);
+  });
+}
+
+type HandoffDividerProps = { sessionId: string; handoff: Handoff; time: string };
+
+export function HandoffDivider({ sessionId, handoff, time }: HandoffDividerProps) {
   const { fromTarget, fromModel, toTarget, toModel, turns, summary } = handoff;
+  const from = useModelName(sessionId, fromTarget, fromModel);
+  const to = useModelName(sessionId, toTarget, toModel);
   return (
     <Collapsible.Root className="handoff">
       <div className="handoff-row">
@@ -15,7 +29,7 @@ export function HandoffDivider({ handoff, time }: { handoff: Handoff; time: stri
           <ArrowRight size={12} aria-hidden />
           <HarnessGlyph target={toTarget} />
           <span className="truncate">
-            {fromModel || fromTarget} → {toModel || toTarget} · Context handed off ({turns}{" "}
+            {from || fromTarget} → {to || toTarget} · Context handed off ({turns}{" "}
             {turns === 1 ? "turn" : "turns"})
           </span>
           <ChevronRight size={12} className="chevron" aria-hidden />
