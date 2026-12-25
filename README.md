@@ -27,7 +27,7 @@ CGO_ENABLED=0 go build ./cmd/chaldea
 
 オペレータ設定は設定ディレクトリの次のファイルだけから読み込みます。どちらも省略できます。
 
-`targets.json` は ACP（Agent Client Protocol）v1 を標準入出力で話すエージェントを定義します。`env` はデーモンの環境変数に上書きで追加します。`CHALDEA_DEVICE_TOKEN` は、エージェントや `git` などの子プロセスには引き継ぎません。
+`targets.json` は ACP（Agent Client Protocol）v1 を標準入出力で話すエージェントを定義します。`env` はエージェントの環境変数に上書きで追加します。`CHALDEA_DEVICE_TOKEN` は、エージェント、`git`、`ssh`、ターミナルのシェルなどの子プロセスには引き継ぎません。
 
 ```json
 {
@@ -46,9 +46,31 @@ CGO_ENABLED=0 go build ./cmd/chaldea
 
 `worktreeCommand` は対象リポジトリで実行し、`{branch}` を必ず含めます。
 
+### SSH ホスト
+
+`host.save` で SSH の接続先を登録すると、リモートのリポジトリでセッションとターミナルを使えます。接続には `/usr/bin/ssh` を使い、鍵、`ProxyJump`、`ControlMaster` などの設定は `~/.ssh/config` に従います。エージェントの起動とリポジトリの列挙は `BatchMode=yes` で実行するため、パスワードやパスフレーズの入力が必要な接続先は使えません。
+
+- リモートの作業ディレクトリは、`scratchDir` を省略すると `~/.chaldea/scratch`、新しい worktree は `~/.chaldea/worktrees` です。
+- `targets.json` の `command` と `repositoryCommand` などのコマンドは、リモートの非ログインシェルの `PATH` で解決します。
+- `targets.json` の `env` は `ssh` のコマンドラインで渡すため、実行中は両方のホストのプロセス一覧に表示されます。
+
+### コマンドライン
+
+デーモンは、所有者だけが接続できる Unix ドメインソケット `chaldea.sock` をデータディレクトリに作成します。サブコマンドを付けて `chaldea` を実行すると、このソケットを通じてデーモンを操作します。
+
+```sh
+chaldea sessions
+chaldea transcript <session-id> --turns 5
+chaldea send <session-id> "テストも追加して" --queue
+chaldea search "resize" --session <session-id>
+chaldea help
+```
+
+ソケットは `--socket`、`CHALDEA_SOCKET`、データディレクトリの順に探します。`--json` を付けると JSON を出力します。デーモンと同じホストで動くエージェントとターミナルには、`CHALDEA_SOCKET` と `CHALDEA_SESSION_ID` を設定します。
+
 ### データ
 
-会話、下書き、UI 設定、エージェントが提示する設定項目のキャッシュはデータディレクトリの `chaldea.db` に保存します。ストリーミング中の回答は、メッセージの区切りかターンの終了時にまとめて保存します。そのため、デーモンが異常終了すると、まだ区切りに達していない部分は失われます。キャッシュは起動のたびにエージェントへ問い合わせて更新します。1 つのデータディレクトリを複数のデーモンで同時に使うことはできません。
+会話、下書き、送信待ちのキュー、SSH ホスト、UI 設定、エージェントが提示する設定項目のキャッシュはデータディレクトリの `chaldea.db` に保存します。ストリーミング中の回答は、メッセージの区切りかターンの終了時にまとめて保存します。そのため、デーモンが異常終了すると、まだ区切りに達していない部分は失われます。キャッシュは起動のたびにエージェントへ問い合わせて更新します。登録したウィジェットは `widgets`、Markdown の成果物は `artifacts` に複製して保存します。ターミナルは直近 256 KiB の出力とともにデーモンのメモリに保持し、デーモンの終了時に子プロセスごと終了します。1 つのデータディレクトリを複数のデーモンで同時に使うことはできません。
 
 ### 検証
 
