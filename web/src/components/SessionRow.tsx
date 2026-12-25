@@ -2,6 +2,7 @@ import { ContextMenu } from "@base-ui/react/context-menu";
 import { Archive, Check, Link, Pencil, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { useNow } from "../client/clock";
 import { useDaemon, useDaemonState } from "../client/context";
 import { openSession, sessionLink } from "../client/route";
 import { hostBridge } from "../host/bridge";
@@ -17,7 +18,6 @@ import {
 } from "../state/sessions";
 import { HarnessGlyph } from "./HarnessGlyph";
 import { ScrollPane } from "./ScrollPane";
-import { useNow } from "./useNow";
 
 function RowStatus({ session }: { session: Session }) {
   const now = useNow(30_000);

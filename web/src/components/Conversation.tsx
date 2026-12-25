@@ -165,6 +165,7 @@ function SessionComposer(props: {
   return (
     <ComposerSurface
       variant="session"
+      autoFocus
       historyKey={draftKey}
       placeholder={`Message ${session.target}…`}
       value={draft ?? emptyMessage}
@@ -244,7 +245,6 @@ export function Conversation({ session }: { session: Session }) {
     composer.current?.focus();
   }, []);
 
-  useEffect(() => composer.current?.focus(), []);
   useEffect(() => {
     if (session.unread) {
       void daemon.attempt("session.read", { sessionId: session.id });

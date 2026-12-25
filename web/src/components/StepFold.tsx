@@ -2,12 +2,12 @@ import { Collapsible } from "@base-ui/react/collapsible";
 import { Check, ChevronRight, Circle, CircleDot } from "lucide-react";
 import { memo } from "react";
 
+import { useNow } from "../client/clock";
 import { activitySummary, foldSummary, formatDuration, liveActivity } from "../state/format";
 import type { PlanEntry, TurnResult } from "../state/protocol";
 import { isSettled } from "../state/steps";
 import type { ActivitySegment } from "../state/transcript";
 import { StepItem } from "./StepItem";
-import { useNow } from "./useNow";
 
 function LiveSummary({ startedAt, activity }: { startedAt: string; activity: string }) {
   const now = useNow(1000);

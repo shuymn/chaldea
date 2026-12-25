@@ -1,7 +1,7 @@
 import { Tooltip } from "@base-ui/react/tooltip";
 import type { ComposerActions } from "@earendil-works/elanor-react";
 import { Folder, FolderPlus, Plus, Server, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { openSession, parseRoute } from "../client/route";
@@ -180,7 +180,6 @@ export function NewSession() {
   const agent = [draft.agent, remembered].find((choice) =>
     targets.some(({ id }) => id === choice?.target),
   ) ?? { target: targets[0]?.id ?? "", selections: noSelections };
-  useEffect(() => composer.current?.focus(), []);
 
   const change = (changes: Partial<Draft>) => daemon.saveDraft(draftKey, { ...draft, ...changes });
 
@@ -223,6 +222,7 @@ export function NewSession() {
         <ScopeBar draft={draft} change={change} />
         <ComposerSurface
           variant="draft"
+          autoFocus
           historyKey={draftKey}
           placeholder="Ask anything…"
           value={draft.message}

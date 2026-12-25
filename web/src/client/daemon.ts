@@ -20,6 +20,7 @@ const frameInterval = 16;
 const shortestRetry = 250;
 const longestRetry = 5000;
 const keepaliveLimit = 60_000;
+export const noticeDuration = 8000;
 
 type Waiter<T> = { resolve: (value: T) => void; reject: (reason: Error) => void };
 
@@ -54,8 +55,10 @@ export class DaemonClient {
   readonly #listeners = new Set<() => void>();
   #incoming: (DaemonEvent | LiveFrame)[] = [];
   #flushTimer: ReturnType<typeof setTimeout> | undefined;
+  #noticeTimer: ReturnType<typeof setTimeout> | undefined;
   #retryDelay = shortestRetry;
   readonly #queries = new Map<string, Waiter<unknown>>();
+  readonly #inFlight = new Map<string, Promise<unknown>>();
   readonly #loading = new Map<string, Promise<void>>();
   readonly #creations = new Map<string, Waiter<Session>>();
   readonly #drafts = new WriteBehind(
@@ -98,6 +101,8 @@ export class DaemonClient {
   }
 
   report(error: unknown): void {
+    clearTimeout(this.#noticeTimer);
+    this.#noticeTimer = undefined;
     this.#update({
       ...this.#state,
       notice: error instanceof Error ? error.message : "The request failed",
@@ -109,7 +114,18 @@ export class DaemonClient {
   }
 
   query<K extends keyof QueryResults>(type: K, payload: unknown): Promise<QueryResults[K]> {
-    return this.#request(this.#queries as Map<string, Waiter<QueryResults[K]>>, type, payload);
+    const key = JSON.stringify([type, payload]);
+    const existing = this.#inFlight.get(key) as Promise<QueryResults[K]> | undefined;
+    if (existing) {
+      return existing;
+    }
+    const promise = this.#request(
+      this.#queries as Map<string, Waiter<QueryResults[K]>>,
+      type,
+      payload,
+    ).finally(() => this.#inFlight.delete(key));
+    this.#inFlight.set(key, promise);
+    return promise;
   }
 
   createSession(payload: unknown): Promise<Session> {
@@ -197,6 +213,13 @@ export class DaemonClient {
   }
 
   #update(state: State): void {
+    if (state.notice === null) {
+      clearTimeout(this.#noticeTimer);
+      this.#noticeTimer = undefined;
+    } else if (state.notice !== this.#state.notice || this.#noticeTimer === undefined) {
+      clearTimeout(this.#noticeTimer);
+      this.#noticeTimer = setTimeout(() => this.dismissNotice(), noticeDuration);
+    }
     if (state === this.#state) {
       return;
     }

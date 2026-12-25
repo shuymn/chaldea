@@ -5,7 +5,7 @@ import {
   type ComposerValue,
 } from "@earendil-works/elanor-react";
 import { ArrowUp, Plus, Square } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
+import { useEffect, type ReactNode, type RefObject } from "react";
 
 import { useImeGuard } from "../input/useImeGuard";
 
@@ -19,6 +19,7 @@ type ComposerSurfaceProps = {
   historyKey: string;
   placeholder: string;
   value: Message;
+  autoFocus?: boolean;
   busy?: boolean;
   disabled?: boolean;
   actionsRef: RefObject<ComposerActions | null>;
@@ -29,8 +30,13 @@ type ComposerSurfaceProps = {
 };
 
 export function ComposerSurface(props: ComposerSurfaceProps) {
-  const { value, busy = false, disabled = false, actionsRef } = props;
+  const { value, autoFocus = false, busy = false, disabled = false, actionsRef } = props;
   const ime = useImeGuard();
+  useEffect(() => {
+    if (autoFocus && !window.matchMedia?.("(pointer: coarse)").matches) {
+      actionsRef.current?.focus();
+    }
+  }, [actionsRef, autoFocus]);
   return (
     <Composer.Root
       value={value}

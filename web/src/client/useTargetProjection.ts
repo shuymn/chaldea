@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 
 import { hasProjection, type Selections } from "../state/agent-config";
 import type { TargetInfo } from "../state/protocol";
@@ -27,15 +27,15 @@ export function useTargetProjection(
   }, [daemon, missing, target]);
 
   const configurable = baseline !== undefined && Object.keys(configOptions).length > 0;
-  const { data: configured, pending } = useQueryStatus(
+  const {
+    data: configured,
+    latest,
+    pending,
+  } = useQueryStatus(
     "target.probe",
     configurable ? { host: "", target, configOptions } : null,
     baseline,
   );
-  const [latest, setLatest] = useState(configured);
-  if (configured !== null && configured !== latest) {
-    setLatest(configured);
-  }
   if (!configurable) {
     return { projection: baseline, settled: hasProjection(baseline), loading: probing };
   }

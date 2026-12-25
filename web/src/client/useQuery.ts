@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { QueryResults } from "../state/protocol";
 import { useDaemon, useDaemonState } from "./context";
 
-export type QueryStatus<T> = { data: T | null; pending: boolean };
+export type QueryStatus<T> = { data: T | null; latest: T | null; pending: boolean };
 
 type Answer<T> = { key: string; revision: unknown; data: T | null };
 
@@ -43,6 +43,7 @@ export function useQueryStatus<K extends keyof QueryResults>(
   const answered = result !== null && result.key === key;
   return {
     data: answered ? result.data : null,
+    latest: result?.data ?? null,
     pending: key !== null && !(answered && result.revision === revision),
   };
 }
