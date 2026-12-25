@@ -186,7 +186,9 @@ test("filters efforts of a session whose agent is not running", async ({
   await row(page, "survive the restart").click();
   await expect(trigger(page)).toHaveText("Swift 1Persistent");
   await trigger(page).click();
-  await expect(column(page, "Provider").getByRole("radio")).toHaveText(["claude-fixture"]);
+  const providers = column(page, "Provider").getByRole("radio");
+  await expect(providers).toHaveText(["claude-fixture", "custom-agent"]);
+  await expect(providers.filter({ hasText: "claude-fixture" })).toBeChecked();
   await option(page, "Deep 2").click();
   await expect(option(page, "Persistent")).toHaveCount(0);
   await expect(column(page, "Effort").getByRole("radio")).toHaveText(["Medium", "High"]);

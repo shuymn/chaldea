@@ -19,6 +19,7 @@ import {
 } from "../state/agent-config";
 import type { Projection, Session } from "../state/protocol";
 import { targetInfo } from "../state/reducer";
+import { isRunning } from "../state/sessions";
 import { GhostSelect } from "./GhostSelect";
 import { HarnessGlyph } from "./HarnessGlyph";
 import { ScrollPane } from "./ScrollPane";
@@ -85,7 +86,7 @@ function useConfiguration(scope: AgentConfigScope): Configuration {
     return {
       target,
       probe,
-      targets: [target],
+      targets: [...new Set([...targets.map(({ id }) => id), target])],
       projection:
         settled && projection
           ? { ...projection, modes: session.config.modes ?? projection.modes }
@@ -94,6 +95,16 @@ function useConfiguration(scope: AgentConfigScope): Configuration {
             : projection,
       selections: requested,
       loading,
+      ...(isRunning(session)
+        ? {}
+        : {
+            onTarget: (next: string) => {
+              if (next !== target) {
+                void daemon.attempt("session.target.set", { sessionId: session.id, target: next });
+              }
+              probe(next);
+            },
+          }),
       onSelect: (setting, value) =>
         void daemon.attempt("session.config.set", {
           sessionId: session.id,
@@ -268,7 +279,7 @@ export function AgentConfig({ scope, side, permission = true, indicator }: Agent
                             <Check size={12} aria-hidden />
                           )
                         }
-                        disabled={onTarget === undefined}
+                        disabled={onTarget === undefined && id !== target}
                         onSelect={() => onTarget?.(id)}
                       />
                     ))}

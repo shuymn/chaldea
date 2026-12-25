@@ -42,7 +42,8 @@
 .filter-reset,
 .dock-target,
 .dock-open,
-.question-option {
+.question-option,
+.handoff-trigger {
   border-radius: var(--radius-small);
   cursor: pointer;
 

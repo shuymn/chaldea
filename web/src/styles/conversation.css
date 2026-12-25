@@ -80,6 +80,68 @@
   }
 }
 
+.handoff {
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
+  line-height: 16px;
+}
+
+.handoff-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+
+  &::before,
+  .handoff-trigger::after {
+    flex: 1;
+    block-size: 1px;
+    background: var(--border-secondary);
+    content: "";
+  }
+
+  &::before {
+    flex: 0 1 24px;
+  }
+}
+
+.handoff-trigger {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-6);
+  min-inline-size: 0;
+
+  &:hover {
+    color: var(--text-primary);
+  }
+
+  &::after {
+    min-inline-size: 24px;
+    margin-inline-start: var(--space-6);
+  }
+}
+
+.handoff-summary {
+  margin-block-start: var(--space-8);
+  padding: 8px 12px;
+  border-radius: var(--radius-small);
+  background: var(--bg-surface);
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.handoff-armed {
+  padding: 0 6px var(--space-8);
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
+  line-height: 16px;
+}
+
 .user-message {
   display: flex;
   flex-direction: column;

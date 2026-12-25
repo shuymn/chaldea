@@ -20,6 +20,7 @@ import { AnswerMarkdown } from "./AnswerMarkdown";
 import { ComposerSurface, type Message } from "./ComposerSurface";
 import { ContextRing } from "./ContextRing";
 import { FileCard } from "./FileCard";
+import { HandoffDivider } from "./HandoffDivider";
 import { InteractionDock } from "./InteractionDock";
 import { MessageFooter } from "./MessageFooter";
 import { ScrollPane } from "./ScrollPane";
@@ -109,6 +110,7 @@ const TurnView = memo(function TurnView(props: TurnViewProps) {
   }
   return (
     <article className="turn" data-turn={props.turnId}>
+      {turn.handoff && <HandoffDivider handoff={turn.handoff} time={turn.startedAt} />}
       {turn.contextReset && (
         <p className="context-reset">Context reset — started a new agent session</p>
       )}
@@ -320,6 +322,11 @@ export function Conversation({ session, focused }: { session: Session; focused: 
       </ScrollPane>
       <div className="composer-dock">
         <InteractionDock session={session} />
+        {session.pendingHandoffFrom !== "" && (
+          <p className="handoff-armed">
+            Switching from {session.pendingHandoffFrom} — context will hand off on your next message
+          </p>
+        )}
         <SessionComposer session={session} focused={focused} actionsRef={composer} />
       </div>
     </div>
