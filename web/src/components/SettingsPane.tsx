@@ -28,6 +28,7 @@ import {
   enterWhileRunningPreference,
   useDefaultAgent,
   useDefaultHost,
+  useEnterWhileRunning,
   usePreference,
   type EnterWhileRunning,
 } from "./preferences";
@@ -131,7 +132,7 @@ function EnterWhileRunningSetting() {
     <GhostSelect
       label="Enter while running"
       choices={enterChoices}
-      value={usePreference<EnterWhileRunning>(enterWhileRunningPreference) ?? "steer"}
+      value={useEnterWhileRunning()}
       onChange={(value) => daemon.savePreference(enterWhileRunningPreference, value)}
     />
   );

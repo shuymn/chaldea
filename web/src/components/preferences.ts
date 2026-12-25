@@ -34,6 +34,10 @@ export function useSidebarCollapsed(): boolean {
   return usePreference<boolean>(collapsedPreference) === true;
 }
 
+export function useEnterWhileRunning(): EnterWhileRunning {
+  return usePreference<EnterWhileRunning>(enterWhileRunningPreference) ?? "steer";
+}
+
 export function useDefaultHost(): string {
   const preferred = usePreference<string>(defaultHostPreference) ?? "";
   return useDaemonState((state) =>

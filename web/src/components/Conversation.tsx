@@ -27,6 +27,8 @@ import { HandoffDivider } from "./HandoffDivider";
 import { InteractionDock } from "./InteractionDock";
 import { MessageFooter } from "./MessageFooter";
 import { MessageQuotes } from "./MessageQuotes";
+import { useEnterWhileRunning, type EnterWhileRunning } from "./preferences";
+import { QueueStack } from "./QueueStack";
 import { ScrollPane } from "./ScrollPane";
 import { StepFold, StepStatus } from "./StepFold";
 import { SubagentBar } from "./SubagentBar";
@@ -216,10 +218,13 @@ function useStickToEnd(
   }, [viewport, content]);
 }
 
+const dispatchCommands = { steer: "session.steer", queue: "session.queue.add" } as const;
+
 function SessionComposer({ session, focused }: { session: Session; focused: boolean }) {
   const { id: sessionId } = session;
   const daemon = useDaemon();
   const citations = useCitations();
+  const enterWhileRunning = useEnterWhileRunning();
   const actions = useRef<ComposerActions<QuoteChip>>(null);
   const draftKey = sessionDraftKey(sessionId);
   const draft = useDaemonState((state) => state.drafts[draftKey]);
@@ -233,9 +238,10 @@ function SessionComposer({ session, focused }: { session: Session; focused: bool
   );
 
   const save = (next: Message) => daemon.saveDraft(draftKey, next.length === 0 ? null : next);
-  const submit = async (submitted: Message) => {
+  const submit = async (submitted: Message, dispatch: EnterWhileRunning = enterWhileRunning) => {
     save([]);
-    if (!(await daemon.attempt("session.prompt", { sessionId, ...promptOf(submitted) }))) {
+    const command = running ? dispatchCommands[dispatch] : "session.prompt";
+    if (!(await daemon.attempt(command, { sessionId, ...promptOf(submitted) }))) {
       save(submitted);
     }
   };
@@ -251,6 +257,7 @@ function SessionComposer({ session, focused }: { session: Session; focused: bool
           Switching from {session.pendingHandoffFrom} — context will hand off on your next message
         </p>
       )}
+      <QueueStack sessionId={sessionId} />
       <ComposerSurface
         variant="session"
         autoFocus={focused}
@@ -260,7 +267,7 @@ function SessionComposer({ session, focused }: { session: Session; focused: bool
         busy={running}
         actionsRef={actions}
         onChange={save}
-        onSubmit={(submitted) => void submit(submitted)}
+        onSubmit={(submitted, dispatch) => void submit(submitted, dispatch)}
         onStop={() => void stop()}
         onEditQuote={editQuote}
         controls={

@@ -1,11 +1,19 @@
+import { Menu } from "@base-ui/react/menu";
 import { Composer, type ComposerActions } from "@earendil-works/elanor-react";
 import { ArrowUp, Plus, Square } from "lucide-react";
-import { useCallback, useEffect, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { useImeGuard } from "../input/useImeGuard";
 import { isSubmittable, messageText, type Message } from "../state/message";
 import type { QuoteChip } from "../state/protocol";
+import type { EnterWhileRunning } from "./preferences";
 import { QuoteChipView } from "./QuoteChip";
+
+const holdDuration = 450;
+const dispatches = [
+  { dispatch: "steer", label: "Steer" },
+  { dispatch: "queue", label: "Queue" },
+] as const;
 
 type ComposerSurfaceProps = {
   variant: "draft" | "session";
@@ -18,10 +26,98 @@ type ComposerSurfaceProps = {
   actionsRef: RefObject<ComposerActions<QuoteChip> | null>;
   controls: ReactNode;
   onChange: (value: Message) => void;
-  onSubmit: (message: Message) => void;
+  onSubmit: (message: Message, dispatch?: EnterWhileRunning) => void;
   onStop?: () => void;
   onEditQuote?: (chip: QuoteChip) => void;
 };
+
+type SendButtonProps = {
+  busy: boolean;
+  disabled: boolean;
+  onSend: (event: Event) => void;
+  onDispatch: (dispatch: EnterWhileRunning) => void;
+};
+
+function SendButton({ busy, disabled, onSend, onDispatch }: SendButtonProps) {
+  const button = useRef<HTMLButtonElement>(null);
+  const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const held = useRef(false);
+  const [open, setOpen] = useState(false);
+  const release = () => clearTimeout(hold.current);
+  useEffect(() => () => clearTimeout(hold.current), []);
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className="icon-button composer-button composer-action"
+        aria-label="Send"
+        disabled={disabled}
+        data-popup-open={open || undefined}
+        onPointerDown={({ button: pressed }) => {
+          held.current = false;
+          release();
+          if (busy && pressed === 0) {
+            hold.current = setTimeout(() => {
+              held.current = true;
+              setOpen(true);
+            }, holdDuration);
+          }
+        }}
+        onPointerUp={release}
+        onPointerLeave={release}
+        onPointerCancel={release}
+        onContextMenu={(event) => {
+          if (busy) {
+            event.preventDefault();
+            release();
+            setOpen(true);
+          }
+        }}
+        onClick={(event) => {
+          if (held.current) {
+            held.current = false;
+          } else {
+            onSend(event.nativeEvent);
+          }
+        }}
+      >
+        <ArrowUp size={14} aria-hidden />
+      </button>
+      <Menu.Root
+        open={open && busy}
+        onOpenChange={(next, { event }) => {
+          const onButton = event.target instanceof Node && button.current?.contains(event.target);
+          if (next || !onButton) {
+            setOpen(next);
+          }
+        }}
+      >
+        <Menu.Portal>
+          <Menu.Positioner
+            className="floating"
+            anchor={button}
+            side="top"
+            align="end"
+            sideOffset={6}
+          >
+            <Menu.Popup className="menu" aria-label="Send while running">
+              {dispatches.map(({ dispatch, label }) => (
+                <Menu.Item
+                  key={dispatch}
+                  className="menu-item"
+                  onClick={() => onDispatch(dispatch)}
+                >
+                  {label}
+                </Menu.Item>
+              ))}
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+    </>
+  );
+}
 
 export function ComposerSurface(props: ComposerSurfaceProps) {
   const { value, autoFocus = false, busy = false, disabled = false, actionsRef } = props;
@@ -31,6 +127,11 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
     (chip: QuoteChip) => <QuoteChipView chip={chip} onEdit={(edited) => onEditQuote?.(edited)} />,
     [onEditQuote],
   );
+  const submit = (message: Message, dispatch?: EnterWhileRunning) => {
+    if (isSubmittable(message)) {
+      props.onSubmit(message, dispatch);
+    }
+  };
   useEffect(() => {
     if (autoFocus && !window.matchMedia?.("(pointer: coarse)").matches) {
       actionsRef.current?.focus();
@@ -45,11 +146,7 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
       actionsRef={actionsRef}
       onValueChange={props.onChange}
       renderChip={renderChip}
-      onSubmit={(message) => {
-        if (!busy && isSubmittable(message)) {
-          props.onSubmit(message);
-        }
-      }}
+      onSubmit={(message) => submit(message)}
     >
       <div className="composer" data-variant={props.variant}>
         <div className="composer-input">
@@ -72,7 +169,7 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
           </button>
           <div className="composer-cluster">
             {props.controls}
-            {busy ? (
+            {busy && !isSubmittable(value) ? (
               <button
                 type="button"
                 className="icon-button composer-button composer-action"
@@ -82,15 +179,12 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
                 <Square size={14} fill="currentColor" aria-hidden />
               </button>
             ) : (
-              <button
-                type="button"
-                className="icon-button composer-button composer-action"
-                aria-label="Send"
+              <SendButton
+                busy={busy}
                 disabled={disabled}
-                onClick={(event) => actionsRef.current?.submit(event.nativeEvent)}
-              >
-                <ArrowUp size={14} aria-hidden />
-              </button>
+                onSend={(event) => actionsRef.current?.submit(event)}
+                onDispatch={(dispatch) => submit(actionsRef.current?.getValue() ?? value, dispatch)}
+              />
             )}
           </div>
         </div>
