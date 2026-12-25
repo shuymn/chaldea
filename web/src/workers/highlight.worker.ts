@@ -50,6 +50,9 @@ const aliases: Record<string, Grammar> = {
   patch: "diff",
 };
 
+const warmupDelay = 150;
+const yieldInterval = 16;
+
 const languages = Object.keys(grammars) as Grammar[];
 
 const highlight = shikiHighlighter(
@@ -68,9 +71,20 @@ const highlight = shikiHighlighter(
   languages,
 );
 
+let activeRequests = 0;
+
+const isBusy = () => activeRequests > 0;
+
+const pause = (duration: number) =>
+  new Promise<void>((resolve) => {
+    setTimeout(resolve, duration);
+  });
+
 async function respond({ id, code, language }: HighlightRequest): Promise<void> {
   const name = language.toLowerCase();
+  activeRequests++;
   const lines = await highlight(code, aliases[name] ?? name).catch(() => null);
+  activeRequests--;
   const response: HighlightResponse = {
     id,
     lines: lines?.map((line) => line.map(({ content, color }) => ({ content, color }))) ?? null,
@@ -81,6 +95,15 @@ async function respond({ id, code, language }: HighlightRequest): Promise<void> 
 
 self.addEventListener("message", ({ data }: MessageEvent<HighlightRequest>) => void respond(data));
 
-for (const language of languages) {
-  highlight("", language).catch(() => undefined);
+async function warm(): Promise<void> {
+  await pause(warmupDelay);
+  for (const language of languages) {
+    while (isBusy()) {
+      await pause(yieldInterval);
+    }
+    await highlight("", language).catch(() => undefined);
+    await pause(0);
+  }
 }
+
+void warm();
