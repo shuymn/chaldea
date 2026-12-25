@@ -21,13 +21,28 @@ export function parseRoute(hash: string): string | null {
   }
 }
 
+const listeners = new Set<() => void>();
+
 export function openSession(sessionId: string | null): void {
-  window.location.hash = sessionHash(sessionId);
+  const next = sessionHash(sessionId);
+  if (window.location.hash === next) {
+    return;
+  }
+  window.history.pushState(null, "", next);
+  for (const listener of listeners) {
+    listener();
+  }
 }
 
 function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
   window.addEventListener("hashchange", listener);
-  return () => window.removeEventListener("hashchange", listener);
+  window.addEventListener("popstate", listener);
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener("hashchange", listener);
+    window.removeEventListener("popstate", listener);
+  };
 }
 
 export function useRoute(): string | null {
