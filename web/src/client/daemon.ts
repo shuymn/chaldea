@@ -1,0 +1,280 @@
+import type { DaemonEvent, LiveFrame, QueryResults, ServerFrame, Session } from "../state/protocol";
+import {
+  abandonTranscript,
+  applyBootstrap,
+  applyEarlier,
+  applyEvent,
+  applyLive,
+  applyTranscript,
+  awaitTranscript,
+  initialState,
+  withTarget,
+  withValue,
+  type State,
+  type Unsaved,
+} from "../state/reducer";
+import { parseRoute } from "./route";
+import { WriteBehind } from "./write-behind";
+
+const frameInterval = 16;
+const shortestRetry = 250;
+const longestRetry = 5000;
+const keepaliveLimit = 60_000;
+
+type Waiter<T> = { resolve: (value: T) => void; reject: (reason: Error) => void };
+
+export function socketUrl(since: number, page: string): string {
+  const url = new URL(`./ws?since=${since}`, page);
+  const sessionId = since === 0 ? parseRoute(new URL(page).hash) : null;
+  if (sessionId !== null) {
+    url.searchParams.set("session", sessionId);
+  }
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  return url.href;
+}
+
+async function post(type: string, payload: unknown, requestId: string): Promise<void> {
+  const body = JSON.stringify({ requestId, type, payload });
+  const response = await fetch("./api/commands", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+    keepalive: body.length * 3 < keepaliveLimit,
+  });
+  if (!response.ok) {
+    const failure: unknown = await response.json().catch(() => null);
+    const detail =
+      typeof failure === "object" && failure !== null && "error" in failure ? failure.error : null;
+    throw new Error(typeof detail === "string" ? detail : `Request failed (${response.status})`);
+  }
+}
+
+export class DaemonClient {
+  #state = initialState;
+  readonly #listeners = new Set<() => void>();
+  #incoming: (DaemonEvent | LiveFrame)[] = [];
+  #flushTimer: ReturnType<typeof setTimeout> | undefined;
+  #retryDelay = shortestRetry;
+  readonly #queries = new Map<string, Waiter<unknown>>();
+  readonly #loading = new Map<string, Promise<void>>();
+  readonly #creations = new Map<string, Waiter<Session>>();
+  readonly #drafts = new WriteBehind(
+    (key, payload) => post("draft.save", { key, payload }, crypto.randomUUID()),
+    300,
+  );
+  readonly #preferences = new WriteBehind(
+    (key, value) => post("preferences.save", { key, value }, crypto.randomUUID()),
+    0,
+  );
+  readonly #unsaved: Unsaved = { drafts: this.#drafts, preferences: this.#preferences };
+
+  readonly getState = (): State => this.#state;
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+
+  start(): void {
+    this.#connect();
+    window.addEventListener("pagehide", () => {
+      this.#drafts.sendNow();
+      this.#preferences.sendNow();
+    });
+  }
+
+  async command(type: string, payload: unknown): Promise<void> {
+    await post(type, payload, crypto.randomUUID());
+  }
+
+  async attempt(type: string, payload: unknown): Promise<boolean> {
+    try {
+      await this.command(type, payload);
+      return true;
+    } catch (error) {
+      this.report(error);
+      return false;
+    }
+  }
+
+  report(error: unknown): void {
+    this.#update({
+      ...this.#state,
+      notice: error instanceof Error ? error.message : "The request failed",
+    });
+  }
+
+  dismissNotice(): void {
+    this.#update({ ...this.#state, notice: null });
+  }
+
+  query<K extends keyof QueryResults>(type: K, payload: unknown): Promise<QueryResults[K]> {
+    return this.#request(this.#queries as Map<string, Waiter<QueryResults[K]>>, type, payload);
+  }
+
+  createSession(payload: unknown): Promise<Session> {
+    return this.#request(this.#creations, "session.create", payload);
+  }
+
+  ensureTranscript(sessionId: string): Promise<void> {
+    if (this.#state.transcripts[sessionId]?.loaded) {
+      return Promise.resolve();
+    }
+    return this.#loadOnce(sessionId, async () => {
+      this.#flush();
+      this.#update(awaitTranscript(this.#state, sessionId));
+      try {
+        const page = await this.query("session.transcript", { sessionId });
+        this.#update(applyTranscript(this.#state, page));
+      } catch (error) {
+        this.#update(abandonTranscript(this.#state, sessionId));
+        this.report(error);
+      }
+    });
+  }
+
+  loadEarlierTranscript(sessionId: string): Promise<void> {
+    const transcript = this.#state.transcripts[sessionId];
+    if (!transcript?.hasEarlier) {
+      return Promise.resolve();
+    }
+    const { beforeSeq } = transcript;
+    return this.#loadOnce(sessionId, async () => {
+      try {
+        const page = await this.query("session.transcript", { sessionId, beforeSeq });
+        this.#update(applyEarlier(this.#state, beforeSeq, page));
+      } catch (error) {
+        this.report(error);
+      }
+    });
+  }
+
+  #loadOnce(sessionId: string, load: () => Promise<void>): Promise<void> {
+    const pending = this.#loading.get(sessionId);
+    if (pending) {
+      return pending;
+    }
+    const loading = load().finally(() => this.#loading.delete(sessionId));
+    this.#loading.set(sessionId, loading);
+    return loading;
+  }
+
+  async probe(target: string): Promise<void> {
+    if (this.#state.probing.includes(target)) {
+      return;
+    }
+    this.#update({ ...this.#state, probing: [...this.#state.probing, target] });
+    try {
+      const info = await this.query("target.probe", { host: "", target });
+      this.#update({ ...this.#state, targets: withTarget(this.#state.targets, info) });
+    } catch (error) {
+      this.report(error);
+    } finally {
+      const probing = this.#state.probing.filter((id) => id !== target);
+      this.#update({ ...this.#state, probing });
+    }
+  }
+
+  saveDraft(key: string, payload: unknown): void {
+    this.#drafts.set(key, payload);
+    this.#update({ ...this.#state, drafts: withValue(this.#state.drafts, key, payload) });
+  }
+
+  savePreference(key: string, value: unknown): void {
+    this.#preferences.set(key, value);
+    this.#update({ ...this.#state, preferences: withValue(this.#state.preferences, key, value) });
+  }
+
+  #request<T>(waiters: Map<string, Waiter<T>>, type: string, payload: unknown): Promise<T> {
+    const requestId = crypto.randomUUID();
+    const { promise, resolve, reject } = Promise.withResolvers<T>();
+    waiters.set(requestId, { resolve, reject });
+    post(type, payload, requestId).catch((error: unknown) => {
+      waiters.delete(requestId);
+      reject(error instanceof Error ? error : new Error("The request failed"));
+    });
+    return promise;
+  }
+
+  #update(state: State): void {
+    if (state === this.#state) {
+      return;
+    }
+    this.#state = state;
+    for (const listener of this.#listeners) {
+      listener();
+    }
+  }
+
+  #connect(): void {
+    const socket = new WebSocket(socketUrl(this.#state.lastSeq, window.location.href));
+    socket.addEventListener("message", ({ data }: MessageEvent<string>) =>
+      this.#receive(JSON.parse(data) as ServerFrame),
+    );
+    socket.addEventListener("close", () => {
+      this.#flush();
+      this.#update({ ...this.#state, connection: "lost" });
+      for (const { reject } of this.#queries.values()) {
+        reject(new Error("The connection was lost"));
+      }
+      this.#queries.clear();
+      setTimeout(() => this.#connect(), this.#retryDelay);
+      this.#retryDelay = Math.min(this.#retryDelay * 2, longestRetry);
+    });
+  }
+
+  #receive(frame: ServerFrame): void {
+    switch (frame.type) {
+      case "bootstrap":
+        this.#retryDelay = shortestRetry;
+        this.#update(applyBootstrap(this.#state, frame, this.#unsaved));
+        this.#drafts.retry();
+        this.#preferences.retry();
+        return;
+      case "event":
+        this.#enqueue([frame.event]);
+        return;
+      case "events":
+        this.#enqueue(frame.events);
+        return;
+      case "live":
+        this.#enqueue([frame]);
+        return;
+      case "query.result": {
+        this.#flush();
+        const waiter = this.#queries.get(frame.requestId);
+        this.#queries.delete(frame.requestId);
+        if (frame.error) {
+          waiter?.reject(new Error(frame.error));
+        } else {
+          waiter?.resolve(frame.data);
+        }
+      }
+    }
+  }
+
+  #enqueue(updates: (DaemonEvent | LiveFrame)[]): void {
+    this.#incoming.push(...updates);
+    this.#flushTimer ??= setTimeout(() => this.#flush(), frameInterval);
+  }
+
+  #flush(): void {
+    clearTimeout(this.#flushTimer);
+    this.#flushTimer = undefined;
+    const updates = this.#incoming;
+    this.#incoming = [];
+    let state = this.#state;
+    for (const update of updates) {
+      state =
+        "type" in update ? applyLive(state, update) : applyEvent(state, update, this.#unsaved);
+    }
+    this.#update(state);
+    for (const update of updates) {
+      if (update.kind === "session/created") {
+        const { requestId, session } = update.payload;
+        this.#creations.get(requestId)?.resolve(session);
+        this.#creations.delete(requestId);
+      }
+    }
+  }
+}

@@ -1,0 +1,123 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/shuymn/chaldea/internal/acp"
+	"github.com/shuymn/chaldea/internal/store"
+)
+
+const maxCommandBytes = 1 << 20
+
+var ErrInvalidCommand = errors.New("invalid command")
+
+type Command struct {
+	RequestID string          `json:"requestId"`
+	Type      string          `json:"type"`
+	Payload   json.RawMessage `json:"payload"`
+}
+
+type CommandSink interface {
+	Submit(ctx context.Context, command Command) error
+}
+
+type Options struct {
+	Assets   fs.FS
+	Widgets  WidgetProvider
+	Commands CommandSink
+	Events   http.Handler
+	PTY      http.Handler
+}
+
+func New(opts Options) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", health)
+	mux.Handle("POST /api/commands", commandHandler{sink: opts.Commands})
+	mux.Handle("GET /ws", socketHandler(opts.Events))
+	mux.Handle("GET /ws/pty", socketHandler(opts.PTY))
+	mux.Handle("GET /widgets/{id}", widgetHandler{provider: opts.Widgets})
+	mux.Handle("GET /", assetHandler{assets: opts.Assets})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func health(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+type commandHandler struct {
+	sink CommandSink
+}
+
+func (h commandHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCommandBytes))
+	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
+		writeError(w, http.StatusRequestEntityTooLarge, "command is too large")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "command could not be read")
+		return
+	}
+	var command Command
+	if err := json.Unmarshal(body, &command); err != nil {
+		writeError(w, http.StatusBadRequest, "command must be a JSON object")
+		return
+	}
+	if strings.TrimSpace(command.RequestID) == "" || command.Type == "" {
+		writeError(w, http.StatusBadRequest, "requestId and type are required")
+		return
+	}
+	if err := h.sink.Submit(r.Context(), command); err != nil {
+		status := commandStatus(err)
+		text := err.Error()
+		if status == http.StatusInternalServerError {
+			slog.Error("command failed", "type", command.Type, "error", err)
+			text = "command could not be accepted"
+		}
+		writeError(w, status, text)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{"requestId": command.RequestID})
+}
+
+func commandStatus(err error) int {
+	switch {
+	case errors.Is(err, ErrInvalidCommand):
+		return http.StatusBadRequest
+	case errors.Is(err, store.ErrSessionNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, acp.ErrBusy):
+		return http.StatusConflict
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+func socketHandler(handler http.Handler) http.Handler {
+	if handler != nil {
+		return handler
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotImplemented, "stream is not available")
+	})
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(body)
+}

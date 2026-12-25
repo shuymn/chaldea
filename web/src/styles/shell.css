@@ -1,0 +1,61 @@
+.shell {
+  --window-controls-inset: 78px;
+
+  display: flex;
+  block-size: 100dvh;
+}
+
+.workspace {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.band {
+  display: flex;
+  flex: none;
+  block-size: var(--size-chrome);
+  background: var(--bg-surface);
+}
+
+.band-chrome {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding-inline: var(--window-controls-inset) var(--space-4);
+  border-block-end: 1px solid var(--border-secondary);
+  border-inline-end: 1px solid var(--border-secondary);
+}
+
+.band-tab {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding-inline: var(--space-16);
+  border-block-start: 1px solid var(--fill-selected);
+  border-inline-end: 1px solid var(--border-secondary);
+  border-radius: var(--radius-none);
+  background: var(--bg-canvas);
+  font-size: var(--type-primary);
+  font-weight: 500;
+}
+
+.band-rest {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  justify-content: flex-end;
+  min-inline-size: 0;
+  padding-inline: var(--space-12);
+  border-block-end: 1px solid var(--border-secondary);
+}
+
+.band-status {
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
+
+  &[data-negative] {
+    color: var(--text-negative);
+  }
+}

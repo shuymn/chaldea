@@ -1,0 +1,105 @@
+import type { ConfigOption, Projection, Scalar, SelectChoice, SessionConfig } from "./protocol";
+
+export type Choice = { value: string; name: string };
+export type Setting = { source: "option"; id: string } | { source: "mode" };
+export type Column = { setting: Setting; choices: Choice[]; current: string };
+export type AgentColumns = { model?: Column; effort?: Column; permission?: Column };
+export type Selections = { configOptions: Record<string, Scalar>; modeId: string };
+
+export const noSelections: Selections = { configOptions: {}, modeId: "" };
+
+function flatten(options: ConfigOption["options"]): SelectChoice[] {
+  return (options ?? []).flatMap((option) => ("options" in option ? option.options : [option]));
+}
+
+function labels(option: ConfigOption): string {
+  return `${option.id} ${option.name ?? ""}`;
+}
+
+function optionColumn(option: ConfigOption, selections: Selections): Column {
+  return {
+    setting: { source: "option", id: option.id },
+    choices: flatten(option.options).map(({ value, name }) => ({ value, name })),
+    current: String(selections.configOptions[option.id] ?? option.currentValue ?? ""),
+  };
+}
+
+function offersValue(option: ConfigOption | undefined, value: Scalar): boolean {
+  return option?.type === "boolean"
+    ? typeof value === "boolean"
+    : flatten(option?.options).some((choice) => choice.value === value);
+}
+
+export function offeredSelections(projection: Projection, selections: Selections): Selections {
+  const options = projection.configOptions ?? [];
+  const modes = projection.modes?.availableModes ?? [];
+  return {
+    configOptions: Object.fromEntries(
+      Object.entries(selections.configOptions).filter(([id, value]) =>
+        offersValue(
+          options.find((option) => option.id === id),
+          value,
+        ),
+      ),
+    ),
+    modeId: modes.some(({ id }) => id === selections.modeId) ? selections.modeId : "",
+  };
+}
+
+export function agentColumns(projection: Projection, requested: Selections): AgentColumns {
+  const selections = offeredSelections(projection, requested);
+  const selects = (projection.configOptions ?? []).filter((option) => option.type !== "boolean");
+  const find = (category: string, label: RegExp) =>
+    selects.find((option) => option.category === category) ??
+    selects.find((option) => !option.category && label.test(labels(option)));
+  const model = find("model", /\bmodel\b/i);
+  const effort = find("thought_level", /effort|reasoning|thinking|thought/i);
+  const mode = find("mode", /\bmode\b|permission/i);
+  const columns: AgentColumns = {};
+  if (model) {
+    columns.model = optionColumn(model, selections);
+  }
+  if (effort) {
+    columns.effort = optionColumn(effort, selections);
+  }
+  if (mode) {
+    columns.permission = optionColumn(mode, selections);
+  } else if (projection.modes) {
+    columns.permission = {
+      setting: { source: "mode" },
+      choices: (projection.modes.availableModes ?? []).map(({ id, name }) => ({
+        value: id,
+        name: name ?? id,
+      })),
+      current: selections.modeId || projection.modes.currentModeId,
+    };
+  }
+  return columns;
+}
+
+export function choiceName(column: Column | undefined): string {
+  return column?.choices.find(({ value }) => value === column.current)?.name ?? "";
+}
+
+export function select(selections: Selections, setting: Setting, value: string): Selections {
+  return setting.source === "mode"
+    ? { ...selections, modeId: value }
+    : { ...selections, configOptions: { ...selections.configOptions, [setting.id]: value } };
+}
+
+export function sessionSelections(config: SessionConfig): Selections {
+  return { configOptions: config.selections ?? {}, modeId: config.selectedModeId };
+}
+
+export function appliesSelections({ configOptions, selections }: SessionConfig): boolean {
+  return (configOptions ?? []).every(
+    ({ id, currentValue }) => (selections?.[id] ?? currentValue) === currentValue,
+  );
+}
+
+export function hasProjection(projection: Projection | undefined): projection is Projection {
+  return (
+    projection !== undefined &&
+    ((projection.configOptions?.length ?? 0) > 0 || projection.modes !== null)
+  );
+}
