@@ -9,15 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"syscall"
-	"time"
 )
 
 const (
 	SocketName = "chaldea.sock"
 
 	longestSocketPath = 100
-	probeTimeout      = time.Second
 )
 
 type socketListener struct {
@@ -28,8 +25,8 @@ type socketListener struct {
 	err    error
 }
 
-func Listen(ctx context.Context, path string) (net.Listener, error) {
-	if err := vacate(ctx, path); err != nil {
+func Listen(path string) (net.Listener, error) {
+	if err := replaceable(path); err != nil {
 		return nil, err
 	}
 	staging, err := os.MkdirTemp(filepath.Dir(path), ".socket-")
@@ -73,28 +70,15 @@ func (l *socketListener) Close() error {
 	return l.err
 }
 
-func vacate(ctx context.Context, path string) error {
+func replaceable(path string) error {
 	info, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if err != nil {
-		return err
+	if err == nil && info.Mode().Type() != fs.ModeSocket {
+		err = fmt.Errorf("%s exists and is not a socket", path)
 	}
-	if info.Mode().Type() != fs.ModeSocket {
-		return fmt.Errorf("%s exists and is not a socket", path)
-	}
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	conn, err := Dial(ctx, path)
-	if err == nil {
-		conn.Close()
-		return fmt.Errorf("another daemon is listening on %s", path)
-	}
-	if !errors.Is(err, syscall.ECONNREFUSED) {
-		return err
-	}
-	return os.Remove(path)
+	return err
 }
 
 func Dial(ctx context.Context, path string) (conn net.Conn, err error) {

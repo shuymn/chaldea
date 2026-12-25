@@ -4,7 +4,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -22,12 +21,14 @@ func TestStaleSocketIsReplacedAndOtherFilesAreKept(t *testing.T) {
 	if err := stale.Close(); err != nil {
 		t.Fatal(err)
 	}
-	listener, err := Listen(t.Context(), path)
+	listener, err := Listen(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Listen(t.Context(), path); err == nil || !strings.Contains(err.Error(), "another daemon") {
-		t.Errorf("live socket = %v", err)
+	if connection, err := Dial(t.Context(), path); err != nil {
+		t.Errorf("replaced socket = %v", err)
+	} else {
+		connection.Close()
 	}
 	if err := os.Rename(path, path+".moved"); err != nil {
 		t.Fatal(err)
@@ -38,7 +39,7 @@ func TestStaleSocketIsReplacedAndOtherFilesAreKept(t *testing.T) {
 	if err := listener.Close(); err != nil {
 		t.Error(err)
 	}
-	if _, err := Listen(t.Context(), path); err == nil {
+	if _, err := Listen(path); err == nil {
 		t.Error("a regular file was replaced by a socket")
 	}
 	if content, err := os.ReadFile(path); err != nil || string(content) != "notes" {

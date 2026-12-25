@@ -126,7 +126,7 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 	}
 	defer func() { err = errors.Join(err, lock.Close()) }()
 	socketPath := filepath.Join(opts.dataDir, cli.SocketName)
-	socket, err := cli.Listen(ctx, socketPath)
+	socket, err := cli.Listen(socketPath)
 	if err != nil {
 		return err
 	}
