@@ -219,6 +219,10 @@ export class DaemonClient {
     this.#update({ ...this.#state, drafts: withValue(this.#state.drafts, key, payload) });
   }
 
+  settleDraft(key: string): Promise<void> {
+    return this.#drafts.settle(key);
+  }
+
   savePreference(key: string, value: unknown): void {
     this.#preferences.set(key, value);
     this.#update({ ...this.#state, preferences: withValue(this.#state.preferences, key, value) });

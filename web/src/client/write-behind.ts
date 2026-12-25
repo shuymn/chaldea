@@ -1,7 +1,7 @@
 type Entry = {
   value: unknown;
   revision: number;
-  sending: boolean;
+  sending?: Promise<void> | undefined;
   timer?: ReturnType<typeof setTimeout>;
 };
 
@@ -20,7 +20,7 @@ export class WriteBehind {
   }
 
   set(key: string, value: unknown): void {
-    const entry = this.#entries.get(key) ?? { value, revision: 0, sending: false };
+    const entry = this.#entries.get(key) ?? { value, revision: 0 };
     entry.value = value;
     entry.revision++;
     clearTimeout(entry.timer);
@@ -40,25 +40,34 @@ export class WriteBehind {
     }
   }
 
-  async #flush(key: string): Promise<void> {
+  settle(key: string): Promise<void> {
+    return this.#flush(key);
+  }
+
+  #flush(key: string): Promise<void> {
     const entry = this.#entries.get(key);
-    if (!entry || entry.sending) {
-      return;
+    if (!entry) {
+      return Promise.resolve();
     }
-    clearTimeout(entry.timer);
-    const { value, revision } = entry;
-    entry.sending = true;
-    try {
-      await this.#send(key, value);
-    } catch {
-      entry.sending = false;
-      return;
-    }
-    entry.sending = false;
-    if (entry.revision === revision) {
-      this.#entries.delete(key);
-    } else {
-      await this.#flush(key);
+    entry.sending ??= this.#drain(key, entry).finally(() => {
+      entry.sending = undefined;
+    });
+    return entry.sending;
+  }
+
+  async #drain(key: string, entry: Entry): Promise<void> {
+    for (;;) {
+      clearTimeout(entry.timer);
+      const { value, revision } = entry;
+      try {
+        await this.#send(key, value);
+      } catch {
+        return;
+      }
+      if (entry.revision === revision) {
+        this.#entries.delete(key);
+        return;
+      }
     }
   }
 }

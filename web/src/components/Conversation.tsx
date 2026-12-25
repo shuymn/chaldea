@@ -183,6 +183,11 @@ function SessionComposer(props: {
     }
   };
 
+  const stop = async () => {
+    await daemon.settleDraft(draftKey);
+    await daemon.attempt("session.cancel", { sessionId: session.id });
+  };
+
   return (
     <ComposerSurface
       variant="session"
@@ -194,7 +199,7 @@ function SessionComposer(props: {
       actionsRef={actionsRef}
       onChange={save}
       onSubmit={(text) => void submit(text)}
-      onStop={() => void daemon.attempt("session.cancel", { sessionId: session.id })}
+      onStop={() => void stop()}
       controls={
         <>
           <ContextRing usage={session.config.usage} />
