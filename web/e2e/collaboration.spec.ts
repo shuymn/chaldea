@@ -49,6 +49,13 @@ async function selectText(page: Page, container: Locator, text: string, frame?: 
 
 const cite = (page: Page) => page.getByRole("button", { name: "Cite", exact: true }).click();
 
+async function citeWithoutComment(page: Page): Promise<void> {
+  await cite(page);
+  await expect(comment(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(citation(page)).toHaveCount(0);
+}
+
 const highlights = (target: Locator) =>
   target.evaluate((element) => {
     const view = (element.ownerDocument.defaultView ?? window) as Window & typeof globalThis;
@@ -240,6 +247,68 @@ test("cites chat text and widget text without losing either", async ({
   expect(problems).toEqual([]);
 });
 
+test("cites into the middle of a sentence", async ({ isolatedDaemon: daemon, page }) => {
+  await openSession(page, daemon, "tour");
+  const answer = page.locator(".answer").first();
+  await expect(answer).toContainText("First size is sent at once.");
+  await prompt(page).pressSequentially("Replace with");
+  for (let step = 0; step < " with".length; step++) {
+    await page.keyboard.press("ArrowLeft");
+  }
+  await selectText(page, answer, "resize path");
+  await citeWithoutComment(page);
+  await expect(prompt(page)).toBeFocused();
+  await expect(prompt(page)).toHaveText(/^Replace\W+resize path\W+with$/);
+
+  await page.keyboard.press("ArrowLeft");
+  await selectText(page, answer, "coalesces");
+  await citeWithoutComment(page);
+  await expect(chips(page)).toHaveCount(2);
+  await expect(prompt(page)).toHaveText(/^Replace\W+resize path\W+coalesces\W+with$/);
+  await chips(page).filter({ hasText: "coalesces" }).click();
+  await citation(page).getByRole("button", { name: "Remove citation" }).click();
+  await expect(chips(page)).toHaveText(["resize path"]);
+
+  await prompt(page).press("End");
+  await selectText(page, answer, "First size");
+  await citeWithoutComment(page);
+  await expect(chips(page)).toHaveText(["resize path", "First size"]);
+  await prompt(page).press("Enter");
+  const bubble = page.locator(".user-bubble").last();
+  await expect(bubble.locator(".user-text")).toHaveText("Replace [Quote 1] with [Quote 2]");
+  await expect(bubble.locator(".quote-summary")).toHaveText([
+    "Chat · resize path",
+    "Chat · First size",
+  ]);
+  await expect(page.locator(".answer").last()).toContainText("Replace [Quote 1] with [Quote 2]");
+});
+
+test("keeps unsaved typing when a queue returns", async ({ isolatedDaemon: daemon, page }) => {
+  const sessionId = await openSession(page, daemon, "wait");
+  await expect(stop(page)).toBeVisible();
+  const quote = { sourceId: "x", kind: "message", title: "Chat", startOffset: 0, endOffset: 5 };
+  await command(page, daemon, "session.queue.add", {
+    sessionId,
+    text: "Explain [Quote 1] first",
+    quotes: [{ ...quote, excerpt: "alpha", comment: "" }],
+  });
+  await expect(rows(page)).toHaveCount(1);
+  await page.route("**/api/commands", async (route) => {
+    if (route.request().postDataJSON().type === "draft.save") {
+      await new Promise((resolve) => setTimeout(resolve, 800));
+    }
+    await route.continue();
+  });
+  await prompt(page).pressSequentially("still typing");
+  await command(page, daemon, "session.cancel", { sessionId });
+  const restored = /^Explain\W+alpha\W+first\s*still typing$/;
+  await expect(prompt(page)).toHaveText(restored);
+  await page.waitForTimeout(2500);
+  await page.reload();
+  await expect(prompt(page)).toHaveText(restored);
+  await expect(chips(page)).toHaveText(["alpha"]);
+});
+
 test("steers, queues, reorders and restores follow-ups", async ({
   isolatedDaemon: daemon,
   page,
@@ -393,6 +462,13 @@ test("answers waiting agents from one dock and hands the session over", async ({
     await page.getByRole("menuitem", { name: "Queue" }).click();
     await expect(texts(page).filter({ hasText: text })).toBeVisible();
   }
+  await expect(approval.locator(".approval-header")).toHaveCount(1);
+  await expect(approval.locator(".approval-title")).toHaveCount(0);
+  const status = await box(approval.locator(".approval-header > svg"));
+  const pill = await box(targets.first());
+  expect(status).toMatchObject({ width: 14, height: 14 });
+  expect(status.y + status.height / 2).toBeCloseTo(pill.y + pill.height / 2, 0);
+  expect(status.x + status.width).toBeLessThan(pill.x);
   await targets.filter({ hasText: "bench-latency" }).click();
   await expect(approval.locator(".approval-command")).toHaveText("pnpm run bench");
   await expect(targets.filter({ hasText: "bench-latency" })).toHaveCSS(
@@ -428,7 +504,7 @@ test("answers waiting agents from one dock and hands the session over", async ({
   await prompt(page).fill("continue here");
   await prompt(page).press("Enter");
   const handoff = page.locator(".handoff-trigger");
-  await expect(handoff).toHaveText(/ → .* · Context handed off \(1 turn\)$/);
+  await expect(handoff).toHaveText("Swift 1 → Swift 1 · Context handed off (1 turn)");
   await expect(handoff).toHaveCSS("font-size", "12px");
   await expect(page.locator(".handoff-armed")).toHaveCount(0);
   await expect(page.locator(".handoff-summary")).toHaveCount(0);
@@ -452,6 +528,7 @@ test("answers waiting agents from one dock and hands the session over", async ({
   await expect(options.nth(1)).toHaveCSS("border-color", "rgb(51, 128, 164)");
   const custom = question.getByRole("textbox", { name: "Custom answer" });
   await custom.focus();
+  await expect(custom).toHaveCSS("border-color", "rgb(70, 70, 70)");
   await composeThenEnter(custom, "保持は 7 日");
   await expect(question).toBeVisible();
   await capture(page, "question-handoff.png");
