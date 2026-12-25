@@ -1,12 +1,12 @@
 import { Collapsible } from "@base-ui/react/collapsible";
 import { ChevronRight, PanelLeft, Search, Settings, SquarePen } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { openSession } from "../client/route";
 import { useImeGuard } from "../input/useImeGuard";
 import type { Session } from "../state/protocol";
-import { sectionSessions } from "../state/sessions";
+import { sectionSessions, type HeldSection, type SectionName } from "../state/sessions";
 import { FilterPopover } from "./FilterPopover";
 import {
   collapsedPreference,
@@ -60,9 +60,22 @@ function useSearch(query: string): ReadonlySet<string> | null {
   return text === "" ? null : matches;
 }
 
-function Rows({ sessions, selected }: { sessions: Session[]; selected: string | null }) {
-  return sessions.map((session) => (
-    <SessionRow key={session.id} session={session} selected={session.id === selected} />
+type HoldHandler = (id: string, section: SectionName, held: boolean) => void;
+
+function Rows(props: {
+  section: SectionName;
+  sessions: Session[];
+  selected: string | null;
+  onHold: HoldHandler;
+}) {
+  return props.sessions.map((session) => (
+    <SessionRow
+      key={session.id}
+      session={session}
+      selected={session.id === props.selected}
+      section={props.section}
+      onHold={props.onHold}
+    />
   ));
 }
 
@@ -71,6 +84,7 @@ function Shelf(props: {
   title: string;
   sessions: Session[];
   selected: string | null;
+  onHold: HoldHandler;
 }) {
   const daemon = useDaemon();
   const shelves = useShelves();
@@ -88,7 +102,12 @@ function Shelf(props: {
         <ChevronRight size={12} className="chevron" aria-hidden />
       </Collapsible.Trigger>
       <Collapsible.Panel className="shelf-panel">
-        <Rows sessions={props.sessions} selected={props.selected} />
+        <Rows
+          section={props.name}
+          sessions={props.sessions}
+          selected={props.selected}
+          onHold={props.onHold}
+        />
       </Collapsible.Panel>
     </Collapsible.Root>
   );
@@ -96,12 +115,21 @@ function Shelf(props: {
 
 export function Sidebar({ selected, collapsed }: { selected: string | null; collapsed: boolean }) {
   const [query, setQuery] = useState("");
+  const [held, setHeld] = useState<HeldSection | null>(null);
   const matches = useSearch(query);
   const filter = useFilter();
   const sessions = useDaemonState((state) => state.sessions);
+  const onHold = useCallback<HoldHandler>((id, section, active) => {
+    setHeld((current) => {
+      if (active) {
+        return current?.id === id && current.section === section ? current : { id, section };
+      }
+      return current?.id === id ? null : current;
+    });
+  }, []);
   const sections = useMemo(
-    () => sectionSessions(Object.values(sessions), filter, matches),
-    [sessions, filter, matches],
+    () => sectionSessions(Object.values(sessions), filter, matches, held),
+    [sessions, filter, matches, held],
   );
   const ime = useImeGuard((event) => {
     if (event.key === "Escape") {
@@ -109,7 +137,8 @@ export function Sidebar({ selected, collapsed }: { selected: string | null; coll
     }
   });
   const showWorking = sections.working.length > 0;
-  const showSettled = !filter.includeSettled && sections.settled.length > 0;
+  const showSettled =
+    (!filter.includeSettled || held?.section === "settled") && sections.settled.length > 0;
 
   return (
     <nav className="sidebar" aria-label="Sessions" hidden={collapsed} inert={collapsed}>
@@ -143,7 +172,7 @@ export function Sidebar({ selected, collapsed }: { selected: string | null; coll
       </header>
       <ScrollPane fade className="session-scroll" role="group" aria-label="Active sessions">
         <div className="session-list">
-          <Rows sessions={sections.main} selected={selected} />
+          <Rows section="main" sessions={sections.main} selected={selected} onHold={onHold} />
         </div>
       </ScrollPane>
       {(showWorking || showSettled) && (
@@ -155,6 +184,7 @@ export function Sidebar({ selected, collapsed }: { selected: string | null; coll
                 title="Working"
                 sessions={sections.working}
                 selected={selected}
+                onHold={onHold}
               />
             )}
             {showSettled && (
@@ -163,6 +193,7 @@ export function Sidebar({ selected, collapsed }: { selected: string | null; coll
                 title="Settled"
                 sessions={sections.settled}
                 selected={selected}
+                onHold={onHold}
               />
             )}
           </div>

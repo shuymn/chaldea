@@ -18,11 +18,14 @@ export function isFiltering(filter: SessionFilter): boolean {
 }
 
 export type Sections = { main: Session[]; working: Session[]; settled: Session[] };
+export type SectionName = keyof Sections;
+export type HeldSection = { id: string; section: SectionName };
 
 export function sectionSessions(
   sessions: readonly Session[],
   filter: SessionFilter,
   matches: ReadonlySet<string> | null,
+  held: HeldSection | null = null,
 ): Sections {
   const sections: Sections = { main: [], working: [], settled: [] };
   const visible = sessions
@@ -34,10 +37,13 @@ export function sectionSessions(
     )
     .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   for (const session of visible) {
-    if (session.lifecycle === "archived") {
-      if (filter.includeArchived) {
-        sections.main.push(session);
-      }
+    if (session.lifecycle === "archived" && !filter.includeArchived) {
+      continue;
+    }
+    if (held?.id === session.id) {
+      sections[held.section].push(session);
+    } else if (session.lifecycle === "archived") {
+      sections.main.push(session);
     } else if (session.lifecycle === "settled") {
       sections[filter.includeSettled ? "main" : "settled"].push(session);
     } else {

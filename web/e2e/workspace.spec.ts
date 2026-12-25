@@ -471,6 +471,7 @@ test("copies a session link without the capability", async ({ daemon, page }) =>
   });
   await page.goto(daemon.url);
   await startSession(page, "link target");
+  await expect(page.getByRole("log")).toContainText("echo: link target");
   const target = row(page, "link target");
   const sessionId = await target.getAttribute("data-session");
   await target.click({ button: "right" });
@@ -479,6 +480,35 @@ test("copies a session link without the capability", async ({ daemon, page }) =>
     "data-copied",
     `chaldea://sessions/${sessionId}`,
   );
+
+  await startSession(page, "hold");
+  await expect(page.getByRole("log")).toContainText("streamed before the end");
+  const workingShelf = page.getByRole("button", { name: "Working" });
+  if ((await workingShelf.getAttribute("aria-expanded")) !== "true") {
+    await workingShelf.click();
+  }
+  const running = page.locator(".shelves .session-row[data-selected]");
+  const runningId = await running.getAttribute("data-session");
+  await running.click({ button: "right" });
+  await expect(page.getByRole("menuitem", { name: "Copy session link" })).toBeVisible();
+  await page.evaluate(async (id) => {
+    await fetch("./api/commands", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        requestId: crypto.randomUUID(),
+        type: "session.cancel",
+        payload: { sessionId: id },
+      }),
+    });
+  }, runningId);
+  await expect(page.locator('.composer [aria-label="Send"]')).toBeVisible();
+  await page.getByRole("menuitem", { name: "Copy session link" }).click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-copied",
+    `chaldea://sessions/${runningId}`,
+  );
+  await expect(page.getByRole("button", { name: "Working" })).toHaveCount(0);
 });
 
 test("searches, settles, and restores the workspace", async ({ daemon, page }) => {

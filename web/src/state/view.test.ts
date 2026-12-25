@@ -11,6 +11,8 @@ import {
   select,
 } from "./agent-config";
 import { foldSummary, formatDuration, formatElapsed } from "./format";
+import type { Session } from "./protocol";
+import { defaultFilter, sectionSessions } from "./sessions";
 
 describe("fold summary", () => {
   test.each([
@@ -156,4 +158,40 @@ test.each(["#/sessions/%", "#/sessions/%E0%A4%A", "#/sessions/", "#/other"])(
 
 test("session links are independent of the page address", () => {
   expect(sessionLink("A/B")).toBe("chaldea://sessions/A%2FB");
+});
+
+test("held sidebar rows stay in their shelf until interaction ends", () => {
+  const base: Session = {
+    id: "S1",
+    parentId: "",
+    kind: "main",
+    title: "Build",
+    titleLocked: false,
+    host: "",
+    target: "claude",
+    acpSessionId: "",
+    cwd: "/work",
+    additionalDirectories: [],
+    branch: "",
+    status: "idle",
+    lifecycle: "active",
+    unread: false,
+    config: { configOptions: [], modes: null, selections: null, selectedModeId: "", usage: null },
+    createdAt: "2026-01-01T00:00:00Z",
+    updatedAt: "2026-01-01T00:00:00Z",
+  };
+  const held = sectionSessions([base], defaultFilter, null, { id: "S1", section: "working" });
+  expect(held.working.map(({ id }) => id)).toEqual(["S1"]);
+  expect(held.main).toEqual([]);
+
+  const released = sectionSessions([base], defaultFilter, null, null);
+  expect(released.working).toEqual([]);
+  expect(released.main.map(({ id }) => id)).toEqual(["S1"]);
+
+  const archived = sectionSessions([{ ...base, lifecycle: "archived" }], defaultFilter, null, {
+    id: "S1",
+    section: "working",
+  });
+  expect(archived.working).toEqual([]);
+  expect(archived.main).toEqual([]);
 });

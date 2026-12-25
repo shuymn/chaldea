@@ -8,7 +8,13 @@ import { hostBridge } from "../host/bridge";
 import { useImeGuard } from "../input/useImeGuard";
 import { formatElapsed } from "../state/format";
 import type { Session } from "../state/protocol";
-import { isProminent, isRunning, sessionLocation, sessionTitle } from "../state/sessions";
+import {
+  isProminent,
+  isRunning,
+  sessionLocation,
+  sessionTitle,
+  type SectionName,
+} from "../state/sessions";
 import { HarnessGlyph } from "./HarnessGlyph";
 import { ScrollPane } from "./ScrollPane";
 import { useNow } from "./useNow";
@@ -93,7 +99,17 @@ function RenameField(props: { title: string; onDone: (title: string | null) => v
   );
 }
 
-export function SessionRow({ session, selected }: { session: Session; selected: boolean }) {
+export function SessionRow({
+  session,
+  selected,
+  section,
+  onHold,
+}: {
+  session: Session;
+  selected: boolean;
+  section?: SectionName;
+  onHold?: (id: string, section: SectionName, held: boolean) => void;
+}) {
   const daemon = useDaemon();
   const title = useDaemonState((state) => sessionTitle(session, state.transcripts[session.id]));
   const location = useDaemonState((state) =>
@@ -104,9 +120,29 @@ export function SessionRow({ session, selected }: { session: Session; selected: 
     ),
   );
   const [renaming, setRenaming] = useState(false);
+  const active = useRef({ menu: false, renaming: false });
+  const syncHold = () => {
+    if (section) {
+      onHold?.(session.id, section, active.current.menu || active.current.renaming);
+    }
+  };
+  useEffect(() => {
+    return () => {
+      if (section) {
+        onHold?.(session.id, section, false);
+      }
+    };
+  }, [onHold, section, session.id]);
 
+  const startRename = () => {
+    active.current.renaming = true;
+    setRenaming(true);
+    syncHold();
+  };
   const finishRename = (renamed: string | null) => {
+    active.current.renaming = false;
     setRenaming(false);
+    syncHold();
     const next = renamed?.trim();
     if (next && next !== title) {
       void daemon.attempt("session.rename", { sessionId: session.id, title: next });
@@ -118,7 +154,12 @@ export function SessionRow({ session, selected }: { session: Session; selected: 
       .catch((error: unknown) => daemon.report(error));
 
   return (
-    <ContextMenu.Root>
+    <ContextMenu.Root
+      onOpenChange={(open) => {
+        active.current.menu = open;
+        syncHold();
+      }}
+    >
       <ContextMenu.Trigger
         className="session-row"
         data-session={session.id}
@@ -155,7 +196,7 @@ export function SessionRow({ session, selected }: { session: Session; selected: 
             finalFocus={() => !document.querySelector(".row-rename")}
           >
             <ScrollPane fade>
-              <ContextMenu.Item className="menu-item" onClick={() => setRenaming(true)}>
+              <ContextMenu.Item className="menu-item" onClick={startRename}>
                 <Pencil size={14} aria-hidden />
                 Rename
               </ContextMenu.Item>
