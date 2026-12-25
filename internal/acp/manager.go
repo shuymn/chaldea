@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -43,6 +42,13 @@ type TargetInfo struct {
 	projection
 }
 
+func newTargetInfo(id string, p projection) TargetInfo {
+	if p.ConfigOptions == nil {
+		p.ConfigOptions = []json.RawMessage{}
+	}
+	return TargetInfo{ID: id, projection: p}
+}
+
 type Manager struct {
 	Options
 	ctx    context.Context
@@ -50,6 +56,7 @@ type Manager struct {
 	tasks  sync.WaitGroup
 
 	cancelGrace time.Duration
+	probes      map[string]*probe
 
 	mu            sync.Mutex
 	closed        bool
@@ -58,7 +65,10 @@ type Manager struct {
 }
 
 func NewManager(ctx context.Context, options Options) (*Manager, error) {
-	m := &Manager{Options: options, conversations: map[string]*conversation{}, projections: map[string]projection{}, cancelGrace: cancelGrace}
+	m := &Manager{Options: options, conversations: map[string]*conversation{}, projections: map[string]projection{}, cancelGrace: cancelGrace, probes: map[string]*probe{}}
+	for id, target := range options.Targets {
+		m.probes[id] = newProbe(m, id, target)
+	}
 	m.ctx, m.cancel = context.WithCancelCause(context.Background())
 	sessions, err := m.Store.Sessions(ctx)
 	if err != nil {
@@ -113,6 +123,9 @@ func (m *Manager) Close() {
 	for _, c := range conversations {
 		stopping.Go(c.shutdown)
 	}
+	for _, p := range m.probes {
+		stopping.Go(p.shutdown)
+	}
 	stopping.Wait()
 	m.tasks.Wait()
 }
@@ -134,59 +147,22 @@ func (m *Manager) remember(target string, initial projection) {
 	m.projections[target] = initial
 }
 
+func (m *Manager) remembered(target string) (projection, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	baseline, ok := m.projections[target]
+	return baseline, ok
+}
+
 func (m *Manager) Targets() []TargetInfo {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	targets := make([]TargetInfo, 0, len(m.Options.Targets))
 	for id := range m.Options.Targets {
-		info := TargetInfo{ID: id, projection: m.projections[id]}
-		if info.ConfigOptions == nil {
-			info.ConfigOptions = []json.RawMessage{}
-		}
-		targets = append(targets, info)
+		targets = append(targets, newTargetInfo(id, m.projections[id]))
 	}
 	slices.SortFunc(targets, func(a, b TargetInfo) int { return cmp.Compare(a.ID, b.ID) })
 	return targets
-}
-
-func (m *Manager) Probe(ctx context.Context, targetID string) (TargetInfo, error) {
-	target, ok := m.Options.Targets[targetID]
-	if !ok {
-		return TargetInfo{}, fmt.Errorf("%w: unknown target %q", ErrInvalid, targetID)
-	}
-	if err := os.MkdirAll(m.ScratchDir, 0o700); err != nil {
-		return TargetInfo{}, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, startTimeout)
-	defer cancel()
-	a, err := startAgent(ctx, target, m.ScratchDir, silentHandler{})
-	if err != nil {
-		return TargetInfo{}, err
-	}
-	defer a.stop()
-	params, err := a.capabilities.sessionParams(m.ScratchDir, nil, m.MCPServers)
-	if err != nil {
-		return TargetInfo{}, err
-	}
-	var opened projection
-	if err := a.call(ctx, "session/new", params, func(raw json.RawMessage) error {
-		return json.Unmarshal(raw, &opened)
-	}); err != nil {
-		return TargetInfo{}, err
-	}
-	if opened.ConfigOptions == nil {
-		opened.ConfigOptions = []json.RawMessage{}
-	}
-	m.remember(targetID, opened)
-	return TargetInfo{ID: targetID, projection: opened}, nil
-}
-
-type silentHandler struct{}
-
-func (silentHandler) notification(string, json.RawMessage) error { return nil }
-
-func (silentHandler) request(c *conn, id json.RawMessage, method string, _ json.RawMessage) error {
-	return c.reject(id, codeMethodNotFound, "method not found: "+method)
 }
 
 type NewSession struct {

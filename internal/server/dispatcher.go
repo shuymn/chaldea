@@ -145,11 +145,12 @@ func (d *Dispatcher) dispatch(ctx context.Context, command Command) error {
 		})
 	case "target.probe":
 		return decoded(command, func(p struct {
-			Host   string `json:"host"`
-			Target string `json:"target"`
+			Host          string                     `json:"host"`
+			Target        string                     `json:"target"`
+			ConfigOptions map[string]json.RawMessage `json:"configOptions"`
 		}) error {
 			return d.query(command, p.Host, func(ctx context.Context) (any, error) {
-				return d.manager.Probe(ctx, p.Target)
+				return d.manager.Probe(ctx, p.Target, p.ConfigOptions)
 			})
 		})
 	default:

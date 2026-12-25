@@ -29,9 +29,8 @@ type fixture struct {
 	pid     int
 }
 
-func openSession(t *testing.T, cancelGrace time.Duration) *fixture {
+func openManager(t *testing.T, dataDir string) *fixture {
 	t.Helper()
-	dataDir := t.TempDir()
 	f := &fixture{t: t, journal: filepath.Join(dataDir, "journal"), events: make(chan store.Event, 64)}
 	st, err := store.Open(t.Context(), dataDir, func(committed []store.Event) {
 		for _, event := range committed {
@@ -45,11 +44,20 @@ func openSession(t *testing.T, cancelGrace time.Duration) *fixture {
 	f.Manager, err = NewManager(t.Context(), Options{
 		Store:   st,
 		Targets: map[string]config.Target{"example": acptest.Target(t, f.journal, acptest.LoadUnsupported)},
+
+		ScratchDir: filepath.Join(dataDir, "scratch"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(f.Close)
+	return f
+}
+
+func openSession(t *testing.T, cancelGrace time.Duration) *fixture {
+	t.Helper()
+	dataDir := t.TempDir()
+	f := openManager(t, dataDir)
 	f.cancelGrace = cancelGrace
 
 	if err := f.Create(t.Context(), "create", NewSession{Kind: store.KindMain, Target: "example", Cwd: dataDir}); err != nil {

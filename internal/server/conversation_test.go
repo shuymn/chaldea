@@ -836,7 +836,17 @@ func TestSettingsAndQueries(t *testing.T) {
 	if err := json.Unmarshal(probed.Data, &target); err != nil || target.ID != "example" || len(target.ConfigOptions) != 3 || target.Modes == nil {
 		t.Errorf("probe = %+v, %v", probed, err)
 	}
+	configured := s.result(d.command("target.probe", map[string]any{"target": "example", "configOptions": map[string]string{"model": "large"}}))
+	if err := json.Unmarshal(configured.Data, &target); err != nil || strings.Contains(string(target.ConfigOptions[1]), "persistent") {
+		t.Errorf("configured probe = %+v, %v", configured, err)
+	}
+	if invalid := s.result(d.command("target.probe", map[string]any{"target": "example", "configOptions": map[string]int{"model": 1}})); invalid.Error == "" {
+		t.Errorf("invalid probe = %+v", invalid)
+	}
 	after := d.connect(0)
+	if !strings.Contains(string(after.bootstrap.Targets[0].ConfigOptions[1]), "persistent") {
+		t.Errorf("a configured probe replaced the baseline: %+v", after.bootstrap.Targets)
+	}
 	if after.bootstrap.Seq != 4 || len(after.bootstrap.Targets[0].ConfigOptions) != 3 {
 		t.Errorf("queries were persisted or probe was not projected: %+v", after.bootstrap)
 	}

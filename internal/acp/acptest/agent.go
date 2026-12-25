@@ -158,9 +158,13 @@ func (a *agent) options() []object {
 		}
 		return options
 	}
+	efforts := []string{"medium", "high"}
+	if a.model == "small" {
+		efforts = append(efforts, "persistent")
+	}
 	return []object{
 		{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": a.model, "options": choices("small", "large")},
-		{"id": "effort", "name": "Effort", "type": "select", "currentValue": a.effort, "options": choices("medium", "high")},
+		{"id": "effort", "name": "Effort", "type": "select", "currentValue": a.effort, "options": choices(efforts...)},
 		{"id": "search", "name": "Search", "type": "boolean", "currentValue": a.search},
 	}
 }
@@ -227,6 +231,8 @@ func (a *agent) configure(m Message) error {
 	switch {
 	case text == "unavailable":
 		return a.reject(m, "value is unavailable")
+	case params.ConfigID == "effort" && text == "persistent" && a.model != "small":
+		return a.reject(m, "effort is not offered by the model")
 	case params.ConfigID == "model":
 		a.model, a.effort = text, "medium"
 	case params.ConfigID == "effort":

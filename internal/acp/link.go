@@ -80,15 +80,9 @@ func (l *link) open(ctx context.Context, session store.Session) error {
 		return err
 	}
 	return l.agent.call(ctx, "session/new", params, func(raw json.RawMessage) error {
-		var result struct {
-			SessionID string `json:"sessionId"`
-			projection
-		}
-		if err := json.Unmarshal(raw, &result); err != nil {
+		result, err := decodeOpenedSession(raw)
+		if err != nil {
 			return err
-		}
-		if result.SessionID == "" {
-			return fmt.Errorf("agent returned no session id")
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()

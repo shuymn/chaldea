@@ -31,6 +31,16 @@ type projection struct {
 	Modes         *Modes            `json:"modes"`
 }
 
+func (p projection) values() map[string]json.RawMessage {
+	values := map[string]json.RawMessage{}
+	for _, option := range p.options() {
+		if scalar(option.CurrentValue) != nil {
+			values[option.ID] = option.CurrentValue
+		}
+	}
+	return values
+}
+
 type configOption struct {
 	ID           string          `json:"id"`
 	CurrentValue json.RawMessage `json:"currentValue"`
@@ -76,8 +86,12 @@ func validateSelections(selections map[string]json.RawMessage) error {
 }
 
 func (c *SessionConfig) options() []configOption {
-	options := make([]configOption, 0, len(c.ConfigOptions))
-	for _, raw := range c.ConfigOptions {
+	return projection{ConfigOptions: c.ConfigOptions}.options()
+}
+
+func (p projection) options() []configOption {
+	options := make([]configOption, 0, len(p.ConfigOptions))
+	for _, raw := range p.ConfigOptions {
 		var option configOption
 		if json.Unmarshal(raw, &option) == nil && option.ID != "" {
 			options = append(options, option)
