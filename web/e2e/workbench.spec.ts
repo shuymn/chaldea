@@ -4,14 +4,11 @@ import { join } from "node:path";
 
 import { expect, type Page } from "@playwright/test";
 
-import { test, type Daemon } from "./daemon";
-import { box, prompt, startSession } from "./page";
+import { test } from "./daemon";
+import { box, command, openSession, pane, paneWith, prompt } from "./page";
 import { observeProblems } from "./problems";
 
 const shots = "/tmp/chaldea-cp2-shots";
-const pane = (page: Page) => page.getByRole("region", { name: "Pane" });
-const paneWith = (page: Page, tab: string) =>
-  pane(page).filter({ has: page.getByRole("heading", { name: tab }) });
 const terminal = (page: Page) => page.locator(".terminal");
 const terminalInput = (page: Page) => page.getByRole("textbox", { name: "Terminal input" });
 
@@ -24,22 +21,6 @@ async function capture(page: Page, name: string): Promise<void> {
   await page.evaluate(() => document.fonts.ready);
   await page.mouse.move(0, 0);
   await page.screenshot({ path: join(shots, name), animations: "disabled" });
-}
-
-async function command(page: Page, daemon: Daemon, type: string, payload: object): Promise<void> {
-  const response = await page.request.post(`${daemon.url}api/commands`, {
-    headers: { Origin: daemon.origin },
-    data: { requestId: crypto.randomUUID(), type, payload },
-  });
-  expect(response.status()).toBe(202);
-}
-
-async function openSession(page: Page, daemon: Daemon, text: string): Promise<string> {
-  await page.goto(daemon.url);
-  await startSession(page, text);
-  const id = decodeURIComponent(new URL(page.url()).hash.split("/").at(-1) ?? "");
-  expect(id).not.toBe("");
-  return id;
 }
 
 async function choose(page: Page, tab: string, menu: string, item: string): Promise<void> {

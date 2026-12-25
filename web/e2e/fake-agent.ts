@@ -3,13 +3,19 @@ import { resolve as resolvePath } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
-type Message = { id?: number | string; method?: string; params?: Record<string, unknown> };
+type Message = {
+  id?: number | string;
+  method?: string;
+  params?: Record<string, unknown>;
+  result?: unknown;
+};
 
 const sessionId = `fixture-${process.pid}`;
 const values: Record<string, string> = { model: "swift", effort: "medium" };
 let modeId = "ask";
 let cancel = () => {};
-const answers = new Map<Message["id"], () => void>();
+const answers = new Map<Message["id"], (result: unknown) => void>();
+let requests = 0;
 const traces: Record<string, string> = {
   "trace:claude": "claude-explore-and-edit",
   "trace:codex": "codex-interleaved-heredoc",
@@ -116,6 +122,35 @@ async function tour(): Promise<void> {
   update("session_info_update", { title: "Coalesce resize events" });
 }
 
+function request(method: string, params: object): Promise<unknown> {
+  const id = `fixture-request-${++requests}`;
+  return new Promise((resolve) => {
+    answers.set(id, resolve);
+    send({ id, method, params: { sessionId, ...params } });
+  });
+}
+
+const askPermission = (title: string) =>
+  request("session/request_permission", {
+    toolCall: { toolCallId: "gate-1", title, kind: "execute" },
+    options: [
+      { optionId: "allow", name: "Allow", kind: "allow_once" },
+      { optionId: "deny", name: "Deny", kind: "reject_once" },
+    ],
+  });
+
+const askQuestion = () =>
+  request("session/request_input", {
+    header: "Storage",
+    question: "Which store should hold the latency samples?",
+    options: [
+      { id: "sqlite", label: "SQLite", description: "Embedded, one file per workspace" },
+      { id: "postgres", label: "PostgreSQL", description: "Shared across machines" },
+      { id: "memory", label: "Memory only" },
+    ],
+    allowCustom: true,
+  });
+
 async function replay(name: string): Promise<void> {
   const path = resolvePath(import.meta.dirname, `../../testdata/acp-traces/${name}.ndjson`);
   for (const line of readFileSync(path, "utf8").trim().split("\n")) {
@@ -125,7 +160,7 @@ async function replay(name: string): Promise<void> {
       send(frame);
       await delay(25);
     } else {
-      const answered = new Promise<void>((resolve) => {
+      const answered = new Promise<unknown>((resolve) => {
         answers.set(id, resolve);
       });
       send({ id, ...frame });
@@ -155,6 +190,16 @@ async function prompt(text: string): Promise<string> {
     });
     return "cancelled";
   }
+  if (text.startsWith("permit ")) {
+    const result = await askPermission(text.slice("permit ".length));
+    update("agent_message_chunk", { content: { type: "text", text: JSON.stringify(result) } });
+    return "end_turn";
+  }
+  if (text === "question") {
+    const result = await askQuestion();
+    update("agent_message_chunk", { content: { type: "text", text: JSON.stringify(result) } });
+    return "end_turn";
+  }
   const trace = traces[text];
   if (trace) {
     await replay(trace);
@@ -166,8 +211,8 @@ async function prompt(text: string): Promise<string> {
   return "end_turn";
 }
 
-async function handle({ id, method, params = {} }: Message): Promise<void> {
-  const respond = (result: object) => send({ id, result });
+async function handle({ id, method, params = {}, result }: Message): Promise<void> {
+  const respond = (response: object) => send({ id, result: response });
   switch (method) {
     case "initialize":
       if (initDelay > 0) {
@@ -196,7 +241,7 @@ async function handle({ id, method, params = {} }: Message): Promise<void> {
     case "session/cancel":
       return cancel();
     case undefined:
-      answers.get(id)?.();
+      answers.get(id)?.(result);
   }
 }
 
