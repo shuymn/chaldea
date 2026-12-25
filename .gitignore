@@ -1,6 +1,12 @@
 node_modules/
 dist/
+web/node_modules/
+web/dist/
+web/playwright-report/
+web/test-results/
+/chaldea
 .build/
+xcuserdata/
 local.properties
 *.db
 *.db-shm

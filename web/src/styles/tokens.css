@@ -1,0 +1,66 @@
+:root {
+  --bg-canvas: #1b1b1b;
+  --bg-surface: #161616;
+  --bg-shell: #121212;
+  --bg-card-grouped: #222222;
+  --fill-secondary: #2e2e2e;
+  --fill-secondary-hover: #353535;
+  --ghost-hover: #f6f6f614;
+  --ghost-active: #f6f6f624;
+  --border-secondary: #464646;
+  --border-primary: #919191;
+  --border-edge: #f6f6f61f;
+  --text-primary: #f6f6f6;
+  --text-receded: #f6f6f6a8;
+  --text-secondary: #ababab;
+  --text-code: #c6c6c6;
+  --fill-primary: #2a6581;
+  --fill-primary-hover: #307494;
+  --fill-selected: #3380a4;
+  --text-info: #78b5d4;
+  --tint-info: #1e313b;
+  --text-on-tint-info: #adccdd;
+  --text-warning: #d6a22f;
+  --text-positive: #75be95;
+  --text-negative: #e89089;
+  --shadow-popup: 2px 4px 16px rgb(0 0 0 / 0.5);
+
+  --font-ui:
+    "Atkinson Hyperlegible Next", "Hiragino Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", "Hiragino Sans", ui-monospace, SFMono-Regular, monospace;
+  --type-primary: 14px;
+  --type-secondary: 14px;
+  --type-code: 13px;
+  --type-tertiary: 12px;
+  --type-heading: 18px;
+
+  --radius-none: 0px;
+  --radius-small: 3px;
+
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-24: 24px;
+
+  --size-inline: 20px;
+  --size-small: 24px;
+  --size-medium: 32px;
+  --size-chrome: 36px;
+  --size-large: 40px;
+  --size-x-large: 48px;
+
+  --semantic-font-family-ui: var(--font-ui);
+  --semantic-font-family-prose: var(--font-ui);
+  --semantic-font-family-code: var(--font-mono);
+  --semantic-typography-prose-primary-font-size: 14px;
+  --semantic-typography-prose-secondary-font-size: 14px;
+  --semantic-typography-ui-primary-font-size: 14px;
+  --semantic-typography-ui-secondary-font-size: 14px;
+  --semantic-typography-ui-label-font-size: 14px;
+  --semantic-typography-ui-tertiary-font-size: 12px;
+  --semantic-typography-code-primary-font-size: 13px;
+  --semantic-typography-code-secondary-font-size: 13px;
+}

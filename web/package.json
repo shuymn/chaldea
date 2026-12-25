@@ -1,0 +1,40 @@
+{
+  "name": "@chaldea/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "lint": "oxlint . --deny-warnings",
+    "fmt": "oxfmt .",
+    "fmt:check": "oxfmt --check .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "check": "pnpm run lint && pnpm run fmt:check && pnpm run typecheck && pnpm run test"
+  },
+  "dependencies": {
+    "@base-ui/react": "^1.10.0",
+    "@earendil-works/design-tokens": "0.2.3",
+    "@earendil-works/elanor-code-themes": "^0.1.1",
+    "@earendil-works/elanor-markdown": "^0.3.1",
+    "@earendil-works/elanor-react": "^0.3.2",
+    "libghostty-vt": "^0.6.3",
+    "lucide-react": "^1.0.0",
+    "marked": "^18.3.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "shiki": "^4.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "oxfmt": "^0.84.0",
+    "oxlint": "^1.99.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "react", "import"],
+  "categories": { "correctness": "error", "suspicious": "error" },
+  "rules": { "react/react-in-jsx-scope": "off", "import/no-unassigned-import": "off" },
+  "ignorePatterns": ["dist", "playwright-report", "test-results"],
+  "overrides": [
+    {
+      "files": ["src/**"],
+      "rules": {
+        "no-eval": "error",
+        "no-restricted-globals": ["error", "localStorage", "sessionStorage", "indexedDB", "eval"]
+      }
+    }
+  ]
+}

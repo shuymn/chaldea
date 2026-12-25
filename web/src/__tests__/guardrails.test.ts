@@ -1,0 +1,112 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, globSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+import { describe, expect, test } from "vitest";
+
+import { cssViolations, scriptViolations, type Source } from "./guardrails";
+
+const webRoot = resolve(import.meta.dirname, "../..");
+const repositoryRoot = resolve(webRoot, "..");
+const personalPath = ["", "Users", ""].join("/");
+
+function sources(pattern: string): Source[] {
+  return globSync(pattern, { cwd: webRoot })
+    .filter((path) => !path.includes("__tests__") && !/\.test\.tsx?$/.test(path))
+    .map((path) => ({ path, text: readFileSync(resolve(webRoot, path), "utf8") }));
+}
+
+function violationsByFile(files: Source[], check: (source: Source) => string[]) {
+  return files
+    .map((file) => ({ path: file.path, violations: check(file) }))
+    .filter(({ violations }) => violations.length > 0);
+}
+
+describe("repository", () => {
+  test("stylesheets follow the design tokens", () => {
+    const files = sources("src/**/*.css");
+    expect(files).not.toHaveLength(0);
+    expect(violationsByFile(files, cssViolations)).toEqual([]);
+  });
+
+  test("scripts avoid browser storage, forbidden packages, and off-scale icons", () => {
+    const files = sources("src/**/*.{ts,tsx}");
+    expect(files).not.toHaveLength(0);
+    expect(violationsByFile(files, scriptViolations)).toEqual([]);
+  });
+
+  test("tracked files contain no personal paths", () => {
+    const tracked = execFileSync("git", ["ls-files", "-z"], {
+      cwd: repositoryRoot,
+      encoding: "utf8",
+    })
+      .split("\0")
+      .filter(Boolean);
+    expect(tracked).not.toHaveLength(0);
+    const leaking = tracked.filter((path) => {
+      const absolute = resolve(repositoryRoot, path);
+      return existsSync(absolute) && readFileSync(absolute).includes(personalPath);
+    });
+    expect(leaking).toEqual([]);
+  });
+});
+
+describe("rules", () => {
+  test.each([
+    ".card { color: #fff; }",
+    ".card { border-radius: 6px }",
+    ".card { border-top-left-radius: 9999px; }",
+    ".card { --card-radius: 999px; }",
+    ".card { font-kerning: none; }",
+    '@font-face { font-family: "Example"; descent-override: 10%; }',
+    "div { margin: 0; }",
+    "body p { margin: 0; }",
+    ".card, button:hover { margin: 0; }",
+    ":is(input, textarea) { margin: 0; }",
+    "@media (width > 40rem) { span { margin: 0; } }",
+    "@layer elanor { p { margin: 0; } }",
+  ])("rejects stylesheet %s", (text) => {
+    expect(cssViolations({ path: "src/card.css", text })).toHaveLength(1);
+  });
+
+  test.each([
+    "@layer reset { button, p { margin: 0; } }",
+    "html, body, :root { margin: 0; }",
+    "::selection, ::highlight(search) { color: var(--text-primary); }",
+    ".card { padding: 6px; border-radius: var(--radius-small); }",
+    ".card { p { margin: 0; } }",
+    ".card:nth-child(odd) { margin: 0; }",
+    "@keyframes fade { from { opacity: 0; } to { opacity: 1; } }",
+    "/* div { color: #fff; } */",
+  ])("accepts stylesheet %s", (text) => {
+    expect(cssViolations({ path: "src/card.css", text })).toEqual([]);
+  });
+
+  test("keeps raw colors in the token definitions", () => {
+    const text = ":root { --bg-canvas: #1b1b1b; }";
+    expect(cssViolations({ path: "src/styles/tokens.css", text })).toEqual([]);
+    expect(cssViolations({ path: "src/styles/index.css", text })).toHaveLength(1);
+  });
+
+  test.each([
+    "window.localStorage.clear();",
+    "sessionStorage.clear();",
+    "globalThis.indexedDB.databases();",
+    'import { Terminal } from "xterm";',
+    'import { Terminal } from "@xterm/xterm";',
+    'await import("@wterm/dom");',
+    'import { Check } from "lucide-react"; <Check size={18} />;',
+    'import { Check as Done } from "lucide-react"; <Done onClick={() => run()} size="20" />;',
+    'import * as Icons from "lucide-react"; <Icons.Check size={24} />;',
+    'import { Check } from "lucide-react"; <Check size={wide ? 18 : 16} />;',
+  ])("rejects script %s", (text) => {
+    expect(scriptViolations({ path: "src/example.tsx", text })).toHaveLength(1);
+  });
+
+  test.each([
+    'import { Check, X } from "lucide-react"; <><Check size={12} /><X size={16} /></>;',
+    'import { Check } from "lucide-react"; <><Check /><Avatar size={40} /></>;',
+  ])("accepts script %s", (text) => {
+    expect(scriptViolations({ path: "src/example.tsx", text })).toEqual([]);
+  });
+});
