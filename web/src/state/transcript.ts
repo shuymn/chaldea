@@ -12,6 +12,7 @@ export type Turn = {
   userText: string | null;
   text: string;
   breakPending: boolean;
+  contextReset: boolean;
   steps: Step[];
   activity: string;
   result: TurnResult;
@@ -56,6 +57,7 @@ function changeTurn(
     userText: null,
     text: "",
     breakPending: false,
+    contextReset: false,
     steps: [],
     activity: "",
     result: {},
@@ -96,19 +98,31 @@ function mergeTool(turn: Turn, { toolCallId, ...changes }: ToolPayload): Turn {
   return { ...turn, steps, activity: changes.title || turn.activity, breakPending: true };
 }
 
+function markContextReset(transcript: Transcript): Transcript {
+  const last = transcript.order.at(-1);
+  const turn = last === undefined ? undefined : transcript.turns[last];
+  return turn
+    ? { ...transcript, turns: { ...transcript.turns, [turn.id]: { ...turn, contextReset: true } } }
+    : transcript;
+}
+
 export function reduceTranscript(transcript: Transcript, event: DaemonEvent): Transcript {
   switch (event.kind) {
+    case "session/updated":
+      return event.payload.contextReset ? markContextReset(transcript) : transcript;
     case "acp/turn.started":
       return changeTurn(transcript, event, (turn) => turn);
     case "acp/user.message":
       return changeTurn(transcript, event, (turn) => ({ ...turn, userText: event.payload.text }));
     case "acp/agent.message.chunk": {
-      const text = event.payload.content.text ?? "";
-      return changeTurn(transcript, event, (turn) => appendText(turn, text));
+      const text = event.payload.content?.text;
+      return text ? changeTurn(transcript, event, (turn) => appendText(turn, text)) : transcript;
     }
     case "acp/agent.thought.chunk": {
-      const text = event.payload.content.text ?? "";
-      return changeTurn(transcript, event, (turn) => appendThought(turn, text, event.seq));
+      const text = event.payload.content?.text;
+      return text
+        ? changeTurn(transcript, event, (turn) => appendThought(turn, text, event.seq))
+        : transcript;
     }
     case "acp/tool.call":
     case "acp/tool.update":

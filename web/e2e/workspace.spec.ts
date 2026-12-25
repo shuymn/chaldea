@@ -127,7 +127,21 @@ test("renders a finished conversation on the reading keylines", async ({ daemon,
   await expect(page.getByText("run-1 finished")).toHaveCount(0);
   await fold.click();
   await expect(page.getByText("run-1 finished")).toBeVisible();
-  await expect(page.locator(".step").first()).toHaveCSS("font-size", "13px");
+  expect((await box(fold)).height).toBe(32);
+  const thought = page.locator(".step-thought");
+  await expect(thought).toHaveCSS("font-size", "14px");
+  await expect(thought).toHaveCSS("font-family", /^"Atkinson Hyperlegible Next Variable"/);
+  const command = page.locator(".step-title").first();
+  await expect(command).toHaveCSS("font-size", "13px");
+  await expect(command).toHaveCSS("font-family", /^"JetBrains Mono Variable"/);
+  const loadedFonts = await page.evaluate(async () => {
+    await document.fonts.ready;
+    return [...document.fonts]
+      .filter(({ status }) => status === "loaded")
+      .map(({ family }) => family.replaceAll('"', ""));
+  });
+  expect(loadedFonts).toContain("Atkinson Hyperlegible Next Variable");
+  expect(loadedFonts).toContain("JetBrains Mono Variable");
   await fold.click();
   await expect(page.getByText("run-1 finished")).toBeHidden();
 
@@ -174,11 +188,21 @@ test("stops a running turn and reports a failed one", async ({ daemon, page }) =
   await expect(page.getByRole("button", { name: "Working" })).toContainText("1");
   await composer(page).getByRole("button", { name: "Stop" }).click();
   await expect(composer(page).getByRole("button", { name: "Send" })).toBeVisible();
+  await expect(page.locator(".fold")).toContainText(/^Stopped · Ran 1 command · /);
 
   await prompt(page).fill("fail");
   await prompt(page).press("Enter");
   await expect(page.getByRole("alert")).toContainText("agent exited");
   await expect(row(page, "wait")).toContainText("Failed");
+  await expect(page.locator(".context-reset")).toHaveCount(0);
+
+  await prompt(page).fill("recovered");
+  await prompt(page).press("Enter");
+  await expect(page.getByRole("log")).toContainText("echo: recovered");
+  const reset = page.locator(".turn").last().locator(".context-reset");
+  await expect(reset).toHaveText("Context reset — started a new agent session");
+  await expect(reset).toHaveCSS("font-size", "12px");
+  await expect(page.locator(".context-reset")).toHaveCount(1);
 });
 
 test("keeps Enter with the input method while composing", async ({ daemon, page }) => {
@@ -193,6 +217,26 @@ test("keeps Enter with the input method while composing", async ({ daemon, page 
   await expect(page.getByRole("heading", { name: "New session" })).toBeVisible();
   await expect(prompt(page)).toHaveText("変換中");
   await prompt(page).fill("");
+});
+
+test("copies a session link without the capability", async ({ daemon, page }) => {
+  await page.addInitScript(() => {
+    window.host = {
+      copyText: async (text) => {
+        document.documentElement.dataset.copied = text;
+      },
+    };
+  });
+  await page.goto(daemon.url);
+  await startSession(page, "link target");
+  const target = row(page, "link target");
+  const sessionId = await target.getAttribute("data-session");
+  await target.click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy session link" }).click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-copied",
+    `chaldea://sessions/${sessionId}`,
+  );
 });
 
 test("searches, settles, and restores the workspace", async ({ daemon, page }) => {
@@ -214,6 +258,12 @@ test("searches, settles, and restores the workspace", async ({ daemon, page }) =
   const japanese = row(page, "コンテキスト圧縮を調べる");
   expect((await box(japanese)).height).toBe(48);
   await japanese.hover();
+  const settle = japanese.getByRole("button", { name: "Settle" });
+  expect(await box(settle)).toMatchObject({ width: 20, height: 20 });
+  await expect(settle).toHaveCSS("border-top-width", "0px");
+  await expect(settle).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await settle.hover();
+  await expect(settle).toHaveCSS("background-color", "rgba(246, 246, 246, 0.08)");
   await japanese.getByRole("button", { name: "Settle" }).click();
   await expect(list.getByRole("button", { name: "コンテキスト圧縮を調べる" })).toHaveCount(0);
   const shelf = page.getByRole("button", { name: "Settled" });

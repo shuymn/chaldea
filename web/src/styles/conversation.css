@@ -36,6 +36,23 @@
   min-inline-size: 0;
 }
 
+.context-reset {
+  display: flex;
+  align-items: center;
+  gap: var(--space-12);
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
+  line-height: 16px;
+
+  &::before,
+  &::after {
+    flex: 1;
+    block-size: 1px;
+    background: var(--border-secondary);
+    content: "";
+  }
+}
+
 .user-message {
   display: flex;
   flex-direction: column;
@@ -87,6 +104,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-6);
+  block-size: var(--size-medium);
   max-inline-size: 100%;
 
   &:hover:not([data-disabled]) {
@@ -120,6 +138,7 @@
 
 .step-thought {
   color: var(--text-secondary);
+  font: var(--type-secondary) / 1.5 var(--font-ui);
   white-space: pre-wrap;
 }
 

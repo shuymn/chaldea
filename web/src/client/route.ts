@@ -6,8 +6,19 @@ export function sessionHash(sessionId: string | null): string {
   return sessionId === null ? "#/" : prefix + encodeURIComponent(sessionId);
 }
 
+export function sessionLink(sessionId: string): string {
+  return `chaldea://sessions/${encodeURIComponent(sessionId)}`;
+}
+
 export function parseRoute(hash: string): string | null {
-  return hash.startsWith(prefix) ? decodeURIComponent(hash.slice(prefix.length)) || null : null;
+  if (!hash.startsWith(prefix)) {
+    return null;
+  }
+  try {
+    return decodeURIComponent(hash.slice(prefix.length)) || null;
+  } catch {
+    return null;
+  }
 }
 
 export function openSession(sessionId: string | null): void {

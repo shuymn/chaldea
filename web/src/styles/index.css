@@ -1,5 +1,7 @@
 @layer reset, elanor;
 
+@import "@fontsource-variable/atkinson-hyperlegible-next/index.css";
+@import "@fontsource-variable/jetbrains-mono/index.css";
 @import "@earendil-works/design-tokens/pi.css";
 @import "@earendil-works/elanor-react/elanor.min.css";
 @import "@earendil-works/elanor-markdown/markdown.css";

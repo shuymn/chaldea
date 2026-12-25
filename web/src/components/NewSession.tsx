@@ -10,6 +10,7 @@ import {
   agentColumns,
   hasProjection,
   noSelections,
+  offeredSelections,
   select,
   type Selections,
 } from "../state/agent-config";
@@ -155,10 +156,13 @@ export function NewSession() {
   const composer = useRef<ComposerActions>(null);
 
   const draft: Draft = { ...emptyDraft, ...stored };
-  const agent = [draft.agent, remembered].find((choice) =>
+  const chosen = [draft.agent, remembered].find((choice) =>
     targets.some(({ id }) => id === choice?.target),
   ) ?? { target: targets[0]?.id ?? "", selections: noSelections };
-  const projection = targets.find(({ id }) => id === agent.target);
+  const projection = targets.find(({ id }) => id === chosen.target);
+  const agent = hasProjection(projection)
+    ? { ...chosen, selections: offeredSelections(projection, chosen.selections) }
+    : chosen;
   const needsProbe = connected && projection !== undefined && !hasProjection(projection);
 
   useEffect(() => {

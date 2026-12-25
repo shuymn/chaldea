@@ -104,7 +104,6 @@
 
 .tooltip {
   padding: var(--space-4) var(--space-12);
-  border-color: var(--border-secondary);
   background: var(--fill-secondary);
   font-size: var(--type-tertiary);
 }

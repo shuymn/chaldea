@@ -63,11 +63,11 @@ export type TurnResult = {
   stopReason?: string;
   error?: string;
 };
-type ChunkPayload = { content: { type: string; text?: string } };
+type ChunkPayload = { content?: { type: string; text?: string } | null };
 
 type EventPayloads = {
   "session/created": { requestId: string; session: Session };
-  "session/updated": { session: Session; error?: string };
+  "session/updated": { session: Session; error?: string; contextReset?: boolean };
   "acp/turn.started": { requestId: string };
   "acp/user.message": { text: string };
   "acp/agent.message.chunk": ChunkPayload;

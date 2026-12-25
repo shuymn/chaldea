@@ -136,6 +136,34 @@ describe("transcript", () => {
     ]);
   });
 
+  test("ignores chunks without text", () => {
+    const started = apply(base, events(1, ["acp/turn.started", {}], chunk("kept")));
+    const state = apply(
+      started,
+      events(
+        3,
+        ["acp/agent.message.chunk", {}],
+        ["acp/agent.thought.chunk", { content: null }],
+        ["acp/agent.message.chunk", { content: { type: "image" } }],
+      ),
+    );
+    expect(state.transcripts).toBe(started.transcripts);
+  });
+
+  test("marks the turn that started a new agent session", () => {
+    const first = apply(base, events(1, ["acp/turn.started", {}], ["acp/turn.completed", {}]));
+    const second = apply(first, [
+      { ...events(3, ["acp/turn.started", {}])[0]!, turnId: "t2" },
+    ] as DaemonEvent[]);
+    const updated = (seq: number, contextReset: boolean) =>
+      events(seq, ["session/updated", { session, contextReset }]).map(
+        (event) => ({ ...event, turnId: "" }) as DaemonEvent,
+      );
+    expect(apply(second, updated(4, false)).transcripts).toBe(second.transcripts);
+    const { turns } = apply(second, updated(4, true)).transcripts.s1!;
+    expect([turns.t1?.contextReset, turns.t2?.contextReset]).toEqual([false, true]);
+  });
+
   test("streaming into one turn leaves earlier turns and the order untouched", () => {
     const first = apply(base, events(1, ["acp/turn.started", {}], ["acp/turn.completed", {}]));
     const second = apply(first, [

@@ -162,8 +162,6 @@
   place-items: center;
   block-size: var(--size-inline);
   inline-size: var(--size-inline);
-  border: 1px solid var(--border-secondary);
-  background: var(--fill-secondary);
   color: var(--text-primary);
   opacity: 0;
 
@@ -172,7 +170,7 @@
   }
 
   &:hover {
-    background: var(--fill-secondary-hover);
+    background: var(--ghost-hover);
   }
 }
 

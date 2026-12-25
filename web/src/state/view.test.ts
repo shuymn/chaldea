@@ -1,8 +1,8 @@
 import { describe, expect, test } from "vitest";
 
-import { parseRoute, sessionHash } from "../client/route";
+import { parseRoute, sessionHash, sessionLink } from "../client/route";
 import { socketUrl } from "../client/daemon";
-import { agentColumns, choiceName, noSelections, select } from "./agent-config";
+import { agentColumns, choiceName, noSelections, offeredSelections, select } from "./agent-config";
 import { foldSummary, formatDuration, formatElapsed } from "./format";
 
 describe("fold summary", () => {
@@ -17,6 +17,18 @@ describe("fold summary", () => {
       "Used 3 tools · 1m 12s",
     ],
     [{}, "Worked for 0.0s"],
+    [{ durationMs: 1400, stopReason: "end_turn" }, "Worked for 1.4s"],
+    [{ durationMs: 1400, stopReason: "cancelled" }, "Stopped · 1.4s"],
+    [
+      {
+        durationMs: 1400,
+        stopReason: "max_tokens",
+        tools: { read: 1, edit: 0, execute: 0, other: 0 },
+      },
+      "Token limit reached · Read 1 file · 1.4s",
+    ],
+    [{ durationMs: 1400, stopReason: "refusal" }, "Refused · 1.4s"],
+    [{ durationMs: 1400, stopReason: "paused" }, "Ended: paused · 1.4s"],
   ])("summarizes %j", (result, summary) => {
     expect(foldSummary(result)).toBe(summary);
   });
@@ -77,6 +89,27 @@ describe("agent columns", () => {
     expect(choiceName(columns.effort)).toBe("High");
     expect(choiceName(columns.permission)).toBe("Code");
   });
+
+  test("changing the model clears selections its options no longer offer", () => {
+    const chosen = { configOptions: { effort: "high", thinking: false }, modeId: "code" };
+    const next = {
+      configOptions: projection.configOptions.map((option) =>
+        option.id === "effort"
+          ? { ...option, options: [{ value: "medium", name: "Medium" }] }
+          : option,
+      ),
+      modes: { currentModeId: "ask", availableModes: [{ id: "ask" }] },
+    };
+    const selections = select(chosen, { source: "option", id: "llm" }, "small");
+    expect(offeredSelections(projection, selections)).toEqual(selections);
+    expect(offeredSelections(next, selections)).toEqual({
+      configOptions: { llm: "small", thinking: false },
+      modeId: "",
+    });
+    const columns = agentColumns(next, selections);
+    expect(choiceName(columns.effort)).toBe("Medium");
+    expect(choiceName(columns.permission)).toBe("ask");
+  });
 });
 
 test("socket addresses stay relative to the page", () => {
@@ -89,4 +122,15 @@ test("socket addresses stay relative to the page", () => {
 test("routes round-trip session identifiers", () => {
   expect(parseRoute(sessionHash("A/B"))).toBe("A/B");
   expect(parseRoute(sessionHash(null))).toBeNull();
+});
+
+test.each(["#/sessions/%", "#/sessions/%E0%A4%A", "#/sessions/", "#/other"])(
+  "malformed route %s opens no session",
+  (hash) => {
+    expect(parseRoute(hash)).toBeNull();
+  },
+);
+
+test("session links are independent of the page address", () => {
+  expect(sessionLink("A/B")).toBe("chaldea://sessions/A%2FB");
 });

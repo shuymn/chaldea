@@ -120,8 +120,10 @@ function AnswerFooter(props: TurnProps & QuoteProps) {
 }
 
 const TurnView = memo(function TurnView(props: TurnProps & QuoteProps) {
+  const contextReset = useTurn(props, (turn) => turn.contextReset);
   return (
     <article className="turn" data-turn={props.turnId}>
+      {contextReset && <p className="context-reset">Context reset — started a new agent session</p>}
       <UserMessage {...props} />
       <div className="assistant-message">
         <Fold sessionId={props.sessionId} turnId={props.turnId} />

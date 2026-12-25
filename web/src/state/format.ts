@@ -44,15 +44,30 @@ const activities: [keyof ToolCounts, verb: string, noun: string][] = [
   ["other", "used", "tool"],
 ];
 
-export function foldSummary({ tools, durationMs = 0 }: TurnResult): string {
+const endings: Record<string, string> = {
+  cancelled: "Stopped",
+  max_tokens: "Token limit reached",
+  max_turn_requests: "Request limit reached",
+  refusal: "Refused",
+};
+
+function endingLabel(stopReason: string | undefined): string {
+  return !stopReason || stopReason === "end_turn"
+    ? ""
+    : (endings[stopReason] ?? `Ended: ${stopReason}`);
+}
+
+export function foldSummary({ tools, durationMs = 0, stopReason }: TurnResult): string {
   const duration = formatDuration(durationMs);
   const phrases = activities.flatMap(([key, verb, noun]) => {
     const count = tools?.[key] ?? 0;
     return count === 0 ? [] : [`${verb} ${count} ${noun}${count === 1 ? "" : "s"}`];
   });
+  const ending = endingLabel(stopReason);
   if (phrases.length === 0) {
-    return `Worked for ${duration}`;
+    return ending ? `${ending} · ${duration}` : `Worked for ${duration}`;
   }
-  const summary = phrases.join(", ");
-  return `${summary.charAt(0).toUpperCase()}${summary.slice(1)} · ${duration}`;
+  const activity = phrases.join(", ");
+  const summary = `${activity.charAt(0).toUpperCase()}${activity.slice(1)} · ${duration}`;
+  return ending ? `${ending} · ${summary}` : summary;
 }

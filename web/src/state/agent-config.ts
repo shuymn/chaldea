@@ -24,7 +24,30 @@ function optionColumn(option: ConfigOption, selections: Selections): Column {
   };
 }
 
-export function agentColumns(projection: Projection, selections: Selections): AgentColumns {
+function offersValue(option: ConfigOption | undefined, value: Scalar): boolean {
+  return option?.type === "boolean"
+    ? typeof value === "boolean"
+    : flatten(option?.options).some((choice) => choice.value === value);
+}
+
+export function offeredSelections(projection: Projection, selections: Selections): Selections {
+  const options = projection.configOptions ?? [];
+  const modes = projection.modes?.availableModes ?? [];
+  return {
+    configOptions: Object.fromEntries(
+      Object.entries(selections.configOptions).filter(([id, value]) =>
+        offersValue(
+          options.find((option) => option.id === id),
+          value,
+        ),
+      ),
+    ),
+    modeId: modes.some(({ id }) => id === selections.modeId) ? selections.modeId : "",
+  };
+}
+
+export function agentColumns(projection: Projection, requested: Selections): AgentColumns {
+  const selections = offeredSelections(projection, requested);
   const selects = (projection.configOptions ?? []).filter((option) => option.type !== "boolean");
   const find = (category: string, label: RegExp) =>
     selects.find((option) => option.category === category) ??

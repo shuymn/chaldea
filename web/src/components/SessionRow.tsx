@@ -3,7 +3,7 @@ import { Archive, Check, Link, Pencil, Square, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
-import { openSession, sessionHash } from "../client/route";
+import { openSession, sessionLink } from "../client/route";
 import { hostBridge } from "../host/bridge";
 import { useImeGuard } from "../input/useImeGuard";
 import { formatElapsed } from "../state/format";
@@ -119,7 +119,7 @@ export function SessionRow({ session, selected }: { session: Session; selected: 
   };
   const copyLink = () =>
     hostBridge()
-      .copyText(new URL(sessionHash(session.id), window.location.href).href)
+      .copyText(sessionLink(session.id))
       .catch((error: unknown) => daemon.report(error));
 
   return (
