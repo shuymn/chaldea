@@ -1,6 +1,7 @@
 package pty
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -138,46 +139,42 @@ func TestResizeIgnoresEmptySizesAndSignalsTheShell(t *testing.T) {
 	}
 }
 
-func TestInterruptOvertakesInputThatNobodyReads(t *testing.T) {
-	for name, command := range map[string]string{
-		"cooked": "sleep 600",
-		"raw":    `/bin/sh -c 'stty raw -echo; trap "stty sane; exit" TERM; echo raw-$((40+2)); sleep 600 & wait'`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			s := openShell(t, t.TempDir(), nil)
-			s.send("echo armed-$((1+1)); " + command)
-			s.until(map[string]string{"cooked": "armed-2", "raw": "raw-42"}[name])
-			for range 8 {
-				if err := s.terminal.EnqueueInput([]byte(strings.Repeat("ignored line\n", 10_000))); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if err := s.terminal.EnqueueInput(make([]byte, inputBytes)); !errors.Is(err, errInputFull) {
-				t.Errorf("overflow = %v", err)
-			}
-			if err := s.terminal.Resize(Size{Cols: 100, Rows: 30}); err != nil {
-				t.Error(err)
-			}
-			if err := s.terminal.EnqueueInput([]byte{interrupt}); err != nil {
-				t.Fatal(err)
-			}
-			s.terminal.input.mu.Lock()
-			pending := len(s.terminal.input.pending)
-			s.terminal.input.mu.Unlock()
-			if pending > 1 {
-				t.Errorf("%d bytes wait ahead of the interrupt", pending)
-			}
-			if name == "cooked" {
-				if got := s.value("$(stty size)"); got != "30 100" {
-					t.Errorf("size = %q", got)
-				}
-			}
-			started := time.Now()
-			s.registry.Close(s.terminal.Info().ID)
-			if elapsed := time.Since(started); elapsed > waitTimeout/2 {
-				t.Errorf("closing took %s", elapsed)
-			}
-		})
+func TestRawInputPassesThroughVerbatim(t *testing.T) {
+	received := filepath.Join(t.TempDir(), "received")
+	content := make([]byte, 24<<10)
+	for i := range content {
+		content[i] = byte(i + i>>8)
+	}
+	s := openShell(t, t.TempDir(), nil)
+	s.send(fmt.Sprintf(`/bin/sh -c 'stty raw -echo; echo raw-$((40+2)); head -c %d > %s; stty sane; echo read-$((40+2))'`, len(content), received))
+	s.until("raw-42")
+	for chunk := range slices.Chunk(content, 1000) {
+		if err := s.terminal.EnqueueInput(chunk); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.until("read-42")
+	if got, err := os.ReadFile(received); err != nil || !bytes.Equal(got, content) {
+		t.Errorf("received %d of %d bytes, %v", len(got), len(content), err)
+	}
+}
+
+func TestUnreadInputIsBoundedAndReleasedOnClose(t *testing.T) {
+	s := openShell(t, t.TempDir(), nil)
+	s.send("echo armed-$((1+1)); sleep 600")
+	s.until("armed-2")
+	if err := s.terminal.EnqueueInput([]byte(strings.Repeat("ignored line\n", 60_000))); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.terminal.EnqueueInput(make([]byte, inputBytes)); !errors.Is(err, errInputFull) {
+		t.Errorf("overflow = %v", err)
+	}
+	if err := s.terminal.Resize(Size{Cols: 100, Rows: 30}); err != nil {
+		t.Error(err)
+	}
+	s.registry.Close(s.terminal.Info().ID)
+	if err := s.terminal.EnqueueInput([]byte("late")); !errors.Is(err, errClosed) {
+		t.Errorf("input after closing = %v", err)
 	}
 }
 

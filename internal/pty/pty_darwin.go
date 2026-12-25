@@ -12,8 +12,6 @@ import (
 const (
 	nameBytes   = 128
 	zombieState = 5
-	readSide    = 1
-	getTermios  = unix.TIOCGETA
 )
 
 func openPair() (master, slave *os.File, err error) {
@@ -41,10 +39,6 @@ func openPair() (master, slave *os.File, err error) {
 		return nil, nil, err
 	}
 	return os.NewFile(uintptr(fd), "/dev/ptmx"), slave, nil
-}
-
-func flushInput(master int) error {
-	return unix.IoctlSetPointerInt(master, unix.TIOCFLUSH, readSide)
 }
 
 func slaveName(fd int) (string, error) {
