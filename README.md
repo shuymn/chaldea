@@ -37,7 +37,7 @@ CGO_ENABLED=0 go build ./cmd/chaldea
 
 `mcp.json` は、すべてのセッションに渡す MCP サーバを ACP の `mcpServers` と同じ形式の配列で定義します。HTTP と SSE の MCP サーバは、対応を宣言したエージェントにだけ渡します。
 
-リポジトリの列挙と worktree の作成に使うコマンドは、`preferences.save` で次のキーに文字列の配列を保存すると変更できます。`{branch}`、`{path}`、`{repository}` は実行時に置き換えます。
+リポジトリの列挙と worktree の作成に使うコマンドは、設定タブの General か、`preferences.save` で次のキーに文字列の配列を保存すると変更できます。`{branch}`、`{path}`、`{repository}` は実行時に置き換えます。
 
 | キー | デフォルト |
 | --- | --- |
@@ -48,7 +48,7 @@ CGO_ENABLED=0 go build ./cmd/chaldea
 
 ### SSH ホスト
 
-`host.save` で SSH の接続先を登録すると、リモートのリポジトリでセッションとターミナルを使えます。接続には `/usr/bin/ssh` を使い、鍵、`ProxyJump`、`ControlMaster` などの設定は `~/.ssh/config` に従います。エージェントの起動とリポジトリの列挙は `BatchMode=yes` で実行するため、パスワードやパスフレーズの入力が必要な接続先は使えません。
+設定タブの Hosts か `host.save` で SSH の接続先を登録すると、リモートのリポジトリでセッションとターミナルを使えます。接続には `/usr/bin/ssh` を使い、鍵、`ProxyJump`、`ControlMaster` などの設定は `~/.ssh/config` に従います。エージェントの起動とリポジトリの列挙は `BatchMode=yes` で実行するため、パスワードやパスフレーズの入力が必要な接続先は使えません。
 
 - リモートの作業ディレクトリは、`scratchDir` を省略すると `~/.chaldea/scratch`、新しい worktree は `~/.chaldea/worktrees` です。
 - `targets.json` の `command` と `repositoryCommand` などのコマンドは、リモートの非ログインシェルの `PATH` で解決します。
@@ -84,6 +84,10 @@ pnpm --dir web run test:e2e
 
 E2E テストは Go バイナリを一時ディレクトリにビルドします。ビルド済みのバイナリを使う場合は `CHALDEA_BIN` に絶対パスを指定します。
 
+### ターミナルエンジン
+
+ターミナルは [libghostty-vt](https://ghostty.org) 1.0.1 の公式 WebAssembly バイナリ `web/src/terminal/ghostty-vt-1.0.1-small.wasm` で VT シーケンスを解釈し、表示範囲の行だけを DOM に描画します。構造体のレイアウトと列挙値は、バイナリが `ghostty_type_json` で返す定義から実行時に解決します。バイナリを更新するときは、配布元のファイルと置き換え、`ghostty-vt.test.ts` の SHA-256 も更新します。
+
 ## ライセンス
 
-[Apache License, Version 2.0](LICENSE-APACHE) または [MIT license](LICENSE-MIT) のデュアルライセンスで提供します。
+[Apache License, Version 2.0](LICENSE-APACHE) または [MIT license](LICENSE-MIT) のデュアルライセンスで提供します。同梱する libghostty-vt は [MIT license](web/src/terminal/ghostty-vt-1.0.1-small.LICENSE) です。
