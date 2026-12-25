@@ -2,12 +2,6 @@ import type { ComposerActions } from "@earendil-works/elanor-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
-import {
-  agentColumns,
-  hasProjection,
-  sessionSelections,
-  type Setting,
-} from "../state/agent-config";
 import type { Session } from "../state/protocol";
 import { isRunning } from "../state/sessions";
 import { finalText, type Turn, type TurnSegment } from "../state/transcript";
@@ -150,8 +144,6 @@ function SessionComposer(props: {
   const daemon = useDaemon();
   const draftKey = `session:${session.id}`;
   const draft = useDaemonState((state) => state.drafts[draftKey]) as Message | undefined;
-  const cached = useDaemonState((state) => state.targets.find(({ id }) => id === session.target));
-  const projection = hasProjection(session.config) ? session.config : cached;
 
   const save = (message: Message) =>
     daemon.saveDraft(draftKey, message.length === 0 ? null : message);
@@ -161,11 +153,6 @@ function SessionComposer(props: {
       save([text]);
     }
   };
-  const configure = (setting: Setting, value: string) =>
-    void daemon.attempt("session.config.set", {
-      sessionId: session.id,
-      ...(setting.source === "mode" ? { modeId: value } : { configId: setting.id, value }),
-    });
 
   return (
     <ComposerSurface
@@ -181,13 +168,7 @@ function SessionComposer(props: {
       controls={
         <>
           <ContextRing usage={session.config.usage} />
-          <AgentConfig
-            side="top"
-            target={session.target}
-            targets={[session.target]}
-            columns={projection ? agentColumns(projection, sessionSelections(session.config)) : {}}
-            onSelect={configure}
-          />
+          <AgentConfig side="top" scope={{ kind: "session", session }} />
         </>
       }
     />

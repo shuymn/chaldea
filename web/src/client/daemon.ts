@@ -3,6 +3,7 @@ import {
   applyBootstrap,
   applyEvent,
   initialState,
+  withTarget,
   withValue,
   type State,
   type Unsaved,
@@ -46,7 +47,6 @@ export class DaemonClient {
   #retryDelay = shortestRetry;
   readonly #queries = new Map<string, Waiter<unknown>>();
   readonly #creations = new Map<string, Waiter<Session>>();
-  readonly #probing = new Set<string>();
   readonly #drafts = new WriteBehind(
     (key, payload) => post("draft.save", { key, payload }, crypto.randomUUID()),
     300,
@@ -106,20 +106,18 @@ export class DaemonClient {
   }
 
   async probe(target: string): Promise<void> {
-    if (this.#probing.has(target)) {
+    if (this.#state.probing.includes(target)) {
       return;
     }
-    this.#probing.add(target);
+    this.#update({ ...this.#state, probing: [...this.#state.probing, target] });
     try {
       const info = await this.query("target.probe", { host: "", target });
-      this.#update({
-        ...this.#state,
-        targets: this.#state.targets.map((known) => (known.id === info.id ? info : known)),
-      });
+      this.#update({ ...this.#state, targets: withTarget(this.#state.targets, info) });
     } catch (error) {
       this.report(error);
     } finally {
-      this.#probing.delete(target);
+      const probing = this.#state.probing.filter((id) => id !== target);
+      this.#update({ ...this.#state, probing });
     }
   }
 

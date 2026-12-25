@@ -45,6 +45,10 @@ function select(id: string, category: string, choices: string[][]) {
   };
 }
 
+const initDelay = Number(process.env.FAKE_AGENT_INIT_DELAY_MS ?? 0);
+const offersPersistent = () =>
+  ["swift", "orchestrator-carbon"].some((model) => model === values.model);
+
 const archivedModels = Array.from({ length: 12 }, (_, index) => [
   `archived-${index + 1}`,
   `Archived ${index + 1}`,
@@ -52,11 +56,17 @@ const archivedModels = Array.from({ length: 12 }, (_, index) => [
 
 function configOptions() {
   return [
-    select("model", "model", [["swift", "Swift 1"], ["deep", "Deep 2"], ...archivedModels]),
+    select("model", "model", [
+      ["swift", "Swift 1"],
+      ["deep", "Deep 2"],
+      ["orchestrator-carbon", "Orchestrator (Carbon)"],
+      ["claude-sonnet-5-5", "Claude Sonnet 5.5"],
+      ...archivedModels,
+    ]),
     select("effort", "thought_level", [
       ["medium", "Medium"],
       ["high", "High"],
-      ...(values.model === "swift" ? [["persistent", "Persistent"]] : []),
+      ...(offersPersistent() ? [["persistent", "Persistent"]] : []),
     ]),
   ];
 }
@@ -67,7 +77,7 @@ function configure(id: string, value: string): boolean {
     return false;
   }
   values[id] = value;
-  if (values.model !== "swift" && values.effort === "persistent") {
+  if (!offersPersistent() && values.effort === "persistent") {
     values.effort = "medium";
   }
   return true;
@@ -150,6 +160,9 @@ async function handle({ id, method, params = {} }: Message): Promise<void> {
   const respond = (result: object) => send({ id, result });
   switch (method) {
     case "initialize":
+      if (initDelay > 0) {
+        await delay(initDelay);
+      }
       return respond({
         protocolVersion: 1,
         agentCapabilities: {

@@ -185,12 +185,12 @@
 
 .agent-popover {
   overflow: hidden;
-  inline-size: 452px;
+  inline-size: min(560px, calc(100vw - 32px));
 }
 
 .agent-columns {
   display: grid;
-  grid-template-columns: 150fr 165fr 137fr;
+  grid-template-columns: 152px minmax(0, 1fr) 144px;
   min-block-size: 208px;
 }
 
@@ -217,7 +217,12 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-8) var(--space-8);
+  padding: var(--space-2) var(--space-6) var(--space-8);
+
+  .agent-option {
+    gap: var(--space-6);
+    padding-inline: var(--space-6);
+  }
 }
 
 .agent-option {
@@ -235,7 +240,7 @@
     margin-inline-start: auto;
   }
 
-  &:hover {
+  &:hover:enabled {
     background: var(--ghost-hover);
   }
 
@@ -243,6 +248,12 @@
     background: var(--ghost-active);
     font-weight: 500;
   }
+}
+
+.agent-loading {
+  padding: 8px 14px;
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
 }
 
 .agent-footer {

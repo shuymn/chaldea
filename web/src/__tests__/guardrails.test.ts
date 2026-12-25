@@ -42,6 +42,11 @@ describe("repository", () => {
       owners: ["src/state/protocol.ts", "src/state/steps.ts"],
     },
     {
+      responsibility: "agent configuration columns",
+      reference: /\bagentColumns\b/,
+      owners: ["src/components/AgentConfig.tsx", "src/state/agent-config.ts"],
+    },
+    {
       responsibility: "turn cancellation",
       reference: /\bsession\.cancel\b/,
       owners: ["src/components/Conversation.tsx"],

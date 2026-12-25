@@ -63,6 +63,25 @@ const chunk = (text: string): [DaemonEvent["kind"], unknown] => [
   { content: { type: "text", text } },
 ];
 
+const target = (id: string, currentModeId: string) => ({
+  id,
+  configOptions: [],
+  modes: { currentModeId, availableModes: [] },
+});
+
+test("an updated target replaces its predecessor in order", () => {
+  const state = applyBootstrap(
+    initialState,
+    bootstrap({ seq: 1, targets: [target("b", "old"), target("c", "old")] }),
+    saved,
+  );
+  const changed = apply(state, [
+    ...events(1, ["target/updated", target("b", "replayed")]),
+    ...events(2, ["target/updated", target("b", "new")], ["target/updated", target("a", "new")]),
+  ]);
+  expect(changed.targets).toEqual([target("a", "new"), target("b", "new"), target("c", "old")]);
+});
+
 describe("bootstrap boundary", () => {
   test("replayed events rebuild the transcript without reverting metadata", () => {
     const state = apply(applyBootstrap(initialState, bootstrap({ seq: 4 }), saved), [

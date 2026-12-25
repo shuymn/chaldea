@@ -6,15 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useDaemon, useDaemonState } from "../client/context";
 import { openSession, parseRoute } from "../client/route";
 import { useQuery } from "../client/useQuery";
-import { useTargetProjection } from "../client/useTargetProjection";
-import {
-  agentColumns,
-  hasProjection,
-  noSelections,
-  offeredSelections,
-  select,
-  type Selections,
-} from "../state/agent-config";
+import { noSelections, type Selections } from "../state/agent-config";
 import type { Repository } from "../state/protocol";
 import { baseName } from "../state/sessions";
 import { AgentConfig } from "./AgentConfig";
@@ -175,7 +167,6 @@ function ScopeBar({ draft, change }: { draft: Draft; change: (changes: Partial<D
 
 export function NewSession() {
   const daemon = useDaemon();
-  const connected = useDaemonState((state) => state.connection === "open");
   const stored = useDaemonState((state) => state.drafts[draftKey]) as Partial<Draft> | undefined;
   const remembered = useDaemonState((state) => state.preferences[agentPreference]) as
     | AgentChoice
@@ -186,26 +177,9 @@ export function NewSession() {
 
   const restored: Draft = { ...emptyDraft, ...stored };
   const draft = restored.repository === "" ? { ...restored, ...noProject } : restored;
-  const chosen = [draft.agent, remembered].find((choice) =>
+  const agent = [draft.agent, remembered].find((choice) =>
     targets.some(({ id }) => id === choice?.target),
   ) ?? { target: targets[0]?.id ?? "", selections: noSelections };
-  const { projection, settled } = useTargetProjection(
-    chosen.target,
-    chosen.selections.configOptions,
-  );
-  const agent =
-    settled && hasProjection(projection)
-      ? { ...chosen, selections: offeredSelections(projection, chosen.selections) }
-      : chosen;
-  const baseline = targets.find(({ id }) => id === chosen.target);
-  const needsProbe = connected && baseline !== undefined && !hasProjection(baseline);
-
-  useEffect(() => {
-    if (needsProbe) {
-      void daemon.probe(agent.target);
-    }
-  }, [daemon, needsProbe, agent.target]);
-
   useEffect(() => composer.current?.focus(), []);
 
   const change = (changes: Partial<Draft>) => daemon.saveDraft(draftKey, { ...draft, ...changes });
@@ -259,20 +233,7 @@ export function NewSession() {
           controls={
             <AgentConfig
               side="bottom"
-              target={agent.target}
-              targets={targets.map(({ id }) => id)}
-              columns={projection ? agentColumns(projection, agent.selections) : {}}
-              onTarget={(target) => {
-                if (target !== agent.target) {
-                  change({ agent: { target, selections: noSelections } });
-                }
-                void daemon.probe(target);
-              }}
-              onSelect={(setting, value) =>
-                change({
-                  agent: { ...agent, selections: select(agent.selections, setting, value) },
-                })
-              }
+              scope={{ kind: "draft", ...agent, onChange: (next) => change({ agent: next }) }}
             />
           }
         />

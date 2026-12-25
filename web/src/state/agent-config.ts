@@ -91,6 +91,12 @@ export function sessionSelections(config: SessionConfig): Selections {
   return { configOptions: config.selections ?? {}, modeId: config.selectedModeId };
 }
 
+export function appliesSelections({ configOptions, selections }: SessionConfig): boolean {
+  return (configOptions ?? []).every(
+    ({ id, currentValue }) => (selections?.[id] ?? currentValue) === currentValue,
+  );
+}
+
 export function hasProjection(projection: Projection | undefined): projection is Projection {
   return (
     projection !== undefined &&

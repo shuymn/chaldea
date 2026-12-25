@@ -115,6 +115,7 @@ type EventPayloads = {
   "artifact/created": unknown;
   "draft/updated": { key: string; payload: unknown };
   "ui/preferences.updated": { key: string; value: unknown };
+  "target/updated": TargetInfo;
 };
 
 export type DaemonEvent = {

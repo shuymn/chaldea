@@ -1,13 +1,30 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "./daemon";
 import { box, composer, prompt, startSession } from "./page";
 import { observeProblems } from "./problems";
 
+const shots = "/tmp/chaldea-golden-shots";
 const trigger = (page: Page) => page.getByRole("button", { name: "Agent configuration" });
 const configuration = (page: Page) => page.getByRole("dialog", { name: "Agent configuration" });
 const row = (page: Page, title: string) =>
   page.locator(".session-row", { has: page.getByRole("button", { name: title, exact: true }) });
+const column = (page: Page, name: string) => configuration(page).getByRole("radiogroup", { name });
+const option = (page: Page, name: string) => configuration(page).getByRole("radio", { name });
+
+async function capture(page: Page, name: string): Promise<void> {
+  mkdirSync(shots, { recursive: true });
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: join(shots, name), animations: "disabled" });
+}
+
+async function horizontal(page: Page, name: string) {
+  const { x, width } = await box(page.getByRole("dialog", { name }));
+  return { x, width };
+}
 
 test("configures a new session", async ({ daemon, page }) => {
   const problems = await observeProblems(page);
@@ -25,7 +42,7 @@ test("configures a new session", async ({ daemon, page }) => {
 
   await expect(trigger(page)).toContainText("Swift 1");
   await trigger(page).click();
-  await expect.poll(async () => (await box(configuration(page))).width).toBe(452);
+  await expect.poll(async () => (await box(configuration(page))).width).toBe(560);
   await configuration(page).getByRole("radio", { name: "custom-agent" }).click();
   await expect(configuration(page).getByRole("radio", { name: "custom-agent" })).toBeChecked();
   await configuration(page).getByRole("radio", { name: "claude-fixture" }).click();
@@ -105,6 +122,107 @@ test("follows the selected model's effort choices", async ({ daemon, page }) => 
   await expect(trigger(page)).toHaveText("Deep 2Medium");
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(problems).toEqual([]);
+});
+
+test("shows every option in full in a popup that never shifts", async ({ daemon, page }) => {
+  await page.goto(daemon.url);
+  await trigger(page).click();
+  await expect(option(page, "Orchestrator (Carbon)")).toBeVisible();
+  await expect(option(page, "Claude Sonnet 5.5")).toBeVisible();
+  await expect.poll(async () => (await box(configuration(page))).width).toBe(560);
+  const clipped = () =>
+    configuration(page)
+      .locator(".agent-option .truncate")
+      .evaluateAll((labels) =>
+        labels
+          .filter(({ scrollWidth, clientWidth }) => scrollWidth > clientWidth)
+          .map(({ textContent }) => textContent),
+      );
+  expect(await clipped()).toEqual([]);
+
+  const before = await horizontal(page, "Agent configuration");
+  for (const provider of ["custom-agent", "claude-fixture"]) {
+    await option(page, provider).click();
+    await expect(option(page, provider)).toBeChecked();
+    await expect(option(page, "Orchestrator (Carbon)")).toBeVisible();
+    expect(await horizontal(page, "Agent configuration")).toEqual(before);
+    expect(await clipped()).toEqual([]);
+  }
+  await option(page, "Orchestrator (Carbon)").click();
+  await expect(trigger(page)).toHaveText("Orchestrator (Carbon)Medium");
+  await expect(column(page, "Effort").getByRole("radio")).toHaveCount(3);
+  await capture(page, "05-agent-config-wide.png");
+  await option(page, "Swift 1").click();
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("combobox", { name: "Project" }).click();
+  const search = page.getByPlaceholder("Search repositories");
+  await expect(search).toBeVisible();
+  const unfiltered = await horizontal(page, "Project");
+  expect(unfiltered.width).toBe(384);
+  for (const query of ["demo", "no such repository"]) {
+    await search.fill(query);
+    await expect(page.getByRole("option")).toHaveCount(query === "demo" ? 2 : 0);
+    expect(await horizontal(page, "Project")).toEqual(unfiltered);
+  }
+  await page.keyboard.press("Escape");
+});
+
+test("filters efforts of a session whose agent is not running", async ({
+  isolatedDaemon: daemon,
+  page,
+}) => {
+  await page.goto(daemon.url);
+  await trigger(page).click();
+  await option(page, "Swift 1").click();
+  await option(page, "Persistent").click();
+  await page.keyboard.press("Escape");
+  await startSession(page, "survive the restart");
+  await expect(page.getByRole("log")).toContainText("echo: survive the restart");
+  await expect(trigger(page)).toHaveText("Swift 1Persistent");
+
+  await daemon.restart();
+  await page.goto(daemon.url);
+  await row(page, "survive the restart").click();
+  await expect(trigger(page)).toHaveText("Swift 1Persistent");
+  await trigger(page).click();
+  await expect(column(page, "Provider").getByRole("radio")).toHaveText(["claude-fixture"]);
+  await option(page, "Deep 2").click();
+  await expect(option(page, "Persistent")).toHaveCount(0);
+  await expect(column(page, "Effort").getByRole("radio")).toHaveText(["Medium", "High"]);
+  await expect(option(page, "Medium")).toBeChecked();
+  await expect(trigger(page)).toHaveText("Deep 2Medium");
+  await expect(configuration(page)).not.toHaveAttribute("aria-busy");
+  await capture(page, "06-session-composer-effort.png");
+
+  await option(page, "Swift 1").click();
+  await expect(option(page, "Persistent")).not.toBeChecked();
+  await expect(trigger(page)).toHaveText("Swift 1Medium");
+});
+
+test.describe("with a slow agent", () => {
+  test.use({ agentEnvironment: { FAKE_AGENT_INIT_DELAY_MS: "900" } });
+
+  test("announces loading once and starts from the cache afterwards", async ({
+    isolatedDaemon: daemon,
+    page,
+  }) => {
+    await page.goto(daemon.url);
+    await trigger(page).click();
+    await expect(column(page, "Model").getByRole("status")).toHaveText("Loading…");
+    await expect(column(page, "Effort").getByRole("status")).toHaveText("Loading…");
+    await expect(configuration(page)).toHaveAttribute("aria-busy", "true");
+    await expect(option(page, "Orchestrator (Carbon)")).toBeVisible();
+    await expect(option(page, "Persistent")).toBeVisible();
+    await expect(configuration(page).getByRole("status")).toHaveCount(0);
+    await expect(configuration(page)).not.toHaveAttribute("aria-busy");
+
+    await daemon.restart({ FAKE_AGENT_INIT_DELAY_MS: "4000" });
+    await page.goto(daemon.url);
+    await trigger(page).click();
+    await expect(option(page, "Orchestrator (Carbon)")).toBeVisible({ timeout: 500 });
+    await expect(option(page, "Swift 1")).toBeVisible({ timeout: 500 });
+  });
 });
 
 test("keeps column titles in place while choices scroll", async ({ daemon, page }) => {

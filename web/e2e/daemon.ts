@@ -7,10 +7,14 @@ import { createInterface } from "node:readline";
 
 import { test as base } from "@playwright/test";
 
+type Environment = Record<string, string>;
+type Repositories = { app: string; library: string; webapp: string; server: string };
+
 export type Daemon = {
-  url: string;
-  origin: string;
-  repositories: { app: string; library: string; webapp: string; server: string };
+  readonly url: string;
+  readonly origin: string;
+  readonly repositories: Repositories;
+  restart(environment?: Environment): Promise<void>;
 };
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
@@ -28,7 +32,7 @@ const agent = {
 };
 const targets = { "claude-fixture": agent, "custom-agent": agent };
 
-function createRepositories(root: string): Daemon["repositories"] {
+function createRepositories(root: string): Repositories {
   const repositories = {
     app: join(root, "demo-app"),
     library: join(root, "demo-library"),
@@ -67,55 +71,99 @@ async function savePreference(url: string, key: string, value: unknown): Promise
   }
 }
 
-export const test = base.extend<object, { daemon: Daemon }>({
-  daemon: [
+type Process = { url: string; stop: () => Promise<void> };
+
+async function launch(command: string[], environment: Environment): Promise<Process> {
+  const [binary = "", ...args] = command;
+  const child = spawn(binary, args, {
+    env: { ...process.env, ...environment },
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const exited = once(child, "exit");
+  const stop = async () => {
+    child.kill("SIGTERM");
+    const [exitCode] = await exited;
+    if (exitCode !== 0) {
+      throw new Error(`daemon exited with ${String(exitCode)}`);
+    }
+  };
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const { value: url, done } = await lines.next();
+  if (done || !/^http:\/\/127\.0\.0\.1:\d+\/_cap_[\da-f]{32}\/$/.test(url)) {
+    child.kill("SIGKILL");
+    throw new Error("daemon did not print its capability URL");
+  }
+  return { url, stop };
+}
+
+async function withDaemon(
+  binary: string,
+  environment: Environment,
+  use: (daemon: Daemon) => Promise<void>,
+): Promise<void> {
+  const workspace = mkdtempSync(join(tmpdir(), "chaldea-e2e-"));
+  try {
+    const dataDir = join(workspace, "data");
+    mkdirSync(join(dataDir, "widgets"), { recursive: true });
+    writeFileSync(join(dataDir, "widgets", "example.html"), widget);
+    const repositories = createRepositories(join(workspace, "repositories"));
+    const configDir = join(workspace, "config");
+    mkdirSync(configDir);
+    writeFileSync(join(configDir, "targets.json"), JSON.stringify(targets));
+
+    const flags = ["--listen", "127.0.0.1:0", "--data-dir", dataDir, "--config-dir", configDir];
+    const command = [binary, ...flags];
+    let running = await launch(command, environment);
+    try {
+      const listing = ["printf", "%s\\n", ...Object.values(repositories)];
+      await savePreference(running.url, "repositoryCommand", listing);
+      await use({
+        get url() {
+          return running.url;
+        },
+        get origin() {
+          return new URL(running.url).origin;
+        },
+        repositories,
+        restart: async (next = {}) => {
+          await running.stop();
+          running = await launch(command, next);
+        },
+      });
+    } finally {
+      await running.stop();
+    }
+  } finally {
+    rmSync(workspace, { recursive: true, force: true });
+  }
+}
+
+type TestFixtures = { agentEnvironment: Environment; isolatedDaemon: Daemon };
+type WorkerFixtures = { binary: string; daemon: Daemon };
+
+export const test = base.extend<TestFixtures, WorkerFixtures>({
+  binary: [
     // oxlint-disable-next-line no-empty-pattern -- Playwright requires a destructured first argument.
     async ({}, use) => {
-      const workspace = mkdtempSync(join(tmpdir(), "chaldea-e2e-"));
+      const directory = mkdtempSync(join(tmpdir(), "chaldea-e2e-bin-"));
       try {
-        const binary = process.env.CHALDEA_BIN ?? buildDaemon(join(workspace, "chaldea"));
-        const dataDir = join(workspace, "data");
-        mkdirSync(join(dataDir, "widgets"), { recursive: true });
-        writeFileSync(join(dataDir, "widgets", "example.html"), widget);
-
-        const repositories = createRepositories(join(workspace, "repositories"));
-        const configDir = join(workspace, "config");
-        mkdirSync(configDir);
-        writeFileSync(join(configDir, "targets.json"), JSON.stringify(targets));
-
-        const child = spawn(
-          binary,
-          ["--listen", "127.0.0.1:0", "--data-dir", dataDir, "--config-dir", configDir],
-          { stdio: ["ignore", "pipe", "inherit"] },
-        );
-        const exited = once(child, "exit");
-        let exitCode: unknown;
-        try {
-          const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-          const { value: url, done } = await lines.next();
-          if (done || !/^http:\/\/127\.0\.0\.1:\d+\/_cap_[\da-f]{32}\/$/.test(url)) {
-            throw new Error("daemon did not print its capability URL");
-          }
-          const { origin } = new URL(url);
-          await savePreference(url, "repositoryCommand", [
-            "printf",
-            "%s\\n",
-            ...Object.values(repositories),
-          ]);
-          await use({ url, origin, repositories });
-        } finally {
-          child.kill("SIGTERM");
-          [exitCode] = await exited;
-        }
-        if (exitCode !== 0) {
-          throw new Error(`daemon exited with ${String(exitCode)}`);
-        }
+        await use(process.env.CHALDEA_BIN ?? buildDaemon(join(directory, "chaldea")));
       } finally {
-        rmSync(workspace, { recursive: true, force: true });
+        rmSync(directory, { recursive: true, force: true });
       }
     },
     { scope: "worker" },
   ],
+  daemon: [
+    async ({ binary }, use) => {
+      await withDaemon(binary, {}, use);
+    },
+    { scope: "worker" },
+  ],
+  agentEnvironment: [{}, { option: true }],
+  isolatedDaemon: async ({ binary, agentEnvironment }, use) => {
+    await withDaemon(binary, agentEnvironment, use);
+  },
 });
 
 function buildDaemon(output: string): string {

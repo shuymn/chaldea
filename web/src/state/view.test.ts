@@ -2,7 +2,14 @@ import { describe, expect, test } from "vitest";
 
 import { parseRoute, sessionHash, sessionLink } from "../client/route";
 import { socketUrl } from "../client/daemon";
-import { agentColumns, choiceName, noSelections, offeredSelections, select } from "./agent-config";
+import {
+  agentColumns,
+  appliesSelections,
+  choiceName,
+  noSelections,
+  offeredSelections,
+  select,
+} from "./agent-config";
 import { foldSummary, formatDuration, formatElapsed } from "./format";
 
 describe("fold summary", () => {
@@ -92,6 +99,15 @@ describe("agent columns", () => {
     const columns = agentColumns(projection, select(effort, { source: "mode" }, "code"));
     expect(choiceName(columns.effort)).toBe("High");
     expect(choiceName(columns.permission)).toBe("Code");
+  });
+
+  test("a session applies its selections once each is the current value", () => {
+    const config = { ...projection, selectedModeId: "", usage: null };
+    const applied = (selections: Record<string, string> | null) =>
+      appliesSelections({ ...config, selections });
+    expect(applied(null)).toBe(true);
+    expect(applied({ llm: "small", missing: "x" })).toBe(true);
+    expect(applied({ llm: "small", effort: "high" })).toBe(false);
   });
 
   test("changing the model clears selections its options no longer offer", () => {

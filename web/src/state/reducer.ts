@@ -11,6 +11,7 @@ export type State = {
   drafts: Readonly<Record<string, unknown>>;
   preferences: Readonly<Record<string, unknown>>;
   targets: readonly TargetInfo[];
+  probing: readonly string[];
   hosts: readonly Host[];
   scratchDir: string;
   notice: string | null;
@@ -29,6 +30,7 @@ export const initialState: State = {
   drafts: {},
   preferences: {},
   targets: [],
+  probing: [],
   hosts: [],
   scratchDir: "",
   notice: null,
@@ -44,6 +46,15 @@ export function withValue(
     return rest;
   }
   return { ...values, [key]: value };
+}
+
+export function withTarget(
+  targets: readonly TargetInfo[],
+  updated: TargetInfo,
+): readonly TargetInfo[] {
+  return [...targets.filter(({ id }) => id !== updated.id), updated].toSorted((a, b) =>
+    a.id < b.id ? -1 : 1,
+  );
 }
 
 function keepUnsaved(
@@ -136,6 +147,8 @@ function applyMetadata(state: State, event: DaemonEvent, unsaved: Unsaved): Stat
         ? state
         : { ...state, preferences: withValue(state.preferences, key, value) };
     }
+    case "target/updated":
+      return { ...state, targets: withTarget(state.targets, event.payload) };
     default: {
       const session = state.sessions[event.sessionId];
       if (!session) {
