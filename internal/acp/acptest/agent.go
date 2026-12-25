@@ -2,6 +2,7 @@ package acptest
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,6 +27,7 @@ const (
 	BurstDeltas = 50
 
 	MinimalEnv = "CHALDEA_FAKE_ACP_MINIMAL"
+	ModelEnv   = "CHALDEA_FAKE_ACP_MODEL"
 )
 
 type Load string
@@ -108,7 +110,7 @@ type agent struct {
 }
 
 func serve(in io.Reader, out io.Writer) error {
-	a := &agent{in: bufio.NewReader(in), out: out, journal: io.Discard, model: "small", effort: "medium"}
+	a := &agent{in: bufio.NewReader(in), out: out, journal: io.Discard, model: cmp.Or(os.Getenv(ModelEnv), "small"), effort: "medium"}
 	if path := os.Getenv(journalEnv); path != "" {
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -280,6 +282,8 @@ func (a *agent) prompt(m Message) error {
 		err = a.replay(strings.TrimPrefix(text, tracePrefix))
 	case text == "permission":
 		err = a.requestPermission()
+	case text == "question":
+		err = a.requestInput()
 	case text == "wait":
 		stopReason, err = "cancelled", a.awaitCancel()
 	case text == "ignore cancel":
@@ -435,6 +439,30 @@ func (a *agent) requestPermission() error {
 		return err
 	}
 	return a.say(string(granted.Result))
+}
+
+func (a *agent) requestInput() error {
+	invalid, err := a.request("session/ask_user", object{"sessionId": a.sessionID, "question": "Which one?"})
+	if err != nil {
+		return err
+	}
+	if invalid.Error == nil || invalid.Error.Code != -32602 {
+		return fmt.Errorf("question without answers was not rejected")
+	}
+	answered, err := a.request("session/request_input", object{
+		"sessionId": a.sessionID,
+		"header":    "Storage",
+		"question":  "Which database?",
+		"options": []object{
+			{"id": "sqlite", "label": "SQLite", "description": "Embedded"},
+			{"id": "postgres", "label": "PostgreSQL"},
+		},
+		"allowCustom": true,
+	})
+	if err != nil {
+		return err
+	}
+	return a.say(string(answered.Result))
 }
 
 func (a *agent) awaitCancel() error {

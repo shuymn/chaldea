@@ -22,6 +22,7 @@ import (
 	"github.com/shuymn/chaldea/internal/acp/acptest"
 	"github.com/shuymn/chaldea/internal/config"
 	"github.com/shuymn/chaldea/internal/hostrunner"
+	"github.com/shuymn/chaldea/internal/pty"
 	"github.com/shuymn/chaldea/internal/store"
 )
 
@@ -36,13 +37,16 @@ type daemon struct {
 	store   *store.Store
 	hub     *Hub
 	stop    func()
-	next    int
+
+	dispatcher *Dispatcher
+	next       int
 }
 
 type daemonOptions struct {
 	dataDir     string
 	load        acptest.Load
 	eventBuffer int
+	ssh         string
 	targets     map[string]config.Target
 }
 
@@ -63,23 +67,30 @@ func startDaemon(t *testing.T, options daemonOptions) *daemon {
 	if options.targets == nil {
 		options.targets = map[string]config.Target{"example": acptest.Target(t, d.journal, options.load)}
 	}
-	runner := hostrunner.NewLocal(options.dataDir, PreferredCommands(st))
+	runner := hostrunner.New(hostrunner.Options{DataDir: options.dataDir, SSHBinary: options.ssh, Commands: PreferredCommands(st), Hosts: st.Host})
 	manager, err := acp.NewManager(t.Context(), acp.Options{
 		Store:      st,
 		Targets:    options.targets,
 		MCPServers: []json.RawMessage{json.RawMessage(`{"name":"docs","command":"docs-server","args":[],"env":[]}`)},
-		ScratchDir: runner.ScratchDir(),
+		Runner:     runner,
 
 		PublishLive: d.hub.PublishLive,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	dispatcher := NewDispatcher(st, manager, runner, d.hub)
+	terminals := NewTerminals(st)
+	d.dispatcher = NewDispatcher(DispatcherOptions{
+		Store: st, Manager: manager, Runner: runner, Hub: d.hub, Terminals: terminals,
+		Pairing: Pairing{ListenURL: "http://127.0.0.1:0", DeviceTokenConfigured: true, HostName: "workstation"},
+	})
 	httpServer := httptest.NewServer(New(Options{
 		Assets:   fstest.MapFS{},
-		Commands: dispatcher,
-		Events:   &Stream{Hub: d.hub, Store: st, Manager: manager, ScratchDir: runner.ScratchDir(), heartbeat: 20 * time.Millisecond},
+		Widgets:  FileWidgets{Root: os.DirFS(filepath.Join(options.dataDir, "widgets"))},
+		Commands: d.dispatcher,
+		Queries:  d.dispatcher,
+		PTY:      TerminalStream{Terminals: terminals},
+		Events:   &Stream{Hub: d.hub, Store: st, Manager: manager, Terminals: terminals, ScratchDir: runner.ScratchDir(), heartbeat: 20 * time.Millisecond},
 	}))
 	d.url = httpServer.URL
 	stopped := false
@@ -89,8 +100,9 @@ func startDaemon(t *testing.T, options daemonOptions) *daemon {
 		}
 		stopped = true
 		d.hub.Close()
+		d.dispatcher.Close()
+		terminals.Shutdown()
 		httpServer.Close()
-		dispatcher.Close()
 		manager.Close()
 		if err := st.Close(); err != nil {
 			t.Error(err)
@@ -131,13 +143,15 @@ func (d *daemon) command(kind string, payload any) string {
 type frame struct {
 	Type string `json:"type"`
 
-	Seq         int64                      `json:"seq"`
-	Targets     []acp.TargetInfo           `json:"targets"`
-	Hosts       []Host                     `json:"hosts"`
-	ScratchDir  string                     `json:"scratchDir"`
-	Sessions    []store.Session            `json:"sessions"`
-	Drafts      map[string]json.RawMessage `json:"drafts"`
-	Preferences map[string]json.RawMessage `json:"preferences"`
+	Seq         int64                        `json:"seq"`
+	Targets     []acp.TargetInfo             `json:"targets"`
+	Hosts       []store.Host                 `json:"hosts"`
+	Terminals   []pty.Info                   `json:"terminals"`
+	Queues      map[string][]store.QueueItem `json:"queues"`
+	ScratchDir  string                       `json:"scratchDir"`
+	Sessions    []store.Session              `json:"sessions"`
+	Drafts      map[string]json.RawMessage   `json:"drafts"`
+	Preferences map[string]json.RawMessage   `json:"preferences"`
 
 	InitialTranscript *acp.Transcript `json:"initialTranscript"`
 	Events            []store.Event   `json:"events"`

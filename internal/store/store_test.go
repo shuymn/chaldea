@@ -293,7 +293,7 @@ func TestTargetProjectionsAreReplacedAndCleared(t *testing.T) {
 	if want := map[string]string{"first": `{"new":1}`, `first{"model":"large"}`: `{}`, "second": `{}`}; !reflect.DeepEqual(stored(), want) {
 		t.Errorf("stored = %v", stored())
 	}
-	if err := s.Update(t.Context(), func(tx *Tx) error { return tx.ClearTargetProjections("first") }); err != nil {
+	if err := s.Update(t.Context(), func(tx *Tx) error { return tx.ClearTargetProjections("", "first") }); err != nil {
 		t.Fatal(err)
 	}
 	if want := map[string]string{"second": `{}`}; !reflect.DeepEqual(stored(), want) {

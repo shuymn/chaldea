@@ -12,6 +12,11 @@ import (
 
 const baselineKey = ""
 
+type targetKey struct {
+	host   string
+	target string
+}
+
 func selectionsKey(selections map[string]json.RawMessage) (string, error) {
 	values := map[string]any{}
 	for id, raw := range selections {
@@ -63,16 +68,17 @@ func (m *Manager) hydrate(ctx context.Context) error {
 		if _, configured := m.Options.Targets[row.Target]; !configured {
 			continue
 		}
+		key := targetKey{row.Host, row.Target}
 		var p projection
 		if err := json.Unmarshal(row.Projection, &p); err != nil {
 			return fmt.Errorf("projection of target %q: %w", row.Target, err)
 		}
-		m.cache(row.Target, row.SelectionsKey, p)
+		m.cache(key, row.SelectionsKey, p)
 	}
 	return nil
 }
 
-func (m *Manager) cache(target, key string, p projection) {
+func (m *Manager) cache(target targetKey, key string, p projection) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if key == baselineKey || m.projections[target] == nil {
@@ -81,27 +87,29 @@ func (m *Manager) cache(target, key string, p projection) {
 	m.projections[target][key] = p
 }
 
-func (m *Manager) cached(target, key string) (projection, bool) {
+func (m *Manager) cached(target targetKey, key string) (projection, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p, ok := m.projections[target][key]
 	return p, ok
 }
 
-func (m *Manager) followsBaseline(target string, baseline projection) bool {
+func (m *Manager) followsBaseline(target targetKey, baseline projection) bool {
 	known, ok := m.cached(target, baselineKey)
 	return ok && known.equal(baseline)
 }
 
-func persistProjection(tx *store.Tx, target, key string, p projection) error {
+func persistProjection(tx *store.Tx, target targetKey, key string, p projection) error {
 	encoded, err := json.Marshal(p)
 	if err != nil {
 		return err
 	}
-	return tx.SaveTargetProjection(store.TargetProjection{Target: target, SelectionsKey: key, Projection: encoded})
+	return tx.SaveTargetProjection(store.TargetProjection{
+		Host: target.host, Target: target.target, SelectionsKey: key, Projection: encoded,
+	})
 }
 
-func (m *Manager) rememberBaseline(target string, baseline projection) error {
+func (m *Manager) rememberBaseline(target targetKey, baseline projection) error {
 	if baseline.empty() {
 		return nil
 	}
@@ -109,7 +117,7 @@ func (m *Manager) rememberBaseline(target string, baseline projection) error {
 		if m.followsBaseline(target, baseline) {
 			return nil
 		}
-		if err := tx.ClearTargetProjections(target); err != nil {
+		if err := tx.ClearTargetProjections(target.host, target.target); err != nil {
 			return err
 		}
 		if err := persistProjection(tx, target, baselineKey, baseline); err != nil {
@@ -123,7 +131,7 @@ func (m *Manager) rememberBaseline(target string, baseline projection) error {
 	})
 }
 
-func (m *Manager) rememberConfigured(target string, baseline projection, key string, configured projection) error {
+func (m *Manager) rememberConfigured(target targetKey, baseline projection, key string, configured projection) error {
 	return m.Store.Update(context.Background(), func(tx *store.Tx) error {
 		if !m.followsBaseline(target, baseline) {
 			return nil
@@ -133,5 +141,27 @@ func (m *Manager) rememberConfigured(target string, baseline projection, key str
 		}
 		m.cache(target, key, configured)
 		return nil
+	})
+}
+
+func (m *Manager) ForgetHost(host string) error {
+	m.mu.Lock()
+	var retired []*probe
+	for key, p := range m.probes {
+		if key.host == host {
+			retired = append(retired, p)
+			delete(m.probes, key)
+		}
+	}
+	m.mu.Unlock()
+	for _, p := range retired {
+		p.retired.Store(true)
+		m.spawn(p.shutdown)
+	}
+	return m.Store.Update(context.Background(), func(tx *store.Tx) error {
+		m.mu.Lock()
+		maps.DeleteFunc(m.projections, func(key targetKey, _ map[string]projection) bool { return key.host == host })
+		m.mu.Unlock()
+		return tx.ClearHostProjections(host)
 	})
 }

@@ -55,6 +55,11 @@ func (u terminalUpdate) streamsOnly() bool {
 	return streams && onlyHas(u.fields, "sessionUpdate", "toolCallId", "_meta") && onlyHas(u.meta, "terminal_output_delta")
 }
 
+func (u terminalUpdate) settles() bool {
+	var status string
+	return json.Unmarshal(u.fields["status"], &status) == nil && (status == "completed" || status == "failed")
+}
+
 func (u terminalUpdate) withOutput(text string) (json.RawMessage, error) {
 	if u.meta == nil {
 		u.meta = map[string]json.RawMessage{}
@@ -93,7 +98,7 @@ func (c *conversation) tool(kind store.Kind, toolCallID, title string, raw json.
 			return err
 		}
 	}
-	if err := c.commitText(store.NewEvent{SessionID: c.id, TurnID: c.turnID(), Kind: kind, SearchText: title, Payload: raw}); err != nil {
+	if err := c.commitText(store.NewEvent{SessionID: c.id, TurnID: c.turnID(), Kind: kind, SearchText: title, Payload: raw, Outcome: update.settles()}); err != nil {
 		return err
 	}
 	terminal.unsaved = false

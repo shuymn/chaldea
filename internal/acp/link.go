@@ -2,13 +2,13 @@ package acp
 
 import (
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
 
+	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/store"
 )
 
@@ -19,14 +19,15 @@ type link struct {
 	agent        *agent
 	acpSessionID string
 	restoring    bool
+	epoch        int
 }
 
-func (c *conversation) establish(ctx context.Context) (*link, error) {
+func (c *conversation) establish(ctx context.Context, epoch int) (*link, error) {
 	session, err := c.manager.Store.Session(ctx, c.id)
 	if err != nil {
 		return nil, err
 	}
-	l, err := c.launch(ctx, session)
+	l, err := c.launch(ctx, session, epoch)
 	if err != nil {
 		return nil, err
 	}
@@ -36,33 +37,41 @@ func (c *conversation) establish(ctx context.Context) (*link, error) {
 			return l, nil
 		}
 		slog.Warn("agent session could not be loaded", "session", c.id, "error", loadErr)
-		c.attach(nil)
+		c.relinquish(l)
 		if ctx.Err() != nil {
 			l.agent.stop()
 			return nil, context.Cause(ctx)
 		}
 		if !l.agent.alive() {
 			l.agent.stop()
-			if l, err = c.launch(ctx, session); err != nil {
+			if l, err = c.launch(ctx, session, epoch); err != nil {
 				return nil, err
 			}
 		}
 	}
 	if err := l.open(ctx, session); err != nil {
-		c.attach(nil)
+		c.relinquish(l)
 		l.agent.stop()
 		return nil, fmt.Errorf("open agent session: %w", err)
 	}
 	return l, nil
 }
 
-func (c *conversation) launch(ctx context.Context, session store.Session) (*link, error) {
+func (c *conversation) launch(ctx context.Context, session store.Session, epoch int) (*link, error) {
 	target, ok := c.manager.Options.Targets[session.Target]
 	if !ok {
 		return nil, fmt.Errorf("target %q is not configured", session.Target)
 	}
-	l := &link{conversation: c}
-	a, err := startAgent(ctx, target, session.Cwd, l)
+	host, err := c.manager.Runner.Host(ctx, session.Host)
+	if err != nil {
+		return nil, err
+	}
+	cmd, err := host.Agent(hostrunner.Process{SessionID: session.ID, Cwd: session.Cwd, Target: target})
+	if err != nil {
+		return nil, err
+	}
+	l := &link{conversation: c, epoch: epoch}
+	a, err := startAgent(ctx, cmd, l)
 	if err != nil {
 		return nil, err
 	}
@@ -87,9 +96,12 @@ func (l *link) open(ctx context.Context, session store.Session) error {
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		if c.epoch != l.epoch {
+			return errSuperseded
+		}
 		l.acpSessionID, l.restoring = result.SessionID, false
 		c.link = l
-		if err := c.manager.rememberBaseline(session.Target, result.projection); err != nil {
+		if err := c.manager.rememberBaseline(targetKey{session.Host, session.Target}, result.projection); err != nil {
 			return err
 		}
 		return c.record(func(e *editor) error {
@@ -109,6 +121,10 @@ func (l *link) load(ctx context.Context, session store.Session) error {
 		return err
 	}
 	c.mu.Lock()
+	if c.epoch != l.epoch {
+		c.mu.Unlock()
+		return errSuperseded
+	}
 	l.acpSessionID, l.restoring = session.ACPSessionID, true
 	c.link = l
 	c.mu.Unlock()
@@ -120,6 +136,9 @@ func (l *link) load(ctx context.Context, session store.Session) error {
 		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
+		if c.link != l {
+			return errSuperseded
+		}
 		l.restoring = false
 		return l.reproject(result)
 	})
@@ -184,6 +203,9 @@ func (l *link) selected(s selection, raw json.RawMessage) error {
 	c := l.conversation
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.link != l {
+		return errSuperseded
+	}
 	if s.configID == modeSelection {
 		return l.enterMode(s.modeID)
 	}
@@ -203,15 +225,16 @@ func (l *link) lost() {
 	}
 	c.link = nil
 	c.abandon()
-	if c.turn != nil || len(c.permissions) == 0 {
+	open := c.requestsOf(l)
+	if c.turn != nil || len(open) == 0 {
 		return
 	}
-	open := c.takePermissions()
+	c.withdraw(open)
 	if err := c.record(func(e *editor) error {
-		e.session.Status = store.StatusIdle
-		return e.cancelPermissions(open)
+		e.session.Status = c.status()
+		return e.cancelRequests(open)
 	}); err != nil {
-		slog.Error("lost permission requests could not be recorded", "session", c.id, "error", err)
+		slog.Error("lost requests could not be recorded", "session", c.id, "error", err)
 	}
 }
 
@@ -331,46 +354,32 @@ func (l *link) transcribe(kind store.Kind, payload json.RawMessage) error {
 }
 
 func (l *link) request(peer *conn, id json.RawMessage, method string, params json.RawMessage) error {
-	if method != "session/request_permission" {
+	var r request
+	var err error
+	switch method {
+	case "session/request_permission":
+		r, err = decodePermission(params)
+	case "session/request_input", "session/ask_user", "question/request":
+		r, err = decodeQuestion(params)
+	default:
 		return peer.reject(id, codeMethodNotFound, "method not found: "+method)
 	}
-	var request struct {
-		ToolCall json.RawMessage   `json:"toolCall"`
-		Options  []json.RawMessage `json:"options"`
-	}
-	if err := json.Unmarshal(params, &request); err != nil {
+	if err != nil {
 		return peer.reject(id, codeInvalidParams, err.Error())
 	}
-	p := permission{conn: peer, rpcID: id, options: map[string]bool{}}
-	for _, raw := range request.Options {
-		var option struct {
-			OptionID string `json:"optionId"`
-		}
-		if err := json.Unmarshal(raw, &option); err != nil {
-			return peer.reject(id, codeInvalidParams, err.Error())
-		}
-		p.options[option.OptionID] = true
-	}
-
 	c := l.conversation
+	r.link = l
+	r.answer = func(result outcome) {
+		if err := peer.respond(id, map[string]outcome{"outcome": result}); err != nil {
+			slog.Warn("response could not be delivered", "session", c.id, "error", err)
+		}
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.link != l || c.turn != nil && c.turn.cancelled {
-		c.reply(p, cancelledOutcome)
+	if c.link != l {
+		c.reply(r, cancelledOutcome)
 		return nil
 	}
-	p.turnID = c.turnID()
-	permissionID := rand.Text()
-	if err := c.commitAll(); err != nil {
-		return err
-	}
-	c.permissions[permissionID] = p
-	return c.record(func(e *editor) error {
-		e.session.Status = store.StatusApproval
-		e.session.Unread = true
-		e.touch()
-		return e.append(store.PermissionRequested, p.turnID, "", map[string]any{
-			"permissionId": permissionID, "toolCall": request.ToolCall, "options": request.Options,
-		})
-	})
+	_, err = c.open(r)
+	return err
 }

@@ -17,6 +17,15 @@ func fixedCommands(commands Commands) func(context.Context) (Commands, error) {
 	return func(context.Context) (Commands, error) { return commands, nil }
 }
 
+func localRunner(t *testing.T, dataDir string, commands func(context.Context) (Commands, error)) *HostRunner {
+	t.Helper()
+	runner, err := New(Options{DataDir: dataDir, Commands: commands}).Host(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runner
+}
+
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=Operator", "-c", "user.email=operator@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"}, args...)...)
@@ -45,7 +54,7 @@ func repository(t *testing.T) string {
 func TestCommandsDoNotInheritTheDeviceToken(t *testing.T) {
 	t.Setenv(config.DeviceTokenVariable, "generic-device-token")
 	t.Setenv("CHALDEA_TEST_INHERITED", "yes")
-	output, err := run(t.Context(), t.TempDir(), Command{"env"})
+	output, err := localRunner(t, t.TempDir(), nil).run(t.Context(), t.TempDir(), Command{"env"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +107,7 @@ func TestRepositories(t *testing.T) {
 		{"failing command", Command{"false"}, []Repository{}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := NewLocal(t.TempDir(), fixedCommands(Commands{Repositories: tt.command})).Repositories(t.Context())
+			got, err := localRunner(t, t.TempDir(), fixedCommands(Commands{Repositories: tt.command})).Repositories(t.Context())
 			if err != nil || !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("got %+v, %v; want %+v", got, err, tt.want)
 			}
@@ -123,7 +132,7 @@ func TestRepositoriesOmitsLinkedCheckouts(t *testing.T) {
 	}
 
 	command := Command{"printf", `%s\n`, flat, repo, nested, submodule}
-	got, err := NewLocal(t.TempDir(), fixedCommands(Commands{Repositories: command})).Repositories(t.Context())
+	got, err := localRunner(t, t.TempDir(), fixedCommands(Commands{Repositories: command})).Repositories(t.Context())
 	want := []Repository{{Path: repo, Name: "acme/webapp"}}
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, %v; want %+v", got, err, want)
@@ -137,7 +146,7 @@ func TestResolveNewWorktreeIsolatesCheckout(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := repository(t)
-			local := NewLocal(filepath.Join(filepath.Dir(repo), "data"), fixedCommands(Commands{Worktree: command}))
+			local := localRunner(t, filepath.Join(filepath.Dir(repo), "data"), fixedCommands(Commands{Worktree: command}))
 			location, err := local.Resolve(t.Context(), Workspace{Repository: repo, NewWorktree: true})
 			if err != nil {
 				t.Fatal(err)
@@ -168,7 +177,7 @@ func TestResolveNewWorktreeIsolatesCheckout(t *testing.T) {
 func TestResolveRepositoryAndScratch(t *testing.T) {
 	repo := repository(t)
 	dataDir := t.TempDir()
-	local := NewLocal(dataDir, fixedCommands(Commands{}))
+	local := localRunner(t, dataDir, fixedCommands(Commands{}))
 
 	if got, err := local.Resolve(t.Context(), Workspace{Repository: repo}); err != nil || got != (Location{Cwd: repo, Branch: "main"}) {
 		t.Errorf("repository = %+v, %v", got, err)
@@ -184,7 +193,7 @@ func TestResolveRepositoryAndScratch(t *testing.T) {
 
 func TestResolveRejectsInvalidWorkspace(t *testing.T) {
 	repo := repository(t)
-	local := NewLocal(t.TempDir(), fixedCommands(Commands{}))
+	local := localRunner(t, t.TempDir(), fixedCommands(Commands{}))
 	for name, workspace := range map[string]Workspace{
 		"worktree without repository": {NewWorktree: true},
 		"relative repository":         {Repository: "demo-app"},

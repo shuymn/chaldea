@@ -13,6 +13,7 @@ import (
 
 	"github.com/shuymn/chaldea/internal/acp/acptest"
 	"github.com/shuymn/chaldea/internal/config"
+	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/store"
 )
 
@@ -47,7 +48,7 @@ func openManager(t *testing.T, dataDir string) *fixture {
 		Store:   st,
 		Targets: map[string]config.Target{"example": acptest.Target(t, f.journal, acptest.LoadUnsupported)},
 
-		ScratchDir: filepath.Join(dataDir, "scratch"),
+		Runner: hostrunner.New(hostrunner.Options{DataDir: dataDir}),
 
 		PublishLive: func(frame LiveFrame) { f.live <- frame },
 	})
@@ -97,7 +98,7 @@ func (f *fixture) until(kind store.Kind) store.Event {
 
 func (f *fixture) prompt(requestID, text string) {
 	f.t.Helper()
-	if err := f.Prompt(f.t.Context(), requestID, f.id, text); err != nil {
+	if err := f.Prompt(f.t.Context(), requestID, f.id, store.Prompt{Text: text}); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -123,7 +124,7 @@ func (f *fixture) exited() bool { return errors.Is(syscall.Kill(f.pid, 0), sysca
 func TestStubbornAgentIsStoppedAfterCancel(t *testing.T) {
 	f := openSession(t, time.Millisecond)
 	f.prompt("prompt", "ignore cancel")
-	if err := f.Prompt(t.Context(), "second", f.id, "hello"); !errors.Is(err, ErrBusy) {
+	if err := f.Prompt(t.Context(), "second", f.id, store.Prompt{Text: "hello"}); !errors.Is(err, ErrBusy) {
 		t.Errorf("concurrent prompt: %v", err)
 	}
 	if err := f.Cancel(t.Context(), "cancel", f.id); err != nil {

@@ -10,12 +10,14 @@ import (
 	"log/slog"
 	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/shuymn/chaldea/internal/config"
+	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/store"
 )
 
@@ -30,27 +32,30 @@ var (
 	ErrBusy    = errors.New("session is already running a turn")
 
 	errStopped = errors.New("daemon stopped")
+
+	sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 )
 
 type Options struct {
 	Store      *store.Store
 	Targets    map[string]config.Target
 	MCPServers []json.RawMessage
-	ScratchDir string
+	Runner     *hostrunner.Runner
 
 	PublishLive func(LiveFrame)
 }
 
 type TargetInfo struct {
-	ID string `json:"id"`
+	ID   string `json:"id"`
+	Host string `json:"host"`
 	projection
 }
 
-func newTargetInfo(id string, p projection) TargetInfo {
+func newTargetInfo(key targetKey, p projection) TargetInfo {
 	if p.ConfigOptions == nil {
 		p.ConfigOptions = []json.RawMessage{}
 	}
-	return TargetInfo{ID: id, projection: p}
+	return TargetInfo{ID: key.target, Host: key.host, projection: p}
 }
 
 type Manager struct {
@@ -61,12 +66,12 @@ type Manager struct {
 
 	cancelGrace  time.Duration
 	probeIdleTTL time.Duration
-	probes       map[string]*probe
 
 	mu            sync.Mutex
 	closed        bool
 	conversations map[string]*conversation
-	projections   map[string]map[string]projection
+	probes        map[targetKey]*probe
+	projections   map[targetKey]map[string]projection
 }
 
 func NewManager(ctx context.Context, options Options) (*Manager, error) {
@@ -74,12 +79,9 @@ func NewManager(ctx context.Context, options Options) (*Manager, error) {
 		Options:       options,
 		cancelGrace:   cancelGrace,
 		probeIdleTTL:  probeIdleTTL,
-		probes:        map[string]*probe{},
+		probes:        map[targetKey]*probe{},
 		conversations: map[string]*conversation{},
-		projections:   map[string]map[string]projection{},
-	}
-	for id, target := range options.Targets {
-		m.probes[id] = newProbe(m, id, target)
+		projections:   map[targetKey]map[string]projection{},
 	}
 	m.ctx, m.cancel = context.WithCancelCause(context.Background())
 	if err := m.hydrate(ctx); err != nil {
@@ -104,19 +106,23 @@ func (m *Manager) recover(ctx context.Context, session store.Session) error {
 		return nil
 	}
 	return m.Store.Update(ctx, func(tx *store.Tx) error {
-		turnID, err := tx.LatestTurn(session.ID)
+		turnID, err := tx.UnfinishedTurn(session.ID)
 		if err != nil {
 			return err
 		}
-		unresolved, err := tx.UnresolvedPermissions(session.ID)
+		unresolved, err := tx.UnresolvedRequests(session.ID)
 		if err != nil {
 			return err
 		}
 		return edit(tx, session.ID, func(e *editor) error {
-			for _, p := range unresolved {
-				if err := e.resolvePermission(p.ID, p.TurnID, cancelledOutcome); err != nil {
+			for _, r := range unresolved {
+				if err := e.resolve(r.IsQuestion, r.ID, r.TurnID, map[string]any{"outcome": cancelledOutcome}); err != nil {
 					return err
 				}
+			}
+			if turnID == "" {
+				e.session.Status = store.StatusIdle
+				return nil
 			}
 			return e.finish(turnID, store.TurnFailed, map[string]any{"error": errStopped.Error()})
 		})
@@ -131,6 +137,7 @@ func (m *Manager) Close() {
 	}
 	m.closed = true
 	conversations := slices.Collect(maps.Values(m.conversations))
+	probes := slices.Collect(maps.Values(m.probes))
 	m.mu.Unlock()
 	m.cancel(errStopped)
 
@@ -138,25 +145,30 @@ func (m *Manager) Close() {
 	for _, c := range conversations {
 		stopping.Go(c.shutdown)
 	}
-	for _, p := range m.probes {
+	for _, p := range probes {
 		stopping.Go(p.shutdown)
 	}
 	stopping.Wait()
 	m.tasks.Wait()
 }
 
-func (m *Manager) spawn(task func()) {
+func (m *Manager) spawn(task func()) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !m.closed {
 		m.tasks.Go(task)
 	}
+	return !m.closed
 }
 
 func (m *Manager) Warm() {
-	for target, p := range m.probes {
+	for target := range m.Options.Targets {
 		m.spawn(func() {
-			if err := p.refresh(m.ctx); err != nil && m.ctx.Err() == nil {
+			p, err := m.probe(targetKey{target: target})
+			if err == nil {
+				err = p.refresh(m.ctx)
+			}
+			if err != nil && m.ctx.Err() == nil {
 				slog.Warn("target could not be warmed", "target", target, "error", err)
 			}
 		})
@@ -168,13 +180,16 @@ func (m *Manager) Targets() []TargetInfo {
 	defer m.mu.Unlock()
 	targets := make([]TargetInfo, 0, len(m.Options.Targets))
 	for id := range m.Options.Targets {
-		targets = append(targets, newTargetInfo(id, m.projections[id][baselineKey]))
+		key := targetKey{target: id}
+		targets = append(targets, newTargetInfo(key, m.projections[key][baselineKey]))
 	}
 	slices.SortFunc(targets, func(a, b TargetInfo) int { return cmp.Compare(a.ID, b.ID) })
 	return targets
 }
 
 type NewSession struct {
+	ID                    string
+	Host                  string
 	ParentID              string
 	Kind                  store.SessionKind
 	Title                 string
@@ -202,6 +217,12 @@ func (m *Manager) Validate(ctx context.Context, request NewSession) error {
 	default:
 		return fmt.Errorf("%w: unknown session kind %q", ErrInvalid, request.Kind)
 	}
+	if request.ID != "" && !sessionIDPattern.MatchString(request.ID) {
+		return fmt.Errorf("%w: a session id has 1 to 64 letters, digits, hyphens or underscores", ErrInvalid)
+	}
+	if _, err := m.Runner.Host(ctx, request.Host); err != nil {
+		return err
+	}
 	for _, directory := range request.AdditionalDirectories {
 		if !filepath.IsAbs(directory) {
 			return fmt.Errorf("%w: additional directories must be absolute paths", ErrInvalid)
@@ -210,31 +231,34 @@ func (m *Manager) Validate(ctx context.Context, request NewSession) error {
 	return validateSelections(request.ConfigOptions)
 }
 
+func newSessionConfig(selections map[string]json.RawMessage, modeID string) SessionConfig {
+	if selections == nil {
+		selections = map[string]json.RawMessage{}
+	}
+	return SessionConfig{ConfigOptions: []json.RawMessage{}, Selections: selections, SelectedModeID: modeID}
+}
+
 func (m *Manager) Create(ctx context.Context, requestID string, request NewSession) error {
 	if err := m.Validate(ctx, request); err != nil {
 		return err
 	}
-	cfg := SessionConfig{
-		ConfigOptions:  []json.RawMessage{},
-		Selections:     request.ConfigOptions,
-		SelectedModeID: request.ModeID,
-	}
-	if cfg.Selections == nil {
-		cfg.Selections = map[string]json.RawMessage{}
-	}
-	encoded, err := json.Marshal(cfg)
+	encoded, err := json.Marshal(newSessionConfig(request.ConfigOptions, request.ModeID))
 	if err != nil {
 		return err
 	}
 	title := strings.TrimSpace(request.Title)
-	id := rand.Text()
+	id := cmp.Or(request.ID, rand.Text())
 	applied, err := m.Store.Apply(ctx, requestID, func(tx *store.Tx) error {
+		if _, err := tx.Session(id); !errors.Is(err, store.ErrSessionNotFound) {
+			return cmp.Or(err, fmt.Errorf("%w: session %q already exists", ErrInvalid, id))
+		}
 		session, err := tx.CreateSession(store.Session{
 			ID:                    id,
 			ParentID:              request.ParentID,
 			Kind:                  request.Kind,
 			Title:                 title,
 			TitleLocked:           title != "",
+			Host:                  request.Host,
 			Target:                request.Target,
 			Cwd:                   request.Cwd,
 			AdditionalDirectories: request.AdditionalDirectories,
@@ -265,7 +289,7 @@ func (m *Manager) conversation(id string) *conversation {
 	defer m.mu.Unlock()
 	c, ok := m.conversations[id]
 	if !ok {
-		c = &conversation{manager: m, id: id, starting: make(chan struct{}, 1), permissions: map[string]permission{}}
+		c = &conversation{manager: m, id: id, starting: make(chan struct{}, 1), requests: map[string]request{}}
 		m.conversations[id] = c
 	}
 	return c
@@ -318,15 +342,104 @@ func (m *Manager) existing(ctx context.Context, id string) (*conversation, error
 	return m.conversation(id), nil
 }
 
-func (m *Manager) Prompt(ctx context.Context, requestID, sessionID, text string) error {
-	if strings.TrimSpace(text) == "" {
-		return fmt.Errorf("%w: text is required", ErrInvalid)
+func (m *Manager) withPrompt(ctx context.Context, sessionID string, prompt store.Prompt, use func(*conversation) error) error {
+	if err := prompt.Validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
+	return m.with(ctx, sessionID, use)
+}
+
+func (m *Manager) with(ctx context.Context, sessionID string, use func(*conversation) error) error {
 	c, err := m.existing(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-	return c.prompt(ctx, requestID, text)
+	return use(c)
+}
+
+func (m *Manager) Prompt(ctx context.Context, requestID, sessionID string, prompt store.Prompt) error {
+	return m.withPrompt(ctx, sessionID, prompt, func(c *conversation) error { return c.prompt(ctx, requestID, prompt) })
+}
+
+func (m *Manager) Clear(ctx context.Context, requestID, sessionID string) error {
+	return m.Prompt(ctx, requestID, sessionID, store.Prompt{Text: clearCommand})
+}
+
+func (m *Manager) HandOff(ctx context.Context, requestID, sessionID string, prompt store.Prompt) error {
+	prompt.Text = handoffCommand + " " + prompt.Text
+	return m.Prompt(ctx, requestID, sessionID, prompt)
+}
+
+func (m *Manager) SetTarget(ctx context.Context, requestID, sessionID, target string, selections map[string]json.RawMessage, modeID string) error {
+	if _, ok := m.Options.Targets[target]; !ok {
+		return fmt.Errorf("%w: unknown target %q", ErrInvalid, target)
+	}
+	if err := validateSelections(selections); err != nil {
+		return err
+	}
+	return m.with(ctx, sessionID, func(c *conversation) error {
+		return c.retarget(ctx, requestID, target, newSessionConfig(selections, modeID))
+	})
+}
+
+func (m *Manager) Enqueue(ctx context.Context, requestID, sessionID string, prompt store.Prompt) error {
+	return m.withPrompt(ctx, sessionID, prompt, func(c *conversation) error { return c.enqueue(ctx, requestID, prompt) })
+}
+
+func (m *Manager) Steer(ctx context.Context, requestID, sessionID, itemID string, prompt store.Prompt) error {
+	steer := func(c *conversation) error { return c.steer(ctx, requestID, itemID, prompt) }
+	if itemID != "" {
+		return m.with(ctx, sessionID, steer)
+	}
+	return m.withPrompt(ctx, sessionID, prompt, steer)
+}
+
+func (m *Manager) UpdateQueued(ctx context.Context, requestID, sessionID, itemID string, prompt store.Prompt) error {
+	return m.withPrompt(ctx, sessionID, prompt, func(c *conversation) error {
+		return c.changeQueue(ctx, requestID, func(queue []store.QueueItem) ([]store.QueueItem, error) {
+			index, err := queuedAt(queue, itemID)
+			if err == nil {
+				queue[index].Prompt = prompt
+			}
+			return queue, err
+		})
+	})
+}
+
+func (m *Manager) ReorderQueue(ctx context.Context, requestID, sessionID string, itemIDs []string) error {
+	return m.with(ctx, sessionID, func(c *conversation) error {
+		return c.changeQueue(ctx, requestID, func(queue []store.QueueItem) ([]store.QueueItem, error) {
+			return reordered(queue, itemIDs)
+		})
+	})
+}
+
+func (m *Manager) RemoveQueued(ctx context.Context, requestID, sessionID, itemID string) error {
+	return m.with(ctx, sessionID, func(c *conversation) error {
+		return c.changeQueue(ctx, requestID, func(queue []store.QueueItem) ([]store.QueueItem, error) {
+			index, err := queuedAt(queue, itemID)
+			if err != nil {
+				return nil, err
+			}
+			return slices.Delete(queue, index, index+1), nil
+		})
+	})
+}
+
+func (m *Manager) RegisterArtifact(ctx context.Context, requestID, sessionID, turnID string, artifact store.Artifact) (applied bool, err error) {
+	err = m.with(ctx, sessionID, func(c *conversation) error {
+		applied, err = c.register(ctx, requestID, turnID, artifact)
+		return err
+	})
+	return applied, err
+}
+
+func (m *Manager) Ask(ctx context.Context, sessionID string, question Question) (answer QuestionOutcome, err error) {
+	err = m.with(ctx, sessionID, func(c *conversation) error {
+		answer, err = c.ask(ctx, question)
+		return err
+	})
+	return answer, err
 }
 
 func (m *Manager) Cancel(ctx context.Context, requestID, sessionID string) error {
@@ -339,11 +452,15 @@ func (m *Manager) Cancel(ctx context.Context, requestID, sessionID string) error
 }
 
 func (m *Manager) Respond(ctx context.Context, requestID, sessionID, permissionID, optionID string) error {
-	c, err := m.existing(ctx, sessionID)
-	if err != nil {
-		return err
-	}
-	return c.respond(ctx, requestID, permissionID, optionID)
+	return m.with(ctx, sessionID, func(c *conversation) error {
+		return c.respond(ctx, requestID, permissionID, false, outcome{Outcome: "selected", OptionID: optionID})
+	})
+}
+
+func (m *Manager) Answer(ctx context.Context, requestID, sessionID, questionID string, selectedIDs []string, customText string) error {
+	return m.with(ctx, sessionID, func(c *conversation) error {
+		return c.respond(ctx, requestID, questionID, true, outcome{Outcome: "answered", SelectedIDs: selectedIDs, CustomText: customText})
+	})
 }
 
 func (m *Manager) SetConfigOption(ctx context.Context, requestID, sessionID, configID string, value json.RawMessage) error {

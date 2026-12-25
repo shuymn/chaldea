@@ -19,7 +19,6 @@ import (
 const (
 	protocolVersion = 1
 	clientName      = "chaldea"
-	clientVersion   = "0.1.0"
 
 	outputWaitDelay = 2 * time.Second
 	stopStageDelay  = 2 * time.Second
@@ -89,13 +88,7 @@ func (c capabilities) sessionParams(cwd string, additionalDirectories []string, 
 	return params, nil
 }
 
-func startAgent(ctx context.Context, target config.Target, cwd string, h handler) (*agent, error) {
-	cmd := exec.Command(target.Command, target.Args...)
-	cmd.Dir = cwd
-	cmd.Env = config.ChildEnviron(cmd.Environ())
-	for name, value := range target.Env {
-		cmd.Env = append(cmd.Env, name+"="+value)
-	}
+func startAgent(ctx context.Context, cmd *exec.Cmd, h handler) (*agent, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.WaitDelay = outputWaitDelay
 	stdout, stdoutWriter := io.Pipe()
@@ -150,7 +143,7 @@ func (a *agent) initialize(ctx context.Context) error {
 				"notices":       struct{}{},
 			},
 		},
-		"clientInfo": map[string]string{"name": clientName, "version": clientVersion},
+		"clientInfo": map[string]string{"name": clientName, "version": config.Version},
 	}
 	return a.call(ctx, "initialize", params, func(raw json.RawMessage) error {
 		var result struct {

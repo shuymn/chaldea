@@ -44,6 +44,7 @@ func (p projection) values() map[string]json.RawMessage {
 
 type configOption struct {
 	ID           string          `json:"id"`
+	Category     string          `json:"category"`
 	Type         string          `json:"type"`
 	CurrentValue json.RawMessage `json:"currentValue"`
 	Choices      json.RawMessage `json:"options"`
@@ -149,6 +150,21 @@ func (c *SessionConfig) next(attempted map[string]bool) (selection, bool) {
 		return selection{modeID: c.SelectedModeID}, true
 	}
 	return selection{}, false
+}
+
+func (c *SessionConfig) model() string {
+	for _, option := range c.options() {
+		if option.Category != "model" && option.ID != "model" {
+			continue
+		}
+		if selected, ok := scalar(c.Selections[option.ID]).(string); ok {
+			return selected
+		}
+		current, _ := scalar(option.CurrentValue).(string)
+		return current
+	}
+	selected, _ := scalar(c.Selections["model"]).(string)
+	return selected
 }
 
 func (c *SessionConfig) offersOption(id string) bool {

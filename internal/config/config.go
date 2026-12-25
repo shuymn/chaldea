@@ -11,7 +11,13 @@ import (
 	"strings"
 )
 
-const DeviceTokenVariable = "CHALDEA_DEVICE_TOKEN"
+const (
+	Version = "0.1.0"
+
+	DeviceTokenVariable = "CHALDEA_DEVICE_TOKEN"
+	SocketVariable      = "CHALDEA_SOCKET"
+	SessionVariable     = "CHALDEA_SESSION_ID"
+)
 
 const (
 	targetsFile = "targets.json"
@@ -48,9 +54,16 @@ func Load(configDir string) (Config, error) {
 	return cfg, nil
 }
 
-func ChildEnviron(environ []string) []string {
+func ChildEnviron(environ []string) []string { return without(environ, DeviceTokenVariable) }
+
+func IsolatedEnviron(environ []string) []string {
+	return without(environ, DeviceTokenVariable, SocketVariable, SessionVariable)
+}
+
+func without(environ []string, names ...string) []string {
 	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {
-		return strings.HasPrefix(entry, DeviceTokenVariable+"=")
+		name, _, _ := strings.Cut(entry, "=")
+		return slices.Contains(names, name)
 	})
 }
 

@@ -1,0 +1,972 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/coder/websocket"
+
+	"github.com/shuymn/chaldea/internal/acp"
+	"github.com/shuymn/chaldea/internal/acp/acptest"
+	"github.com/shuymn/chaldea/internal/config"
+	"github.com/shuymn/chaldea/internal/hostrunner/sshtest"
+	"github.com/shuymn/chaldea/internal/pty"
+	"github.com/shuymn/chaldea/internal/store"
+)
+
+type object = map[string]any
+
+func (d *daemon) concurrently(attempts int, requestID, kind string, payload any) {
+	d.t.Helper()
+	var posting sync.WaitGroup
+	for range attempts {
+		posting.Go(func() {
+			if status, body := d.post(requestID, kind, payload); status != http.StatusAccepted {
+				d.t.Errorf("%s = %d %s", kind, status, body)
+			}
+		})
+	}
+	posting.Wait()
+}
+
+func (d *daemon) queue(sessionID string) []store.QueueItem {
+	d.t.Helper()
+	snapshot, err := d.store.Snapshot(d.t.Context())
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return snapshot.Queues[sessionID]
+}
+
+func texts(items []store.QueueItem) []string {
+	found := []string{}
+	for _, item := range items {
+		found = append(found, item.Text)
+	}
+	return found
+}
+
+func (d *daemon) history(sessionID string, kind store.Kind) []store.Event {
+	d.t.Helper()
+	events, err := d.store.EventsAfter(d.t.Context(), 0, 100_000)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	return slices.DeleteFunc(events, func(event store.Event) bool { return event.SessionID != sessionID || event.Kind != kind })
+}
+
+func (d *daemon) prompts(sessionID string) []string {
+	d.t.Helper()
+	found := []string{}
+	for _, event := range d.history(sessionID, store.UserMessage) {
+		found = append(found, field[store.Prompt](d.t, event).Text)
+	}
+	return found
+}
+
+func (d *daemon) sent() []string {
+	d.t.Helper()
+	var found []string
+	for _, m := range acptest.Journal(d.t, d.journal) {
+		if m.Method != "session/prompt" {
+			continue
+		}
+		var params struct {
+			Prompt []struct {
+				Text string `json:"text"`
+			} `json:"prompt"`
+		}
+		if err := json.Unmarshal(m.Params, &params); err != nil {
+			d.t.Fatal(err)
+		}
+		found = append(found, params.Prompt[0].Text)
+	}
+	return found
+}
+
+func (d *daemon) createSession(s *stream, payload object) store.Session {
+	d.t.Helper()
+	if payload["target"] == nil {
+		payload["target"] = "example"
+	}
+	d.command("session.create", payload)
+	created := s.created()
+	return created
+}
+
+func (d *daemon) running(s *stream) string {
+	d.t.Helper()
+	id := d.createSession(s, object{}).ID
+	d.command("session.prompt", prompt(id, "wait"))
+	s.untilLive(store.AgentMessageChunk)
+	return id
+}
+
+func (s *stream) untilPrompt(text string) {
+	s.t.Helper()
+	s.untilMatch(func(event store.Event) bool {
+		return event.Kind == store.UserMessage && field[store.Prompt](s.t, event).Text == text
+	})
+}
+
+func TestQueueRunsIdleImmediatelyAndDrainsAfterEachTurn(t *testing.T) {
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	id := d.createSession(s, object{}).ID
+	d.command("session.queue.add", prompt(id, "permission"))
+	requested := field[struct {
+		PermissionID string `json:"permissionId"`
+	}](t, s.until(store.PermissionRequested))
+	if queued := d.queue(id); len(queued) != 0 {
+		t.Errorf("an idle session queued %+v", queued)
+	}
+
+	d.concurrently(20, "add-b", "session.queue.add", prompt(id, "b"))
+	for _, text := range []string{"a", "c", "dropped"} {
+		d.command("session.queue.add", prompt(id, text))
+	}
+	queued := d.queue(id)
+	if got := texts(queued); !slices.Equal(got, []string{"b", "a", "c", "dropped"}) {
+		t.Fatalf("queue = %q", got)
+	}
+	b, a, c, dropped := queued[0].ID, queued[1].ID, queued[2].ID, queued[3].ID
+	d.command("session.queue.remove", object{"sessionId": id, "itemId": dropped})
+	quotes := []store.Quote{{SourceID: "m1", Kind: "message", Title: "Answer", EndOffset: 4, Excerpt: "text", Comment: "why"}}
+	d.command("session.queue.update", object{"sessionId": id, "itemId": c, "text": "c2", "quotes": quotes})
+	d.command("session.queue.reorder", object{"sessionId": id, "itemIds": []string{a, b, c}})
+	for name, invalid := range map[string]object{
+		"session.queue.reorder": {"sessionId": id, "itemIds": []string{a, a, b}},
+		"session.queue.remove":  {"sessionId": id, "itemId": dropped},
+		"session.queue.update":  {"sessionId": id, "itemId": a, "text": " "},
+	} {
+		if status, _ := d.post("invalid", name, invalid); status != http.StatusBadRequest {
+			t.Errorf("%s = %d", name, status)
+		}
+	}
+	if joined := d.connect(0).bootstrap.Queues[id]; !slices.Equal(texts(joined), []string{"a", "b", "c2"}) {
+		t.Errorf("bootstrap queue = %+v", joined)
+	}
+
+	d.command("permission.respond", object{"sessionId": id, "permissionId": requested.PermissionID, "optionId": "allow"})
+	for _, text := range []string{"a", "b", "c2"} {
+		s.untilPrompt(text)
+	}
+	s.until(store.TurnCompleted)
+	if got := d.prompts(id); !slices.Equal(got, []string{"permission", "a", "b", "c2"}) {
+		t.Errorf("prompts = %q", got)
+	}
+	if last := field[store.Prompt](t, d.history(id, store.UserMessage)[3]); !slices.Equal(last.Quotes, quotes) {
+		t.Errorf("quotes = %+v", last.Quotes)
+	}
+	if sent := d.sent(); !strings.Contains(sent[3], "> text\nComment on quote 1:\n  why\n\nc2") {
+		t.Errorf("agent received %q", sent[3])
+	}
+	if stored, _ := d.session(id); stored.Status != store.StatusIdle || len(d.queue(id)) != 0 {
+		t.Errorf("stored = %+v, queue = %+v", stored, d.queue(id))
+	}
+	for _, event := range d.history(id, store.QueueUpdated) {
+		if event.InHandoff {
+			t.Error("queue updates are part of handoffs")
+		}
+	}
+}
+
+func TestFailedTurnHoldsItsQueue(t *testing.T) {
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	id := d.createSession(s, object{}).ID
+	d.command("session.prompt", prompt(id, "permission"))
+	requested := s.until(store.PermissionRequested)
+	d.command("session.queue.add", prompt(id, "held"))
+	stored, _ := d.session(id)
+	var pid int
+	if _, err := fmt.Sscanf(stored.ACPSessionID, "agent-session-%d", &pid); err != nil {
+		t.Fatal(err)
+	}
+	agent, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	if failed := s.until(store.TurnFailed); failed.TurnID != requested.TurnID || !slices.Equal(texts(d.queue(id)), []string{"held"}) {
+		t.Errorf("failed = %+v, queue = %+v", failed, d.queue(id))
+	}
+	d.command("session.queue.add", prompt(id, "next"))
+	s.untilPrompt("held")
+	s.untilPrompt("next")
+	s.until(store.TurnCompleted)
+}
+
+func TestSteerInterruptsAndKeepsTheQueue(t *testing.T) {
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	id := d.running(s)
+	for _, text := range []string{"first", "urgent"} {
+		d.command("session.queue.add", prompt(id, text))
+	}
+	d.concurrently(20, "steer", "session.steer", object{"sessionId": id, "itemId": d.queue(id)[1].ID})
+	if completed := s.until(store.TurnCompleted); !strings.Contains(string(completed.Payload), `"stopReason":"cancelled"`) {
+		t.Errorf("completed = %s", completed.Payload)
+	}
+	s.untilPrompt("urgent")
+	s.untilPrompt("first")
+	s.until(store.TurnCompleted)
+
+	d.command("session.prompt", prompt(id, "wait"))
+	s.untilLive(store.AgentMessageChunk)
+	d.command("session.queue.add", prompt(id, "later"))
+	d.command("session.steer", prompt(id, "wait"))
+	s.untilLive(store.AgentMessageChunk)
+	if got := texts(d.queue(id)); !slices.Equal(got, []string{"later"}) {
+		t.Errorf("queue = %q", got)
+	}
+	d.command("session.steer", prompt(id, "typed"))
+	s.untilPrompt("typed")
+	s.untilPrompt("later")
+	s.until(store.TurnCompleted)
+	d.command("session.steer", prompt(id, "idle steer"))
+	s.untilPrompt("idle steer")
+	s.until(store.TurnCompleted)
+	if got, want := d.prompts(id), []string{"wait", "urgent", "first", "wait", "wait", "typed", "later", "idle steer"}; !slices.Equal(got, want) {
+		t.Errorf("prompts = %q, want %q", got, want)
+	}
+	if status, _ := d.post("missing", "session.steer", object{"sessionId": id, "itemId": "missing"}); status != http.StatusBadRequest {
+		t.Errorf("missing item = %d", status)
+	}
+}
+
+func TestCancelReturnsTheQueueToTheDraft(t *testing.T) {
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	id := d.running(s)
+	key := "session:" + id
+	d.command("draft.save", object{"key": key, "payload": []any{object{"id": "chip", "label": "Chip"}, "typed"}})
+	d.command("session.queue.add", prompt(id, "one"))
+	quote := store.Quote{SourceID: "m1", Kind: "message", Title: "Answer", EndOffset: 4, Excerpt: "text"}
+	d.command("session.queue.add", object{"sessionId": id, "text": "two", "quotes": []store.Quote{quote}})
+	s.until(store.DraftUpdated)
+	d.concurrently(20, "cancel", "session.cancel", object{"sessionId": id})
+
+	restored := field[struct {
+		Key     string            `json:"key"`
+		Payload []json.RawMessage `json:"payload"`
+	}](t, s.until(store.DraftUpdated))
+	if restored.Key != key || len(restored.Payload) != 4 || string(restored.Payload[0]) != `{"id":"chip","label":"Chip"}` ||
+		string(restored.Payload[1]) != `"typed\n\none\n\n"` || !strings.Contains(string(restored.Payload[2]), `"label":"Answer","quote":{"sourceId":"m1"`) || string(restored.Payload[3]) != `"two"` {
+		t.Errorf("restored = %s", restored.Payload)
+	}
+	if drained := s.until(store.QueueUpdated); string(drained.Payload) != `{"items":[]}` {
+		t.Errorf("queue = %s", drained.Payload)
+	}
+	s.until(store.TurnCompleted)
+	if b := d.connect(0).bootstrap; len(b.Queues) != 0 || len(b.Drafts[key]) == 0 {
+		t.Errorf("queues = %+v, drafts = %+v", b.Queues, b.Drafts)
+	}
+	if got := d.prompts(id); !slices.Equal(got, []string{"wait"}) {
+		t.Errorf("prompts = %q", got)
+	}
+}
+
+func handoffTargets(t *testing.T, journal string) map[string]config.Target {
+	return map[string]config.Target{
+		"example": acptest.Target(t, journal, acptest.LoadUnsupported),
+		"other":   acptest.Target(t, journal, acptest.LoadUnsupported),
+		"missing": {Command: "/workspace/missing-agent"},
+	}
+}
+
+func TestSwitchingTargetsHandsTheConversationOver(t *testing.T) {
+	journal := filepath.Join(t.TempDir(), "journal")
+	d := startDaemon(t, daemonOptions{targets: handoffTargets(t, journal)})
+	d.journal = journal
+	s := d.connect(0)
+	created := d.createSession(s, object{"configOptions": object{"model": "large"}})
+	id := created.ID
+	first := s.ready()
+	d.command("session.prompt", prompt(id, "remember the walrus"))
+	s.until(store.TurnCompleted)
+
+	d.command("session.target.set", object{"sessionId": id, "target": "missing"})
+	d.command("session.prompt", prompt(id, "lost"))
+	s.until(store.TurnFailed)
+	if stored, _ := d.session(id); stored.PendingHandoffFrom != "example" {
+		t.Errorf("an undelivered handoff was dropped: %+v", stored)
+	}
+
+	if status, body := d.ask("target.probe", object{"target": "other"}); status != http.StatusOK {
+		t.Fatalf("probe = %d %s", status, body)
+	}
+	switched := object{"sessionId": id, "target": "other", "configOptions": object{"effort": "high"}, "modeId": "code"}
+	d.concurrently(20, "switch", "session.target.set", switched)
+	if stored, _ := d.session(id); stored.Target != "other" || stored.PendingHandoffFrom != "example" || stored.Status != store.StatusIdle {
+		t.Errorf("stored = %+v", stored)
+	}
+	d.command("session.prompt", prompt(id, "what animal?"))
+	s.untilPrompt("what animal?")
+	s.until(store.TurnCompleted)
+	stored, cfg := d.session(id)
+	if stored.PendingHandoffFrom != "" || stored.ACPSessionID == first.ACPSessionID || stored.ACPSessionID == "" {
+		t.Errorf("stored = %+v", stored)
+	}
+	if values := currentValues(t, cfg); values["model"] != "small" || values["effort"] != "high" || cfg.Modes.CurrentModeID != "code" {
+		t.Errorf("config = %v, %+v", values, cfg.Modes)
+	}
+
+	handoffs := d.history(id, store.HandoffRecorded)
+	last := handoffs[len(handoffs)-1]
+	recorded := field[store.Handoff](t, last)
+	if !last.InHandoff || recorded.FromTarget != "example" || recorded.FromModel != "large" || recorded.ToTarget != "other" || recorded.ToModel != "small" || recorded.Turns != 2 {
+		t.Errorf("handoff = %+v", recorded)
+	}
+	sent := d.sent()
+	briefed := sent[len(sent)-1]
+	for _, wanted := range []string{recorded.Summary, "remember the walrus", "echo: remember the walrus", "chaldea search --session " + id, "what animal?"} {
+		if !strings.Contains(briefed, wanted) {
+			t.Errorf("the agent did not receive %q in %q", wanted, briefed)
+		}
+	}
+	if !slices.Equal(d.prompts(id), []string{"remember the walrus", "lost", "what animal?"}) {
+		t.Errorf("prompts = %q", d.prompts(id))
+	}
+	d.command("session.prompt", prompt(id, "again"))
+	s.until(store.TurnCompleted)
+	if sent := d.sent(); sent[len(sent)-1] != "again" {
+		t.Errorf("the briefing was repeated: %q", sent[len(sent)-1])
+	}
+
+	for name, tt := range map[string]struct {
+		payload object
+		status  int
+	}{
+		"unknown": {object{"sessionId": id, "target": "unknown"}, 400},
+		"same":    {object{"sessionId": id, "target": "other"}, 400},
+	} {
+		if status, _ := d.post(name, "session.target.set", tt.payload); status != tt.status {
+			t.Errorf("%s = %d", name, status)
+		}
+	}
+	d.command("session.prompt", prompt(id, "wait"))
+	s.untilLive(store.AgentMessageChunk)
+	if status, _ := d.post("busy", "session.target.set", object{"sessionId": id, "target": "example"}); status != http.StatusConflict {
+		t.Errorf("running = %d", status)
+	}
+}
+
+func TestClearAndHandoffCommands(t *testing.T) {
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	id := d.createSession(s, object{}).ID
+	opened := s.ready().ACPSessionID
+	d.command("session.prompt", prompt(id, "secret plan"))
+	s.until(store.TurnCompleted)
+
+	d.command("session.prompt", prompt(id, "/handoff  continue\nhere"))
+	s.untilPrompt("continue\nhere")
+	s.until(store.TurnCompleted)
+	explicit, _ := d.session(id)
+	if sent := d.sent(); explicit.ACPSessionID == opened || !strings.Contains(sent[1], "secret plan") || !strings.HasSuffix(sent[1], "\n\ncontinue\nhere") {
+		t.Errorf("handoff kept %q or sent %q", opened, sent)
+	}
+	d.command("session.handoff", object{"sessionId": id})
+	if stored, _ := d.session(id); stored.PendingHandoffFrom != "example" || stored.ACPSessionID != "" {
+		t.Errorf("stored = %+v", stored)
+	}
+
+	d.command("session.prompt", prompt(id, "/clear"))
+	cleared := s.untilMatch(func(event store.Event) bool {
+		return event.Kind == store.SessionUpdated && strings.Contains(string(event.Payload), `"contextReset":true`)
+	})
+	if session := sessionOf(t, cleared); session.ACPSessionID != "" || session.PendingHandoffFrom != "" {
+		t.Errorf("cleared = %+v", session)
+	}
+	d.command("session.prompt", prompt(id, "fresh start"))
+	s.until(store.TurnCompleted)
+	if sent := d.sent(); sent[len(sent)-1] != "fresh start" {
+		t.Errorf("agent received %q", sent[len(sent)-1])
+	}
+	d.command("session.handoff", object{"sessionId": id, "text": "go"})
+	s.until(store.TurnCompleted)
+	if sent := d.sent(); strings.Contains(sent[len(sent)-1], "secret plan") || !strings.Contains(sent[len(sent)-1], "fresh start") {
+		t.Errorf("agent received %q", sent[len(sent)-1])
+	}
+
+	d.command("session.prompt", prompt(id, "wait"))
+	s.untilLive(store.AgentMessageChunk)
+	if status, _ := d.post("busy", "session.clear", object{"sessionId": id}); status != http.StatusConflict {
+		t.Errorf("clear while running = %d", status)
+	}
+	d.command("session.queue.add", prompt(id, "/clear"))
+	d.command("session.steer", prompt(id, "steered"))
+	s.untilPrompt("steered")
+	s.untilMatch(func(event store.Event) bool { return strings.Contains(string(event.Payload), `"cleared":true`) })
+	if stored, _ := d.session(id); stored.Status != store.StatusIdle || len(d.queue(id)) != 0 || slices.Contains(d.prompts(id), "/clear") {
+		t.Errorf("stored = %+v", stored)
+	}
+	d.command("session.clear", object{"sessionId": id})
+}
+
+type requestedQuestion struct {
+	QuestionID string `json:"questionId"`
+	acp.Question
+}
+
+func TestQuestions(t *testing.T) {
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	id := d.createSession(s, object{}).ID
+	d.command("session.prompt", prompt(id, "question"))
+	asked := field[requestedQuestion](t, s.until(store.QuestionRequested))
+	if asked.Header != "Storage" || asked.Text != "Which database?" || len(asked.Options) != 2 || asked.Options[0].Description != "Embedded" || !asked.AllowCustom {
+		t.Errorf("asked = %+v", asked)
+	}
+	if stored, _ := d.session(id); stored.Status != store.StatusInput || !stored.Unread {
+		t.Errorf("stored = %+v", stored)
+	}
+	answer := func(change object) object {
+		payload := object{"sessionId": id, "questionId": asked.QuestionID}
+		for key, value := range change {
+			payload[key] = value
+		}
+		return payload
+	}
+	for _, invalid := range []object{{}, {"selectedIds": []string{"mysql"}}, {"selectedIds": []string{"sqlite", "postgres"}}, {"questionId": "other", "customText": "x"}} {
+		if status, _ := d.post("invalid", "question.respond", answer(invalid)); status != http.StatusBadRequest {
+			t.Errorf("%v = %d", invalid, status)
+		}
+	}
+	if status, _ := d.post("kind", "permission.respond", object{"sessionId": id, "permissionId": asked.QuestionID, "optionId": "sqlite"}); status != http.StatusBadRequest {
+		t.Errorf("answered as a permission = %d", status)
+	}
+	d.concurrently(20, "answer", "question.respond", answer(object{"selectedIds": []string{"sqlite"}, "customText": "WAL"}))
+	resolved := s.until(store.QuestionResolved)
+	if want := `{"outcome":{"outcome":"answered","selectedIds":["sqlite"],"customText":"WAL"},"questionId":"` + asked.QuestionID + `","status":"working"}`; string(resolved.Payload) != want {
+		t.Errorf("resolved = %s", resolved.Payload)
+	}
+	if reply := s.until(store.AgentMessage); !strings.Contains(string(reply.Payload), `\"selectedIds\":[\"sqlite\"]`) {
+		t.Errorf("agent received %s", reply.Payload)
+	}
+	s.until(store.TurnCompleted)
+
+	d.command("session.prompt", prompt(id, "question"))
+	s.until(store.QuestionRequested)
+	d.command("session.cancel", object{"sessionId": id})
+	if resolved := s.until(store.QuestionResolved); !strings.Contains(string(resolved.Payload), `{"outcome":"cancelled"}`) {
+		t.Errorf("resolved = %s", resolved.Payload)
+	}
+	if reply := s.until(store.AgentMessage); !strings.Contains(string(reply.Payload), "cancelled") {
+		t.Errorf("agent received %s", reply.Payload)
+	}
+	s.until(store.TurnCompleted)
+}
+
+func (d *daemon) ask(kind string, payload any) (int, string) {
+	d.t.Helper()
+	body, err := json.Marshal(object{"type": kind, "payload": payload})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	response, err := http.Post(d.url+"/api/queries", "application/json", strings.NewReader(string(body)))
+	if err != nil {
+		d.t.Error(err)
+		return 0, ""
+	}
+	defer response.Body.Close()
+	content, err := io.ReadAll(response.Body)
+	if err != nil {
+		d.t.Error(err)
+	}
+	return response.StatusCode, strings.TrimSpace(string(content))
+}
+
+func TestQuestionAskedOutsideATurnIsRecovered(t *testing.T) {
+	dataDir := t.TempDir()
+	d := startDaemon(t, daemonOptions{dataDir: dataDir})
+	s := d.connect(0)
+	id := d.createSession(s, object{}).ID
+	question := object{"sessionId": id, "question": "Continue?", "options": []object{{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}}, "multiSelect": true}
+	type reply struct {
+		status int
+		body   string
+	}
+	replies := make(chan reply, 1)
+	ask := func() {
+		go func() {
+			status, body := d.ask("question.ask", question)
+			replies <- reply{status, body}
+		}()
+	}
+	ask()
+	asked := field[requestedQuestion](t, s.until(store.QuestionRequested))
+	d.command("question.respond", object{"sessionId": id, "questionId": asked.QuestionID, "selectedIds": []string{"yes", "no"}})
+	if got := <-replies; got.status != 200 || got.body != `{"data":{"outcome":"answered","selectedIds":["yes","no"]}}` {
+		t.Errorf("reply = %+v", got)
+	}
+	s.until(store.QuestionResolved)
+	if stored, _ := d.session(id); stored.Status != store.StatusIdle {
+		t.Errorf("status = %s", stored.Status)
+	}
+
+	if err := d.store.Update(t.Context(), func(tx *store.Tx) error {
+		session, err := tx.Session(id)
+		if err != nil {
+			return err
+		}
+		session.Status = store.StatusInput
+		return errors.Join(tx.SaveSession(session), tx.Append(store.NewEvent{
+			SessionID: id, Kind: store.QuestionRequested, Payload: map[string]string{"questionId": "interrupted"},
+		}))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d.stop()
+	second := startDaemon(t, daemonOptions{dataDir: dataDir})
+	resumed := second.connect(s.last)
+	if resolved := resumed.until(store.QuestionResolved); string(resolved.Payload) != `{"outcome":{"outcome":"cancelled"},"questionId":"interrupted"}` {
+		t.Errorf("resolved = %s", resolved.Payload)
+	}
+	if stored, _ := second.session(id); stored.Status != store.StatusIdle || len(second.history(id, store.TurnFailed)) != 0 {
+		t.Errorf("stored = %+v", stored)
+	}
+}
+
+func TestInterruptedQuestionTurnIsRecovered(t *testing.T) {
+	dataDir := t.TempDir()
+	d := startDaemon(t, daemonOptions{dataDir: dataDir})
+	s := d.connect(0)
+	id := d.createSession(s, object{}).ID
+	d.command("session.prompt", prompt(id, "question"))
+	requested := s.until(store.QuestionRequested)
+	d.command("session.queue.add", prompt(id, "survivor"))
+	d.stop()
+
+	second := startDaemon(t, daemonOptions{dataDir: dataDir})
+	resumed := second.connect(requested.Seq)
+	if resolved := resumed.until(store.QuestionResolved); resolved.TurnID != requested.TurnID {
+		t.Errorf("resolved = %+v", resolved)
+	}
+	resumed.until(store.TurnFailed)
+	if queued := resumed.bootstrap.Queues[id]; !slices.Equal(texts(queued), []string{"survivor"}) {
+		t.Errorf("queue = %+v", queued)
+	}
+}
+
+func TestArtifacts(t *testing.T) {
+	dataDir := t.TempDir()
+	d := startDaemon(t, daemonOptions{dataDir: dataDir})
+	s := d.connect(0)
+	session := d.createSession(s, object{})
+	id := session.ID
+	d.command("session.prompt", prompt(id, "hello"))
+	turnID := s.until(store.TurnCompleted).TurnID
+	notes := filepath.Join(session.Cwd, "notes.md")
+	if err := os.WriteFile(notes, []byte("# Notes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	d.concurrently(20, "widget", "artifact.register", object{"sessionId": id, "kind": "widget", "title": "Latency Widget", "content": "<script>1</script>"})
+	widgetEvent := s.until(store.ArtifactRegistered)
+	widget := field[store.Artifact](t, widgetEvent)
+	if !widgetEvent.InHandoff || widgetEvent.TurnID != turnID || widget.Title != "Latency Widget" {
+		t.Errorf("widget = %+v %s", widgetEvent, widgetEvent.Payload)
+	}
+	if files, err := os.ReadDir(filepath.Join(dataDir, "widgets")); err != nil || len(files) != 1 {
+		t.Errorf("widgets = %v, %v", files, err)
+	}
+	response, err := http.Get(d.url + "/widgets/" + widget.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if content, _ := io.ReadAll(response.Body); string(content) != "<script>1</script>" || response.Header.Get("Content-Security-Policy") != "" {
+		t.Errorf("served %d %q", response.StatusCode, content)
+	}
+
+	d.command("artifact.register", object{"sessionId": id, "turnId": turnID, "kind": "markdown", "title": "notes.md", "path": "notes.md"})
+	markdown := field[store.Artifact](t, s.until(store.ArtifactRegistered))
+	if markdown.Path != notes {
+		t.Errorf("markdown = %+v", markdown)
+	}
+	if err := os.Remove(notes); err != nil {
+		t.Fatal(err)
+	}
+	read := s.result(d.command("artifact.read", object{"sessionId": id, "artifactId": markdown.ID}))
+	if want := fmt.Sprintf(`{"artifactId":%q,"kind":"markdown","title":"notes.md","path":%q,"content":"# Notes"}`, markdown.ID, notes); string(read.Data) != want {
+		t.Errorf("read = %s %s, want %s", read.Data, read.Error, want)
+	}
+	if status, _ := d.ask("artifact.read", object{"sessionId": "other", "artifactId": markdown.ID}); status != http.StatusNotFound {
+		t.Errorf("artifact of another session = %d", status)
+	}
+	for _, invalid := range []object{
+		{"kind": "image", "title": "x", "content": "x"},
+		{"kind": "widget", "content": "x"},
+		{"kind": "widget", "title": "x"},
+		{"kind": "widget", "title": "x", "path": "missing.html"},
+		{"kind": "widget", "title": "x", "path": "."},
+		{"kind": "widget", "title": "x", "content": "x", "turnId": "missing"},
+	} {
+		invalid["sessionId"] = id
+		if status, body := d.post("invalid", "artifact.register", invalid); status != http.StatusBadRequest {
+			t.Errorf("%v = %d %s", invalid, status, body)
+		}
+	}
+	if files, err := os.ReadDir(filepath.Join(dataDir, "widgets")); err != nil || len(files) != 1 {
+		t.Errorf("rejected artifacts left %v, %v", files, err)
+	}
+}
+
+func TestHostsAreAnnouncedAndConstrained(t *testing.T) {
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	if hosts := s.bootstrap.Hosts; len(hosts) != 1 || !hosts[0].Local || hosts[0].ID != "" {
+		t.Errorf("hosts = %+v", hosts)
+	}
+	d.concurrently(20, "save", "host.save", object{"id": "remote-dev", "name": "Remote dev", "address": sshtest.Address})
+	if saved := s.until(store.HostUpdated); saved.InHandoff || field[store.Host](t, saved).Address != sshtest.Address {
+		t.Errorf("saved = %+v %s", saved, saved.Payload)
+	}
+	for _, invalid := range []object{
+		{"id": "", "name": "x", "address": "x"},
+		{"id": "a b", "name": "x", "address": "x"},
+		{"id": "x", "name": " ", "address": "x"},
+		{"id": "x", "name": "x", "address": ""},
+		{"id": "x", "name": "x", "address": "-oProxyCommand=true"},
+		{"id": "x", "name": "x", "address": "a b"},
+		{"id": "x", "name": "x", "address": "x", "scratchDir": "~/scratch"},
+	} {
+		if status, _ := d.post("invalid", "host.save", invalid); status != http.StatusBadRequest {
+			t.Errorf("%v = %d", invalid, status)
+		}
+	}
+	if hosts := d.connect(0).bootstrap.Hosts; len(hosts) != 2 || hosts[1].ID != "remote-dev" {
+		t.Errorf("hosts = %+v", hosts)
+	}
+	if status, _ := d.post("local", "host.remove", object{"id": ""}); status != http.StatusBadRequest {
+		t.Errorf("removing the local host = %d", status)
+	}
+	d.command("host.remove", object{"id": "remote-dev"})
+	if removed := s.until(store.HostRemoved); string(removed.Payload) != `{"id":"remote-dev"}` {
+		t.Errorf("removed = %s", removed.Payload)
+	}
+	if status, _ := d.post("again", "host.remove", object{"id": "remote-dev"}); status != http.StatusBadRequest {
+		t.Errorf("removing twice = %d", status)
+	}
+	if status, body := d.ask("pairing.info", nil); status != 200 || body != `{"data":{"listenUrl":"http://127.0.0.1:0","deviceTokenConfigured":true,"hostName":"workstation"}}` {
+		t.Errorf("pairing = %d %s", status, body)
+	}
+}
+
+func TestRemoteSessions(t *testing.T) {
+	t.Setenv(config.DeviceTokenVariable, "generic-device-token")
+	ssh := sshtest.Install(t)
+	d := startDaemon(t, daemonOptions{ssh: ssh.Binary})
+	s := d.connect(0)
+	d.command("host.save", object{"id": "remote-dev", "name": "Remote dev", "address": sshtest.Address})
+	parent := d.createSession(s, object{"host": "remote-dev"})
+	if parent.Host != "remote-dev" || parent.Cwd != filepath.Join(ssh.Home, ".chaldea/scratch") {
+		t.Fatalf("session = %+v", parent)
+	}
+	s.ready()
+	d.command("session.prompt", prompt(parent.ID, "device token"))
+	if reply := s.until(store.AgentMessage); !strings.Contains(string(reply.Payload), "device token inherited: false") {
+		t.Errorf("agent reported %s", reply.Payload)
+	}
+	s.until(store.TurnCompleted)
+	calls := ssh.Calls()
+	agent := calls[len(calls)-1]
+	if !slices.Equal(agent.Options, []string{"-T", "-o", "BatchMode=yes"}) || !strings.Contains(agent.Command, "CHALDEA_FAKE_ACP=") || strings.Contains(agent.Command, config.DeviceTokenVariable) || agent.Environment[0] != "token=" {
+		t.Errorf("agent call = %+v", agent)
+	}
+
+	d.command("session.prompt", prompt(parent.ID, "/handoff carry on"))
+	recorded := field[store.Handoff](t, s.until(store.HandoffRecorded))
+	s.until(store.TurnCompleted)
+	if strings.Contains(recorded.Summary, "chaldea search") || !strings.Contains(recorded.Summary, "device token") {
+		t.Errorf("remote briefing = %s", recorded.Summary)
+	}
+
+	child := d.createSession(s, object{"target": "", "kind": "subagent", "parentId": parent.ID})
+	if child.Host != parent.Host || child.Cwd != parent.Cwd || child.Target != "example" {
+		t.Errorf("child = %+v", child)
+	}
+	if status, _ := d.post("unknown", "session.create", object{"target": "example", "host": "unknown"}); status != http.StatusBadRequest {
+		t.Errorf("unknown host = %d", status)
+	}
+}
+
+func TestChildSessionsInheritTheWorkspace(t *testing.T) {
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	parent := d.createSession(s, object{"additionalDirectories": []string{"/workspace/shared"}})
+	if err := d.store.Update(t.Context(), func(tx *store.Tx) error {
+		_, err := tx.CreateSession(store.Session{
+			ID: "branched", Kind: store.KindMain, Target: "example", Cwd: t.TempDir(), Branch: "feature/x", AdditionalDirectories: parent.AdditionalDirectories,
+			Status: store.StatusIdle, Lifecycle: store.LifecycleActive, Config: json.RawMessage(`{}`),
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	branched, _ := d.session("branched")
+	child := d.createSession(s, object{"kind": "side", "parentId": "branched", "sessionId": "child-1"})
+	if child.ID != "child-1" || child.Cwd != branched.Cwd || child.Branch != "feature/x" || !slices.Equal(child.AdditionalDirectories, []string{"/workspace/shared"}) {
+		t.Errorf("child = %+v", child)
+	}
+	if narrowed := d.createSession(s, object{"kind": "side", "parentId": "branched", "additionalDirectories": []string{}}); len(narrowed.AdditionalDirectories) != 0 {
+		t.Errorf("narrowed = %+v", narrowed)
+	}
+	for name, invalid := range map[string]object{
+		"taken":     {"target": "example", "sessionId": "child-1"},
+		"malformed": {"target": "example", "sessionId": "../x"},
+	} {
+		if status, _ := d.post(name, "session.create", invalid); status != http.StatusBadRequest {
+			t.Errorf("%s id = %d", name, status)
+		}
+	}
+}
+
+func TestRemoteProbesDoNotReplaceLocalOnes(t *testing.T) {
+	ssh := sshtest.Install(t)
+	dataDir := t.TempDir()
+	targets := map[string]config.Target{"example": {Command: "agent"}}
+	local := filepath.Join(t.TempDir(), "bin")
+	remote := filepath.Join(ssh.Home, "bin")
+	fake := acptest.Target(t, "", acptest.LoadUnsupported)
+	for directory, model := range map[string]string{local: "small", remote: "large"} {
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		script := "#!/bin/sh\n"
+		for name, value := range fake.Env {
+			script += fmt.Sprintf("export %s='%s'\n", name, value)
+		}
+		script += fmt.Sprintf("export %s=%s\nexec '%s'\n", acptest.ModelEnv, model, fake.Command)
+		if err := os.WriteFile(filepath.Join(directory, "agent"), []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	targets["example"] = config.Target{Command: "sh", Args: []string{"-c", `if [ -n "$REMOTE" ]; then exec "$HOME/bin/agent"; else exec "$0"; fi`, filepath.Join(local, "agent")}}
+
+	d := startDaemon(t, daemonOptions{dataDir: dataDir, ssh: ssh.Binary, targets: targets})
+	s := d.connect(0)
+	d.command("host.save", object{"id": "remote-dev", "name": "Remote dev", "address": sshtest.Address})
+	probe := func(d *daemon, host string) (acp.TargetInfo, map[string]any) {
+		t.Helper()
+		status, body := d.ask("target.probe", object{"host": host, "target": "example"})
+		var answer struct {
+			Data acp.TargetInfo `json:"data"`
+		}
+		if err := json.Unmarshal([]byte(body), &answer); err != nil || status != 200 {
+			t.Fatalf("probe = %d %s", status, body)
+		}
+		return answer.Data, currentValues(t, acp.SessionConfig{ConfigOptions: answer.Data.ConfigOptions})
+	}
+	for range 2 {
+		for host, model := range map[string]string{"": "small", "remote-dev": "large"} {
+			if info, values := probe(d, host); info.Host != host || values["model"] != model {
+				t.Errorf("host %q = %+v", host, info)
+			}
+		}
+	}
+	if targets := d.connect(0).bootstrap.Targets; len(targets) != 1 || targets[0].Host != "" || currentValues(t, acp.SessionConfig{ConfigOptions: targets[0].ConfigOptions})["model"] != "small" {
+		t.Errorf("targets = %+v", targets)
+	}
+	probes := len(ssh.Calls())
+	d.stop()
+
+	second := startDaemon(t, daemonOptions{dataDir: dataDir, ssh: ssh.Binary, targets: targets})
+	if _, values := probe(second, "remote-dev"); values["model"] != "large" || len(ssh.Calls()) != probes {
+		t.Errorf("the remote projection was not restored: %v after %d calls", values, len(ssh.Calls())-probes)
+	}
+	second.command("host.save", object{"id": "remote-dev", "name": "Renamed", "address": sshtest.Address})
+	if probe(second, "remote-dev"); len(ssh.Calls()) != probes {
+		t.Error("renaming a host discarded its projections")
+	}
+	second.command("host.save", object{"id": "remote-dev", "name": "Moved", "address": "moved.example.test"})
+	if probe(second, "remote-dev"); len(ssh.Calls()) == probes {
+		t.Error("a moved host kept its projections")
+	}
+	s.socket.CloseNow()
+}
+
+const exitFrame = "\x00exit"
+
+type terminalClient struct {
+	t      *testing.T
+	socket *websocket.Conn
+	seen   string
+	exit   *int
+}
+
+func (d *daemon) attach(id string) *terminalClient {
+	d.t.Helper()
+	socket, _, err := websocket.Dial(d.t.Context(), d.url+"/ws/pty?terminal="+id, nil)
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	d.t.Cleanup(func() { socket.CloseNow() })
+	return &terminalClient{t: d.t, socket: socket}
+}
+
+func (c *terminalClient) until(marker string) string {
+	c.t.Helper()
+	ctx, cancel := context.WithTimeout(c.t.Context(), waitTimeout)
+	defer cancel()
+	for {
+		if before, after, found := strings.Cut(c.seen, marker); found {
+			c.seen = after
+			return before
+		}
+		kind, content, err := c.socket.Read(ctx)
+		if err != nil {
+			c.t.Fatalf("%q did not appear in %q: %v", marker, c.seen, err)
+		}
+		if kind == websocket.MessageBinary {
+			c.seen += string(content)
+			continue
+		}
+		var control terminalControl
+		if err := json.Unmarshal(content, &control); err != nil || control.Type != "exit" {
+			c.t.Fatalf("control = %s", content)
+		}
+		c.exit = control.ExitCode
+		if marker == exitFrame {
+			return c.seen
+		}
+	}
+}
+
+func (c *terminalClient) send(kind websocket.MessageType, content string) {
+	c.t.Helper()
+	if err := c.socket.Write(c.t.Context(), kind, []byte(content)); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+func (s *stream) terminal(kind store.Kind) pty.Info {
+	s.t.Helper()
+	return field[struct {
+		Terminal pty.Info `json:"terminal"`
+	}](s.t, s.until(kind)).Terminal
+}
+
+func TestTerminalsOutliveTheirClients(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("PS1", "$ ")
+	t.Setenv(config.DeviceTokenVariable, "generic-device-token")
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	session := d.createSession(s, object{})
+	d.concurrently(20, "open", "terminal.create", object{"sessionId": session.ID, "cols": 90, "rows": 30})
+	opened := s.terminal(store.TerminalCreated)
+	if opened.Title != "sh · scratch" || opened.Cols != 90 || !opened.Running || len(d.connect(0).bootstrap.Terminals) != 1 {
+		t.Errorf("opened = %+v", opened)
+	}
+	first := d.attach(opened.ID)
+	first.send(websocket.MessageText, `{"type":"resize","cols":0,"rows":0}`)
+	first.send(websocket.MessageText, `{"type":"resize","cols":120,"rows":36}`)
+	first.send(websocket.MessageText, `not json`)
+	first.send(websocket.MessageBinary, "printf '<%s|%s|%s|%s|%s>\\n' \"$PWD\" \"$TERM\" \"$COLORTERM\" \"$CHALDEA_SESSION_ID\" \"${CHALDEA_DEVICE_TOKEN-unset}\"; stty size; echo re-$((40+2))\n")
+	if output := first.until("re-42"); !strings.Contains(output, fmt.Sprintf("<%s|xterm-256color|truecolor|%s|unset>", session.Cwd, session.ID)) || !strings.Contains(output, "36 120") {
+		t.Errorf("output = %q", output)
+	}
+	first.socket.CloseNow()
+
+	second := d.attach(opened.ID)
+	second.until("re-42")
+	second.send(websocket.MessageBinary, "echo live-$((1+1)); exit 3\n")
+	second.until("live-2")
+	second.until(exitFrame)
+	if second.exit == nil || *second.exit != 3 {
+		t.Errorf("exit = %v", second.exit)
+	}
+	if exited := s.terminal(store.TerminalUpdated); exited.Running || *exited.ExitCode != 3 {
+		t.Errorf("exited = %+v", exited)
+	}
+	late := d.attach(opened.ID)
+	if replayed := late.until(exitFrame); !strings.Contains(replayed, "live-2") {
+		t.Errorf("replayed = %q", replayed)
+	}
+	d.concurrently(20, "close", "terminal.close", object{"terminalId": opened.ID})
+	if closed := s.until(store.TerminalClosed); closed.InHandoff || !strings.Contains(string(closed.Payload), opened.ID) {
+		t.Errorf("closed = %s", closed.Payload)
+	}
+	response, err := http.Get(d.url + "/ws/pty?terminal=" + opened.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if response.StatusCode != http.StatusNotFound {
+		t.Errorf("closed terminal = %d", response.StatusCode)
+	}
+	if status, _ := d.post("again", "terminal.close", object{"terminalId": opened.ID}); status != http.StatusNotFound {
+		t.Errorf("closing twice = %d", status)
+	}
+	if transcript := s.result(d.command("session.transcript", object{"sessionId": session.ID})); strings.Contains(string(transcript.Data), "terminal/") {
+		t.Errorf("transcript = %s", transcript.Data)
+	}
+}
+
+func TestArchivingClosesTerminals(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	id := d.createSession(s, object{}).ID
+	for _, title := range []string{"build", "logs"} {
+		d.command("terminal.create", object{"sessionId": id, "title": title})
+		if opened := s.terminal(store.TerminalCreated); opened.Title != title || opened.Cols != 80 || opened.Rows != 24 {
+			t.Errorf("opened = %+v", opened)
+		}
+	}
+	if status, body := d.ask("terminal.list", object{"sessionId": id}); status != 200 || strings.Count(body, `"running":true`) != 2 {
+		t.Errorf("list = %d %s", status, body)
+	}
+	d.command("session.lifecycle.set", object{"sessionId": id, "lifecycle": "archived"})
+	s.until(store.TerminalClosed)
+	s.until(store.TerminalClosed)
+	if status, body := d.ask("terminal.list", object{}); status != 200 || body != `{"data":{"terminals":[]}}` {
+		t.Errorf("list = %d %s", status, body)
+	}
+	if status, _ := d.post("archived", "terminal.create", object{"sessionId": id}); status != http.StatusBadRequest {
+		t.Errorf("terminal of an archived session = %d", status)
+	}
+}
+
+func TestRemoteTerminal(t *testing.T) {
+	t.Setenv(config.DeviceTokenVariable, "generic-device-token")
+	ssh := sshtest.Install(t)
+	d := startDaemon(t, daemonOptions{ssh: ssh.Binary})
+	s := d.connect(0)
+	d.command("host.save", object{"id": "remote-dev", "name": "Remote dev", "address": sshtest.Address})
+	session := d.createSession(s, object{"host": "remote-dev"})
+	d.command("terminal.create", object{"sessionId": session.ID})
+	opened := s.terminal(store.TerminalCreated)
+	if opened.Title != "ssh · Remote dev" {
+		t.Errorf("title = %q", opened.Title)
+	}
+	terminal := d.attach(opened.ID)
+	terminal.send(websocket.MessageBinary, "echo \"<$PWD|$TERM|$REMOTE|${CHALDEA_DEVICE_TOKEN-unset}>\"; tty; echo re-$((40+2))\n")
+	if output := terminal.until("re-42"); !strings.Contains(output, "<"+session.Cwd+"|xterm-256color|1|unset>") || !strings.Contains(output, "/dev/") {
+		t.Errorf("output = %q", output)
+	}
+	var shell sshtest.Call
+	for _, call := range ssh.Calls() {
+		if slices.Equal(call.Options, []string{"-tt"}) {
+			shell = call
+		}
+	}
+	if !strings.HasSuffix(shell.Command, `exec "${SHELL:-/bin/sh}" -l`) || shell.Environment[0] != "token=" {
+		t.Errorf("shell call = %+v", shell)
+	}
+}

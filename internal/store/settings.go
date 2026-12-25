@@ -9,7 +9,9 @@ import (
 
 type Snapshot struct {
 	Seq         int64                      `json:"seq"`
+	Hosts       []Host                     `json:"hosts"`
 	Sessions    []Session                  `json:"sessions"`
+	Queues      map[string][]QueueItem     `json:"queues"`
 	Drafts      map[string]json.RawMessage `json:"drafts"`
 	Preferences map[string]json.RawMessage `json:"preferences"`
 }
@@ -20,6 +22,15 @@ func (t *Tx) SaveDraft(key string, payload json.RawMessage) error {
 		ON CONFLICT (key) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at`,
 		key, string(payload), t.now)
 	return err
+}
+
+func (t *Tx) Draft(key string) (json.RawMessage, error) {
+	var raw string
+	err := t.tx.QueryRowContext(t.ctx, `SELECT payload_json FROM drafts WHERE key = ?`, key).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return json.RawMessage(raw), err
 }
 
 func (t *Tx) DeleteDraft(key string) error {
@@ -56,6 +67,12 @@ func (s *Store) Snapshot(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	if snapshot.Sessions, err = listSessions(ctx, tx); err != nil {
+		return Snapshot{}, err
+	}
+	if snapshot.Hosts, err = listHosts(ctx, tx); err != nil {
+		return Snapshot{}, err
+	}
+	if snapshot.Queues, err = listQueues(ctx, tx); err != nil {
 		return Snapshot{}, err
 	}
 	if snapshot.Drafts, err = keyedJSON(ctx, tx, `SELECT key, payload_json FROM drafts`); err != nil {

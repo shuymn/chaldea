@@ -40,7 +40,7 @@ func Open(ctx context.Context, dataDir string, observer CommitObserver) (*Store,
 		return nil, err
 	}
 	writer.SetMaxOpenConns(1)
-	if _, err := writer.ExecContext(ctx, schema); err != nil {
+	if err := initialize(ctx, writer); err != nil {
 		return nil, errors.Join(fmt.Errorf("initialize %s: %w", fileName, err), writer.Close())
 	}
 	reader, err := openPool(path, "_pragma", "query_only(ON)")

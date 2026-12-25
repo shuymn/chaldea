@@ -20,7 +20,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   unread INTEGER NOT NULL CHECK (unread IN (0, 1)),
   config_json TEXT NOT NULL CHECK (json_valid(config_json)),
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  pending_handoff_from TEXT NOT NULL DEFAULT '',
+  pending_handoff_model TEXT NOT NULL DEFAULT ''
 ) STRICT;
 
 CREATE TRIGGER IF NOT EXISTS sessions_cwd_immutable BEFORE UPDATE OF cwd ON sessions
@@ -64,10 +66,30 @@ CREATE TABLE IF NOT EXISTS preferences (
   updated_at TEXT NOT NULL
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS hosts (
+  id TEXT PRIMARY KEY CHECK (id <> ''),
+  name TEXT NOT NULL CHECK (name <> ''),
+  address TEXT NOT NULL CHECK (address <> '' AND address NOT LIKE '-%'),
+  scratch_dir TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS queue_items (
+  id TEXT PRIMARY KEY CHECK (id <> ''),
+  session_id TEXT NOT NULL REFERENCES sessions (id),
+  position INTEGER NOT NULL CHECK (position >= 0),
+  text TEXT NOT NULL,
+  quotes_json TEXT NOT NULL CHECK (json_type(quotes_json) = 'array'),
+  created_at TEXT NOT NULL,
+  UNIQUE (session_id, position)
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS target_projections (
+  host TEXT NOT NULL DEFAULT '',
   target TEXT NOT NULL,
   selections_key TEXT NOT NULL,
   projection_json TEXT NOT NULL CHECK (json_valid(projection_json)),
   updated_at TEXT NOT NULL,
-  PRIMARY KEY (target, selections_key)
+  PRIMARY KEY (host, target, selections_key)
 ) STRICT;
