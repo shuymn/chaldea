@@ -116,13 +116,18 @@ function useStickToEnd(
       return;
     }
     let pinned = true;
+    let position = scroller.scrollTop;
     const follow = () => {
       if (pinned) {
         scroller.scrollTo({ top: scroller.scrollHeight, behavior: "instant" });
+        position = scroller.scrollTop;
       }
     };
     const track = () => {
-      pinned = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop < pinnedDistance;
+      const { scrollHeight, clientHeight, scrollTop } = scroller;
+      const retreated = scrollTop < position;
+      pinned = scrollHeight - clientHeight - scrollTop < pinnedDistance || (pinned && !retreated);
+      position = scrollTop;
     };
     const observer = new ResizeObserver(follow);
     observer.observe(column);

@@ -449,6 +449,32 @@ test("collapses the sidebar without moving the band", async ({ daemon, page }) =
   await saved;
 });
 
+test("follows a growing conversation until the reader scrolls up", async ({ daemon, page }) => {
+  await page.setViewportSize({ width: 1440, height: 480 });
+  await page.goto(daemon.url);
+  await startSession(page, "tour");
+  const viewport = page.locator(".conversation-viewport");
+  const remaining = () =>
+    viewport.evaluate(
+      ({ scrollHeight, clientHeight, scrollTop }) => scrollHeight - clientHeight - scrollTop,
+    );
+  const send = async (text: string) => {
+    await prompt(page).fill(text);
+    await prompt(page).press("Enter");
+    await expect(page.getByRole("log")).toContainText(`echo: ${text}`);
+  };
+  await expect(page.locator(".assistant-message .message-footer")).toHaveCount(1);
+  await send("followed");
+  await expect.poll(remaining).toBeLessThanOrEqual(1);
+  await expect(page.getByText("echo: followed")).toBeInViewport();
+
+  await viewport.hover();
+  await page.mouse.wheel(0, -1000);
+  await expect.poll(() => viewport.evaluate(({ scrollTop }) => scrollTop)).toBe(0);
+  await send("detached");
+  expect(await viewport.evaluate(({ scrollTop }) => scrollTop)).toBe(0);
+});
+
 test("resumes the stream from the last event after a disconnect", async ({ daemon, page }) => {
   const sockets: { url: string; close: () => Promise<void> }[] = [];
   await page.routeWebSocket(/\/ws\?since=/, (socket) => {
