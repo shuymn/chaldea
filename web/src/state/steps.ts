@@ -255,11 +255,9 @@ const ellipsize = (text: string): string =>
     .trimEnd()} …`;
 const clip = (text: string): string => ([...text].length > targetLimit ? ellipsize(text) : text);
 
-function commandTarget(command: string, summary: string): string {
-  if (!command.includes("\n") && command.length <= commandLimit) {
-    return command;
-  }
-  return summary ? clip(summary) : ellipsize(firstLine(command).replace(heredocMarker, ""));
+function commandTarget(command: string): string {
+  const line = firstLine(command).replace(heredocMarker, "");
+  return !command.includes("\n") && [...line].length <= commandLimit ? line : ellipsize(line);
 }
 
 function actionOf(step: ToolStep, diffs: DiffContent[]): StepAction {
@@ -486,7 +484,7 @@ export function presentStep(
       case "edit":
         return displayPath(diffs[0]?.path ?? step.locations[0]?.path ?? strippedTitle(step), cwd);
       default:
-        return command === "" ? clip(summary || "command") : commandTarget(command, summary);
+        return command === "" ? clip(summary || "command") : commandTarget(command);
     }
   };
   const failed = step.status === "failed";

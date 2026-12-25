@@ -7,7 +7,7 @@ const hour = 60 * minute;
 const day = 24 * hour;
 
 export function formatDuration(milliseconds: number): string {
-  const seconds = milliseconds / 1000;
+  const seconds = Math.max(0.1, milliseconds / 1000);
   if (seconds < 9.95) {
     return `${seconds.toFixed(1)}s`;
   }

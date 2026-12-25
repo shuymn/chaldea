@@ -132,32 +132,32 @@
 
 .turn-notice {
   display: flex;
-  gap: var(--space-8);
-  padding: 8px 12px;
-  border: 1px solid var(--border-secondary);
+  align-items: flex-start;
+  gap: var(--space-6);
+  padding: 6px 10px;
   border-radius: var(--radius-small);
   background: var(--bg-surface);
-  color: var(--text-warning);
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
+  line-height: 1.4;
 
   &[data-severity="error"] {
     color: var(--text-negative);
   }
 
   svg {
-    margin-block-start: 3px;
+    margin-block-start: 2px;
   }
 }
 
 .turn-notice-text {
   min-inline-size: 0;
-  color: var(--text-primary);
   overflow-wrap: anywhere;
   user-select: text;
 }
 
 .turn-notice-description {
-  color: var(--text-secondary);
-  font-size: var(--type-tertiary);
+  color: var(--text-receded);
 }
 
 .fold {

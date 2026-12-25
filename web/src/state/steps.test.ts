@@ -80,11 +80,11 @@ describe("recorded traces", () => {
     });
   });
 
-  test("antigravity steps use the summary and the nested output", () => {
+  test("antigravity steps keep the command line in monospace and preserve nested output", () => {
     expect(traceViews("antigravity-tools-and-approval")).toMatchObject([
       {
         verb: "Ran",
-        target: "Run Go unit tests and vet",
+        target: "go test ./internal/... …",
         exitCode: 0,
         detail: {
           fullCommand: "go test ./internal/...\ngo vet ./...",
@@ -137,14 +137,18 @@ describe("commands", () => {
     expect(unwrapShellCommand(command)).toBe(inner);
   });
 
-  test("long commands prefer a summary and always stay on one line", () => {
+  test("long commands stay on one line as monospace commands and fall back to summary only when empty", () => {
     const command = `echo ${"x".repeat(200)}`;
-    const long = view(tool({ kind: "execute", rawInput: { command } }));
+    const long = view(tool({ kind: "execute", rawInput: { command, description: "Print x" } }));
     expect(long.target).toMatch(/^echo x+ …$/);
     expect(long.target.length).toBeLessThanOrEqual(120);
     expect(long.detail.fullCommand).toBe(command);
-    const described = tool({ kind: "execute", rawInput: { command, description: "Print x" } });
-    expect(view(described).target).toBe("Print x");
+    const summaryOnly = tool({
+      kind: "execute",
+      title: "Terminal",
+      rawInput: { description: "Print x" },
+    });
+    expect(view(summaryOnly).target).toBe("Print x");
   });
 
   test("a placeholder title never becomes the command", () => {

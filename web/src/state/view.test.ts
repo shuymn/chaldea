@@ -20,7 +20,7 @@ describe("fold summary", () => {
       { durationMs: 72_000, tools: { read: 0, edit: 0, execute: 0, other: 3 } },
       "Used 3 tools · 1m 12s",
     ],
-    [{}, "Worked for 0.0s"],
+    [{}, "Worked for 0.1s"],
     [{ durationMs: 1400, stopReason: "end_turn" }, "Worked for 1.4s"],
     [{ durationMs: 1400, stopReason: "cancelled" }, "Stopped · 1.4s"],
     [

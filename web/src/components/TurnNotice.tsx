@@ -1,15 +1,17 @@
-import { TriangleAlert } from "lucide-react";
+import { Info } from "lucide-react";
 
 import type { NoticeSegment } from "../state/transcript";
 
 export function TurnNotice({ notice }: { notice: NoticeSegment }) {
   return (
     <div className="turn-notice" role="note" data-severity={notice.severity}>
-      <TriangleAlert size={14} aria-hidden />
-      <div className="turn-notice-text">
-        <p>{notice.title}</p>
-        {notice.description && <p className="turn-notice-description">{notice.description}</p>}
-      </div>
+      <Info size={12} aria-hidden />
+      <p className="turn-notice-text">
+        <span>{notice.title}</span>
+        {notice.description && (
+          <span className="turn-notice-description"> — {notice.description}</span>
+        )}
+      </p>
     </div>
   );
 }

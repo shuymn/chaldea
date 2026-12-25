@@ -111,12 +111,14 @@ test("keeps a codex turn in order and quotes only its answer", async ({ daemon, 
   );
   const notice = page.getByRole("note");
   await expect(notice).toContainText("Under-development features enabled");
+  await expect(notice).not.toHaveCSS("color", "rgb(214, 162, 47)");
   await expect(page.locator(".answer", { hasText: "Under-development" })).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText("Connected to local sandbox");
 
   for (const fold of await page.locator(".fold-trigger").all()) {
     await fold.click();
   }
+  await page.mouse.move(0, 0);
   await expectSingleLineSteps(page, 3);
   await expect(page.locator(".step-exit")).toHaveText("exit 1");
   await expect(page.locator(".step-exit")).toHaveCSS("color", negative);
@@ -155,6 +157,7 @@ test("answers an antigravity approval above the composer", async ({ daemon, page
   expect(positions.map(({ x }) => x)).toEqual(
     positions.map(({ x }) => x).toSorted((a, b) => a - b),
   );
+  await expect(page.locator(".fold")).toContainText("Running go test ./internal/... …");
   const dock = await box(approval);
   const surface = await box(composer(page));
   expect(dock).toMatchObject({ x: surface.x, width: surface.width });
@@ -169,7 +172,7 @@ test("answers an antigravity approval above the composer", async ({ daemon, page
   await expect(approval).toHaveCount(0);
   await expect(page.getByRole("log")).toContainText("テストと vet はすべて成功しました。");
   await expect(footer(page)).toHaveCount(1);
-  await expect(page.locator(".fold")).toContainText("Ran Run Go unit tests and vet · ");
+  await expect(page.locator(".fold")).toContainText("Ran go test ./internal/... … · ");
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(problems).toEqual([]);
 });
