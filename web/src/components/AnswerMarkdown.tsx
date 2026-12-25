@@ -8,6 +8,9 @@ import {
 import { Heading } from "@earendil-works/elanor-react";
 import { memo } from "react";
 
+import type { CiteOrigin } from "../cite/citations";
+import { useCiteSource } from "../cite/context";
+
 function ChatHeading({ depth, align, children }: MarkdownHeadingProps) {
   return (
     <Heading
@@ -33,11 +36,14 @@ function AnswerBlocks({ text, writing }: AnswerMarkdownProps) {
   ));
 }
 
-export const AnswerMarkdown = memo(function AnswerMarkdown(props: AnswerMarkdownProps) {
+export const AnswerMarkdown = memo(function AnswerMarkdown(
+  props: AnswerMarkdownProps & { origin: CiteOrigin },
+) {
+  const source = useCiteSource(props.origin);
   return (
-    <div className="answer">
+    <div className="answer" {...source}>
       <MarkdownRoot components={components}>
-        <AnswerBlocks {...props} />
+        <AnswerBlocks text={props.text} writing={props.writing} />
       </MarkdownRoot>
     </div>
   );

@@ -156,7 +156,35 @@
   background: var(--fill-secondary);
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+
+.user-text,
+.message-quote-comment {
   white-space: pre-wrap;
+}
+
+.message-quote {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  inline-size: 100%;
+  padding: 6px 8px;
+  background: var(--bg-surface);
+
+  & + :is(&, .user-text) {
+    margin-block-start: var(--space-8);
+  }
+}
+
+.quote-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
+  line-height: 16px;
 }
 
 .message-footer {

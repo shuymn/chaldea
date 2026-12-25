@@ -9,7 +9,7 @@ import type {
   Terminal,
   TranscriptPage,
 } from "./protocol";
-import { finalText } from "./transcript";
+import { finalMessage } from "./transcript";
 import {
   applyBootstrap,
   applyEarlier,
@@ -257,7 +257,7 @@ describe("bootstrap boundary", () => {
     const unsaved = { drafts: new Set(["a"]), preferences: new Set<string>() };
     const next = applyBootstrap(typing, bootstrap({ seq: 9, drafts: { b: "remote" } }), unsaved);
     expect(next.drafts).toEqual({ a: "local", b: "remote" });
-    expect(finalText(next.transcripts.s1!.turns.t1!)).toBe("kept");
+    expect(finalMessage(next.transcripts.s1!.turns.t1!)?.text).toBe("kept");
     expect(next.lastSeq).toBe(2);
   });
 
@@ -295,7 +295,7 @@ describe("transcript", () => {
       },
       { type: "message", text: "Done" },
     ]);
-    expect(finalText(turn)).toBe("Done");
+    expect(finalMessage(turn)?.text).toBe("Done");
   });
 
   test("ignores chunks without text", () => {

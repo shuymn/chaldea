@@ -1,7 +1,10 @@
 import { useEffect, useMemo } from "react";
 
+import { Citations } from "./cite/citations";
+import { CitationsContext } from "./cite/context";
 import { useDaemon, useDaemonState } from "./client/context";
 import { openSession, useRoute } from "./client/route";
+import { CitationLayer } from "./components/CitationLayer";
 import { useSidebarCollapsed } from "./components/preferences";
 import { Sidebar, toggleSidebar } from "./components/Sidebar";
 import { Workbench } from "./components/Workbench";
@@ -12,6 +15,7 @@ function Shell({ sessionId }: { sessionId: string | null }) {
   const daemon = useDaemon();
   const collapsed = useSidebarCollapsed();
   const controller = useMemo(() => new WorkbenchController(daemon, sessionId), [daemon, sessionId]);
+  const citations = useMemo(() => new Citations(controller), [controller]);
   useEffect(() => {
     const commands = {
       "toggle-sidebar": () => toggleSidebar(daemon),
@@ -23,18 +27,22 @@ function Shell({ sessionId }: { sessionId: string | null }) {
   }, [daemon, controller]);
   return (
     <WorkbenchContext value={controller}>
-      <div className="shell">
-        <Sidebar
-          selected={sessionId}
-          collapsed={collapsed}
-          onNewSession={() => {
-            new WorkbenchController(daemon, null).open({ kind: "chat", sessionId: null });
-            openSession(null);
-          }}
-          onOpenSettings={controller.openSettings}
-        />
-        <Workbench controller={controller} sidebarCollapsed={collapsed} />
-      </div>
+      <CitationsContext value={citations}>
+        {" "}
+        <div className="shell">
+          <Sidebar
+            selected={sessionId}
+            collapsed={collapsed}
+            onNewSession={() => {
+              new WorkbenchController(daemon, null).open({ kind: "chat", sessionId: null });
+              openSession(null);
+            }}
+            onOpenSettings={controller.openSettings}
+          />
+          <Workbench controller={controller} sidebarCollapsed={collapsed} />
+        </div>
+        <CitationLayer />
+      </CitationsContext>
     </WorkbenchContext>
   );
 }

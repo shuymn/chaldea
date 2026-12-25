@@ -6,10 +6,11 @@ import { useRef, useState, type ReactNode } from "react";
 import { useDaemon, useDaemonState } from "../client/context";
 import { openSession, parseRoute } from "../client/route";
 import { useQuery } from "../client/useQuery";
-import type { Repository } from "../state/protocol";
+import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
+import type { QuoteChip, Repository } from "../state/protocol";
 import { baseName } from "../state/sessions";
 import { AgentConfig } from "./AgentConfig";
-import { ComposerSurface, type Message } from "./ComposerSurface";
+import { ComposerSurface } from "./ComposerSurface";
 import { GhostSelect } from "./GhostSelect";
 import {
   lastAgentPreference,
@@ -186,9 +187,13 @@ export function NewSession({ focused }: { focused: boolean }) {
   const hosts = useDaemonState((state) => state.hosts);
   const defaultHost = useDefaultHost();
   const [submitting, setSubmitting] = useState(false);
-  const composer = useRef<ComposerActions>(null);
+  const composer = useRef<ComposerActions<QuoteChip>>(null);
 
-  const restored: Draft = { ...emptyDraft, ...stored };
+  const restored: Draft = {
+    ...emptyDraft,
+    ...stored,
+    message: readMessage(stored?.message),
+  };
   const draft = restored.repository === "" ? { ...restored, ...noProject } : restored;
   const host = hosts.find(({ id }) => id === draft.host)?.id ?? defaultHost;
   const defaultAgent = useDefaultAgent(host);
@@ -197,7 +202,7 @@ export function NewSession({ focused }: { focused: boolean }) {
 
   const change = (changes: Partial<Draft>) => daemon.saveDraft(draftKey, { ...draft, ...changes });
 
-  const submit = async (text: string) => {
+  const submit = async (message: Message) => {
     if (agent.target === "") {
       daemon.report(new Error("No agent is configured"));
       return;
@@ -220,8 +225,9 @@ export function NewSession({ focused }: { focused: boolean }) {
       if (parseRoute(window.location.hash) === null) {
         openSession(session.id);
       }
-      if (!(await daemon.attempt("session.prompt", { sessionId: session.id, text }))) {
-        daemon.saveDraft(`session:${session.id}`, [text]);
+      const prompt = { sessionId: session.id, ...promptOf(message) };
+      if (!(await daemon.attempt("session.prompt", prompt))) {
+        daemon.saveDraft(sessionDraftKey(session.id), message);
       }
     } catch (error) {
       daemon.report(error);
@@ -243,7 +249,7 @@ export function NewSession({ focused }: { focused: boolean }) {
           disabled={submitting}
           actionsRef={composer}
           onChange={(message) => change({ message })}
-          onSubmit={(text) => void submit(text)}
+          onSubmit={(message) => void submit(message)}
           controls={
             <AgentConfig
               side="bottom"

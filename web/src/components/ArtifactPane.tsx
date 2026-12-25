@@ -1,5 +1,7 @@
-import type { SyntheticEvent } from "react";
+import { useEffect, useMemo, useState, type SyntheticEvent } from "react";
 
+import { useCitations, useCiteSource } from "../cite/context";
+import { adoptCiteStyle } from "../cite/highlight";
 import { useQuery } from "../client/useQuery";
 import type { PaneProps, SurfaceProps } from "../host/panes";
 import { trackWindowFocus } from "../host/window-focus";
@@ -7,21 +9,44 @@ import type { TabOf } from "../state/workbench";
 import { AnswerMarkdown } from "./AnswerMarkdown";
 import { ScrollPane } from "./ScrollPane";
 
-function trackFrameFocus({ currentTarget }: SyntheticEvent<HTMLIFrameElement>): void {
-  if (currentTarget.contentWindow) {
-    trackWindowFocus(currentTarget.contentWindow);
-  }
-}
-
 export function CanvasSurface({ tab }: SurfaceProps<TabOf<"canvas">>) {
+  const { artifactId: sourceId, title, sessionId } = tab;
+  const citations = useCitations();
+  const { ref: register, ...attributes } = useCiteSource({
+    sourceId,
+    kind: "widget",
+    title,
+    sessionId,
+  });
+  const [body, setBody] = useState<HTMLElement | null>(null);
+
+  useEffect(() => (body ? citations.watch(body.ownerDocument) : undefined), [citations, body]);
+  useEffect(() => {
+    const unregister = register(body);
+    return () => {
+      if (typeof unregister === "function") {
+        unregister();
+      }
+    };
+  }, [register, body]);
+
+  const attach = ({ currentTarget }: SyntheticEvent<HTMLIFrameElement>) => {
+    const { contentWindow, contentDocument } = currentTarget;
+    if (contentWindow && contentDocument) {
+      trackWindowFocus(contentWindow);
+      adoptCiteStyle(contentDocument);
+      setBody(contentDocument.body);
+    }
+  };
   return (
     <iframe
       className="canvas-frame"
+      {...attributes}
       // oxlint-disable-next-line react/iframe-missing-sandbox -- Widgets are served same-origin by contract with the daemon.
       sandbox="allow-scripts allow-same-origin"
-      src={`./widgets/${encodeURIComponent(tab.artifactId)}`}
-      title={tab.title}
-      onLoad={trackFrameFocus}
+      src={`./widgets/${encodeURIComponent(sourceId)}`}
+      title={title}
+      onLoad={attach}
     />
   );
 }
@@ -29,10 +54,14 @@ export function CanvasSurface({ tab }: SurfaceProps<TabOf<"canvas">>) {
 export function MarkdownPane({ tab }: PaneProps<TabOf<"markdown">>) {
   const { sessionId, artifactId, title } = tab;
   const artifact = useQuery("artifact.read", { sessionId, artifactId });
+  const origin = useMemo(
+    () => ({ sourceId: artifactId, kind: "markdown" as const, title, sessionId }),
+    [artifactId, title, sessionId],
+  );
   return (
     <ScrollPane className="document-scroll">
       <article className="reading-column" aria-label={title} aria-busy={artifact === null}>
-        {artifact && <AnswerMarkdown text={artifact.content} writing={false} />}
+        {artifact && <AnswerMarkdown text={artifact.content} writing={false} origin={origin} />}
       </article>
     </ScrollPane>
   );

@@ -61,7 +61,7 @@ export function tabId(tab: Tab): string {
   }
 }
 
-export function artifactTab(sessionId: string, artifact: Artifact): Tab {
+export function artifactTab(sessionId: string, artifact: Omit<Artifact, "path">): Tab {
   const { artifactId, title, kind } = artifact;
   return { kind: kind === "widget" ? "canvas" : "markdown", sessionId, artifactId, title };
 }
@@ -190,6 +190,11 @@ export function openTab(
   }
   const split = insertPane(base, beside, "row", { tabs: [], activeTab: null });
   return activateTab(appendTab(split, split.focusedPaneId, tab), id);
+}
+
+export function openBeside(workbench: Workbench, sessionId: string, tab: Tab): Workbench {
+  const beside = paneOf(workbench, tabId({ kind: "chat", sessionId })) ?? workbench.focusedPaneId;
+  return openTab(focusPane(workbench, beside), tab, { beside });
 }
 
 export function updateTab(workbench: Workbench, tab: Tab): Workbench {

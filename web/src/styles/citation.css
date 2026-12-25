@@ -1,0 +1,76 @@
+::highlight(cite) {
+  background-color: var(--tint-info);
+  color: var(--text-on-tint-info);
+}
+
+.quote-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  block-size: var(--size-small);
+  max-inline-size: 280px;
+  margin-inline: var(--space-2);
+  padding-inline: var(--space-6);
+  background: var(--tint-info);
+  color: var(--text-on-tint-info);
+  font: 500 var(--type-primary) / 1 var(--font-ui);
+  user-select: none;
+  vertical-align: middle;
+
+  .truncate {
+    line-height: 1.43;
+  }
+}
+
+.cite-trigger {
+  min-inline-size: 0;
+}
+
+.cite-popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  inline-size: min(360px, calc(100vw - 32px));
+  padding: var(--space-6);
+  border: 1px solid var(--border-edge);
+  border-radius: var(--radius-small);
+  background: var(--fill-secondary);
+  box-shadow: var(--shadow-popup);
+  color: var(--text-primary);
+  outline: 0;
+}
+
+.cite-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  padding-inline-start: var(--space-6);
+}
+
+.cite-body {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-8);
+  padding-inline-start: var(--space-6);
+}
+
+.cite-comment {
+  flex: 1;
+  field-sizing: content;
+  min-inline-size: 0;
+  max-block-size: 120px;
+  padding-block: var(--space-2);
+  font-size: var(--type-primary);
+  line-height: 20px;
+  outline: 0;
+  resize: none;
+
+  &::placeholder {
+    color: var(--text-secondary);
+  }
+}
+
+.cite-save {
+  color: var(--text-info);
+}

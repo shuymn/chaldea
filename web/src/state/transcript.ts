@@ -96,8 +96,8 @@ function markOf(update: Update): string {
     : (update.payload.segmentId ?? update.createdAt);
 }
 
-export function finalText(turn: Turn): string {
-  return turn.segments.findLast((segment) => segment.type === "message")?.text ?? "";
+export function finalMessage(turn: Turn): MessageSegment | undefined {
+  return turn.segments.findLast((segment) => segment.type === "message");
 }
 
 function turnKey(transcript: Transcript, event: Update): string {

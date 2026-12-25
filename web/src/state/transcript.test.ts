@@ -5,7 +5,7 @@ import { activitySummary, liveActivity } from "./format";
 import { presentStep } from "./steps";
 import type { LiveFrame } from "./protocol";
 import {
-  finalText,
+  finalMessage,
   reduceTranscript,
   type ActivitySegment,
   type Transcript,
@@ -30,7 +30,7 @@ describe("recorded traces", () => {
     expect(turn.segments.map(({ type }) => type)).toEqual(["activity", "message"]);
     expect(turn.plan.map(({ status }) => status)).toEqual(["completed", "completed"]);
     expect(activitiesOf(transcript)[0]?.plan).toEqual(turn.plan);
-    expect(finalText(turn)).toContain("# 動く仕組み");
+    expect(finalMessage(turn)?.text).toContain("# 動く仕組み");
     expect(activitySummary(stepsOf(transcript), cwd, { durationMs: 6200 })).toBe(
       "Read 1 file, edited 1 file, ran 1 command · 6.2s",
     );
@@ -51,7 +51,7 @@ describe("recorded traces", () => {
       severity: "warning",
       title: "Under-development features enabled: local_thread_store_compression",
     });
-    expect(finalText(turn)).toBe(
+    expect(finalMessage(turn)?.text).toBe(
       "認証ミドルウェアの初期化順序が原因でした。結果は以下のとおりです。",
     );
     const thoughts = stepsOf(transcript).filter(({ type }) => type === "thought");

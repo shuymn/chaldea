@@ -4,7 +4,7 @@ import { useDaemon } from "../client/context";
 import { hostBridge } from "../host/bridge";
 import { formatClock } from "../state/format";
 
-type MessageFooterProps = { text: string; time: string; onQuote: (text: string) => void };
+type MessageFooterProps = { text: string; time: string; onQuote: () => void };
 
 export function MessageFooter({ text, time, onQuote }: MessageFooterProps) {
   const daemon = useDaemon();
@@ -28,7 +28,7 @@ export function MessageFooter({ text, time, onQuote }: MessageFooterProps) {
             type="button"
             className="message-action"
             aria-label="Quote message"
-            onClick={() => onQuote(text)}
+            onClick={onQuote}
           >
             <Quote size={12} aria-hidden />
           </button>

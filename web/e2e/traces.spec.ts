@@ -132,9 +132,10 @@ test("keeps a codex turn in order and quotes only its answer", async ({ daemon, 
   expect((await command.innerText()).split("\n").length).toBeGreaterThan(40);
 
   await footer(page).getByRole("button", { name: "Quote message" }).click();
-  await expect(prompt(page)).toHaveText(
-    /^> 認証ミドルウェアの初期化順序が原因でした。結果は以下のとおりです。\s*$/,
-  );
+  await expect(prompt(page).locator(".quote-chip")).toHaveText([
+    /^認証ミドルウェアの初期化順序が原因でした。結果は以下のとおりです。$/,
+  ]);
+  await expect(prompt(page)).not.toContainText(">");
   await prompt(page).fill("");
   expect(problems).toEqual([]);
 });

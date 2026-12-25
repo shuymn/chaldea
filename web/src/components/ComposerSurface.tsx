@@ -1,18 +1,11 @@
-import {
-  Composer,
-  type ComposerActions,
-  type ComposerChip,
-  type ComposerValue,
-} from "@earendil-works/elanor-react";
+import { Composer, type ComposerActions } from "@earendil-works/elanor-react";
 import { ArrowUp, Plus, Square } from "lucide-react";
-import { useEffect, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, type ReactNode, type RefObject } from "react";
 
 import { useImeGuard } from "../input/useImeGuard";
-
-export type Message = ComposerValue<ComposerChip>;
-
-export const messageText = (value: Message): string =>
-  Composer.valueToText(value, ({ label }) => label);
+import { isSubmittable, messageText, type Message } from "../state/message";
+import type { QuoteChip } from "../state/protocol";
+import { QuoteChipView } from "./QuoteChip";
 
 type ComposerSurfaceProps = {
   variant: "draft" | "session";
@@ -22,16 +15,22 @@ type ComposerSurfaceProps = {
   autoFocus?: boolean;
   busy?: boolean;
   disabled?: boolean;
-  actionsRef: RefObject<ComposerActions | null>;
+  actionsRef: RefObject<ComposerActions<QuoteChip> | null>;
   controls: ReactNode;
   onChange: (value: Message) => void;
-  onSubmit: (text: string) => void;
+  onSubmit: (message: Message) => void;
   onStop?: () => void;
+  onEditQuote?: (chip: QuoteChip) => void;
 };
 
 export function ComposerSurface(props: ComposerSurfaceProps) {
   const { value, autoFocus = false, busy = false, disabled = false, actionsRef } = props;
+  const { onEditQuote } = props;
   const ime = useImeGuard();
+  const renderChip = useCallback(
+    (chip: QuoteChip) => <QuoteChipView chip={chip} onEdit={(edited) => onEditQuote?.(edited)} />,
+    [onEditQuote],
+  );
   useEffect(() => {
     if (autoFocus && !window.matchMedia?.("(pointer: coarse)").matches) {
       actionsRef.current?.focus();
@@ -45,10 +44,10 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
       disabled={disabled}
       actionsRef={actionsRef}
       onValueChange={props.onChange}
-      onSubmit={(submitted) => {
-        const text = messageText(submitted);
-        if (!busy && text.trim() !== "") {
-          props.onSubmit(text);
+      renderChip={renderChip}
+      onSubmit={(message) => {
+        if (!busy && isSubmittable(message)) {
+          props.onSubmit(message);
         }
       }}
     >
