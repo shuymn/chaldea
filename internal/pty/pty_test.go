@@ -270,3 +270,30 @@ func TestRingReplaysAlignedRecentOutput(t *testing.T) {
 		t.Errorf("live = %q", chunk)
 	}
 }
+
+func TestCloseInterruptsPendingReadWhileSlaveRemainsOpen(t *testing.T) {
+	master, slave, err := openPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer slave.Close()
+
+	done := make(chan error, 1)
+	go func() {
+		var buf [64]byte
+		_, readErr := master.Read(buf[:])
+		done <- readErr
+	}()
+	time.Sleep(20 * time.Millisecond)
+	if err := master.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if !errors.Is(err, os.ErrClosed) {
+			t.Errorf("read error = %v, want %v", err, os.ErrClosed)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Close did not interrupt a blocked Read")
+	}
+}
