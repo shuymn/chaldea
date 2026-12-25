@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS events (
 
 CREATE INDEX IF NOT EXISTS events_by_session ON events (session_id, turn_id, kind);
 
+CREATE INDEX IF NOT EXISTS events_by_session_seq ON events (session_id, seq);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
   search_text, content='events', content_rowid='seq', tokenize='trigram'
 );

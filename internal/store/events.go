@@ -13,6 +13,8 @@ const (
 	SessionUpdated      Kind = "session/updated"
 	TurnStarted         Kind = "acp/turn.started"
 	UserMessage         Kind = "acp/user.message"
+	AgentMessage        Kind = "acp/agent.message"
+	AgentThought        Kind = "acp/agent.thought"
 	AgentMessageChunk   Kind = "acp/agent.message.chunk"
 	AgentThoughtChunk   Kind = "acp/agent.thought.chunk"
 	ToolCall            Kind = "acp/tool.call"
@@ -33,7 +35,7 @@ const (
 
 func (k Kind) InHandoff() bool {
 	switch k {
-	case UserMessage, AgentMessageChunk, ToolCall, ArtifactCreated:
+	case UserMessage, AgentMessage, AgentMessageChunk, ToolCall, ArtifactCreated:
 		return true
 	default:
 		return false
@@ -128,10 +130,14 @@ func (t *Tx) UnresolvedPermissions(sessionID string) ([]UnresolvedPermission, er
 	return unresolved, rows.Err()
 }
 
+const eventColumns = `seq, session_id, turn_id, kind, in_handoff, search_text, payload_json, created_at`
+
 func (s *Store) EventsAfter(ctx context.Context, seq int64, limit int) ([]Event, error) {
-	rows, err := s.reader.QueryContext(ctx, `
-		SELECT seq, session_id, turn_id, kind, in_handoff, search_text, payload_json, created_at
-		FROM events WHERE seq > ? ORDER BY seq LIMIT ?`, seq, limit)
+	return listEvents(ctx, s.reader, `SELECT `+eventColumns+` FROM events WHERE seq > ? ORDER BY seq LIMIT ?`, seq, limit)
+}
+
+func listEvents(ctx context.Context, db querier, query string, args ...any) ([]Event, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

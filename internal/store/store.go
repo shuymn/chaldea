@@ -74,6 +74,8 @@ type Tx struct {
 	events []Event
 }
 
+func Now() string { return time.Now().UTC().Format(timeLayout) }
+
 func (t *Tx) Now() string { return t.now }
 
 func (s *Store) Update(ctx context.Context, change func(*Tx) error) error {
@@ -85,7 +87,7 @@ func (s *Store) Update(ctx context.Context, change func(*Tx) error) error {
 		return err
 	}
 	defer tx.Rollback()
-	t := &Tx{ctx: ctx, tx: tx, now: time.Now().UTC().Format(timeLayout)}
+	t := &Tx{ctx: ctx, tx: tx, now: Now()}
 	if err := change(t); err != nil {
 		return err
 	}
