@@ -23,6 +23,33 @@ CGO_ENABLED=0 go build ./cmd/chaldea
 | `--config-dir` | `CHALDEA_CONFIG_DIR` | `~/.config/chaldea` |
 | `--device-token` | `CHALDEA_DEVICE_TOKEN` | なし（Bearer 認証を拒否） |
 
+### 設定
+
+オペレータ設定は設定ディレクトリの次のファイルだけから読み込みます。どちらも省略できます。
+
+`targets.json` は ACP（Agent Client Protocol）v1 を標準入出力で話すエージェントを定義します。`env` はデーモンの環境変数に上書きで追加します。
+
+```json
+{
+  "example": { "command": "example-agent", "args": ["acp"], "env": { "MODE": "acp" } }
+}
+```
+
+`mcp.json` は、すべてのセッションに渡す MCP サーバを ACP の `mcpServers` と同じ形式の配列で定義します。
+
+リポジトリの列挙と worktree の作成に使うコマンドは、`preferences.save` で次のキーに文字列の配列を保存すると変更できます。`{branch}`、`{path}`、`{repository}` は実行時に置き換えます。
+
+| キー | デフォルト |
+| --- | --- |
+| `repositoryCommand` | `["ghq", "list", "--full-path"]` |
+| `worktreeCommand` | `["git", "worktree", "add", "-b", "{branch}", "{path}"]` |
+
+`worktreeCommand` は対象リポジトリで実行し、`{branch}` を必ず含めます。
+
+### データ
+
+会話、下書き、UI 設定はデータディレクトリの `chaldea.db` に保存します。1 つのデータディレクトリを複数のデーモンで同時に使うことはできません。
+
 ### 検証
 
 ```sh

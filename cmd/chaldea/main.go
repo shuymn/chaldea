@@ -14,9 +14,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/auth"
 	"github.com/shuymn/chaldea/internal/config"
+	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/server"
+	"github.com/shuymn/chaldea/internal/store"
 	"github.com/shuymn/chaldea/web"
 )
 
@@ -31,10 +34,6 @@ type options struct {
 	configDir   string
 	deviceToken string
 }
-
-type discardCommands struct{}
-
-func (discardCommands) Submit(context.Context, server.Command) error { return nil }
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -94,13 +93,32 @@ func parseOptions(args []string, getenv func(string) string, home string, stderr
 	return opts, nil
 }
 
-func run(ctx context.Context, opts options, stdout io.Writer) error {
-	if _, err := config.Load(opts.configDir); err != nil {
+func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
+	cfg, err := config.Load(opts.configDir)
+	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(opts.dataDir, 0o700); err != nil {
 		return err
 	}
+
+	hub := server.NewHub()
+	st, err := store.Open(ctx, opts.dataDir, hub.PublishEvents)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, st.Close()) }()
+	runner := hostrunner.NewLocal(opts.dataDir, server.PreferredCommands(st))
+	manager, err := acp.NewManager(ctx, acp.Options{
+		Store: st, Targets: cfg.Targets, MCPServers: cfg.MCPServers, ScratchDir: runner.ScratchDir(),
+	})
+	if err != nil {
+		return err
+	}
+	defer manager.Close()
+	dispatcher := server.NewDispatcher(st, manager, runner, hub)
+	defer dispatcher.Close()
+	defer hub.Close()
 
 	listener, err := net.Listen("tcp", opts.listen)
 	if err != nil {
@@ -121,7 +139,8 @@ func run(ctx context.Context, opts options, stdout io.Writer) error {
 	}, server.New(server.Options{
 		Assets:   web.DistFS,
 		Widgets:  server.FileWidgets{Root: os.DirFS(filepath.Join(opts.dataDir, "widgets"))},
-		Commands: discardCommands{},
+		Commands: dispatcher,
+		Events:   &server.Stream{Hub: hub, Store: st, Targets: manager.Targets, ScratchDir: runner.ScratchDir()},
 	}))
 	httpServer := &http.Server{Handler: handler, ReadHeaderTimeout: readHeaderTimeout}
 
@@ -137,6 +156,7 @@ func run(ctx context.Context, opts options, stdout io.Writer) error {
 		return err
 	case <-ctx.Done():
 	}
+	hub.Close()
 	shutdown, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return httpServer.Shutdown(shutdown)

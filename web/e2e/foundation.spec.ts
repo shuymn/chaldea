@@ -29,7 +29,11 @@ test("accepts commands only from the loopback origin", async ({ daemon, request 
   const submit = (origin: string) =>
     request.post(`${daemon.url}api/commands`, {
       headers: { Origin: origin },
-      data: { requestId: "request-1" },
+      data: {
+        requestId: "request-1",
+        type: "preferences.save",
+        payload: { key: "defaultTarget", value: "example" },
+      },
     });
   expect((await submit(daemon.origin)).status()).toBe(202);
   expect((await submit("https://example.com")).status()).toBe(403);

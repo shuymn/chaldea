@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+
+	"github.com/shuymn/chaldea/internal/acp"
+	"github.com/shuymn/chaldea/internal/store"
 )
 
 type recordingSink struct {
@@ -95,7 +98,7 @@ func TestHealth(t *testing.T) {
 }
 
 func TestCommands(t *testing.T) {
-	const valid = `{"requestId":"request-1","type":"example"}`
+	const valid = `{"requestId":"request-1","type":"example","payload":{"key":"value"}}`
 	for _, tt := range []struct {
 		name      string
 		body      string
@@ -105,8 +108,12 @@ func TestCommands(t *testing.T) {
 	}{
 		{"accepted", valid, nil, 202, 1},
 		{"sink failure", valid, errors.New("unavailable"), 500, 1},
+		{"invalid command", valid, ErrInvalidCommand, 400, 1},
+		{"unknown session", valid, store.ErrSessionNotFound, 404, 1},
+		{"busy session", valid, acp.ErrBusy, 409, 1},
+		{"missing type", `{"requestId":"request-1"}`, nil, 400, 0},
 		{"missing request id", `{"type":"example"}`, nil, 400, 0},
-		{"blank request id", `{"requestId":" "}`, nil, 400, 0},
+		{"blank request id", `{"requestId":" ","type":"example"}`, nil, 400, 0},
 		{"numeric request id", `{"requestId":1}`, nil, 400, 0},
 		{"malformed", `{`, nil, 400, 0},
 		{"null", `null`, nil, 400, 0},
@@ -118,7 +125,7 @@ func TestCommands(t *testing.T) {
 			if w.Code != tt.status || len(sink.commands) != tt.submitted {
 				t.Fatalf("got %d with %d submitted, want %d with %d", w.Code, len(sink.commands), tt.status, tt.submitted)
 			}
-			if tt.submitted == 1 && (sink.commands[0].RequestID != "request-1" || string(sink.commands[0].Payload) != tt.body) {
+			if tt.submitted == 1 && (sink.commands[0].RequestID != "request-1" || sink.commands[0].Type != "example" || string(sink.commands[0].Payload) != `{"key":"value"}`) {
 				t.Errorf("command = %+v", sink.commands[0])
 			}
 		})

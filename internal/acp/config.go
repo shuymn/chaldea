@@ -1,0 +1,149 @@
+package acp
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+)
+
+const modeSelection = ""
+
+type Modes struct {
+	CurrentModeID  string          `json:"currentModeId"`
+	AvailableModes json.RawMessage `json:"availableModes"`
+}
+
+type Usage struct {
+	Used int64 `json:"used"`
+	Size int64 `json:"size"`
+}
+
+type SessionConfig struct {
+	ConfigOptions  []json.RawMessage          `json:"configOptions"`
+	Modes          *Modes                     `json:"modes"`
+	Selections     map[string]json.RawMessage `json:"selections"`
+	SelectedModeID string                     `json:"selectedModeId"`
+	Usage          *Usage                     `json:"usage"`
+}
+
+type projection struct {
+	ConfigOptions []json.RawMessage `json:"configOptions"`
+	Modes         *Modes            `json:"modes"`
+}
+
+type configOption struct {
+	ID           string          `json:"id"`
+	CurrentValue json.RawMessage `json:"currentValue"`
+}
+
+type selection struct {
+	configID string
+	value    json.RawMessage
+	modeID   string
+}
+
+func (s selection) request(acpSessionID string) (method string, params map[string]any) {
+	if s.configID == modeSelection {
+		return "session/set_mode", map[string]any{"sessionId": acpSessionID, "modeId": s.modeID}
+	}
+	params = map[string]any{"sessionId": acpSessionID, "configId": s.configID, "value": s.value}
+	if _, ok := scalar(s.value).(bool); ok {
+		params["type"] = "boolean"
+	}
+	return "session/set_config_option", params
+}
+
+func scalar(raw json.RawMessage) any {
+	var value any
+	if json.Unmarshal(raw, &value) != nil {
+		return nil
+	}
+	switch value.(type) {
+	case string, bool:
+		return value
+	default:
+		return nil
+	}
+}
+
+func validateSelections(selections map[string]json.RawMessage) error {
+	for id, value := range selections {
+		if id == "" || scalar(value) == nil {
+			return fmt.Errorf("%w: config option %q needs a string or boolean value", ErrInvalid, id)
+		}
+	}
+	return nil
+}
+
+func (c *SessionConfig) options() []configOption {
+	options := make([]configOption, 0, len(c.ConfigOptions))
+	for _, raw := range c.ConfigOptions {
+		var option configOption
+		if json.Unmarshal(raw, &option) == nil && option.ID != "" {
+			options = append(options, option)
+		}
+	}
+	return options
+}
+
+func (c *SessionConfig) project(update projection) {
+	if update.ConfigOptions != nil {
+		c.ConfigOptions = update.ConfigOptions
+	}
+	if update.Modes != nil {
+		c.Modes = update.Modes
+	}
+}
+
+func (c *SessionConfig) next(attempted map[string]bool) (selection, bool) {
+	for _, option := range c.options() {
+		wanted, selected := c.Selections[option.ID]
+		if selected && !attempted[option.ID] && scalar(wanted) != scalar(option.CurrentValue) {
+			return selection{configID: option.ID, value: wanted}, true
+		}
+	}
+	if c.Modes != nil && !attempted[modeSelection] && c.SelectedModeID != "" && c.SelectedModeID != c.Modes.CurrentModeID && c.offersMode(c.SelectedModeID) {
+		return selection{modeID: c.SelectedModeID}, true
+	}
+	return selection{}, false
+}
+
+func (c *SessionConfig) offersOption(id string) bool {
+	return slices.ContainsFunc(c.options(), func(option configOption) bool { return option.ID == id })
+}
+
+func (c *SessionConfig) offersMode(id string) bool {
+	if c.Modes == nil {
+		return false
+	}
+	var modes []struct {
+		ID string `json:"id"`
+	}
+	if json.Unmarshal(c.Modes.AvailableModes, &modes) != nil {
+		return false
+	}
+	return slices.ContainsFunc(modes, func(mode struct {
+		ID string `json:"id"`
+	}) bool {
+		return mode.ID == id
+	})
+}
+
+func (c *SessionConfig) adopt(ids ...string) {
+	for _, option := range c.options() {
+		if _, selected := c.Selections[option.ID]; selected && (len(ids) == 0 || slices.Contains(ids, option.ID)) {
+			c.Selections[option.ID] = option.CurrentValue
+		}
+	}
+	if len(ids) == 0 && c.SelectedModeID != "" && c.Modes != nil {
+		c.SelectedModeID = c.Modes.CurrentModeID
+	}
+}
+
+func (c *SessionConfig) discard(s selection) {
+	if s.configID == modeSelection {
+		c.SelectedModeID = ""
+		return
+	}
+	delete(c.Selections, s.configID)
+}

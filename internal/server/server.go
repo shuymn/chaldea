@@ -6,15 +6,22 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"strings"
+
+	"github.com/shuymn/chaldea/internal/acp"
+	"github.com/shuymn/chaldea/internal/store"
 )
 
 const maxCommandBytes = 1 << 20
 
+var ErrInvalidCommand = errors.New("invalid command")
+
 type Command struct {
-	RequestID string
-	Payload   json.RawMessage
+	RequestID string          `json:"requestId"`
+	Type      string          `json:"type"`
+	Payload   json.RawMessage `json:"payload"`
 }
 
 type CommandSink interface {
@@ -52,7 +59,7 @@ type commandHandler struct {
 }
 
 func (h commandHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	payload, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCommandBytes))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxCommandBytes))
 	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
 		writeError(w, http.StatusRequestEntityTooLarge, "command is too large")
 		return
@@ -61,22 +68,39 @@ func (h commandHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "command could not be read")
 		return
 	}
-	var envelope struct {
-		RequestID string `json:"requestId"`
-	}
-	if err := json.Unmarshal(payload, &envelope); err != nil {
+	var command Command
+	if err := json.Unmarshal(body, &command); err != nil {
 		writeError(w, http.StatusBadRequest, "command must be a JSON object")
 		return
 	}
-	if strings.TrimSpace(envelope.RequestID) == "" {
-		writeError(w, http.StatusBadRequest, "requestId is required")
+	if strings.TrimSpace(command.RequestID) == "" || command.Type == "" {
+		writeError(w, http.StatusBadRequest, "requestId and type are required")
 		return
 	}
-	if err := h.sink.Submit(r.Context(), Command{RequestID: envelope.RequestID, Payload: payload}); err != nil {
-		writeError(w, http.StatusInternalServerError, "command could not be accepted")
+	if err := h.sink.Submit(r.Context(), command); err != nil {
+		status := commandStatus(err)
+		text := err.Error()
+		if status == http.StatusInternalServerError {
+			slog.Error("command failed", "type", command.Type, "error", err)
+			text = "command could not be accepted"
+		}
+		writeError(w, status, text)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]string{"requestId": envelope.RequestID})
+	writeJSON(w, http.StatusAccepted, map[string]string{"requestId": command.RequestID})
+}
+
+func commandStatus(err error) int {
+	switch {
+	case errors.Is(err, ErrInvalidCommand):
+		return http.StatusBadRequest
+	case errors.Is(err, store.ErrSessionNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, acp.ErrBusy):
+		return http.StatusConflict
+	default:
+		return http.StatusInternalServerError
+	}
 }
 
 func socketHandler(handler http.Handler) http.Handler {
