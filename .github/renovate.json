@@ -41,15 +41,16 @@
       "groupName": "npm non-major"
     },
     {
-      "description": "One weekly PR for non-major Rust crate updates.",
+      "description": "One weekly PR for non-major Go module updates.",
       "matchManagers": [
-        "cargo"
+        "gomod"
       ],
       "matchUpdateTypes": [
         "minor",
-        "patch"
+        "patch",
+        "digest"
       ],
-      "groupName": "rust crates non-major"
+      "groupName": "go modules non-major"
     },
     {
       "description": "One weekly PR for GitHub Actions updates, majors included (CI only).",
@@ -60,7 +61,7 @@
       "separateMajorMinor": false
     },
     {
-      "description": "Automerge low-impact npm updates: test tools only (build tools such as Vite change the shipped PWA and wait for review).",
+      "description": "Automerge low-impact npm updates: test and lint tooling only.",
       "matchManagers": [
         "npm"
       ],
@@ -75,7 +76,9 @@
         "@vitest/**",
         "@playwright/test",
         "playwright",
-        "playwright-core"
+        "playwright-core",
+        "oxlint",
+        "oxfmt"
       ]
     },
     {
@@ -91,21 +94,6 @@
         "patch"
       ],
       "groupName": "npm dev tooling non-major",
-      "automerge": true
-    },
-    {
-      "description": "Automerge low-impact Rust updates: dev-dependencies only.",
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchDepTypes": [
-        "dev-dependencies"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
-      "groupName": "rust dev-dependencies non-major",
       "automerge": true
     },
     {

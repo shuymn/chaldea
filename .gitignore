@@ -1,18 +1,10 @@
-# Rust
-/target/
-
-# Node / Web / Relay
 node_modules/
 dist/
-.wrangler/
-
-# Local state / DB / secrets
+.build/
+local.properties
 *.db
 *.db-shm
 *.db-wal
 .env
 .env.*
-
-# OS
 .DS_Store
-Thumbs.db

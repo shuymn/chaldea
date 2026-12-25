@@ -7,7 +7,7 @@ reconcile:
   labels: authoritative
   rulesets: authoritative
 spec:
-  description: PTY-launched AI coding agent client and multi-host control plane for macOS / Windows hosts and Android remote access
+  description: Single-operator coding agent workspace for macOS and Android
   visibility: public
   archived: false
   labels:
@@ -68,17 +68,11 @@ spec:
         required_status_checks:
           strict_required_status_checks_policy: true
           contexts:
-            - context: workspace (macos-latest)
-              app: github-actions
-            - context: workspace (windows-latest)
-              app: github-actions
             - context: security / betterleaks
               app: github-actions
             - context: mise-lock (macos-latest)
               app: github-actions
             - context: mise-lock (ubuntu-latest)
-              app: github-actions
-            - context: mise-lock (windows-latest)
               app: github-actions
   actions:
     enabled: true
