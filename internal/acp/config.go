@@ -3,6 +3,7 @@ package acp
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -43,7 +44,35 @@ func (p projection) values() map[string]json.RawMessage {
 
 type configOption struct {
 	ID           string          `json:"id"`
+	Type         string          `json:"type"`
 	CurrentValue json.RawMessage `json:"currentValue"`
+	Choices      json.RawMessage `json:"options"`
+}
+
+type choice struct {
+	Value *string `json:"value"`
+}
+
+func (o configOption) offers(value json.RawMessage) bool {
+	wanted := scalar(value)
+	if _, boolean := wanted.(bool); boolean || o.Type == "boolean" {
+		return boolean && o.Type == "boolean"
+	}
+	var entries []struct {
+		choice
+		Group []choice `json:"options"`
+	}
+	if json.Unmarshal(o.Choices, &entries) != nil {
+		return false
+	}
+	for _, entry := range entries {
+		for _, offered := range append(entry.Group, entry.choice) {
+			if offered.Value != nil && *offered.Value == wanted {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type selection struct {
@@ -151,6 +180,20 @@ func (c *SessionConfig) adopt(ids ...string) {
 	}
 	if len(ids) == 0 && c.SelectedModeID != "" && c.Modes != nil {
 		c.SelectedModeID = c.Modes.CurrentModeID
+	}
+}
+
+func (c *SessionConfig) pruneUnoffered() {
+	if len(c.ConfigOptions) > 0 {
+		options := c.options()
+		maps.DeleteFunc(c.Selections, func(id string, value json.RawMessage) bool {
+			return !slices.ContainsFunc(options, func(option configOption) bool {
+				return option.ID == id && option.offers(value)
+			})
+		})
+	}
+	if c.Modes != nil && !c.offersMode(c.SelectedModeID) {
+		c.SelectedModeID = ""
 	}
 }
 

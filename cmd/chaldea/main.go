@@ -116,6 +116,7 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 		return err
 	}
 	defer manager.Close()
+	manager.Warm()
 	dispatcher := server.NewDispatcher(st, manager, runner, hub)
 	defer dispatcher.Close()
 	defer hub.Close()

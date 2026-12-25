@@ -103,7 +103,7 @@ func TestProbeRestartsAfterItsAgentExits(t *testing.T) {
 	if err := syscall.Kill(f.probes["example"].agent.pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
-	if values, _ := f.probe(large); values["model"] != "large" {
+	if values, _ := f.probe(map[string]string{"model": "large", "effort": "high"}); values["model"] != "large" || values["effort"] != "high" {
 		t.Errorf("values = %v", values)
 	}
 	if opened := f.received("session/new"); opened != 2 {

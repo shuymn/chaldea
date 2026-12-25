@@ -89,7 +89,9 @@ func (l *link) open(ctx context.Context, session store.Session) error {
 		defer c.mu.Unlock()
 		l.acpSessionID, l.restoring = result.SessionID, false
 		c.link = l
-		c.manager.remember(session.Target, result.projection)
+		if err := c.manager.rememberBaseline(session.Target, result.projection); err != nil {
+			return err
+		}
 		return c.record(func(e *editor) error {
 			e.config.ConfigOptions, e.config.Modes, e.config.Usage = []json.RawMessage{}, nil, nil
 			e.config.project(result.projection)
@@ -130,6 +132,7 @@ func (l *link) reproject(update projection, adopted ...string) error {
 		if len(adopted) > 0 || c.choosing == 0 {
 			e.config.adopt(adopted...)
 		}
+		e.config.pruneUnoffered()
 		return e.configUpdated(nil)
 	})
 }
@@ -152,12 +155,8 @@ func (l *link) synchronize(ctx context.Context) (*selection, error) {
 	c := l.conversation
 	attempted := map[string]bool{}
 	for {
-		session, err := c.manager.Store.Session(ctx, c.id)
+		_, cfg, err := c.settings(ctx)
 		if err != nil {
-			return nil, err
-		}
-		var cfg SessionConfig
-		if err := json.Unmarshal(session.Config, &cfg); err != nil {
 			return nil, err
 		}
 		wanted, ok := cfg.next(attempted)

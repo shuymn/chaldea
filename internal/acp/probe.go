@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/shuymn/chaldea/internal/config"
 )
@@ -15,6 +16,7 @@ type probe struct {
 	targetID string
 	target   config.Target
 	turn     chan struct{}
+	idle     *time.Timer
 
 	agent        *agent
 	acpSessionID string
@@ -34,11 +36,6 @@ func (m *Manager) Probe(ctx context.Context, targetID string, configOptions map[
 	if err := validateSelections(configOptions); err != nil {
 		return TargetInfo{}, err
 	}
-	if len(configOptions) == 0 {
-		if baseline, ok := m.remembered(targetID); ok {
-			return newTargetInfo(targetID, baseline), nil
-		}
-	}
 	projected, err := p.project(ctx, configOptions)
 	if err != nil {
 		return TargetInfo{}, err
@@ -47,12 +44,28 @@ func (m *Manager) Probe(ctx context.Context, targetID string, configOptions map[
 }
 
 func (p *probe) project(ctx context.Context, selections map[string]json.RawMessage) (projection, error) {
+	key, err := selectionsKey(selections)
+	if err != nil {
+		return projection{}, err
+	}
+	if cached, ok := p.manager.cached(p.targetID, key); ok {
+		return cached, nil
+	}
+	return p.consult(ctx, key, selections)
+}
+
+func (p *probe) refresh(ctx context.Context) error {
+	_, err := p.consult(ctx, baselineKey, nil)
+	return err
+}
+
+func (p *probe) consult(ctx context.Context, key string, selections map[string]json.RawMessage) (projection, error) {
 	ctx, cancel := context.WithTimeout(ctx, startTimeout)
 	defer cancel()
 	defer context.AfterFunc(p.manager.ctx, cancel)()
 	select {
 	case p.turn <- struct{}{}:
-		defer func() { <-p.turn }()
+		defer p.rest()
 	case <-ctx.Done():
 		return projection{}, context.Cause(ctx)
 	}
@@ -60,10 +73,13 @@ func (p *probe) project(ctx context.Context, selections map[string]json.RawMessa
 		return projection{}, err
 	}
 
+	if p.idle != nil {
+		p.idle.Stop()
+	}
 	warm := p.agent != nil && p.agent.alive()
-	projected, err := p.configure(ctx, selections)
+	projected, err := p.configure(ctx, key, selections)
 	if warm && err != nil && ctx.Err() == nil && !p.agent.alive() {
-		projected, err = p.configure(ctx, selections)
+		projected, err = p.configure(ctx, key, selections)
 	}
 	if err != nil {
 		p.stop()
@@ -71,21 +87,43 @@ func (p *probe) project(ctx context.Context, selections map[string]json.RawMessa
 	return projected, err
 }
 
-func (p *probe) configure(ctx context.Context, selections map[string]json.RawMessage) (projection, error) {
+func (p *probe) rest() {
+	if p.agent != nil {
+		p.idle = time.AfterFunc(p.manager.probeIdleTTL, p.reap)
+	}
+	<-p.turn
+}
+
+func (p *probe) reap() {
+	select {
+	case p.turn <- struct{}{}:
+		defer func() { <-p.turn }()
+		p.stop()
+	default:
+	}
+}
+
+func (p *probe) configure(ctx context.Context, key string, selections map[string]json.RawMessage) (projection, error) {
 	if p.agent == nil || !p.agent.alive() {
 		if err := p.open(ctx); err != nil {
 			return projection{}, err
 		}
 	}
-	if len(selections) == 0 {
+	if key == baselineKey {
 		return p.baseline, nil
+	}
+	if cached, ok := p.manager.cached(p.targetID, key); ok {
+		return cached, nil
 	}
 	for _, wanted := range []map[string]json.RawMessage{p.baseline.values(), selections} {
 		if err := p.apply(ctx, wanted); err != nil {
 			return projection{}, err
 		}
 	}
-	return p.current, nil
+	if !p.current.honours(selections) {
+		return p.current, nil
+	}
+	return p.current, p.manager.rememberConfigured(p.targetID, p.baseline, key, p.current)
 }
 
 func (p *probe) open(ctx context.Context) error {
@@ -111,8 +149,7 @@ func (p *probe) open(ctx context.Context) error {
 		return err
 	}
 	p.acpSessionID, p.baseline, p.current = opened.SessionID, opened.projection, opened.projection
-	p.manager.remember(p.targetID, p.baseline)
-	return nil
+	return p.manager.rememberBaseline(p.targetID, p.baseline)
 }
 
 func (p *probe) apply(ctx context.Context, selections map[string]json.RawMessage) error {
@@ -142,6 +179,9 @@ func (p *probe) apply(ctx context.Context, selections map[string]json.RawMessage
 }
 
 func (p *probe) stop() {
+	if p.idle != nil {
+		p.idle.Stop()
+	}
 	if p.agent != nil {
 		p.agent.stop()
 		p.agent = nil

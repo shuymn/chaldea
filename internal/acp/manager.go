@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -21,6 +22,7 @@ import (
 const (
 	startTimeout = 2 * time.Minute
 	cancelGrace  = 10 * time.Second
+	probeIdleTTL = 5 * time.Minute
 )
 
 var (
@@ -55,21 +57,32 @@ type Manager struct {
 	cancel context.CancelCauseFunc
 	tasks  sync.WaitGroup
 
-	cancelGrace time.Duration
-	probes      map[string]*probe
+	cancelGrace  time.Duration
+	probeIdleTTL time.Duration
+	probes       map[string]*probe
 
 	mu            sync.Mutex
 	closed        bool
 	conversations map[string]*conversation
-	projections   map[string]projection
+	projections   map[string]map[string]projection
 }
 
 func NewManager(ctx context.Context, options Options) (*Manager, error) {
-	m := &Manager{Options: options, conversations: map[string]*conversation{}, projections: map[string]projection{}, cancelGrace: cancelGrace, probes: map[string]*probe{}}
+	m := &Manager{
+		Options:       options,
+		cancelGrace:   cancelGrace,
+		probeIdleTTL:  probeIdleTTL,
+		probes:        map[string]*probe{},
+		conversations: map[string]*conversation{},
+		projections:   map[string]map[string]projection{},
+	}
 	for id, target := range options.Targets {
 		m.probes[id] = newProbe(m, id, target)
 	}
 	m.ctx, m.cancel = context.WithCancelCause(context.Background())
+	if err := m.hydrate(ctx); err != nil {
+		return nil, err
+	}
 	sessions, err := m.Store.Sessions(ctx)
 	if err != nil {
 		return nil, err
@@ -138,20 +151,14 @@ func (m *Manager) spawn(task func()) {
 	}
 }
 
-func (m *Manager) remember(target string, initial projection) {
-	if len(initial.ConfigOptions) == 0 && initial.Modes == nil {
-		return
+func (m *Manager) Warm() {
+	for target, p := range m.probes {
+		m.spawn(func() {
+			if err := p.refresh(m.ctx); err != nil && m.ctx.Err() == nil {
+				slog.Warn("target could not be warmed", "target", target, "error", err)
+			}
+		})
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.projections[target] = initial
-}
-
-func (m *Manager) remembered(target string) (projection, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	baseline, ok := m.projections[target]
-	return baseline, ok
 }
 
 func (m *Manager) Targets() []TargetInfo {
@@ -159,7 +166,7 @@ func (m *Manager) Targets() []TargetInfo {
 	defer m.mu.Unlock()
 	targets := make([]TargetInfo, 0, len(m.Options.Targets))
 	for id := range m.Options.Targets {
-		targets = append(targets, newTargetInfo(id, m.projections[id]))
+		targets = append(targets, newTargetInfo(id, m.projections[id][baselineKey]))
 	}
 	slices.SortFunc(targets, func(a, b TargetInfo) int { return cmp.Compare(a.ID, b.ID) })
 	return targets

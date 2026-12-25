@@ -542,7 +542,7 @@ func TestRestart(t *testing.T) {
 			second := startDaemon(t, daemonOptions{dataDir: dataDir, load: tt.load})
 			resumed := second.connect(s.last)
 			resumed.until(store.TurnFailed)
-			if b := resumed.bootstrap; b.Sessions[0].Status != store.StatusFailed || len(b.Targets[0].ConfigOptions) != 0 {
+			if b := resumed.bootstrap; b.Sessions[0].Status != store.StatusFailed || len(b.Targets[0].ConfigOptions) != 3 {
 				t.Errorf("bootstrap = %+v", b)
 			}
 			second.command("session.prompt", prompt(opened.ID, "hello"))
@@ -843,12 +843,17 @@ func TestSettingsAndQueries(t *testing.T) {
 	if invalid := s.result(d.command("target.probe", map[string]any{"target": "example", "configOptions": map[string]int{"model": 1}})); invalid.Error == "" {
 		t.Errorf("invalid probe = %+v", invalid)
 	}
+	if announced := s.events[len(s.events)-1]; announced.Seq != 5 || announced.Kind != store.TargetUpdated || announced.SessionID != "" {
+		t.Errorf("announced = %+v", announced)
+	} else if updated := field[acp.TargetInfo](t, announced); updated.ID != "example" || len(updated.ConfigOptions) != 3 || updated.Modes == nil {
+		t.Errorf("updated target = %+v", updated)
+	}
 	after := d.connect(0)
 	if !strings.Contains(string(after.bootstrap.Targets[0].ConfigOptions[1]), "persistent") {
 		t.Errorf("a configured probe replaced the baseline: %+v", after.bootstrap.Targets)
 	}
-	if after.bootstrap.Seq != 4 || len(after.bootstrap.Targets[0].ConfigOptions) != 3 {
-		t.Errorf("queries were persisted or probe was not projected: %+v", after.bootstrap)
+	if after.bootstrap.Seq != 5 || len(after.bootstrap.Targets[0].ConfigOptions) != 3 {
+		t.Errorf("queries were persisted or the baseline was not projected: %+v", after.bootstrap)
 	}
 }
 

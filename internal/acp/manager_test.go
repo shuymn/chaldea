@@ -23,6 +23,7 @@ func TestMain(m *testing.M) { acptest.Main(m) }
 type fixture struct {
 	*Manager
 	t       *testing.T
+	dataDir string
 	journal string
 	events  chan store.Event
 	id      string
@@ -31,7 +32,7 @@ type fixture struct {
 
 func openManager(t *testing.T, dataDir string) *fixture {
 	t.Helper()
-	f := &fixture{t: t, journal: filepath.Join(dataDir, "journal"), events: make(chan store.Event, 64)}
+	f := &fixture{t: t, dataDir: dataDir, journal: filepath.Join(dataDir, "journal"), events: make(chan store.Event, 64)}
 	st, err := store.Open(t.Context(), dataDir, func(committed []store.Event) {
 		for _, event := range committed {
 			f.events <- event

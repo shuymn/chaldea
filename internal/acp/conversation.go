@@ -313,15 +313,48 @@ func (c *conversation) reconfigure() {
 		return
 	}
 	defer c.yield()
-	l := c.connected()
-	if l == nil {
-		return
-	}
 	ctx, cancel := context.WithTimeout(c.manager.ctx, startTimeout)
 	defer cancel()
-	if err := c.applySelections(ctx, l); err != nil && c.manager.ctx.Err() == nil {
+	var err error
+	if l := c.connected(); l != nil {
+		err = c.applySelections(ctx, l)
+	} else {
+		err = c.projectSelections(ctx)
+	}
+	if err != nil && c.manager.ctx.Err() == nil {
 		slog.Warn("session settings could not be applied", "session", c.id, "error", err)
 	}
+}
+
+func (c *conversation) settings(ctx context.Context) (session store.Session, cfg SessionConfig, err error) {
+	if session, err = c.manager.Store.Session(ctx, c.id); err != nil {
+		return session, cfg, err
+	}
+	err = json.Unmarshal(session.Config, &cfg)
+	return session, cfg, err
+}
+
+func (c *conversation) projectSelections(ctx context.Context) error {
+	session, cfg, err := c.settings(ctx)
+	if err != nil {
+		return err
+	}
+	p, ok := c.manager.probes[session.Target]
+	if !ok {
+		return nil
+	}
+	projected, err := p.project(ctx, cfg.Selections)
+	if err != nil {
+		return err
+	}
+	return c.record(func(e *editor) error {
+		if !maps.EqualFunc(e.config.Selections, cfg.Selections, func(a, b json.RawMessage) bool { return scalar(a) == scalar(b) }) {
+			return nil
+		}
+		e.config.project(projected)
+		e.config.pruneUnoffered()
+		return e.configUpdated(nil)
+	})
 }
 
 func (c *conversation) applySelections(ctx context.Context, l *link) error {
