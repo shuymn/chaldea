@@ -8,3 +8,14 @@ pre-commit:
       run: mise exec -- ghalint run
     betterleaks:
       run: mise exec -- betterleaks git --pre-commit --staged --redact --no-banner --verbose --validation=false
+    oxlint:
+      root: web/
+      glob: "*.{ts,tsx,js,jsx,mjs,cjs}"
+      run: mise exec -- pnpm exec oxlint --deny-warnings {staged_files}
+    oxfmt:
+      root: web/
+      glob: "*.{ts,tsx,js,jsx,mjs,cjs,css,html,json}"
+      run: mise exec -- pnpm exec oxfmt --check {staged_files}
+    go-vet:
+      glob: "*.go"
+      run: mise exec -- go vet ./...

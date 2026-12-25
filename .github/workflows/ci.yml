@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  go:
+    name: go (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - macos-latest
+          - ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install tools
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: go node pnpm
+          cache: false
+
+      - name: Build web assets
+        run: pnpm --dir web install --frozen-lockfile && pnpm --dir web run build
+
+      - name: Build
+        run: CGO_ENABLED=0 go build ./cmd/chaldea
+
+      - name: Test
+        run: CGO_ENABLED=0 go test ./...
+
+      - name: Test with race detector
+        run: go test -race ./...
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install tools
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: go node pnpm
+          cache: false
+
+      - name: Install web dependencies
+        run: pnpm --dir web install --frozen-lockfile
+
+      - name: Check
+        run: pnpm --dir web run check
+
+      - name: Build web assets
+        run: pnpm --dir web run build
+
+      - name: Build daemon
+        run: CGO_ENABLED=0 go build -o chaldea ./cmd/chaldea
+
+      - name: Install Chromium
+        run: pnpm --dir web exec playwright install --with-deps chromium
+
+      - name: Test end to end
+        env:
+          CHALDEA_BIN: ${{ github.workspace }}/chaldea
+        run: pnpm --dir web run test:e2e
