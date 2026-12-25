@@ -212,7 +212,10 @@ func (c *conn) write(m message) error {
 		return err
 	}
 	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
 	_, err = c.out.Write(append(line, '\n'))
+	c.writeMu.Unlock()
+	if err != nil {
+		c.fail(err)
+	}
 	return err
 }

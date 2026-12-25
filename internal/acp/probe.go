@@ -78,7 +78,8 @@ func (p *probe) consult(ctx context.Context, key string, selections map[string]j
 	}
 	warm := p.agent != nil && p.agent.alive()
 	projected, err := p.configure(ctx, key, selections)
-	if warm && err != nil && ctx.Err() == nil && !p.agent.alive() {
+	if warm && err != nil && ctx.Err() == nil {
+		p.stop()
 		projected, err = p.configure(ctx, key, selections)
 	}
 	if err != nil {
