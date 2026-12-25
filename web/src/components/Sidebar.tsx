@@ -108,7 +108,8 @@ export function Sidebar({ selected, collapsed }: { selected: string | null; coll
       setQuery("");
     }
   });
-  const searching = matches !== null;
+  const showWorking = sections.working.length > 0;
+  const showSettled = !filter.includeSettled && sections.settled.length > 0;
 
   return (
     <nav className="sidebar" aria-label="Sessions" hidden={collapsed} inert={collapsed}>
@@ -145,16 +146,28 @@ export function Sidebar({ selected, collapsed }: { selected: string | null; coll
           <Rows sessions={sections.main} selected={selected} />
         </div>
       </ScrollPane>
-      <ScrollPane fade className="shelves">
-        <div className="shelf-list">
-          {(!searching || sections.working.length > 0) && (
-            <Shelf name="working" title="Working" sessions={sections.working} selected={selected} />
-          )}
-          {!filter.includeSettled && (!searching || sections.settled.length > 0) && (
-            <Shelf name="settled" title="Settled" sessions={sections.settled} selected={selected} />
-          )}
-        </div>
-      </ScrollPane>
+      {(showWorking || showSettled) && (
+        <ScrollPane fade className="shelves">
+          <div className="shelf-list">
+            {showWorking && (
+              <Shelf
+                name="working"
+                title="Working"
+                sessions={sections.working}
+                selected={selected}
+              />
+            )}
+            {showSettled && (
+              <Shelf
+                name="settled"
+                title="Settled"
+                sessions={sections.settled}
+                selected={selected}
+              />
+            )}
+          </div>
+        </ScrollPane>
+      )}
       <footer className="sidebar-footer">
         <button type="button" className="icon-button" aria-label="Settings" disabled>
           <Settings size={16} aria-hidden />

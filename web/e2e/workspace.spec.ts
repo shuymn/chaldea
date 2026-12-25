@@ -415,6 +415,8 @@ test("renders a finished conversation on the reading keylines", async ({ daemon,
 
 test("stops a running turn and reports a failed one", async ({ daemon, page }) => {
   await page.goto(daemon.url);
+  await expect(page.getByRole("button", { name: "Working" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Settled" })).toHaveCount(0);
   await startSession(page, "wait");
   await expect(page.locator(".fold")).toContainText("Watching the build");
   await expect(page.getByRole("button", { name: "Working" })).toContainText("1");
@@ -427,6 +429,7 @@ test("stops a running turn and reports a failed one", async ({ daemon, page }) =
   await expect(running.locator(".row-status")).toBeVisible();
   await composer(page).getByRole("button", { name: "Stop" }).click();
   await expect(composer(page).getByRole("button", { name: "Send" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Working" })).toHaveCount(0);
   await expect(page.locator(".fold")).toContainText(/^Stopped · Ran Watching the build · /);
 
   await prompt(page).fill("fail");
