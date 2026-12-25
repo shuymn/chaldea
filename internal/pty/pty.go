@@ -103,14 +103,29 @@ func (p *PTY) Resize(size Size) error {
 	if !size.valid() {
 		return nil
 	}
+	return p.control(func(fd int) error { return unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, size.winsize()) })
+}
+
+func (p *PTY) discardInput() error {
+	return p.control(func(fd int) error {
+		modes, err := unix.IoctlGetTermios(fd, getTermios)
+		if err != nil {
+			return err
+		}
+		if modes.Lflag&unix.ISIG == 0 || modes.Lflag&unix.NOFLSH != 0 || modes.Cc[unix.VINTR] != interrupt {
+			return nil
+		}
+		return flushInput(fd)
+	})
+}
+
+func (p *PTY) control(use func(fd int) error) error {
 	raw, err := p.master.SyscallConn()
 	if err != nil {
 		return err
 	}
 	var failure error
-	if err := raw.Control(func(fd uintptr) {
-		failure = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, size.winsize())
-	}); err != nil {
+	if err := raw.Control(func(fd uintptr) { failure = use(int(fd)) }); err != nil {
 		return err
 	}
 	return failure

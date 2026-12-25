@@ -56,7 +56,7 @@ func openShell(t *testing.T, cwd string, onExit func(Info)) *screen {
 
 func (s *screen) send(line string) {
 	s.t.Helper()
-	if _, err := s.terminal.Write([]byte(line + "\n")); err != nil {
+	if err := s.terminal.EnqueueInput([]byte(line + "\n")); err != nil {
 		s.t.Fatal(err)
 	}
 }
@@ -135,6 +135,72 @@ func TestResizeIgnoresEmptySizesAndSignalsTheShell(t *testing.T) {
 	}
 	if info := s.terminal.Info(); info.Size != (Size{120, 36}) {
 		t.Errorf("info = %+v", info)
+	}
+}
+
+func TestInterruptOvertakesInputThatNobodyReads(t *testing.T) {
+	for name, command := range map[string]string{
+		"cooked": "sleep 600",
+		"raw":    `/bin/sh -c 'stty raw -echo; trap "stty sane; exit" TERM; echo raw-$((40+2)); sleep 600 & wait'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := openShell(t, t.TempDir(), nil)
+			s.send("echo armed-$((1+1)); " + command)
+			s.until(map[string]string{"cooked": "armed-2", "raw": "raw-42"}[name])
+			for range 8 {
+				if err := s.terminal.EnqueueInput([]byte(strings.Repeat("ignored line\n", 10_000))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.terminal.EnqueueInput(make([]byte, inputBytes)); !errors.Is(err, errInputFull) {
+				t.Errorf("overflow = %v", err)
+			}
+			if err := s.terminal.Resize(Size{Cols: 100, Rows: 30}); err != nil {
+				t.Error(err)
+			}
+			if err := s.terminal.EnqueueInput([]byte{interrupt}); err != nil {
+				t.Fatal(err)
+			}
+			s.terminal.input.mu.Lock()
+			pending := len(s.terminal.input.pending)
+			s.terminal.input.mu.Unlock()
+			if pending > 1 {
+				t.Errorf("%d bytes wait ahead of the interrupt", pending)
+			}
+			if name == "cooked" {
+				if got := s.value("$(stty size)"); got != "30 100" {
+					t.Errorf("size = %q", got)
+				}
+			}
+			started := time.Now()
+			s.registry.Close(s.terminal.Info().ID)
+			if elapsed := time.Since(started); elapsed > waitTimeout/2 {
+				t.Errorf("closing took %s", elapsed)
+			}
+		})
+	}
+}
+
+func TestOnlyTheFirstAttachmentReplies(t *testing.T) {
+	s := openShell(t, t.TempDir(), nil)
+	second := s.terminal.Attach()
+	reply := func(a *Attachment, text string) {
+		t.Helper()
+		if err := a.Reply([]byte(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.send("cat")
+	reply(second, "from-second\n")
+	reply(s.attachment, "from-first\n")
+	if before := s.until("from-first"); strings.Contains(before, "from-second") {
+		t.Errorf("both attachments replied: %q", before)
+	}
+	s.attachment.Detach()
+	reply(s.attachment, "from-detached\n")
+	reply(second, "from-successor\n")
+	if before := s.until("from-successor"); strings.Contains(before, "from-detached") {
+		t.Errorf("a detached client replied: %q", before)
 	}
 }
 

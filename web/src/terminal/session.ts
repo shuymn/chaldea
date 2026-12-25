@@ -13,6 +13,7 @@ type Control = { type: "replayed" } | { type: "exit"; exitCode: number | null };
 const shortestRetry = 250;
 const longestRetry = 5000;
 const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
 function streamUrl(terminalId: string): string {
   const url = new URL(
@@ -71,7 +72,9 @@ export class TerminalSession {
       return;
     }
     this.#size = grid;
-    this.#reply(this.#terminal.resize(grid));
+    for (const report of this.#settle(this.#terminal.resize(grid))) {
+      this.#send(report);
+    }
     if (this.#socket?.readyState === WebSocket.OPEN) {
       this.#sendSize();
     }
@@ -170,7 +173,9 @@ export class TerminalSession {
   }
 
   #receiveOutput(bytes: Uint8Array): void {
-    this.#reply(this.#terminal.write(bytes));
+    for (const reply of this.#settle(this.#terminal.write(bytes))) {
+      this.#send(JSON.stringify({ type: "reply", data: decoder.decode(reply) }));
+    }
     if (!this.#visible && !this.#replaying && !this.#unseen) {
       this.#unseen = true;
       this.#onUnseenOutput();
@@ -178,15 +183,11 @@ export class TerminalSession {
     this.#draw();
   }
 
-  #reply({ replies, title }: Effects): void {
-    if (!this.#replaying) {
-      for (const reply of replies) {
-        this.#send(reply);
-      }
-    }
+  #settle({ replies, title }: Effects): Uint8Array[] {
     if (title !== null) {
       this.#update({ title });
     }
+    return this.#replaying ? [] : replies;
   }
 
   #draw(): void {

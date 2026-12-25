@@ -33,6 +33,7 @@ type Info struct {
 
 type Terminal struct {
 	pty     *PTY
+	input   *inputQueue
 	drained chan struct{}
 	settled sync.Once
 
@@ -41,6 +42,7 @@ type Terminal struct {
 	output    ring
 	delivered int64
 	changed   chan struct{}
+	attached  []*Attachment
 }
 
 type Registry struct {
@@ -67,9 +69,10 @@ func (r *Registry) Open(cmd *exec.Cmd, info Info) (Info, error) {
 		return Info{}, err
 	}
 	info.ID, info.Running, info.ExitCode = rand.Text(), true, nil
-	t := &Terminal{pty: p, info: info, drained: make(chan struct{}), changed: make(chan struct{})}
+	t := &Terminal{pty: p, info: info, input: newInputQueue(p), drained: make(chan struct{}), changed: make(chan struct{})}
 	r.terminals[info.ID] = t
 	r.tasks.Go(t.collect)
+	r.tasks.Go(t.input.drain)
 	r.tasks.Go(func() {
 		<-p.Exited()
 		t.settle()
@@ -149,7 +152,7 @@ func (t *Terminal) Info() Info {
 	return t.info
 }
 
-func (t *Terminal) Write(b []byte) (int, error) { return t.pty.Write(b) }
+func (t *Terminal) EnqueueInput(b []byte) error { return t.input.add(b) }
 
 func (t *Terminal) Resize(size Size) error {
 	if !size.valid() {
@@ -188,6 +191,7 @@ func (t *Terminal) change(apply func()) {
 
 func (t *Terminal) settle() {
 	t.settled.Do(func() {
+		t.input.close()
 		t.pty.Stop()
 		select {
 		case <-t.drained:
@@ -208,7 +212,26 @@ type Attachment struct {
 func (t *Terminal) Attach() *Attachment {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return &Attachment{terminal: t, replayed: t.delivered}
+	a := &Attachment{terminal: t, replayed: t.delivered}
+	t.attached = append(t.attached, a)
+	return a
+}
+
+func (a *Attachment) Detach() {
+	t := a.terminal
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.attached = slices.DeleteFunc(t.attached, func(other *Attachment) bool { return other == a })
+}
+
+func (a *Attachment) Reply(b []byte) error {
+	t := a.terminal
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.attached) == 0 || t.attached[0] != a {
+		return nil
+	}
+	return t.input.add(b)
 }
 
 func (a *Attachment) Replaying() bool { return a.offset < a.replayed }

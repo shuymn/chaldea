@@ -36,12 +36,13 @@ async function openTerminal(page: Page): Promise<void> {
 
 type TerminalTraffic = {
   input: string[];
+  replies: string[];
   sizes: { cols: number; rows: number }[];
   sockets: number;
 };
 
 function recordTerminals(page: Page): TerminalTraffic {
-  const traffic: TerminalTraffic = { input: [], sizes: [], sockets: 0 };
+  const traffic: TerminalTraffic = { input: [], replies: [], sizes: [], sockets: 0 };
   page.on("websocket", (socket) => {
     if (!socket.url().includes("/ws/pty?")) {
       return;
@@ -49,7 +50,12 @@ function recordTerminals(page: Page): TerminalTraffic {
     traffic.sockets++;
     socket.on("framesent", ({ payload }) => {
       if (typeof payload === "string") {
-        traffic.sizes.push(JSON.parse(payload));
+        const control = JSON.parse(payload);
+        if (control.type === "reply") {
+          traffic.replies.push(control.data);
+        } else {
+          traffic.sizes.push(control);
+        }
       } else {
         traffic.input.push(payload.toString("utf8"));
       }
@@ -91,6 +97,7 @@ test("runs a login shell in a DOM terminal", async ({ isolatedDaemon: daemon, pa
     'old=$(stty -g); stty raw -echo; printf \'\\033[c\'; reply=$(dd bs=1 count=9 2>/dev/null); stty "$old"; echo "answered ${#reply}"',
   );
   await expect(terminal(page)).toContainText("answered 9");
+  expect(traffic.replies).toEqual(["\x1b[?62;22c"]);
 
   await run(page, "clear; printf '%0400d\\nafter\\n' 7");
   await expect(page.locator(".terminal-row").filter({ hasText: /^after$/ })).toBeVisible();
@@ -200,6 +207,7 @@ test("replays a terminal without answering old queries", async ({
   await run(page, "echo alive-$((2+2))");
   await expect(terminal(page)).toContainText("alive-4");
   expect(traffic.input.join("")).toBe("echo alive-$((2+2))\r");
+  expect(traffic.replies).toEqual([]);
 
   await page.evaluate(() => {
     document.documentElement.dataset.windowFocused = "false";
@@ -225,6 +233,28 @@ test("replays a terminal without answering old queries", async ({
   await page.locator(".band-tab-select").click();
   await expect(page.getByRole("img", { name: "New activity" })).toHaveCount(0);
   await expect(page.locator(".terminal-exit")).toHaveText("Process exited with code 3");
+});
+
+test("answers a query once while two windows show the terminal", async ({
+  isolatedDaemon: daemon,
+  page,
+}) => {
+  await openSession(page, daemon, "shared");
+  await openTerminal(page);
+  await run(page, "echo shared-$((1+1))");
+  await expect(terminal(page)).toContainText("shared-2");
+  const other = await page.context().newPage();
+  const traffic = recordTerminals(other);
+  await other.goto(page.url());
+  await expect(terminal(other)).toContainText("shared-2");
+  await page.bringToFront();
+  await run(
+    page,
+    'old=$(stty -g); stty raw -echo min 0 time 10; printf \'\\033[c\'; reply=$(cat); stty "$old"; echo "answered ${#reply}"',
+  );
+  await expect(terminal(page)).toContainText(/answered \d+/);
+  expect(traffic.replies).toEqual(["\x1b[?62;22c"]);
+  await expect(terminal(page)).toContainText("answered 9");
 });
 
 const widget = `<!doctype html>

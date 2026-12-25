@@ -43,6 +43,12 @@ type terminalPayload struct {
 }
 
 func (d *Dispatcher) createTerminal(ctx context.Context, requestID string, p terminalPayload) error {
+	t := d.Terminals
+	t.announcing.Lock()
+	defer t.announcing.Unlock()
+	if applied, err := t.store.Applied(ctx, requestID); err != nil || applied {
+		return err
+	}
 	session, err := d.Store.Session(ctx, p.SessionID)
 	if err != nil {
 		return err
@@ -57,13 +63,6 @@ func (d *Dispatcher) createTerminal(ctx context.Context, requestID string, p ter
 	cmd, title := host.Shell(hostrunner.Process{SessionID: session.ID, Cwd: session.Cwd})
 	if p.Cols <= 0 || p.Rows <= 0 {
 		p.Size = defaultTerminalSize
-	}
-
-	t := d.Terminals
-	t.announcing.Lock()
-	defer t.announcing.Unlock()
-	if applied, err := t.store.Applied(ctx, requestID); err != nil || applied {
-		return err
 	}
 	info, err := t.Open(cmd, pty.Info{
 		SessionID: session.ID, Title: cmp.Or(strings.TrimSpace(p.Title), title), Size: p.Size, CreatedAt: store.Now(),
@@ -155,14 +154,16 @@ func (s TerminalStream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer socket.CloseNow()
 	socket.SetReadLimit(terminalInputBytes)
+	attachment := terminal.Attach()
+	defer attachment.Detach()
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	go beat(ctx, cancel, socket, 0)
 	go func() {
 		defer cancel()
-		receiveInput(ctx, socket, terminal)
+		receiveInput(ctx, socket, terminal, attachment)
 	}()
-	if err := sendOutput(ctx, socket, terminal); err == nil {
+	if err := sendOutput(ctx, socket, terminal, attachment); err == nil {
 		socket.Close(websocket.StatusNormalClosure, "terminal exited")
 	}
 }
@@ -172,8 +173,7 @@ type terminalControl struct {
 	ExitCode *int   `json:"exitCode,omitempty"`
 }
 
-func sendOutput(ctx context.Context, socket *websocket.Conn, terminal *pty.Terminal) error {
-	attachment := terminal.Attach()
+func sendOutput(ctx context.Context, socket *websocket.Conn, terminal *pty.Terminal, attachment *pty.Attachment) error {
 	replaying := true
 	for {
 		if replaying && !attachment.Replaying() {
@@ -195,27 +195,35 @@ func sendOutput(ctx context.Context, socket *websocket.Conn, terminal *pty.Termi
 	}
 }
 
-func receiveInput(ctx context.Context, socket *websocket.Conn, terminal *pty.Terminal) {
+func receiveInput(ctx context.Context, socket *websocket.Conn, terminal *pty.Terminal, attachment *pty.Attachment) {
 	for {
 		kind, content, err := socket.Read(ctx)
 		if err != nil {
 			return
 		}
 		if kind == websocket.MessageBinary {
-			if _, err := terminal.Write(content); err != nil {
-				slog.Debug("terminal input was dropped", "error", err)
+			if err := terminal.EnqueueInput(content); err != nil {
+				slog.Warn("terminal input was dropped", "error", err)
 			}
 			continue
 		}
 		var control struct {
 			Type string `json:"type"`
+			Data string `json:"data"`
 			pty.Size
 		}
-		if json.Unmarshal(content, &control) != nil || control.Type != "resize" {
+		if json.Unmarshal(content, &control) != nil {
 			continue
 		}
-		if err := terminal.Resize(control.Size); err != nil {
-			slog.Warn("terminal could not be resized", "error", err)
+		switch control.Type {
+		case "resize":
+			if err := terminal.Resize(control.Size); err != nil {
+				slog.Warn("terminal could not be resized", "error", err)
+			}
+		case "reply":
+			if err := attachment.Reply([]byte(control.Data)); err != nil {
+				slog.Warn("terminal reply was dropped", "error", err)
+			}
 		}
 	}
 }
