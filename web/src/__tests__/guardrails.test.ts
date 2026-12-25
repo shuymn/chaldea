@@ -51,6 +51,31 @@ describe("repository", () => {
       reference: /\bsession\.cancel\b/,
       owners: ["src/components/Conversation.tsx"],
     },
+    {
+      responsibility: "IME composition checks",
+      reference: /\bisComposing\b/,
+      owners: ["src/input/ime.ts"],
+    },
+    {
+      responsibility: "custom highlight registry",
+      reference: /\bCSS\.highlights\b/,
+      owners: ["src/cite/highlight.ts"],
+    },
+    {
+      responsibility: "WebSocket connections",
+      reference: /\bnew WebSocket\b/,
+      owners: ["src/client/daemon.ts", "src/terminal/session.ts"],
+    },
+    {
+      responsibility: "HTTP fetches",
+      reference: /\bfetch\(/,
+      owners: ["src/client/daemon.ts", "src/terminal/load.ts"],
+    },
+    {
+      responsibility: "quote reference tokens, written for agents by the daemon,",
+      reference: /\[Quote\b/,
+      owners: [],
+    },
   ])("$responsibility stay with their owners", ({ reference, owners }) => {
     const referring = sources("src/**/*.{ts,tsx}").filter(({ text }) => reference.test(text));
     expect(referring.map(({ path }) => path).toSorted()).toEqual(owners);
