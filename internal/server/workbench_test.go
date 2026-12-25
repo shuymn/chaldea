@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -247,6 +248,71 @@ func TestSteerInterruptsAndKeepsTheQueue(t *testing.T) {
 	}
 }
 
+func (d *daemon) coldSession(s *stream) string {
+	d.t.Helper()
+	id := d.createSession(s, object{}).ID
+	d.command("session.prompt", object{"sessionId": id, "text": "first [Quote 1]", "quotes": []store.Quote{{Title: "Plan", Excerpt: "alpha", EndOffset: 5}}})
+	return id
+}
+
+func slowTargets(t *testing.T, journal string) map[string]config.Target {
+	target := acptest.Target(t, journal, acptest.LoadUnsupported)
+	target.Env[acptest.DelayEnv] = "300ms"
+	return map[string]config.Target{"example": target}
+}
+
+func TestSteeringAStartingAgentKeepsEarlierPrompts(t *testing.T) {
+	journal := filepath.Join(t.TempDir(), "journal")
+	d := startDaemon(t, daemonOptions{targets: slowTargets(t, journal)})
+	d.journal = journal
+	s := d.connect(0)
+	id := d.coldSession(s)
+	d.command("session.steer", object{"sessionId": id, "text": "second [Quote 1]", "quotes": []store.Quote{{Title: "Draft", Excerpt: "beta", EndOffset: 4}}})
+	s.untilPrompt("second [Quote 1]")
+	d.command("session.steer", prompt(id, "third"))
+	s.untilPrompt("third")
+	if completed := s.until(store.TurnCompleted); !strings.Contains(string(completed.Payload), `"stopReason":"end_turn"`) {
+		t.Errorf("completed = %s", completed.Payload)
+	}
+	sent := d.sent()
+	if len(sent) != 1 || !strings.HasSuffix(sent[0], "first [Quote 1]\n\nsecond [Quote 2]\n\nthird") ||
+		!strings.Contains(sent[0], "Quote 1 from source \"Plan\"") || !strings.Contains(sent[0], "Quote 2 from source \"Draft\"") {
+		t.Errorf("sent = %q", sent)
+	}
+	if got := d.prompts(id); !slices.Equal(got, []string{"first [Quote 1]", "second [Quote 1]", "third"}) {
+		t.Errorf("recorded = %q", got)
+	}
+	d.command("session.prompt", prompt(id, "later"))
+	s.untilPrompt("later")
+	s.until(store.TurnCompleted)
+	if sent := d.sent(); sent[len(sent)-1] != "later" {
+		t.Errorf("a delivered prompt was repeated: %q", sent)
+	}
+}
+
+func TestStartingPromptIsNotRevivedAfterClearOrStop(t *testing.T) {
+	journal := filepath.Join(t.TempDir(), "journal")
+	d := startDaemon(t, daemonOptions{targets: slowTargets(t, journal)})
+	d.journal = journal
+	s := d.connect(0)
+
+	cleared := d.coldSession(s)
+	d.command("session.queue.add", prompt(cleared, "after clear"))
+	d.command("session.steer", prompt(cleared, "/clear"))
+	s.untilPrompt("after clear")
+	s.until(store.TurnCompleted)
+
+	stopped := d.coldSession(s)
+	d.command("session.steer", prompt(stopped, "discarded"))
+	d.command("session.cancel", object{"sessionId": stopped})
+	d.command("session.queue.add", prompt(stopped, "after stop"))
+	s.untilPrompt("after stop")
+	s.until(store.TurnCompleted)
+	if sent := d.sent(); sent[0] != "after clear" || !strings.HasSuffix(sent[len(sent)-1], "after stop") {
+		t.Errorf("sent = %q", sent)
+	}
+}
+
 func TestCancelReturnsTheQueueToTheDraft(t *testing.T) {
 	d := startDaemon(t, daemonOptions{})
 	s := d.connect(0)
@@ -255,16 +321,17 @@ func TestCancelReturnsTheQueueToTheDraft(t *testing.T) {
 	d.command("draft.save", object{"key": key, "payload": []any{object{"id": "chip", "label": "Chip"}, "typed"}})
 	d.command("session.queue.add", prompt(id, "one"))
 	quote := store.Quote{SourceID: "m1", Kind: "message", Title: "Answer", EndOffset: 4, Excerpt: "text"}
-	d.command("session.queue.add", object{"sessionId": id, "text": "two", "quotes": []store.Quote{quote}})
+	d.command("session.queue.add", object{"sessionId": id, "text": "two [Quote 1] three", "quotes": []store.Quote{quote}})
 	s.until(store.DraftUpdated)
 	d.concurrently(20, "cancel", "session.cancel", object{"sessionId": id})
 
 	restored := field[struct {
-		Key     string            `json:"key"`
-		Payload []json.RawMessage `json:"payload"`
+		Key      string            `json:"key"`
+		Payload  []json.RawMessage `json:"payload"`
+		Restored bool              `json:"restored"`
 	}](t, s.until(store.DraftUpdated))
-	if restored.Key != key || len(restored.Payload) != 4 || string(restored.Payload[0]) != `{"id":"chip","label":"Chip"}` ||
-		string(restored.Payload[1]) != `"typed\n\none\n\n"` || !strings.Contains(string(restored.Payload[2]), `"label":"Answer","quote":{"sourceId":"m1"`) || string(restored.Payload[3]) != `"two"` {
+	if !restored.Restored || restored.Key != key || len(restored.Payload) != 4 || string(restored.Payload[0]) != `{"id":"chip","label":"Chip"}` ||
+		string(restored.Payload[1]) != `"typed\n\none\n\ntwo "` || !strings.Contains(string(restored.Payload[2]), `"label":"Answer","quote":{"sourceId":"m1"`) || string(restored.Payload[3]) != `" three"` {
 		t.Errorf("restored = %s", restored.Payload)
 	}
 	if drained := s.until(store.QueueUpdated); string(drained.Payload) != `{"items":[]}` {
@@ -533,12 +600,59 @@ func TestQuestionAskedOutsideATurnIsRecovered(t *testing.T) {
 	d.stop()
 	second := startDaemon(t, daemonOptions{dataDir: dataDir})
 	resumed := second.connect(s.last)
-	if resolved := resumed.until(store.QuestionResolved); string(resolved.Payload) != `{"outcome":{"outcome":"cancelled"},"questionId":"interrupted"}` {
+	if resolved := resumed.until(store.QuestionResolved); string(resolved.Payload) != `{"outcome":{"outcome":"cancelled"},"questionId":"interrupted","status":"idle"}` {
 		t.Errorf("resolved = %s", resolved.Payload)
 	}
 	if stored, _ := second.session(id); stored.Status != store.StatusIdle || len(second.history(id, store.TurnFailed)) != 0 {
 		t.Errorf("stored = %+v", stored)
 	}
+}
+
+func TestStatusFollowsTheRequestsThatRemainOpen(t *testing.T) {
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	id := d.createSession(s, object{}).ID
+	ask := func(text string) context.CancelFunc {
+		ctx, disconnect := context.WithCancel(t.Context())
+		go d.dispatcher.Manager.Ask(ctx, id, acp.Question{Text: text, AllowCustom: true})
+		s.until(store.QuestionRequested)
+		return disconnect
+	}
+	type change struct {
+		Status store.Status `json:"status"`
+	}
+	expect := func(kind store.Kind, want store.Status) {
+		t.Helper()
+		if got := field[change](t, s.until(kind)).Status; got != want {
+			t.Errorf("%s announced %q, want %q", kind, got, want)
+		}
+		if stored, _ := d.session(id); stored.Status != want {
+			t.Errorf("stored status = %q, want %q", stored.Status, want)
+		}
+	}
+
+	first, second := ask("One?"), ask("Two?")
+	first()
+	expect(store.QuestionResolved, store.StatusInput)
+	d.command("session.prompt", prompt(id, "wait"))
+	expect(store.TurnStarted, store.StatusInput)
+	second()
+	expect(store.QuestionResolved, store.StatusWorking)
+	d.command("session.cancel", object{"sessionId": id})
+	s.until(store.TurnCompleted)
+
+	d.command("session.prompt", prompt(id, "permission"))
+	expect(store.TurnStarted, store.StatusWorking)
+	s.until(store.PermissionRequested)
+	third := ask("Three?")
+	third()
+	expect(store.QuestionResolved, store.StatusApproval)
+
+	d.command("session.cancel", object{"sessionId": id})
+	s.until(store.TurnCompleted)
+	ask("Four?")
+	d.command("session.handoff", prompt(id, "wait"))
+	expect(store.TurnStarted, store.StatusWorking)
 }
 
 func TestInterruptedQuestionTurnIsRecovered(t *testing.T) {
@@ -930,6 +1044,90 @@ func TestTerminalsOutliveTheirClients(t *testing.T) {
 	}
 }
 
+func TestInterruptReachesACommandThatIgnoresAPaste(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	d.command("terminal.create", object{"sessionId": d.createSession(s, object{}).ID})
+	id := s.terminal(store.TerminalCreated).ID
+	client := d.attach(id)
+	client.send(websocket.MessageBinary, "echo armed-$((1+1)); sleep 600\n")
+	client.until("armed-2")
+	client.send(websocket.MessageBinary, strings.Repeat("ignored line\n", 64<<10/13))
+	client.send(websocket.MessageText, `{"type":"resize","cols":101,"rows":31}`)
+	answered := make(chan error, 1)
+	go func() { answered <- client.socket.Ping(t.Context()) }()
+	client.send(websocket.MessageBinary, "\x03")
+	client.send(websocket.MessageBinary, "stty size; echo alive-$((40+2))\n")
+	started := time.Now()
+	if output := client.until("alive-42"); !strings.Contains(output, "31 101") {
+		t.Errorf("output = %q", output)
+	}
+	if elapsed := time.Since(started); elapsed > waitTimeout/3 {
+		t.Errorf("the interrupt took %s", elapsed)
+	}
+	if err := <-answered; err != nil {
+		t.Errorf("ping = %v", err)
+	}
+}
+
+func TestQueriesAreAnsweredOnce(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	d.command("terminal.create", object{"sessionId": d.createSession(s, object{}).ID})
+	id := s.terminal(store.TerminalCreated).ID
+	first := d.attach(id)
+	first.until(replayedFrame)
+	second := d.attach(id)
+	second.until(replayedFrame)
+	first.send(websocket.MessageBinary, "stty -echo; echo ready-$((1+1)); cat\n")
+	first.until("ready-2")
+	second.until("ready-2")
+	second.send(websocket.MessageText, `{"type":"reply","data":"duplicate\n"}`)
+	second.send(websocket.MessageBinary, "typed\n")
+	first.until("typed")
+	first.send(websocket.MessageText, `{"type":"reply","data":"answer\n"}`)
+	if output := second.until("answer"); strings.Contains(output, "duplicate") {
+		t.Errorf("both clients answered: %q", output)
+	}
+	first.socket.CloseNow()
+	for deadline := time.Now().Add(waitTimeout); !strings.Contains(second.seen, "successor"); {
+		if time.Now().After(deadline) {
+			t.Fatal("the remaining client never became the responder")
+		}
+		second.send(websocket.MessageText, `{"type":"reply","data":"successor\n"}`)
+		second.send(websocket.MessageBinary, "marker\n")
+		second.seen = second.until("marker")
+	}
+}
+
+func TestTerminalIsNotOpenedForASessionArchivedMeanwhile(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	id := d.createSession(s, object{}).ID
+	terminals := d.dispatcher.Terminals
+	terminals.announcing.Lock()
+	created := make(chan int, 1)
+	go func() {
+		status, _ := d.post("late", "terminal.create", object{"sessionId": id})
+		created <- status
+	}()
+	if err := d.dispatcher.Manager.SetLifecycle(t.Context(), "archive", id, store.LifecycleArchived); err != nil {
+		t.Error(err)
+	}
+	select {
+	case status := <-created:
+		t.Errorf("creation did not wait: %d", status)
+	case <-time.After(50 * time.Millisecond):
+	}
+	terminals.announcing.Unlock()
+	if status := <-created; status != http.StatusBadRequest || len(terminals.List()) != 0 {
+		t.Errorf("create = %d, terminals = %+v", status, terminals.List())
+	}
+}
+
 func TestArchivingClosesTerminals(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
 	d := startDaemon(t, daemonOptions{})
@@ -978,7 +1176,7 @@ func TestRemoteTerminal(t *testing.T) {
 			shell = call
 		}
 	}
-	if !strings.HasSuffix(shell.Command, `exec "${SHELL:-/bin/sh}" -l`) || shell.Environment[0] != "token=" {
+	if !strings.HasSuffix(shell.Command, `exec "${SHELL:-/bin/sh}" -l'`) || !strings.HasPrefix(shell.Command, "exec /bin/sh -c 'cd -- ") || shell.Environment[0] != "token=" {
 		t.Errorf("shell call = %+v", shell)
 	}
 }

@@ -652,7 +652,7 @@ func TestUncleanExitIsRecovered(t *testing.T) {
 	if got, want := kinds(recovered), []store.Kind{store.PermissionResolved, store.TurnFailed}; !slices.Equal(got, want) {
 		t.Fatalf("recovered = %v, want %v", got, want)
 	}
-	if resolved := recovered[0]; resolved.TurnID != "turn-1" || string(resolved.Payload) != `{"outcome":{"outcome":"cancelled"},"permissionId":"open"}` {
+	if resolved := recovered[0]; resolved.TurnID != "turn-1" || string(resolved.Payload) != `{"outcome":{"outcome":"cancelled"},"permissionId":"open","status":"idle"}` {
 		t.Errorf("resolved = %+v", resolved)
 	}
 }
