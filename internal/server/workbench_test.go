@@ -800,7 +800,10 @@ func TestRemoteProbesDoNotReplaceLocalOnes(t *testing.T) {
 	s.socket.CloseNow()
 }
 
-const exitFrame = "\x00exit"
+const (
+	exitFrame     = "\x00exit"
+	replayedFrame = "\x00replayed"
+)
 
 type terminalClient struct {
 	t      *testing.T
@@ -837,8 +840,12 @@ func (c *terminalClient) until(marker string) string {
 			continue
 		}
 		var control terminalControl
-		if err := json.Unmarshal(content, &control); err != nil || control.Type != "exit" {
+		if err := json.Unmarshal(content, &control); err != nil || control.Type != "exit" && control.Type != "replayed" {
 			c.t.Fatalf("control = %s", content)
+		}
+		if control.Type == "replayed" {
+			c.seen += replayedFrame
+			continue
 		}
 		c.exit = control.ExitCode
 		if marker == exitFrame {
@@ -874,6 +881,9 @@ func TestTerminalsOutliveTheirClients(t *testing.T) {
 		t.Errorf("opened = %+v", opened)
 	}
 	first := d.attach(opened.ID)
+	if replayed := first.until(replayedFrame); replayed != "" {
+		t.Errorf("first client replayed %q", replayed)
+	}
 	first.send(websocket.MessageText, `{"type":"resize","cols":0,"rows":0}`)
 	first.send(websocket.MessageText, `{"type":"resize","cols":120,"rows":36}`)
 	first.send(websocket.MessageText, `not json`)
@@ -884,7 +894,9 @@ func TestTerminalsOutliveTheirClients(t *testing.T) {
 	first.socket.CloseNow()
 
 	second := d.attach(opened.ID)
-	second.until("re-42")
+	if replayed := second.until(replayedFrame); !strings.Contains(replayed, "re-42") {
+		t.Errorf("second client replayed %q", replayed)
+	}
 	second.send(websocket.MessageBinary, "echo live-$((1+1)); exit 3\n")
 	second.until("live-2")
 	second.until(exitFrame)

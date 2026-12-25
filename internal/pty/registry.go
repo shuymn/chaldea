@@ -36,10 +36,11 @@ type Terminal struct {
 	drained chan struct{}
 	settled sync.Once
 
-	mu      sync.Mutex
-	info    Info
-	output  ring
-	changed chan struct{}
+	mu        sync.Mutex
+	info      Info
+	output    ring
+	delivered int64
+	changed   chan struct{}
 }
 
 type Registry struct {
@@ -201,15 +202,26 @@ func (t *Terminal) settle() {
 type Attachment struct {
 	terminal *Terminal
 	offset   int64
+	replayed int64
 }
 
-func (t *Terminal) Attach() *Attachment { return &Attachment{terminal: t} }
+func (t *Terminal) Attach() *Attachment {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return &Attachment{terminal: t, replayed: t.delivered}
+}
+
+func (a *Attachment) Replaying() bool { return a.offset < a.replayed }
 
 func (a *Attachment) Next(ctx context.Context) ([]byte, error) {
 	t := a.terminal
 	for {
 		t.mu.Lock()
 		chunk, next := t.output.read(a.offset)
+		if excess := next - a.replayed; a.Replaying() && 0 < excess && excess < int64(len(chunk)) {
+			chunk, next = chunk[:len(chunk)-int(excess)], a.replayed
+		}
+		t.delivered = max(t.delivered, next)
 		running, changed := t.info.Running, t.changed
 		t.mu.Unlock()
 		if len(chunk) > 0 {

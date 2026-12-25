@@ -174,7 +174,14 @@ type terminalControl struct {
 
 func sendOutput(ctx context.Context, socket *websocket.Conn, terminal *pty.Terminal) error {
 	attachment := terminal.Attach()
+	replaying := true
 	for {
+		if replaying && !attachment.Replaying() {
+			replaying = false
+			if err := send(ctx, socket, terminalControl{Type: "replayed"}); err != nil {
+				return err
+			}
+		}
 		chunk, err := attachment.Next(ctx)
 		if errors.Is(err, io.EOF) {
 			return send(ctx, socket, terminalControl{Type: "exit", ExitCode: terminal.Info().ExitCode})
