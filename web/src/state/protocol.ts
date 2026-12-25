@@ -164,7 +164,7 @@ type EventPayloads = {
     cleared?: boolean;
   };
   "session/queue.updated": { items: QueueItem[] };
-  "acp/turn.started": { requestId: string };
+  "acp/turn.started": { requestId: string; status?: Status };
   "acp/user.message": Prompt;
   "acp/handoff": Handoff;
   "acp/agent.message": TextPayload;
@@ -192,7 +192,7 @@ type EventPayloads = {
   "acp/turn.completed": TurnResult;
   "acp/turn.failed": TurnResult;
   "artifact/registered": Artifact;
-  "draft/updated": { key: string; payload: unknown };
+  "draft/updated": { key: string; payload: unknown; restored?: boolean };
   "ui/preferences.updated": { key: string; value: unknown };
   "target/updated": TargetInfo;
   "host/updated": Host;

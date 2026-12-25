@@ -315,8 +315,15 @@ export class DaemonClient {
     this.#incoming = [];
     let state = this.#state;
     for (const update of updates) {
+      const { drafts } = state;
       state =
         "type" in update ? applyLive(state, update) : applyEvent(state, update, this.#unsaved);
+      if (update.kind === "draft/updated" && update.payload.restored && state.drafts !== drafts) {
+        const { key, payload } = update.payload;
+        if (this.#drafts.has(key) || state.drafts[key] !== payload) {
+          this.#drafts.set(key, state.drafts[key] ?? null);
+        }
+      }
     }
     this.#update(state);
     for (const update of updates) {

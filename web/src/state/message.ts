@@ -122,6 +122,40 @@ export function layoutOf(message: Message): string {
   );
 }
 
+export function sameDraft(a: unknown, b: unknown): boolean {
+  return JSON.stringify(readMessage(a)) === JSON.stringify(readMessage(b));
+}
+
+function addedTo(saved: Message, restored: Message): Message {
+  const rest: Segment[] = [...restored];
+  for (const segment of saved) {
+    const next = rest.shift();
+    if (typeof segment === "string" && typeof next === "string" && next.startsWith(segment)) {
+      rest.unshift(next.slice(segment.length));
+    } else if (typeof segment === "string" || typeof next !== "object" || next.id !== segment.id) {
+      return restored;
+    }
+    if (rest[0] === "") {
+      rest.shift();
+    }
+  }
+  const [first, ...others] = rest;
+  return saved.length > 0 && typeof first === "string"
+    ? join([first.replace(/^\n\n/, ""), ...others])
+    : rest;
+}
+
+export function mergeRestored(restored: unknown, saved: unknown, local: unknown): Message {
+  if (sameDraft(local, saved)) {
+    return readMessage(restored);
+  }
+  const written = readMessage(local);
+  const returned = addedTo(readMessage(saved), readMessage(restored));
+  return written.length === 0 || returned.length === 0
+    ? [...returned, ...written]
+    : join([...returned, "\n", ...written]);
+}
+
 export function withChip(message: Message, chip: QuoteChip): Message {
   return [...message, chip];
 }

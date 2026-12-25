@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import {
   isSubmittable,
   layoutOf,
+  mergeRestored,
   messageText,
   promptOf,
   quoteChip,
@@ -105,6 +106,38 @@ describe("quote positions", () => {
   test("ignores comments in the layout", () => {
     expect(layoutOf(withComment(["a", one], one.id, "why?"))).toBe(layoutOf(["a", one]));
     expect(layoutOf(["a", one])).not.toBe(layoutOf([one, "a"]));
+  });
+});
+
+describe("returned queues", () => {
+  const chip = quoteChip(quote("one"), "a");
+
+  test.each([
+    { saved: undefined, local: ["typing"], merged: ["queued\ntyping"], restored: ["queued"] },
+    { saved: ["ty"], local: ["typing"], merged: ["queued\ntyping"], restored: ["ty\n\nqueued"] },
+    { saved: ["ty"], local: ["ty"], merged: ["ty\n\nqueued"], restored: ["ty\n\nqueued"] },
+    { saved: ["ty"], local: null, merged: ["queued"], restored: ["ty\n\nqueued"] },
+    {
+      saved: ["see ", chip],
+      local: ["see ", chip, " now"],
+      merged: ["queued\nsee ", chip, " now"],
+      restored: ["see ", chip, "\n\nqueued"],
+    },
+    {
+      saved: ["ty"],
+      local: ["typing"],
+      merged: [chip, "queued\ntyping"],
+      restored: ["ty\n\n", chip, "queued"],
+    },
+    {
+      saved: [chip],
+      local: withComment([chip], "a", "why?"),
+      merged: ["queued\n", ...withComment([chip], "a", "why?")],
+      restored: [chip, "\n\nqueued"],
+    },
+    { saved: ["old"], local: ["typing"], merged: ["queued\ntyping"], restored: ["queued"] },
+  ])("joins $restored with $local over $saved", ({ saved, local, merged, restored }) => {
+    expect(mergeRestored(restored, saved, local)).toEqual(merged);
   });
 });
 

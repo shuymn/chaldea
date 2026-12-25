@@ -50,6 +50,69 @@ describe("DaemonClient notices", () => {
   });
 });
 
+class FakeSocket extends EventTarget {
+  static opened: FakeSocket[] = [];
+
+  constructor() {
+    super();
+    FakeSocket.opened.push(this);
+  }
+
+  receive(frame: unknown): void {
+    this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
+  }
+}
+
+describe("DaemonClient drafts", () => {
+  test("sends a returned queue back together with unsaved typing", async () => {
+    vi.useFakeTimers();
+    const sent: unknown[] = [];
+    vi.stubGlobal("WebSocket", FakeSocket);
+    vi.stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), { location: { href: "http://127.0.0.1/" } }),
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        sent.push(JSON.parse(String(init.body)).payload);
+        return new Response("{}", { status: 202 });
+      }),
+    );
+    try {
+      const client = new DaemonClient();
+      client.start();
+      const socket = FakeSocket.opened.at(-1)!;
+      socket.receive({
+        type: "bootstrap",
+        seq: 1,
+        sessions: [],
+        drafts: {},
+        preferences: {},
+        terminals: [],
+      });
+      client.saveDraft("session:s1", ["typing"]);
+      socket.receive({
+        type: "events",
+        events: [
+          {
+            seq: 2,
+            sessionId: "",
+            turnId: "",
+            kind: "draft/updated",
+            payload: { key: "session:s1", payload: ["queued"], restored: true },
+          },
+        ],
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(client.getState().drafts["session:s1"]).toEqual(["queued\ntyping"]);
+      expect(sent).toEqual([{ key: "session:s1", payload: ["queued\ntyping"] }]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 function SampleClock() {
   const a = useNow(30_000);
   const b = useNow(30_000);
