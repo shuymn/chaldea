@@ -43,6 +43,7 @@ export type Session = {
   createdAt: string;
   updatedAt: string;
   pendingHandoffFrom: string;
+  pendingHandoffSession: string;
   readOnly: boolean;
   canCancel: boolean;
   description: string;
@@ -68,6 +69,7 @@ export type QueueItem = {
   createdAt: string;
 };
 export type Handoff = {
+  fromSession?: string;
   fromTarget: string;
   fromModel: string;
   toTarget: string;
@@ -99,6 +101,7 @@ export type Artifact = {
   kind: "widget" | "markdown";
   title: string;
   path: string;
+  revision?: number;
 };
 export type Terminal = {
   id: string;
@@ -147,7 +150,12 @@ export type ToolPayload = {
   content?: ToolContent[] | null;
   _meta?: Record<string, unknown> | null;
 };
-export type PermissionOption = { optionId: string; name: string; kind?: string | null };
+export type PermissionOption = {
+  optionId: string;
+  name: string;
+  kind?: string | null;
+  _meta?: Record<string, unknown> | null;
+};
 export type PlanEntry = { content: string; status: string; priority?: string };
 export type PlanContent =
   | { type: "items"; planId: string; entries: PlanEntry[] }

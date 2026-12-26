@@ -1,13 +1,17 @@
-import { useEffect, useMemo, useState, type SyntheticEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 
 import { useCitations, useCiteSource } from "../cite/context";
 import { adoptCiteStyle } from "../cite/highlight";
-import { useQuery } from "../client/useQuery";
+import { useDaemonState } from "../client/context";
+import { useQueryStatus } from "../client/useQuery";
 import type { PaneProps, SurfaceProps } from "../host/panes";
 import { trackWindowFocus } from "../host/window-focus";
 import type { TabOf } from "../state/workbench";
 import { AnswerMarkdown } from "./AnswerMarkdown";
 import { ScrollPane } from "./ScrollPane";
+
+const useRevision = (artifactId: string) =>
+  useDaemonState((state) => state.artifacts[artifactId]?.revision);
 
 export function CanvasSurface({ tab }: SurfaceProps<TabOf<"canvas">>) {
   const { artifactId: sourceId, title, sessionId } = tab;
@@ -19,6 +23,16 @@ export function CanvasSurface({ tab }: SurfaceProps<TabOf<"canvas">>) {
     sessionId,
   });
   const [body, setBody] = useState<HTMLElement | null>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const revision = useRevision(sourceId);
+  const shown = useRef(revision);
+
+  useEffect(() => {
+    if (shown.current !== revision) {
+      shown.current = revision;
+      frame.current?.contentWindow?.location.reload();
+    }
+  }, [revision]);
 
   useEffect(() => (body ? citations.watch(body.ownerDocument) : undefined), [citations, body]);
   useEffect(() => {
@@ -40,6 +54,7 @@ export function CanvasSurface({ tab }: SurfaceProps<TabOf<"canvas">>) {
   };
   return (
     <iframe
+      ref={frame}
       className="canvas-frame"
       {...attributes}
       // oxlint-disable-next-line react/iframe-missing-sandbox -- Widgets are served same-origin by contract with the daemon.
@@ -53,7 +68,8 @@ export function CanvasSurface({ tab }: SurfaceProps<TabOf<"canvas">>) {
 
 export function MarkdownPane({ tab }: PaneProps<TabOf<"markdown">>) {
   const { sessionId, artifactId, title } = tab;
-  const artifact = useQuery("artifact.read", { sessionId, artifactId });
+  const revision = useRevision(artifactId);
+  const { data: artifact } = useQueryStatus("artifact.read", { sessionId, artifactId }, revision);
   const origin = useMemo(
     () => ({ sourceId: artifactId, kind: "markdown" as const, title, sessionId }),
     [artifactId, title, sessionId],

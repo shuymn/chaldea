@@ -1,4 +1,5 @@
 import type {
+  Artifact,
   BootstrapFrame,
   CatalogTarget,
   DaemonEvent,
@@ -38,6 +39,7 @@ export type State = {
   terminals: Readonly<Record<string, Terminal>>;
   terminalActivity: Readonly<Record<string, number>>;
   queues: Readonly<Record<string, readonly QueueItem[]>>;
+  artifacts: Readonly<Record<string, Artifact>>;
   scratchDir: string;
   notice: string | null;
 };
@@ -63,6 +65,7 @@ export const initialState: State = {
   terminals: {},
   terminalActivity: {},
   queues: {},
+  artifacts: {},
   scratchDir: "",
   notice: null,
 };
@@ -335,6 +338,10 @@ export function applyEvent(state: State, event: DaemonEvent, unsaved: Unsaved): 
   let next: State = { ...state, lastSeq: event.seq };
   if (event.sessionId !== "") {
     next = applyUpdate(next, event);
+  }
+  if (event.kind === "artifact/registered") {
+    const artifact = event.payload;
+    next = { ...next, artifacts: { ...next.artifacts, [artifact.artifactId]: artifact } };
   }
   if (event.seq > state.bootstrapSeq) {
     next = applyMetadata(next, event, unsaved);

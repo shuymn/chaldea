@@ -30,6 +30,9 @@ function chatTitle({ sessionId }: TabOf<"chat">, state: State): string {
   }
 }
 
+const artifactTitle = ({ artifactId, title }: TabOf<"canvas" | "markdown">, state: State) =>
+  state.artifacts[artifactId]?.title ?? title;
+
 function ChatIcon({ tab }: { tab: TabOf<"chat"> }) {
   const session = useDaemonState((state) => state.sessions[tab.sessionId ?? ""]);
   if (session?.kind === "side") {
@@ -75,14 +78,14 @@ export function registerPanes(): void {
     Pane: SettingsPane,
   });
   registerPane("canvas", {
-    title: ({ title }) => title,
+    title: artifactTitle,
     description: "Preview",
     Icon: () => <ChartColumn size={14} aria-hidden />,
     closing: "restorable",
     Surface: CanvasSurface,
   });
   registerPane("markdown", {
-    title: ({ title }) => title,
+    title: artifactTitle,
     description: "Document",
     Icon: () => <FileText size={14} aria-hidden />,
     closing: "restorable",
