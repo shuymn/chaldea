@@ -290,7 +290,7 @@ func (d *Dispatcher) create(ctx context.Context, requestID string, p createPaylo
 		}
 	}
 	if !follows {
-		if err := d.applyHostDefaults(ctx, &request); err != nil {
+		if err := d.Manager.ApplyHostDefaults(ctx, &request); err != nil {
 			return err
 		}
 	}
@@ -311,23 +311,6 @@ func (d *Dispatcher) create(ctx context.Context, requestID string, p createPaylo
 		request.Cwd, request.Branch = location.Cwd, location.Branch
 	}
 	return d.Manager.Create(ctx, requestID, request)
-}
-
-func (d *Dispatcher) applyHostDefaults(ctx context.Context, request *acp.NewSession) error {
-	host, err := d.Store.Host(ctx, request.Host)
-	if err != nil {
-		return err
-	}
-	if request.Target == "" {
-		request.Target = d.Manager.DefaultTarget(host)
-	}
-	configured := request.ConfigOptions != nil || request.ModeID != ""
-	if configured || host.DefaultTarget != "" && host.DefaultTarget != request.Target {
-		return nil
-	}
-	defaults, err := acp.ParseDefaults(host.DefaultConfig)
-	request.ConfigOptions, request.ModeID = defaults.ConfigOptions, defaults.ModeID
-	return err
 }
 
 type draftPayload struct {

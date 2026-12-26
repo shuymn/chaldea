@@ -282,6 +282,7 @@ func (c *conversation) deliverCancel(t *turn) {
 }
 
 func (c *conversation) enforceCancel(t *turn) {
+	c.manager.spawn(func() { c.manager.cancelSubagents(c.id) })
 	select {
 	case <-t.done:
 		return

@@ -210,6 +210,23 @@ func (m *Manager) DefaultTarget(host store.Host) string {
 	return enabled[0].target
 }
 
+func (m *Manager) ApplyHostDefaults(ctx context.Context, request *NewSession) error {
+	host, err := m.Store.Host(ctx, request.Host)
+	if err != nil {
+		return err
+	}
+	if request.Target == "" {
+		request.Target = m.DefaultTarget(host)
+	}
+	configured := request.ConfigOptions != nil || request.ModeID != ""
+	if configured || host.DefaultTarget != "" && host.DefaultTarget != request.Target {
+		return nil
+	}
+	defaults, err := ParseDefaults(host.DefaultConfig)
+	request.ConfigOptions, request.ModeID = defaults.ConfigOptions, defaults.ModeID
+	return err
+}
+
 func (m *Manager) Warm() {
 	for _, key := range m.enabledTargets(store.LocalHost.ID) {
 		if _, hydrated := m.cached(key, baselineKey); hydrated {

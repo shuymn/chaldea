@@ -88,6 +88,7 @@ async function subagent(page: Page, daemon: Daemon, parentId: string, title: str
     target: title.startsWith("claude") ? "claude-fixture" : "custom-agent",
   });
   await command(page, daemon, "session.prompt", { sessionId, text });
+  return sessionId;
 }
 
 test("cites chat text and widget text without losing either", async ({
@@ -515,7 +516,7 @@ test("answers waiting agents from one dock and hands the session over", async ({
   await subagent(page, daemon, sessionId, "bench-latency", "permit pnpm run bench");
   const targets = page.getByRole("group", { name: "Waiting agents" }).getByRole("button");
   await expect(targets).toHaveText(["claude-audit", "bench-latency"]);
-  await subagent(page, daemon, sessionId, "storage-plan", "question");
+  const storage = await subagent(page, daemon, sessionId, "storage-plan", "question");
   await expect(targets).toHaveText(["claude-audit", "bench-latency", "storage-plan"]);
 
   const approval = page.getByRole("region", { name: "Approval request" });
@@ -561,6 +562,7 @@ test("answers waiting agents from one dock and hands the session over", async ({
   await rows(page).first().getByRole("button", { name: "Remove queued message" }).click();
   await stop(page).click();
   await expect(send(page)).toBeVisible();
+  await expect(question).toHaveCount(0);
 
   await configuration(page).click();
   await page.getByRole("radio", { name: "custom-agent" }).click();
@@ -580,6 +582,7 @@ test("answers waiting agents from one dock and hands the session over", async ({
   await handoff.click();
   await expect(page.locator(".answer").last()).toContainText("continue here");
 
+  await command(page, daemon, "session.prompt", { sessionId: storage, text: "question" });
   const options = question.getByRole("radio");
   await expect(options).toHaveText([
     "1SQLiteEmbedded, one file per workspace",

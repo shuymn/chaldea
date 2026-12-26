@@ -185,6 +185,30 @@ func (c *SessionConfig) next(attempted map[string]bool) (selection, bool) {
 	return selection{}, false
 }
 
+func (c *SessionConfig) inherited() (selections map[string]json.RawMessage, modeID string) {
+	selections = maps.Clone(c.Selections)
+	if c.SelectedModeID != "" {
+		return selections, c.SelectedModeID
+	}
+	offersMode := false
+	for _, option := range c.options() {
+		if !option.isMode() {
+			continue
+		}
+		offersMode = true
+		if _, selected := selections[option.ID]; !selected && scalar(option.CurrentValue) != nil {
+			if selections == nil {
+				selections = map[string]json.RawMessage{}
+			}
+			selections[option.ID] = option.CurrentValue
+		}
+	}
+	if offersMode || c.Modes == nil {
+		return selections, ""
+	}
+	return selections, c.Modes.CurrentModeID
+}
+
 func (c *SessionConfig) model() string {
 	for _, option := range c.options() {
 		if !option.isModel() {

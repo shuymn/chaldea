@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/config"
 )
 
@@ -32,11 +33,7 @@ const (
 	codeInvalidParams  = -32602
 )
 
-var (
-	errAborted = errors.New("the calling turn was stopped")
-
-	protocolVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18"}
-)
+var protocolVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18"}
 
 type caller struct {
 	sessionID string
@@ -111,7 +108,7 @@ func (g *Gateway) AbortTurn(token string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if c, registered := g.callers[token]; registered {
-		c.abort(errAborted)
+		c.abort(acp.ErrTurnStopped)
 		g.callers[token] = newCaller(c.sessionID)
 	}
 }
@@ -124,7 +121,7 @@ func (g *Gateway) Revoke(token string) {
 
 func (g *Gateway) revoke(token string) {
 	if c, registered := g.callers[token]; registered {
-		c.abort(errAborted)
+		c.abort(acp.ErrTurnStopped)
 		delete(g.callers, token)
 	}
 }
@@ -194,9 +191,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithCancelCause(r.Context())
+	ctx, cancel := context.WithCancelCause(calling.turn)
 	defer cancel(nil)
-	defer context.AfterFunc(calling.turn, func() { cancel(context.Cause(calling.turn)) })()
+	defer context.AfterFunc(r.Context(), func() { cancel(context.Cause(r.Context())) })()
 	if message.Method == "tools/call" && strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
 		g.stream(w, func() response { return g.handle(ctx, calling.sessionID, message) })
 		return
