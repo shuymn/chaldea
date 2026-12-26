@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   pending_handoff_model TEXT NOT NULL DEFAULT '',
   read_only INTEGER NOT NULL DEFAULT 0 CHECK (read_only IN (0, 1)),
   can_cancel INTEGER NOT NULL DEFAULT 0 CHECK (can_cancel IN (0, 1)),
-  description TEXT NOT NULL DEFAULT ''
+  description TEXT NOT NULL DEFAULT '',
+  pending_handoff_session TEXT NOT NULL DEFAULT ''
 ) STRICT;
 
 CREATE TRIGGER IF NOT EXISTS sessions_cwd_immutable BEFORE UPDATE OF cwd ON sessions

@@ -312,7 +312,20 @@ func (m *Manager) Create(ctx context.Context, requestID string, request NewSessi
 	if err := m.Validate(ctx, request); err != nil {
 		return err
 	}
-	encoded, err := json.Marshal(newSessionConfig(request.ConfigOptions, request.ModeID))
+	cfg := newSessionConfig(request.ConfigOptions, request.ModeID)
+	var source briefingSource
+	if request.Kind == store.KindSide {
+		parent, err := m.Store.Session(ctx, request.ParentID)
+		if err != nil {
+			return err
+		}
+		if source, err = m.briefingFrom(parent); err != nil {
+			return err
+		}
+		baseline, _ := m.cached(targetKey{request.Host, request.Target}, baselineKey)
+		cfg.project(baseline)
+	}
+	encoded, err := json.Marshal(cfg)
 	if err != nil {
 		return err
 	}
@@ -336,9 +349,12 @@ func (m *Manager) Create(ctx context.Context, requestID string, request NewSessi
 			Status:                store.StatusIdle,
 			Lifecycle:             store.LifecycleActive,
 			Config:                encoded,
+			PendingHandoffFrom:    source.target,
+			PendingHandoffModel:   source.model,
+			PendingHandoffSession: source.session,
 		})
 	})
-	if err != nil || !applied {
+	if err != nil || !applied || request.Kind == store.KindSide {
 		return err
 	}
 	c := m.conversation(id)

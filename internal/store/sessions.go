@@ -55,6 +55,7 @@ type Session struct {
 	UpdatedAt             string          `json:"updatedAt"`
 	PendingHandoffFrom    string          `json:"pendingHandoffFrom"`
 	PendingHandoffModel   string          `json:"-"`
+	PendingHandoffSession string          `json:"pendingHandoffSession"`
 	ReadOnly              bool            `json:"readOnly"`
 	CanCancel             bool            `json:"canCancel"`
 	Description           string          `json:"description"`
@@ -62,7 +63,7 @@ type Session struct {
 
 const sessionColumns = `id, parent_id, kind, title, title_locked, host, target, acp_session_id, cwd,
 	additional_directories, branch, status, lifecycle, unread, config_json, created_at, updated_at,
-	pending_handoff_from, pending_handoff_model, read_only, can_cancel, description`
+	pending_handoff_from, pending_handoff_model, read_only, can_cancel, description, pending_handoff_session`
 
 func (t *Tx) CreateSession(session Session) (Session, error) {
 	session.CreatedAt, session.UpdatedAt = t.now, t.now
@@ -74,11 +75,12 @@ func (t *Tx) CreateSession(session Session) (Session, error) {
 		return Session{}, err
 	}
 	_, err = t.tx.ExecContext(t.ctx,
-		`INSERT INTO sessions (`+sessionColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO sessions (`+sessionColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		session.ID, session.ParentID, session.Kind, session.Title, session.TitleLocked, session.Host, session.Target,
 		session.ACPSessionID, session.Cwd, string(directories), session.Branch, session.Status, session.Lifecycle,
 		session.Unread, string(session.Config), session.CreatedAt, session.UpdatedAt,
-		session.PendingHandoffFrom, session.PendingHandoffModel, session.ReadOnly, session.CanCancel, session.Description)
+		session.PendingHandoffFrom, session.PendingHandoffModel, session.ReadOnly, session.CanCancel, session.Description,
+		session.PendingHandoffSession)
 	return session, err
 }
 
@@ -90,10 +92,10 @@ func (t *Tx) SaveSession(session Session) error {
 	_, err := t.tx.ExecContext(t.ctx, `
 		UPDATE sessions SET title = ?, title_locked = ?, target = ?, acp_session_id = ?, status = ?, lifecycle = ?,
 			unread = ?, config_json = ?, updated_at = ?, pending_handoff_from = ?, pending_handoff_model = ?,
-			cwd = ?, can_cancel = ?, description = ? WHERE id = ?`,
+			cwd = ?, can_cancel = ?, description = ?, pending_handoff_session = ? WHERE id = ?`,
 		session.Title, session.TitleLocked, session.Target, session.ACPSessionID, session.Status, session.Lifecycle,
 		session.Unread, string(session.Config), session.UpdatedAt, session.PendingHandoffFrom, session.PendingHandoffModel,
-		session.Cwd, session.CanCancel, session.Description, session.ID)
+		session.Cwd, session.CanCancel, session.Description, session.PendingHandoffSession, session.ID)
 	return err
 }
 
@@ -138,7 +140,8 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	err := row.Scan(&session.ID, &session.ParentID, &session.Kind, &session.Title, &session.TitleLocked, &session.Host,
 		&session.Target, &session.ACPSessionID, &session.Cwd, &directories, &session.Branch, &session.Status,
 		&session.Lifecycle, &session.Unread, &config, &session.CreatedAt, &session.UpdatedAt,
-		&session.PendingHandoffFrom, &session.PendingHandoffModel, &session.ReadOnly, &session.CanCancel, &session.Description)
+		&session.PendingHandoffFrom, &session.PendingHandoffModel, &session.ReadOnly, &session.CanCancel, &session.Description,
+		&session.PendingHandoffSession)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrSessionNotFound
 	}

@@ -24,12 +24,13 @@ type HandoffPreview struct {
 }
 
 type Handoff struct {
-	FromTarget string `json:"fromTarget"`
-	FromModel  string `json:"fromModel"`
-	ToTarget   string `json:"toTarget"`
-	ToModel    string `json:"toModel"`
-	Turns      int    `json:"turns"`
-	Summary    string `json:"summary"`
+	FromSession string `json:"fromSession"`
+	FromTarget  string `json:"fromTarget"`
+	FromModel   string `json:"fromModel"`
+	ToTarget    string `json:"toTarget"`
+	ToModel     string `json:"toModel"`
+	Turns       int    `json:"turns"`
+	Summary     string `json:"summary"`
 }
 
 func (s *Store) HandoffPreview(ctx context.Context, sessionID string, maxBytes int) (HandoffPreview, error) {

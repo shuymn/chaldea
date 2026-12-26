@@ -3,6 +3,7 @@ package acp
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -23,14 +24,36 @@ type continuation struct {
 	steer   *store.QueueItem
 }
 
+type briefingSource struct {
+	target  string
+	model   string
+	session string
+}
+
+func (m *Manager) briefingFrom(session store.Session) (briefingSource, error) {
+	var cfg SessionConfig
+	err := json.Unmarshal(session.Config, &cfg)
+	return briefingSource{target: session.Target, model: m.modelOf(session, cfg), session: session.ID}, err
+}
+
+func (e *editor) pendingBriefing() briefingSource {
+	return briefingSource{
+		target: e.session.PendingHandoffFrom, model: e.session.PendingHandoffModel, session: e.session.PendingHandoffSession,
+	}
+}
+
+func (e *editor) awaitBriefing(source briefingSource) {
+	e.session.PendingHandoffFrom, e.session.PendingHandoffModel = source.target, source.model
+	e.session.PendingHandoffSession = source.session
+}
+
 type handoff struct {
-	fromTarget string
-	fromModel  string
-	briefing   string
+	source   briefingSource
+	briefing string
 }
 
 func (h *handoff) restore(e *editor) {
-	e.session.PendingHandoffFrom, e.session.PendingHandoffModel = h.fromTarget, h.fromModel
+	e.awaitBriefing(h.source)
 	e.announce(nil)
 }
 
@@ -139,22 +162,31 @@ func (c *conversation) begin(e *editor, requestID string, prompt store.Prompt, s
 }
 
 func (c *conversation) handOff(e *editor, t *turn) error {
-	preview, err := e.tx.HandoffPreview(e.session, store.HandoffBytes)
+	source, origin := e.pendingBriefing(), e.session
+	if source.session != "" {
+		var err error
+		if origin, err = e.tx.Session(source.session); err != nil {
+			return err
+		}
+	}
+	preview, err := e.tx.HandoffPreview(origin, store.HandoffBytes)
 	if err != nil {
 		return err
 	}
-	t.handoff = &handoff{
-		fromTarget: e.session.PendingHandoffFrom, fromModel: e.session.PendingHandoffModel, briefing: preview.Summary,
-	}
-	e.session.PendingHandoffFrom, e.session.PendingHandoffModel = "", ""
+	e.awaitBriefing(briefingSource{})
 	e.announce(nil)
+	if preview.Summary == "" {
+		return nil
+	}
+	t.handoff = &handoff{source: source, briefing: preview.Summary}
 	return e.append(store.HandoffRecorded, t.id, "", store.Handoff{
-		FromTarget: t.handoff.fromTarget,
-		FromModel:  t.handoff.fromModel,
-		ToTarget:   e.session.Target,
-		ToModel:    c.manager.modelOf(e.session, e.config),
-		Turns:      preview.Turns,
-		Summary:    preview.Summary,
+		FromSession: source.session,
+		FromTarget:  source.target,
+		FromModel:   source.model,
+		ToTarget:    e.session.Target,
+		ToModel:     c.manager.modelOf(e.session, e.config),
+		Turns:       preview.Turns,
+		Summary:     preview.Summary,
 	})
 }
 
@@ -174,7 +206,7 @@ func (c *conversation) forgetAgentSession(e *editor) error {
 }
 
 func (c *conversation) clear(e *editor) error {
-	e.session.PendingHandoffFrom, e.session.PendingHandoffModel = "", ""
+	e.awaitBriefing(briefingSource{})
 	e.touch()
 	e.announce(map[string]any{"contextReset": true, "cleared": true})
 	return c.forgetAgentSession(e)
@@ -187,14 +219,14 @@ func (c *conversation) requestHandoff(e *editor) error {
 			return err
 		}
 		if preview.Turns > 0 {
-			e.session.PendingHandoffFrom = e.session.Target
-			e.session.PendingHandoffModel = c.manager.modelOf(e.session, e.config)
+			e.awaitBriefing(briefingSource{target: e.session.Target, model: c.manager.modelOf(e.session, e.config)})
 		}
 	}
 	return c.forgetAgentSession(e)
 }
 
 func (c *conversation) retarget(ctx context.Context, requestID, target string, cfg SessionConfig) error {
+	unstarted := false
 	if err := c.submit(ctx, requestID, func(e *editor) (continuation, error) {
 		if c.turn != nil {
 			return continuation{}, ErrBusy
@@ -210,8 +242,9 @@ func (c *conversation) retarget(ctx context.Context, requestID, target string, c
 		e.config.project(baseline)
 		e.touch()
 		e.announce(nil)
+		unstarted = e.session.PendingHandoffSession != ""
 		return continuation{replace: true}, nil
-	}); err != nil {
+	}); err != nil || unstarted {
 		return err
 	}
 	c.manager.spawn(c.warm)

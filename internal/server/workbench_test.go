@@ -1515,3 +1515,55 @@ func TestSessionsStartWithTheirHostDefaults(t *testing.T) {
 		t.Errorf("a disabled default started %q with %+v", session.Target, cfg)
 	}
 }
+
+func TestSideChatsReceiveTheirParentsContextOnce(t *testing.T) {
+	journal := filepath.Join(t.TempDir(), "journal")
+	d := startDaemon(t, daemonOptions{targets: handoffTargets(t, journal)})
+	d.journal = journal
+	s := d.connect(0)
+	parent := d.createSession(s, object{}).ID
+	early := d.createSession(s, object{"kind": "side", "parentId": parent}).ID
+	d.command("session.prompt", prompt(early, "nothing yet"))
+	s.until(store.TurnCompleted)
+	if sent := d.sent(); sent[len(sent)-1] != "nothing yet" || len(d.history(early, store.HandoffRecorded)) != 0 {
+		t.Errorf("an empty parent briefed its side chat: %q", sent)
+	}
+	d.command("session.prompt", prompt(parent, "remember the walrus"))
+	s.until(store.TurnCompleted)
+
+	opened := len(d.methods())
+	side := d.createSession(s, object{"kind": "side", "parentId": parent, "target": "missing"})
+	if side.PendingHandoffSession != parent || side.PendingHandoffFrom != "example" || len(d.history(side.ID, store.TurnStarted)) != 0 {
+		t.Errorf("side = %+v", side)
+	}
+	d.command("session.prompt", prompt(side.ID, "lost"))
+	s.until(store.TurnFailed)
+	d.command("session.target.set", object{"sessionId": side.ID, "target": "example"})
+	if stored, _ := d.session(side.ID); stored.PendingHandoffSession != parent || len(d.methods()) != opened {
+		t.Errorf("an undelivered briefing was dropped or an agent was started: %+v, %q", stored, d.methods()[opened:])
+	}
+	d.command("session.prompt", prompt(side.ID, "what animal?"))
+	s.until(store.TurnCompleted)
+	sent := d.sent()
+	briefed := sent[len(sent)-1]
+	for _, wanted := range []string{"remember the walrus", "history_search", parent, "what animal?"} {
+		if !strings.Contains(briefed, wanted) {
+			t.Errorf("the side chat did not receive %q in %q", wanted, briefed)
+		}
+	}
+	recorded := d.history(side.ID, store.HandoffRecorded)
+	if last := field[store.Handoff](t, recorded[len(recorded)-1]); last.FromSession != parent || last.Turns != 1 {
+		t.Errorf("handoff = %+v", last)
+	}
+	d.command("session.prompt", prompt(side.ID, "again"))
+	s.until(store.TurnCompleted)
+	if sent := d.sent(); sent[len(sent)-1] != "again" {
+		t.Errorf("the briefing was repeated: %q", sent[len(sent)-1])
+	}
+
+	discarded := d.createSession(s, object{"kind": "side", "parentId": parent}).ID
+	d.command("session.lifecycle.set", object{"sessionId": discarded, "lifecycle": "archived"})
+	if stored, _ := d.session(discarded); stored.Lifecycle != store.LifecycleArchived || stored.ACPSessionID != "" {
+		t.Errorf("discarded = %+v", stored)
+	}
+}

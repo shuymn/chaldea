@@ -46,7 +46,7 @@ func TestPreviousSchemaIsUpgradedInPlace(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if upgraded, err := s.Session(t.Context(), "session-1"); err != nil || upgraded.ACPSessionID != "agent-1" || upgraded.PendingHandoffFrom != "" {
+		if upgraded, err := s.Session(t.Context(), "session-1"); err != nil || upgraded.ACPSessionID != "agent-1" || upgraded.PendingHandoffFrom != "" || upgraded.PendingHandoffSession != "" {
 			t.Errorf("session = %+v, %v", upgraded, err)
 		}
 		if host, err := s.Host(t.Context(), "devbox"); err != nil || host.ScratchDir != "/srv/scratch" || host.Local || len(host.RepositoryCommand) != 0 || string(host.DefaultConfig) != "{}" {
