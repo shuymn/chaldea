@@ -63,6 +63,10 @@ CGO_ENABLED=0 go build ./cmd/chaldea
 
 `+` メニューの Closed tabs には、閉じたタブのうち、完了もアーカイブもしていないサイドチャットと、成果物だけが残ります。
 
+サイドチャットは、本題と同じエージェントなら、モデルや権限モードなどの設定を引き継ぎます。エージェントが ACP の `session/fork` に対応していれば、最初のメッセージで本題のセッションを分岐します。対応していない場合や別のエージェントに切り替えた場合は、本題の要約を最初のメッセージに添えて渡します。メッセージを送らずに離れたサイドチャットは破棄します。
+
+ターミナルに表示された `http://` と `https://` の URL、OSC 8 のハイパーリンクは、`⌘` か `Ctrl` を押しながらクリックすると開きます。
+
 ### ホスト
 
 デーモンが動くホスト（`id` は空文字列）と SSH ホストは、同じ項目を設定できます。設定画面ではホストごとのページで変更します。エージェントに接続できない場合は、そのエージェントの欄にエラーを表示します。`host.save` は、指定した項目だけを変更します。
@@ -136,6 +140,8 @@ E2E テストは Go バイナリを一時ディレクトリにビルドします
 
 ターミナルは [libghostty-vt](https://ghostty.org) 1.0.1 の公式 WebAssembly バイナリ `web/src/terminal/ghostty-vt-1.0.1-small.wasm` で VT シーケンスを解釈し、表示範囲の行だけを DOM に描画します。構造体のレイアウトと列挙値は、バイナリが `ghostty_type_json` で返す定義から実行時に解決します。バイナリを更新するときは、配布元のファイルと置き換え、`ghostty-vt.test.ts` の SHA-256 も更新します。
 
+Nerd Font のアイコンは、同梱する [Nerd Fonts](https://www.nerdfonts.com) 3.5.1 の Symbols Nerd Font Mono（`web/src/assets/fonts/SymbolsNerdFontMono.woff2`）で表示します。
+
 ## ライセンス
 
-[Apache License, Version 2.0](LICENSE-APACHE) または [MIT license](LICENSE-MIT) のデュアルライセンスで提供します。同梱する libghostty-vt は [MIT license](web/src/terminal/ghostty-vt-1.0.1-small.LICENSE) です。
+[Apache License, Version 2.0](LICENSE-APACHE) または [MIT license](LICENSE-MIT) のデュアルライセンスで提供します。同梱する libghostty-vt は [MIT license](web/src/terminal/ghostty-vt-1.0.1-small.LICENSE)、Symbols Nerd Font Mono は [MIT license](web/src/assets/fonts/SymbolsNerdFontMono.LICENSE) です。
