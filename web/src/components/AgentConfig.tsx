@@ -6,6 +6,7 @@ import { useDaemon } from "../client/context";
 import { useEnabledTargets, useTargetProjection } from "../client/useTargetProjection";
 import {
   agentColumns,
+  agentName,
   appliesSelections,
   choiceName,
   hasProjection,
@@ -231,13 +232,13 @@ export function DefaultPermission({ host, agent, onChange }: DefaultPermissionPr
   );
 }
 
-export function AgentSummary({ session: { target, config } }: { session: Session }) {
-  const { model, effort } = agentColumns(config, sessionSelections(config));
+export function AgentSummary({ session }: { session: Session }) {
+  const { config } = session;
+  const effort = choiceName(agentColumns(config, sessionSelections(config)).effort);
   return (
     <span className="agent-summary">
-      <HarnessGlyph target={target} />
-      <span className="agent-model truncate">{choiceName(model) || target}</span>
-      {choiceName(effort) !== "" && <span className="agent-effort">{choiceName(effort)}</span>}
+      <span className="agent-model truncate">{agentName(session)}</span>
+      {effort !== "" && <span className="agent-effort">{effort}</span>}
     </span>
   );
 }

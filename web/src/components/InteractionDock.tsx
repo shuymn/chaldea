@@ -18,7 +18,7 @@ import type { PendingPermission, PendingQuestion } from "../state/transcript";
 import { useOpenBeside } from "./FileCard";
 import { HarnessGlyph } from "./HarnessGlyph";
 import { ScrollPane } from "./ScrollPane";
-import { useSubagents } from "./subagents";
+import { useSubagents } from "./children";
 
 const choices = [
   { variant: "decline", label: "Decline" },

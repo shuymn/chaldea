@@ -9,9 +9,7 @@ export type SurfaceProps<T extends Tab = Tab> = PaneProps<T> & { visible: boolea
 
 export type PaneRenderer<T extends Tab = Tab> = {
   title: (tab: T, state: State, mainId: string | null) => string;
-  description?: string;
   Icon?: ComponentType<{ tab: T }>;
-  closing: "never" | "forget" | "restorable";
   close?: (daemon: DaemonClient, tab: T) => Promise<boolean>;
   activity?: (tab: T, state: State, mainId: string | null) => unknown;
 } & (

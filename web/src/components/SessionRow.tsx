@@ -1,12 +1,12 @@
 import { ContextMenu } from "@base-ui/react/context-menu";
 import { Archive, Check, Link, Pencil, Undo2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import { useNow } from "../client/clock";
 import { useDaemon, useDaemonState } from "../client/context";
 import { sessionLink } from "../client/route";
 import { hostBridge } from "../host/bridge";
-import { useDrag } from "../host/drag";
+import { useDrag, type DragItem } from "../host/drag";
 import { useWorkspaceController } from "../host/workspace";
 import { useImeGuard } from "../input/useImeGuard";
 import { formatElapsed } from "../state/format";
@@ -39,7 +39,7 @@ export function RowStatus({ session }: { session: Session }) {
   return <span className="row-status">{formatElapsed(session.updatedAt, now)}</span>;
 }
 
-function RowAction({ session }: { session: Session }) {
+export function LifecycleAction({ session }: { session: Session }) {
   const daemon = useDaemon();
   const sessionId = session.id;
   const setLifecycle = (lifecycle: Session["lifecycle"]) =>
@@ -104,42 +104,26 @@ function RenameField(props: { title: string; onDone: (title: string | null) => v
   );
 }
 
-export function SessionRow({
-  session,
-  selected,
-  section,
-  onHold,
-}: {
+type SessionItemProps = {
   session: Session;
-  selected: boolean;
-  section?: SectionName;
-  onHold?: (id: string, section: SectionName, held: boolean) => void;
-}) {
+  detail: string;
+  actions: ReactNode;
+  selected?: boolean;
+  managed?: boolean;
+  describe: (title: string) => DragItem;
+  onOpen: (event: MouseEvent) => void;
+  onHold?: (held: boolean) => void;
+};
+
+export function SessionItem(props: SessionItemProps) {
+  const { session, detail, actions, selected = false, managed = true, onOpen, onHold } = props;
   const daemon = useDaemon();
-  const workspace = useWorkspaceController();
   const coordinator = useDrag();
   const title = useDaemonState((state) => sessionTitle(session, state.transcripts[session.id]));
-  const location = useDaemonState((state) =>
-    sessionLocation(
-      session,
-      state.hosts.find(({ id }) => id === session.host)?.name ?? session.host,
-      state.scratchDir,
-    ),
-  );
   const [renaming, setRenaming] = useState(false);
   const active = useRef({ menu: false, renaming: false });
-  const syncHold = () => {
-    if (section) {
-      onHold?.(session.id, section, active.current.menu || active.current.renaming);
-    }
-  };
-  useEffect(() => {
-    return () => {
-      if (section) {
-        onHold?.(session.id, section, false);
-      }
-    };
-  }, [onHold, section, session.id]);
+  const syncHold = () => onHold?.(active.current.menu || active.current.renaming);
+  useEffect(() => () => onHold?.(false), [onHold]);
 
   const startRename = () => {
     active.current.renaming = true;
@@ -160,10 +144,11 @@ export function SessionRow({
       .copyText(sessionLink(session.id))
       .catch((error: unknown) => daemon.report(error));
 
-  const drag = coordinator.source(() => sessionDrag(workspace, session, title));
+  const drag = coordinator.source(() => props.describe(title));
 
   return (
     <ContextMenu.Root
+      disabled={!managed}
       onOpenChange={(open) => {
         active.current.menu = open;
         syncHold();
@@ -182,7 +167,7 @@ export function SessionRow({
             className="row-open"
             aria-current={selected ? "page" : undefined}
             aria-label={title}
-            onClick={() => workspace.show(session.id)}
+            onClick={onOpen}
           />
         )}
         <div className="row-heading">
@@ -194,10 +179,10 @@ export function SessionRow({
           )}
         </div>
         <div className="row-details">
-          <span className="row-location truncate">{location}</span>
+          <span className="row-location truncate">{detail}</span>
           <RowStatus session={session} />
         </div>
-        <RowAction session={session} />
+        <div className="row-actions">{actions}</div>
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="floating">
@@ -236,5 +221,36 @@ export function SessionRow({
         </ContextMenu.Positioner>
       </ContextMenu.Portal>
     </ContextMenu.Root>
+  );
+}
+
+type SessionRowProps = {
+  session: Session;
+  selected: boolean;
+  section: SectionName;
+  onHold: (id: string, section: SectionName, held: boolean) => void;
+};
+
+export function SessionRow({ session, selected, section, onHold }: SessionRowProps) {
+  const workspace = useWorkspaceController();
+  const location = useDaemonState((state) =>
+    sessionLocation(
+      session,
+      state.hosts.find(({ id }) => id === session.host)?.name ?? session.host,
+      state.scratchDir,
+    ),
+  );
+  const { id } = session;
+  const hold = useCallback((held: boolean) => onHold(id, section, held), [onHold, id, section]);
+  return (
+    <SessionItem
+      session={session}
+      detail={location}
+      selected={selected}
+      actions={<LifecycleAction session={session} />}
+      describe={(title) => sessionDrag(workspace, session, title)}
+      onOpen={() => workspace.show(id)}
+      onHold={hold}
+    />
   );
 }

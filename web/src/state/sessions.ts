@@ -123,7 +123,10 @@ export function sessionTitle(session: Session, transcript: Transcript | undefine
   }
   const first = transcript?.order[0];
   const prompt = first === undefined ? undefined : transcript?.turns[first]?.prompt;
-  return (prompt && summaryOf(prompt).split("\n")[0]) || "Untitled session";
+  return (
+    (prompt && summaryOf(prompt).split("\n")[0]) ||
+    (session.kind === "side" ? "Side chat" : "Untitled session")
+  );
 }
 
 type Traces = {

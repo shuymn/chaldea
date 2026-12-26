@@ -8,9 +8,9 @@ import { formatElapsed } from "../state/format";
 import type { Session } from "../state/protocol";
 import { isRunning, sessionTitle } from "../state/sessions";
 import { useOpenBeside } from "./FileCard";
-import { subagentDrag } from "./drag-items";
+import { childDrag } from "./drag-items";
 import { HarnessGlyph } from "./HarnessGlyph";
-import { subagentSummary } from "./subagents";
+import { subagentSummary } from "./children";
 
 export function SubagentBar({ mainId, subagent }: { mainId: string; subagent: Session }) {
   const openBeside = useOpenBeside(mainId);
@@ -20,7 +20,7 @@ export function SubagentBar({ mainId, subagent }: { mainId: string; subagent: Se
     subagentSummary(subagent, state.transcripts[subagent.id]),
   );
   const controller = useWorkbenchController();
-  const drag = useDrag().source(() => subagentDrag(controller, subagent, title));
+  const drag = useDrag().source(() => childDrag(controller, subagent, title));
   return (
     <button
       type="button"

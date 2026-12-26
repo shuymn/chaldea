@@ -242,6 +242,7 @@ test("fills an empty pane and closes it with a clean exit", async ({
   await expect(launcher.getByRole("button")).toHaveText([
     "New terminal",
     "New side chat",
+    "Side chats",
     "Subagents",
   ]);
   await capture(page, "pane-launcher.png");
@@ -295,7 +296,7 @@ test("discards an untouched side chat and briefs a used one", async ({
   await expect(page.locator(".answer")).toContainText("remember the walrus");
   await expect(page.locator(".answer")).toContainText("history_search");
   await expect(page.locator(".handoff-trigger")).toHaveText("Context from the main chat (1 turn)");
-  await page.getByRole("button", { name: "Close Side: what animal?" }).click();
+  await page.getByRole("button", { name: "Close what animal?" }).click();
   await closed(1);
 });
 

@@ -1,4 +1,4 @@
-import { expect } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
 
 import { test } from "./daemon";
 import { box, capture, command, composer, openSession, paneWith, prompt } from "./page";
@@ -118,22 +118,40 @@ test("watches and stops a subagent that its parent runs", async ({
   const bar = page.locator(".subagent-bar").filter({ hasText: "Counter" });
   await bar.click();
   const subagents = paneWith(page, "Subagents");
-  const footer = subagents.getByRole("group", { name: "Subagent" });
-  await expect(footer).toContainText("Waiting for approval");
-  await expect(footer).toContainText("Swift 1Medium");
-  await expect(footer.getByRole("img", { name: "Context 25%" })).toBeVisible();
+  const header = subagents.locator(".subagent-header");
+  await expect(header).toContainText("Waiting for approval");
+  await expect(header).toContainText("Swift 1Medium");
+  await expect(header.getByRole("img", { name: "Context 25%" })).toBeVisible();
+  expect((await box(header)).height).toBe(36);
   await expect(subagents.locator(".composer")).toHaveCount(0);
   await expect(subagents.getByRole("textbox")).toHaveCount(0);
   const approval = subagents.getByRole("region", { name: "Approval request" });
   await approval.getByRole("button", { name: "Approve" }).click();
   await expect(subagents.locator(".answer")).toContainText("Counting");
-  await expect(footer).toContainText("Working…");
+  await expect(header).toContainText("Working…");
+  await expect(subagents.locator(".composer-dock")).toBeHidden();
   await capture(page, "read-only.png");
-  await footer.getByRole("button", { name: "Stop" }).click();
-  await expect(footer).toContainText("Completed");
-  await expect(footer.getByRole("button", { name: "Stop" })).toHaveCount(0);
+  await header.getByRole("button", { name: "Open in a tab" }).click();
+  await expect(subagents.locator(".band-tab[data-active]")).toHaveText("Counter");
+  await expect(header).toContainText("Swift 1Medium");
+  await expect(header).toContainText("Working…");
+  await expect(header.getByRole("button", { name: "Subagents" })).toHaveCount(0);
+  await expect(header.getByRole("button", { name: "Open in a tab" })).toHaveCount(0);
+  await capture(page, "read-only-tab.png");
+  await header.getByRole("button", { name: "Stop" }).click();
+  await expect(header).toContainText("Completed");
+  await expect(header.getByRole("button", { name: "Stop" })).toHaveCount(0);
   await expect(paneWith(page, "Chat").locator(".answer")).toContainText("the child stopped");
   await expect(composer(page)).toHaveCount(1);
+  await subagents.getByRole("button", { name: "Close Counter" }).click();
+  await page.getByRole("button", { name: "New tab" }).first().click();
+  await expect(page.getByRole("menuitem")).toHaveText([
+    "New terminal",
+    "New side chat",
+    "Side chats",
+    "Subagents",
+  ]);
+  await expect(page.getByText("Closed tabs")).toHaveCount(0);
   expect(problems).toEqual([]);
 });
 
@@ -173,4 +191,143 @@ test.describe("context reset", () => {
     await expect(turns.nth(1)).toHaveText("Context reset — started a new agent session");
     await expect(reset).toHaveCount(1);
   });
+});
+
+test("collects side chats in one tab, settles them and reopens closed ones", async ({
+  isolatedDaemon: daemon,
+  page,
+}) => {
+  const problems = await observeProblems(page);
+  await page.addInitScript(() => {
+    window.host = {
+      copyText: async (text) => {
+        document.documentElement.dataset.copied = text;
+      },
+    };
+  });
+  const main = await openSession(page, daemon, "main work");
+  await expect(page.locator(".answer")).toContainText("echo: main work");
+  const menu = async (item: string) => {
+    await page.getByRole("button", { name: "New tab" }).first().click();
+    await page.getByRole("menuitem", { name: item, exact: true }).click();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  };
+  await menu("Side chats");
+  const tab = page.locator('.band-tab[data-tab="side-chats"]');
+  await expect(tab).toHaveText("Side chats");
+  await expect(page.getByText("No active side chats")).toBeVisible();
+  await page.getByRole("button", { name: "New side chat" }).click();
+  await expect(page.locator(".band-tab[data-active]")).toHaveText("Side chat");
+  await expect(prompt(page)).toBeFocused();
+  await prompt(page).fill("compare caches");
+  await prompt(page).press("Enter");
+  await expect(page.locator(".answer")).toContainText("compare caches");
+  await expect(page.locator(".band-tab[data-active]")).toHaveText("compare caches");
+  await expect(tab).toHaveText("Side chats · 1");
+
+  const second = crypto.randomUUID();
+  await command(page, daemon, "session.create", {
+    sessionId: second,
+    kind: "side",
+    parentId: main,
+    title: "name the flag",
+  });
+  await tab.locator(".band-tab-select").click();
+  await expect(tab).toHaveText("Side chats · 2");
+  const active = page.getByRole("group", { name: "Active side chats" });
+  const row = (title: string) => page.locator(".rail-list .session-row").filter({ hasText: title });
+  await expect(active.locator(".row-title")).toHaveText(["compare caches", "name the flag"]);
+  await expect(row("compare caches").locator(".row-location")).toHaveText("Swift 1");
+  expect((await box(row("compare caches"))).height).toBe(48);
+  await row("compare caches").hover();
+  const actions = row("compare caches").locator(".row-actions").getByRole("button");
+  await expect(actions).toHaveCount(2);
+  await expect(actions.first()).toHaveAccessibleName("Settle");
+  await expect(actions.last()).toHaveAccessibleName("Open in a tab");
+  for (const action of await actions.all()) {
+    expect(await box(action)).toMatchObject({ width: 20, height: 20 });
+  }
+  await capture(page, "side-chats.png");
+
+  await row("compare caches").getByRole("button", { name: "compare caches" }).click();
+  const header = page.locator(".subagent-header");
+  await expect(header).toHaveText("Side chats/compare caches");
+  await expect(composer(page)).toHaveCount(1);
+  await capture(page, "side-chat-drilled.png");
+  await header.getByRole("button", { name: "Side chats" }).click();
+
+  await row("name the flag").click({ button: "right" });
+  await expect(page.getByRole("menuitem")).toHaveText(["Rename", "Copy session link", "Archive"]);
+  await page.getByRole("menuitem", { name: "Copy session link" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-copied", `chaldea://sessions/${second}`);
+  await row("name the flag").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Rename" }).click();
+  await page.getByRole("textbox", { name: "Session title" }).fill("pick a flag");
+  await page.keyboard.press("Enter");
+  await expect(row("pick a flag")).toHaveCount(1);
+
+  await page.getByRole("button", { name: "Close compare caches" }).click();
+  await page.getByRole("button", { name: "New tab" }).first().click();
+  const closed = page.getByRole("group", { name: "Closed tabs" }).getByRole("menuitem");
+  await expect(closed).toHaveText(["compare caches"]);
+  await expect(page.getByRole("menuitem", { name: "Side chats" })).toHaveText("Side chats2");
+  await capture(page, "closed-tabs.png");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+
+  await row("compare caches").hover();
+  await row("compare caches").getByRole("button", { name: "Settle" }).click();
+  await expect(tab).toHaveText("Side chats · 1");
+  const shelf = page.getByRole("button", { name: "Settled" });
+  await expect(shelf).toHaveText("Settled1");
+  await page.getByRole("button", { name: "New tab" }).first().click();
+  await expect(page.getByRole("menuitem", { name: "New terminal" })).toBeVisible();
+  await expect(closed).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await shelf.click();
+  await row("compare caches").hover();
+  await row("compare caches").getByRole("button", { name: "Unsettle" }).click();
+  await expect(shelf).toHaveCount(0);
+  await expect(tab).toHaveText("Side chats · 2");
+
+  await row("pick a flag").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Archive" }).click();
+  await expect(active.locator(".row-title")).toHaveText(["compare caches"]);
+  await row("compare caches")
+    .locator(".row-open")
+    .click({ modifiers: ["Meta"] });
+  await expect(page.locator(".band-tab[data-active]")).toHaveText("compare caches");
+  await expect(header).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
+
+test("drags a side chat out of its list and a view out of the menus", async ({
+  isolatedDaemon: daemon,
+  page,
+}) => {
+  const main = await openSession(page, daemon, "main work");
+  await command(page, daemon, "session.create", {
+    sessionId: crypto.randomUUID(),
+    kind: "side",
+    parentId: main,
+    title: "aside",
+  });
+  const dragTo = async (source: Locator, edge: number) => {
+    const from = await box(source);
+    const to = await box(page.locator(".pane").first());
+    await page.mouse.move(from.x + 40, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width * edge, to.y + to.height / 2, { steps: 8 });
+    await expect(page.locator(".drop-preview")).toBeVisible();
+    await page.mouse.up();
+  };
+  await page.getByRole("button", { name: "New tab" }).click();
+  await dragTo(page.getByRole("menuitem", { name: "Side chats" }), 0.95);
+  await expect(page.locator(".pane")).toHaveCount(2);
+  const list = page.locator(".rail-list");
+  await dragTo(list.locator(".session-row"), 0.05);
+  await expect(page.locator(".pane")).toHaveCount(3);
+  await expect(page.locator(".pane").first().locator(".band-tab")).toHaveText(["aside"]);
+  await expect(list).toBeVisible();
 });

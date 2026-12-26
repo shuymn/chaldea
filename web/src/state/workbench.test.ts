@@ -5,6 +5,7 @@ import {
   closePane,
   closeTab,
   initialWorkbench,
+  isRestorable,
   isVisible,
   openTab,
   openTabs,
@@ -26,11 +27,12 @@ import { clampRatio, leafIds, placements, type Split } from "./splits";
 const main = "main";
 const primary = `chat:${main}`;
 const terminal = (terminalId: string): Tab => ({ kind: "terminal", terminalId });
+const chat = (sessionId: string): Tab => ({ kind: "chat", sessionId });
 const canvas: Tab = { kind: "canvas", sessionId: main, artifactId: "a", title: "Latency" };
 const inventory = (changes: Partial<Inventory> = {}): Inventory => ({
   mainId: main,
   terminalIds: [],
-  sideIds: [],
+  sideIds: new Set(),
   sessionIds: new Set(),
   ...changes,
 });
@@ -195,8 +197,7 @@ describe("reconciliation", () => {
   });
 
   test("drops tabs whose terminal or session is gone", () => {
-    const child: Tab = { kind: "chat", sessionId: "child" };
-    const stored = openTab(open(child, terminal("1")), terminal("2"), { beside: "1" });
+    const stored = openTab(open(chat("child"), terminal("1")), terminal("2"), { beside: "1" });
     const reconciled = reconcile(stored, inventory({ terminalIds: ["1"] }));
     expect(layout(reconciled)).toEqual([[primary, "terminal:1"]]);
     expect(reconciled.closedTabs).toEqual([]);
@@ -221,11 +222,25 @@ describe("reconciliation", () => {
     expect(isVisible(reconciled, primary)).toBe(true);
   });
 
-  test("offers side chats that have no tab", () => {
-    const side: Tab = { kind: "chat", sessionId: "side" };
-    const known = inventory({ sideIds: ["side"], sessionIds: new Set(["side"]) });
-    expect(reconcile(undefined, known).closedTabs).toEqual([side]);
-    expect(reconcile(open(side), known).closedTabs).toEqual([]);
-    expect(reconcile(closeTab(open(side), "chat:side", true), known).closedTabs).toEqual([side]);
+  test("remembers closed side chats and artifacts only while they can be reopened", () => {
+    const beside: Tab = { ...canvas, sessionId: "side", artifactId: "b" };
+    const gone: Tab = { ...canvas, sessionId: "gone", artifactId: "c" };
+    const tabs = [chat("side"), chat("settled"), chat("agent"), canvas, beside, gone];
+    const closed = { ...initialWorkbench(main), closedTabs: tabs };
+    const known = inventory({
+      sideIds: new Set(["side"]),
+      sessionIds: new Set(["side", "settled", "agent"]),
+    });
+    expect(reconcile(undefined, known).closedTabs).toEqual([]);
+    expect(reconcile(closed, known).closedTabs).toEqual([chat("side"), canvas, beside]);
+    expect(tabs.map((tab) => isRestorable(tab, known))).toEqual([
+      true,
+      false,
+      false,
+      true,
+      true,
+      false,
+    ]);
+    expect(isRestorable({ kind: "side-chats", openSessionId: null }, known)).toBe(false);
   });
 });

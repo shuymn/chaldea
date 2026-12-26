@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import type { Session } from "../state/protocol";
-import { subagentsOf } from "./subagents";
+import { subagentsOf } from "./children";
 
 const session = (id: string, parentId: string, changes: Partial<Session> = {}) =>
   ({ id, parentId, kind: "subagent", lifecycle: "active", createdAt: id, ...changes }) as Session;

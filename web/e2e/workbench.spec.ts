@@ -474,7 +474,7 @@ test("collects subagents in one tab and pops them out", async ({
   const side = paneWith(page, "Side chat");
   await side.getByRole("textbox", { name: "Message" }).fill("aside");
   await side.getByRole("textbox", { name: "Message" }).press("Enter");
-  await expect(page.getByRole("heading", { name: "Side: aside" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "aside" })).toBeVisible();
 });
 
 test("renders a registered document beside the conversation", async ({

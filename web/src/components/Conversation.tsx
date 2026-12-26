@@ -1,3 +1,4 @@
+import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import {
   Fragment,
   memo,
@@ -12,7 +13,9 @@ import {
 
 import type { CiteOrigin, ComposerHandle } from "../cite/citations";
 import { useCitations, useCiteSource } from "../cite/context";
+import { useNow } from "../client/clock";
 import { useDaemon, useDaemonState } from "../client/context";
+import { formatElapsed } from "../state/format";
 import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
 import { proseOf } from "../state/prompt";
 import type { Prompt, QuoteChip, Session } from "../state/protocol";
@@ -25,6 +28,7 @@ import { ComposerSurface } from "./ComposerSurface";
 import { ContextRing } from "./ContextRing";
 import { FileCard } from "./FileCard";
 import { HandoffDivider } from "./HandoffDivider";
+import { HarnessGlyph } from "./HarnessGlyph";
 import { InteractionDock } from "./InteractionDock";
 import { MessageFooter } from "./MessageFooter";
 import { MessageQuote } from "./MessageQuote";
@@ -34,7 +38,7 @@ import { QueueStack } from "./QueueStack";
 import { ScrollPane } from "./ScrollPane";
 import { StepFold, StepStatus } from "./StepFold";
 import { SubagentBar } from "./SubagentBar";
-import { groupByTurn, statusLabel, useSubagents } from "./subagents";
+import { groupByTurn, statusLabel, useSubagents } from "./children";
 import { TurnNotice } from "./TurnNotice";
 
 type Place = { sessionId: string; title: string; cwd: string };
@@ -347,25 +351,59 @@ function SessionComposer({ session, focused }: { session: Session; focused: bool
   );
 }
 
-function ReadOnlyFooter({ session }: { session: Session }) {
+export type ConversationOrigin = { title: string; onReturn: () => void; onPopOut: () => void };
+
+function ChildHeader({ session, origin }: { session: Session; origin?: ConversationOrigin }) {
   const daemon = useDaemon();
-  const { id: sessionId, canCancel, config } = session;
+  const now = useNow(30_000);
+  const { id: sessionId, readOnly, canCancel, config } = session;
+  const title = useDaemonState((state) => sessionTitle(session, state.transcripts[sessionId]));
   return (
-    <div className="read-only" role="group" aria-label="Subagent">
-      <span className="read-only-status">{statusLabel(session)}</span>
-      <ContextRing usage={config.usage} />
-      <AgentSummary session={session} />
-      {isRunning(session) && canCancel && (
-        <button
-          type="button"
-          className="button"
-          data-variant="tertiary"
-          onClick={() => void daemon.attempt("session.cancel", { sessionId })}
-        >
-          Stop
-        </button>
+    <header className="subagent-header">
+      {origin && (
+        <>
+          <button type="button" className="subagent-back" onClick={origin.onReturn}>
+            <ArrowLeft size={14} aria-hidden />
+            {origin.title}
+          </button>
+          <span aria-hidden>/</span>
+        </>
       )}
-    </div>
+      <HarnessGlyph target={session.target} />
+      <span className="subagent-title truncate">{title}</span>
+      <div className="subagent-status">
+        {readOnly && (
+          <>
+            <AgentSummary session={session} />
+            <ContextRing usage={config.usage} />
+            <span className="subagent-state">{statusLabel(session)}</span>
+          </>
+        )}
+        {session.kind === "subagent" && (
+          <span className="subagent-elapsed">{formatElapsed(session.createdAt, now)}</span>
+        )}
+        {readOnly && isRunning(session) && canCancel && (
+          <button
+            type="button"
+            className="button"
+            data-variant="tertiary"
+            onClick={() => void daemon.attempt("session.cancel", { sessionId })}
+          >
+            Stop
+          </button>
+        )}
+        {origin && (
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Open in a tab"
+            onClick={origin.onPopOut}
+          >
+            <ArrowUpRight size={14} aria-hidden />
+          </button>
+        )}
+      </div>
+    </header>
   );
 }
 
@@ -418,7 +456,9 @@ function SubagentBars(props: { mainId: string; subagents: readonly Session[] | u
   );
 }
 
-export function Conversation({ session, focused }: { session: Session; focused: boolean }) {
+type ConversationProps = { session: Session; focused: boolean; origin?: ConversationOrigin };
+
+export function Conversation({ session, focused, origin }: ConversationProps) {
   const daemon = useDaemon();
   const order = useDaemonState((state) => state.transcripts[session.id]?.order ?? noTurns);
   const loaded = useDaemonState((state) => state.transcripts[session.id]?.loaded ?? false);
@@ -455,6 +495,9 @@ export function Conversation({ session, focused }: { session: Session; focused: 
 
   return (
     <div className="conversation">
+      {(origin || session.readOnly) && (
+        <ChildHeader session={session} {...(origin && { origin })} />
+      )}
       <ScrollPane
         className="conversation-scroll"
         viewportClassName="conversation-viewport"
@@ -479,11 +522,7 @@ export function Conversation({ session, focused }: { session: Session; focused: 
       </ScrollPane>
       <div className="composer-dock">
         <InteractionDock session={session} />
-        {session.readOnly ? (
-          <ReadOnlyFooter session={session} />
-        ) : (
-          <SessionComposer session={session} focused={focused} />
-        )}
+        {!session.readOnly && <SessionComposer session={session} focused={focused} />}
       </div>
     </div>
   );

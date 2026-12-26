@@ -38,7 +38,7 @@ export function sessionDrag(
   };
 }
 
-export function subagentDrag(
+export function childDrag(
   controller: WorkbenchController,
   { id, target }: Session,
   label: string,

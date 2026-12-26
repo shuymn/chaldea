@@ -36,7 +36,7 @@ import {
 import { sessionDrag, tabDrag } from "./drag-items";
 import { HarnessGlyph } from "./HarnessGlyph";
 import { ScrollPane } from "./ScrollPane";
-import { activeSubagents, useSubagents } from "./subagents";
+import { activeSubagents, unsettled, useSideChats, useSubagents } from "./children";
 
 export function BandStatus() {
   const lost = useDaemonState((state) => state.connection === "lost");
@@ -219,14 +219,13 @@ type ClosedTabProps = Pick<AddItemProps, "dismiss" | "onClick"> & {
 };
 
 function ClosedTab({ tab, controller, ...props }: ClosedTabProps) {
-  const { title, Icon, description } = paneRenderer(tab.kind);
+  const { title, Icon } = paneRenderer(tab.kind);
   const name = useDaemonState((state) => title(tab, state, controller.mainId));
   const icon = Icon && <Icon tab={tab} />;
   return (
     <AddItem
       label={name}
       icon={icon}
-      note={description !== undefined && <span className="menu-note">{description}</span>}
       describe={() => tabDrag(controller, tab, name, icon)}
       {...props}
     />
@@ -239,58 +238,80 @@ export type PaneMenuProps = {
   controller: WorkbenchController;
 };
 
-const terminalIcon = <Terminal size={14} aria-hidden />;
-const sideIcon = <MessagesSquare size={14} aria-hidden />;
-const subagentsIcon = <Workflow size={14} aria-hidden />;
-const subagentsTab: Tab = { kind: "subagents", openSessionId: null };
+type Opening = {
+  label: string;
+  icon: ReactNode;
+  count: number;
+  describe: () => DragItem;
+} & (
+  | { tab: Tab; create?: undefined }
+  | { create: (placement: Placement) => Promise<void>; tab?: undefined }
+);
 
-export function AddTabMenu({ paneId, workbench, controller }: PaneMenuProps) {
-  const focus = useFocusReturn();
+function useOpenings(controller: WorkbenchController): Opening[] {
   const { mainId } = controller;
-  const active = activeSubagents(useSubagents(mainId)).length;
-  const disabled = mainId === null;
-  const open = (tab: Tab) =>
-    focus.act(() => controller.edit((current) => openTab(focusPane(current, paneId), tab)));
-  const create = (action: (placement: Placement) => Promise<void>) =>
-    focus.act(() => void action({ id: paneId, zone: "center" }));
-  const creation =
-    (label: string, icon: ReactNode, action: (placement: Placement) => Promise<void>) =>
-    (): DragItem => ({
+  const sideChats = unsettled(useSideChats(mainId)).length;
+  const subagents = activeSubagents(useSubagents(mainId)).length;
+  const creation = (
+    label: string,
+    icon: ReactNode,
+    create: (placement: Placement) => Promise<void>,
+  ): Opening => ({
+    label,
+    icon,
+    count: 0,
+    create,
+    describe: () => ({
       label,
       icon,
       among: { panesOf: mainId },
       accepts: () => true,
-      drop: (placement) => void action(placement),
-    });
+      drop: (placement) => void create(placement),
+    }),
+  });
+  const view = (label: string, icon: ReactNode, count: number, tab: Tab): Opening => ({
+    label,
+    icon,
+    count,
+    tab,
+    describe: () => tabDrag(controller, tab, label, icon),
+  });
+  const sideIcon = <MessagesSquare size={14} aria-hidden />;
+  return [
+    creation("New terminal", <Terminal size={14} aria-hidden />, controller.newTerminal),
+    creation("New side chat", sideIcon, controller.newSideChat),
+    view("Side chats", sideIcon, sideChats, { kind: "side-chats", openSessionId: null }),
+    view("Subagents", <Workflow size={14} aria-hidden />, subagents, {
+      kind: "subagents",
+      openSessionId: null,
+    }),
+  ];
+}
+
+export function AddTabMenu({ paneId, workbench, controller }: PaneMenuProps) {
+  const focus = useFocusReturn();
+  const openings = useOpenings(controller);
+  const disabled = controller.mainId === null;
+  const open = (tab: Tab) =>
+    focus.act(() => controller.edit((current) => openTab(focusPane(current, paneId), tab)));
+  const create = (action: (placement: Placement) => Promise<void>) =>
+    focus.act(() => void action({ id: paneId, zone: "center" }));
   return (
     <BandMenu label="New tab" icon={<Plus size={16} aria-hidden />} align="start" focus={focus}>
       {(dismiss) => (
         <>
-          <AddItem
-            label="New terminal"
-            icon={terminalIcon}
-            disabled={disabled}
-            describe={creation("New terminal", terminalIcon, controller.newTerminal)}
-            dismiss={dismiss}
-            onClick={create(controller.newTerminal)}
-          />
-          <AddItem
-            label="New side chat"
-            icon={sideIcon}
-            disabled={disabled}
-            describe={creation("New side chat", sideIcon, controller.newSideChat)}
-            dismiss={dismiss}
-            onClick={create(controller.newSideChat)}
-          />
-          <AddItem
-            label="Subagents"
-            icon={subagentsIcon}
-            note={active > 0 && <span className="menu-note">{active}</span>}
-            disabled={disabled}
-            describe={() => tabDrag(controller, subagentsTab, "Subagents", subagentsIcon)}
-            dismiss={dismiss}
-            onClick={open(subagentsTab)}
-          />
+          {openings.map((opening) => (
+            <AddItem
+              key={opening.label}
+              label={opening.label}
+              icon={opening.icon}
+              note={opening.count > 0 && <span className="menu-note">{opening.count}</span>}
+              disabled={disabled}
+              describe={opening.describe}
+              dismiss={dismiss}
+              onClick={opening.tab ? open(opening.tab) : create(opening.create)}
+            />
+          ))}
           {workbench.closedTabs.length > 0 && (
             <Menu.Group>
               <Menu.Separator className="menu-separator" />
@@ -313,36 +334,23 @@ export function AddTabMenu({ paneId, workbench, controller }: PaneMenuProps) {
 }
 
 export function PaneLauncher({ paneId, controller }: Omit<PaneMenuProps, "workbench">) {
-  const { mainId } = controller;
-  const active = activeSubagents(useSubagents(mainId)).length;
+  const coordinator = useDrag();
+  const disabled = controller.mainId === null;
   const placement: Placement = { id: paneId, zone: "center" };
-  const actions = [
-    {
-      label: "New terminal",
-      icon: terminalIcon,
-      run: () => void controller.newTerminal(placement),
-    },
-    { label: "New side chat", icon: sideIcon, run: () => void controller.newSideChat(placement) },
-    {
-      label: "Subagents",
-      icon: subagentsIcon,
-      note: active > 0 ? active : undefined,
-      run: () => controller.place(subagentsTab, placement),
-    },
-  ];
   return (
     <div className="pane-launcher" role="group" aria-label="Open in this pane">
-      {actions.map(({ label, icon, note, run }) => (
+      {useOpenings(controller).map(({ label, icon, count, describe, tab, create }) => (
         <button
           key={label}
           type="button"
           className="launcher-action"
-          disabled={mainId === null}
-          onClick={run}
+          disabled={disabled}
+          onClick={() => (tab ? controller.place(tab, placement) : void create(placement))}
+          {...(!disabled && coordinator.source(describe))}
         >
           {icon}
           {label}
-          {note !== undefined && <span className="menu-note">{note}</span>}
+          {count > 0 && <span className="menu-note">{count}</span>}
         </button>
       ))}
     </div>

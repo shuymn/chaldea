@@ -6,6 +6,7 @@ export type Tab =
   | { kind: "chat"; sessionId: string | null }
   | { kind: "terminal"; terminalId: string }
   | { kind: "subagents"; openSessionId: string | null }
+  | { kind: "side-chats"; openSessionId: string | null }
   | ({ kind: "canvas" } & ArtifactSource)
   | ({ kind: "markdown" } & ArtifactSource);
 export type TabKind = Tab["kind"];
@@ -26,7 +27,7 @@ export type Destination = { paneId?: string; beside?: string };
 export type Inventory = {
   mainId: string | null;
   terminalIds: readonly string[];
-  sideIds: readonly string[];
+  sideIds: ReadonlySet<string>;
   sessionIds: ReadonlySet<string>;
 };
 
@@ -35,6 +36,7 @@ const tabKinds: Readonly<Record<TabKind, true>> = {
   chat: true,
   terminal: true,
   subagents: true,
+  "side-chats": true,
   canvas: true,
   markdown: true,
 };
@@ -301,6 +303,18 @@ function survives(tab: Tab, { mainId, terminalIds, sessionIds }: Inventory): boo
   }
 }
 
+export function isRestorable(tab: Tab, { mainId, sideIds, sessionIds }: Inventory): boolean {
+  switch (tab.kind) {
+    case "chat":
+      return tab.sessionId !== null && sideIds.has(tab.sessionId);
+    case "canvas":
+    case "markdown":
+      return tab.sessionId === mainId || sessionIds.has(tab.sessionId);
+    default:
+      return false;
+  }
+}
+
 export function reconcile(stored: Workbench | undefined, inventory: Inventory): Workbench {
   let workbench = stored ?? initialWorkbench(inventory.mainId);
   for (const tab of openTabs(workbench)) {
@@ -314,13 +328,8 @@ export function reconcile(stored: Workbench | undefined, inventory: Inventory): 
       workbench = appendTab(workbench, firstPane, { kind: "terminal", terminalId });
     }
   }
-  const sides = inventory.sideIds.map((sessionId): Tab => ({ kind: "chat", sessionId }));
-  const known = new Set([...openTabs(workbench), ...workbench.closedTabs].map(tabId));
   return {
     ...workbench,
-    closedTabs: [
-      ...workbench.closedTabs.filter((tab) => survives(tab, inventory)),
-      ...sides.filter((tab) => !known.has(tabId(tab))),
-    ],
+    closedTabs: workbench.closedTabs.filter((tab) => isRestorable(tab, inventory)),
   };
 }

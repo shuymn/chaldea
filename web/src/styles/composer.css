@@ -184,21 +184,6 @@
   min-inline-size: 0;
 }
 
-.read-only {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-  min-block-size: var(--size-large);
-  padding-inline: var(--space-12) var(--space-4);
-  border: 1px solid var(--border-secondary);
-  border-radius: var(--radius-small);
-  color: var(--text-secondary);
-}
-
-.read-only-status {
-  margin-inline-end: auto;
-}
-
 .agent-effort {
   color: var(--text-secondary);
 }

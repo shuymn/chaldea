@@ -4,9 +4,11 @@ import { useDaemonState } from "./client/context";
 import { CanvasSurface, MarkdownPane } from "./components/ArtifactPane";
 import { ChatPane } from "./components/ChatPane";
 import { HarnessGlyph } from "./components/HarnessGlyph";
-import { activeSubagents, subagentsOf } from "./components/subagents";
+import { activeSubagents, sideChatsOf, subagentsOf, unsettled } from "./components/children";
+import { SideChatsPane } from "./components/SideChatsPane";
 import { SubagentsPane } from "./components/SubagentsPane";
 import { registerPane } from "./host/panes";
+import type { Session } from "./state/protocol";
 import type { State } from "./state/reducer";
 import { sessionTitle } from "./state/sessions";
 import type { TabOf } from "./state/workbench";
@@ -17,20 +19,17 @@ function chatTitle({ sessionId }: TabOf<"chat">, state: State): string {
   if (!session) {
     return "New session";
   }
-  switch (session.kind) {
-    case "main":
-      return "Chat";
-    case "side": {
-      const named = session.title !== "" || state.transcripts[session.id]?.order.length;
-      return named ? `Side: ${sessionTitle(session, state.transcripts[session.id])}` : "Side chat";
-    }
-    case "subagent":
-      return sessionTitle(session, state.transcripts[session.id]);
-  }
+  return session.kind === "main" ? "Chat" : sessionTitle(session, state.transcripts[session.id]);
 }
 
 const artifactTitle = ({ artifactId, title }: TabOf<"canvas" | "markdown">, state: State) =>
   state.artifacts[artifactId]?.title ?? title;
+
+const counted = (title: string, { length }: readonly Session[]) =>
+  length === 0 ? title : `${title} · ${length}`;
+
+const statuses = (sessions: readonly Session[]) =>
+  sessions.map(({ id, status }) => `${id}:${status}`).join();
 
 function ChatIcon({ tab }: { tab: TabOf<"chat"> }) {
   const session = useDaemonState((state) => state.sessions[tab.sessionId ?? ""]);
@@ -43,45 +42,39 @@ function ChatIcon({ tab }: { tab: TabOf<"chat"> }) {
 export function registerPanes(): void {
   registerPane("chat", {
     title: chatTitle,
-    description: "Chat",
     Icon: ChatIcon,
-    closing: "restorable",
     activity: ({ sessionId }, state) => state.sessions[sessionId ?? ""]?.status,
     Pane: ChatPane,
   });
   registerPane("terminal", {
     title: ({ terminalId }, state) => state.terminals[terminalId]?.title ?? "Terminal",
     Icon: () => <Terminal size={14} aria-hidden />,
-    closing: "forget",
     close: (daemon, { terminalId }) => daemon.attempt("terminal.close", { terminalId }),
     activity: ({ terminalId }, state) => state.terminalActivity[terminalId],
     Surface: TerminalSurface,
   });
   registerPane("subagents", {
-    title: (_tab, { sessions }, mainId) => {
-      const active = activeSubagents(subagentsOf(sessions, mainId)).length;
-      return active === 0 ? "Subagents" : `Subagents · ${active}`;
-    },
+    title: (_tab, { sessions }, mainId) =>
+      counted("Subagents", activeSubagents(subagentsOf(sessions, mainId))),
     Icon: () => <Workflow size={14} aria-hidden />,
-    closing: "forget",
-    activity: (_tab, { sessions }, mainId) =>
-      subagentsOf(sessions, mainId)
-        .map(({ id, status }) => `${id}:${status}`)
-        .join(),
+    activity: (_tab, { sessions }, mainId) => statuses(subagentsOf(sessions, mainId)),
     Pane: SubagentsPane,
+  });
+  registerPane("side-chats", {
+    title: (_tab, { sessions }, mainId) =>
+      counted("Side chats", unsettled(sideChatsOf(sessions, mainId))),
+    Icon: () => <MessagesSquare size={14} aria-hidden />,
+    activity: (_tab, { sessions }, mainId) => statuses(sideChatsOf(sessions, mainId)),
+    Pane: SideChatsPane,
   });
   registerPane("canvas", {
     title: artifactTitle,
-    description: "Preview",
     Icon: () => <ChartColumn size={14} aria-hidden />,
-    closing: "restorable",
     Surface: CanvasSurface,
   });
   registerPane("markdown", {
     title: artifactTitle,
-    description: "Document",
     Icon: () => <FileText size={14} aria-hidden />,
-    closing: "restorable",
     Pane: MarkdownPane,
   });
 }

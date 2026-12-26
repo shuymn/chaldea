@@ -155,10 +155,15 @@
   }
 }
 
-.row-action {
+.row-actions {
   position: absolute;
   inset-block-end: 4px;
   inset-inline-end: 8px;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.row-action {
   display: grid;
   place-items: center;
   block-size: var(--size-inline);

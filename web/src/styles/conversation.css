@@ -46,6 +46,10 @@
   max-inline-size: 832px;
   margin-inline: auto;
   padding: 8px 16px 16px;
+
+  &:empty {
+    display: none;
+  }
 }
 
 .turn,

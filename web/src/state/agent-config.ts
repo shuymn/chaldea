@@ -4,6 +4,7 @@ import type {
   Projection,
   Scalar,
   SelectChoice,
+  Session,
   SessionConfig,
 } from "./protocol";
 
@@ -93,6 +94,10 @@ export function modelName(projection: Projection | undefined, model: string): st
 
 export function choiceName(column: Column | undefined): string {
   return column?.choices.find(({ value }) => value === column.current)?.name ?? "";
+}
+
+export function agentName({ target, config }: Session): string {
+  return choiceName(agentColumns(config, sessionSelections(config)).model) || target;
 }
 
 export function select(selections: Selections, setting: Setting, value: string): Selections {
