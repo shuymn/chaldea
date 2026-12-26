@@ -91,7 +91,7 @@ export function activitySummary(
     return foldSummary({ ...ending, tools: countTools(steps) });
   }
   const { verb, target } = presentStep(tool, { cwd, active: false });
-  return withEnding(`${verb} ${target}`, ending);
+  return withEnding(`${verb} ${target}`.trim(), ending);
 }
 
 export function liveActivity(
@@ -108,5 +108,5 @@ export function liveActivity(
     return "Working…";
   }
   const { verb, target } = presentStep(step, { cwd, active: true });
-  return `${verb} ${target}`;
+  return `${verb} ${target}`.trim();
 }

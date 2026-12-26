@@ -51,9 +51,18 @@ export type StepAction =
   | "delete"
   | "move"
   | "execute"
-  | "think";
-export type StepCategory = "read" | "search" | "edit" | "execute" | "thought";
-export type StepIcon = "file" | "pencil" | "trash" | "search" | "globe" | "terminal" | "sparkles";
+  | "think"
+  | "other";
+export type StepCategory = "read" | "search" | "edit" | "execute" | "thought" | "other";
+export type StepIcon =
+  | "file"
+  | "pencil"
+  | "trash"
+  | "search"
+  | "globe"
+  | "terminal"
+  | "sparkles"
+  | "wrench";
 export type StepView = {
   category: StepCategory;
   icon: StepIcon;
@@ -137,6 +146,13 @@ const actions: Record<StepAction, ActionStyle> = {
     active: "Thinking",
     settled: "Thought",
     request: "Think",
+  },
+  other: {
+    category: "other",
+    icon: "wrench",
+    active: "",
+    settled: "",
+    request: "Use tool",
   },
 };
 
@@ -273,6 +289,9 @@ function commandTarget(command: string): string {
   return !command.includes("\n") && [...line].length <= commandLimit ? line : ellipsize(line);
 }
 
+const shellCommand = ({ rawInput }: ToolStep): string =>
+  textOf(rawInput.command) || textOf(rawInput.CommandLine);
+
 function actionOf(step: ToolStep, diffs: DiffContent[]): StepAction {
   switch (step.kind) {
     case "read":
@@ -284,7 +303,7 @@ function actionOf(step: ToolStep, diffs: DiffContent[]): StepAction {
     case "edit":
       return writeTools.has(step.name) || (diffs[0] && !diffs[0].oldText) ? "write" : "edit";
     default:
-      return "execute";
+      return step.kind === "execute" || shellCommand(step) !== "" ? "execute" : "other";
   }
 }
 
@@ -306,9 +325,7 @@ function searchTarget(step: ToolStep): string {
 
 function commandOf(step: ToolStep): string {
   const title = step.title === placeholderTitle ? "" : step.title;
-  return unwrapShellCommand(
-    textOf(step.rawInput.command) || textOf(step.rawInput.CommandLine) || title,
-  );
+  return unwrapShellCommand(shellCommand(step) || title);
 }
 
 function cleanOutput(text: string): string {
@@ -496,6 +513,8 @@ export function presentStep(
         return searchTarget(step);
       case "edit":
         return displayPath(diffs[0]?.path ?? step.locations[0]?.path ?? strippedTitle(step), cwd);
+      case "other":
+        return clip(firstLine(step.title) || summary || step.name || "Tool");
       default:
         return command === "" ? clip(summary || "command") : commandTarget(command);
     }

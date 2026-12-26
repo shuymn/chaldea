@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 
+import { activitySummary, liveActivity } from "./format";
 import { reduceAll, stepsOf, traceEvents, type TraceName } from "../__tests__/traces";
 import type { ToolPayload } from "./protocol";
 import {
@@ -188,11 +189,21 @@ describe("targets", () => {
       },
       "Wrote n.ts",
     ],
-    [{ kind: "other", title: "docs lookup" }, "Ran docs lookup"],
+    [{ kind: "other", title: "docs lookup" }, " docs lookup"],
+    [{ kind: "think", title: "chaldea: subagent_spawn" }, " chaldea: subagent_spawn"],
+    [{ kind: "other", title: "Shell", rawInput: { CommandLine: "make" } }, "Ran make"],
+    [{ kind: "other", rawInput: { description: "Look around" } }, " Look around"],
   ])("labels %j", (payload, label) => {
     const { verb, target } = view(tool(payload));
     expect(`${verb} ${target}`).toBe(label);
   });
+});
+
+test("a tool that is not a shell command is summarized by its title", () => {
+  const sleep = tool({ kind: "other", title: "Sleep 30s" });
+  expect(view(sleep)).toMatchObject({ category: "other", icon: "wrench", request: "Use tool" });
+  expect(activitySummary([sleep], cwd, { durationMs: 22_000 })).toBe("Sleep 30s · 22s");
+  expect(liveActivity({ steps: [sleep], plan: [] }, cwd)).toBe("Sleep 30s");
 });
 
 describe("output", () => {
