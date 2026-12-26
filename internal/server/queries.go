@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/store"
 )
 
@@ -123,13 +122,6 @@ func (d *Dispatcher) answer(ctx context.Context, command Command) (answer, error
 			return func(ctx context.Context) (any, error) {
 				return d.Store.HandoffPreview(ctx, p.SessionID, store.HandoffBytes)
 			}, nil
-		})
-	case "question.ask":
-		return asked(command, func(p struct {
-			SessionID string `json:"sessionId"`
-			acp.Question
-		}) (answer, error) {
-			return func(ctx context.Context) (any, error) { return d.Manager.Ask(ctx, p.SessionID, p.Question) }, nil
 		})
 	case "artifact.read":
 		return asked(command, func(p struct {

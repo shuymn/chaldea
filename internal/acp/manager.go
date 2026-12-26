@@ -41,8 +41,16 @@ type Options struct {
 	Targets    map[string]config.Target
 	MCPServers []json.RawMessage
 	Runner     *hostrunner.Runner
+	Tools      ToolGateway
 
 	PublishLive func(LiveFrame)
+}
+
+type ToolGateway interface {
+	Port() int
+	Register(sessionID string) (token string)
+	AbortTurn(token string)
+	Revoke(token string)
 }
 
 type TargetInfo struct {
@@ -100,6 +108,14 @@ func NewManager(ctx context.Context, options Options) (*Manager, error) {
 }
 
 func (m *Manager) recover(ctx context.Context, session store.Session) error {
+	if session.CanCancel {
+		if err := m.Store.Update(ctx, func(tx *store.Tx) error {
+			session.CanCancel = false
+			return tx.SaveSession(session)
+		}); err != nil {
+			return err
+		}
+	}
 	switch session.Status {
 	case store.StatusWorking, store.StatusApproval, store.StatusInput:
 	default:
@@ -295,7 +311,7 @@ func (m *Manager) Create(ctx context.Context, requestID string, request NewSessi
 		if _, err := tx.Session(id); !errors.Is(err, store.ErrSessionNotFound) {
 			return cmp.Or(err, fmt.Errorf("%w: session %q already exists", ErrInvalid, id))
 		}
-		session, err := tx.CreateSession(store.Session{
+		return createSession(tx, requestID, store.Session{
 			ID:                    id,
 			ParentID:              request.ParentID,
 			Kind:                  request.Kind,
@@ -310,14 +326,6 @@ func (m *Manager) Create(ctx context.Context, requestID string, request NewSessi
 			Lifecycle:             store.LifecycleActive,
 			Config:                encoded,
 		})
-		if err != nil {
-			return err
-		}
-		return tx.Append(store.NewEvent{
-			SessionID: id,
-			Kind:      store.SessionCreated,
-			Payload:   map[string]any{"requestId": requestID, "session": session},
-		})
 	})
 	if err != nil || !applied {
 		return err
@@ -327,12 +335,27 @@ func (m *Manager) Create(ctx context.Context, requestID string, request NewSessi
 	return nil
 }
 
+func createSession(tx *store.Tx, requestID string, session store.Session) error {
+	session, err := tx.CreateSession(session)
+	if err != nil {
+		return err
+	}
+	return tx.Append(store.NewEvent{
+		SessionID: session.ID,
+		Kind:      store.SessionCreated,
+		Payload:   map[string]any{"requestId": requestID, "session": session},
+	})
+}
+
 func (m *Manager) conversation(id string) *conversation {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c, ok := m.conversations[id]
 	if !ok {
-		c = &conversation{manager: m, id: id, starting: make(chan struct{}, 1), requests: map[string]request{}}
+		c = &conversation{
+			manager: m, id: id, starting: make(chan struct{}, 1),
+			requests: map[string]request{}, messages: map[string]bool{},
+		}
 		m.conversations[id] = c
 	}
 	return c
@@ -401,7 +424,10 @@ func (m *Manager) with(ctx context.Context, sessionID string, use func(*conversa
 }
 
 func (m *Manager) Prompt(ctx context.Context, requestID, sessionID string, prompt store.Prompt) error {
-	return m.withPrompt(ctx, sessionID, prompt, func(c *conversation) error { return c.prompt(ctx, requestID, prompt) })
+	return m.withPrompt(ctx, sessionID, prompt, func(c *conversation) error {
+		_, err := c.prompt(ctx, requestID, prompt)
+		return err
+	})
 }
 
 func (m *Manager) Clear(ctx context.Context, requestID, sessionID string) error {
@@ -481,20 +507,17 @@ func (m *Manager) RegisterArtifact(ctx context.Context, requestID, sessionID, tu
 	return applied, err
 }
 
-func (m *Manager) Ask(ctx context.Context, sessionID string, question Question) (answer QuestionOutcome, err error) {
-	err = m.with(ctx, sessionID, func(c *conversation) error {
-		answer, err = c.ask(ctx, question)
-		return err
-	})
-	return answer, err
-}
-
 func (m *Manager) Cancel(ctx context.Context, requestID, sessionID string) error {
 	c, err := m.existing(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-	_, err = c.cancel(ctx, requestID, func(e *editor) error { return e.tx.ReturnQueue(e.session.ID) })
+	_, err = c.cancel(ctx, requestID, func(e *editor) error {
+		if e.session.ReadOnly && !e.session.CanCancel {
+			return fmt.Errorf("%w: the subagent cannot be stopped", ErrInvalid)
+		}
+		return e.tx.ReturnQueue(e.session.ID)
+	})
 	return err
 }
 
@@ -504,9 +527,18 @@ func (m *Manager) Respond(ctx context.Context, requestID, sessionID, permissionI
 	})
 }
 
-func (m *Manager) Answer(ctx context.Context, requestID, sessionID, questionID string, selectedIDs []string, customText string) error {
+func (m *Manager) Answer(ctx context.Context, requestID, sessionID, questionID, action string, answers map[string]Answer) error {
+	var result outcome
+	switch action {
+	case "accept":
+		result = outcome{Outcome: answered, Answers: answers}
+	case "decline":
+		result = outcome{Outcome: declined}
+	default:
+		return fmt.Errorf("%w: a question is accepted or declined", ErrInvalid)
+	}
 	return m.with(ctx, sessionID, func(c *conversation) error {
-		return c.respond(ctx, requestID, questionID, true, outcome{Outcome: "answered", SelectedIDs: selectedIDs, CustomText: customText})
+		return c.respond(ctx, requestID, questionID, true, result)
 	})
 }
 

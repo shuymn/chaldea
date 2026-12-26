@@ -163,12 +163,12 @@ func (d *Dispatcher) dispatch(ctx context.Context, command Command) error {
 		})
 	case "question.respond":
 		return decoded(command, func(p struct {
-			SessionID   string   `json:"sessionId"`
-			QuestionID  string   `json:"questionId"`
-			SelectedIDs []string `json:"selectedIds"`
-			CustomText  string   `json:"customText"`
+			SessionID  string                `json:"sessionId"`
+			QuestionID string                `json:"questionId"`
+			Action     string                `json:"action"`
+			Answers    map[string]acp.Answer `json:"answers"`
 		}) error {
-			return d.Manager.Answer(ctx, command.RequestID, p.SessionID, p.QuestionID, p.SelectedIDs, p.CustomText)
+			return d.Manager.Answer(ctx, command.RequestID, p.SessionID, p.QuestionID, p.Action, p.Answers)
 		})
 	case "artifact.register":
 		return decoded(command, func(p artifactPayload) error { return d.registerArtifact(ctx, command.RequestID, p) })

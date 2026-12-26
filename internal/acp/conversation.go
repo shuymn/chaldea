@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,6 +44,13 @@ type turn struct {
 
 	steered    int
 	superseded bool
+
+	active     bool
+	inflight   int
+	steers     []*steer
+	stopReason string
+	err        error
+	failed     bool
 }
 
 type conversation struct {
@@ -58,6 +66,9 @@ type conversation struct {
 	undelivered store.Prompt
 	requests    map[string]request
 	live        liveBuffer
+
+	owner    *link
+	messages map[string]bool
 }
 
 func (c *conversation) record(change func(*editor) error) error {
@@ -73,19 +84,10 @@ func (c *conversation) apply(ctx context.Context, requestID string, change func(
 }
 
 func (c *conversation) run(t *turn) {
-	err := c.exchange(t)
-	if err == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if t.cancelled {
-		err = c.complete(t, "cancelled")
-	} else {
-		err = c.finish(t, store.TurnFailed, map[string]any{"error": err.Error()})
-	}
-	if err != nil {
-		slog.Error("turn result could not be recorded", "session", c.id, "error", err)
+	if err := c.exchange(t); err != nil {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.end(t, err)
 	}
 }
 
@@ -100,25 +102,11 @@ func (c *conversation) exchange(t *turn) error {
 		return context.Canceled
 	}
 	carried := c.undelivered
-	t.link, t.delivered, c.undelivered = l, true, store.Prompt{}
+	t.link, t.delivered, t.inflight, c.undelivered = l, true, 1, store.Prompt{}
 	c.mu.Unlock()
 
-	params := map[string]any{
-		"sessionId": l.acpSessionID,
-		"prompt":    []map[string]string{{"type": "text", "text": t.agentText(carried.Then(t.prompt))}},
-	}
-	pending, err := l.agent.send("session/prompt", params, func(raw json.RawMessage) error {
-		var result struct {
-			StopReason string `json:"stopReason"`
-		}
-		if err := json.Unmarshal(raw, &result); err != nil {
-			return err
-		}
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return c.complete(t, result.StopReason)
-	})
-	close(t.sent)
+	var reply *reply
+	l.agent.dispatching(func() { reply, err = l.prompt(t.agentText(carried.Then(t.prompt))) })
 	if err != nil {
 		c.mu.Lock()
 		t.delivered = false
@@ -126,9 +114,39 @@ func (c *conversation) exchange(t *turn) error {
 			c.undelivered = carried
 		}
 		c.mu.Unlock()
-		return err
 	}
-	return pending.wait(c.manager.ctx)
+	close(t.sent)
+	if err == nil {
+		err = reply.wait(c.manager.ctx)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err == nil {
+		t.stopReason = reply.stopReason
+	}
+	t.err = cmp.Or(t.err, err)
+	c.settle(t)
+	return nil
+}
+
+func (c *conversation) settle(t *turn) {
+	if t.inflight--; t.inflight == 0 {
+		c.end(t, t.err)
+	}
+}
+
+func (c *conversation) end(t *turn, err error) {
+	switch {
+	case err == nil:
+		err = c.complete(t, t.stopReason)
+	case t.cancelled:
+		err = c.complete(t, "cancelled")
+	default:
+		err = c.finish(t, store.TurnFailed, map[string]any{"error": err.Error()})
+	}
+	if err != nil {
+		slog.Error("turn result could not be recorded", "session", c.id, "error", err)
+	}
 }
 
 func (c *conversation) complete(t *turn, stopReason string) error {
@@ -140,6 +158,7 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 		return nil
 	}
 	c.turn = nil
+	t.failed = kind == store.TurnFailed
 	t.stop()
 	close(t.done)
 	payload["durationMs"] = time.Since(t.startedAt).Milliseconds()
@@ -156,6 +175,9 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 	var next continuation
 	err := c.record(func(e *editor) error {
 		if err := appendAll(e.tx, streamed); err != nil {
+			return err
+		}
+		if err := e.land(t.id, t.delivering()); err != nil {
 			return err
 		}
 		inactive = e.session.Lifecycle != store.LifecycleActive
@@ -186,17 +208,29 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 func (c *conversation) cancel(ctx context.Context, requestID string, change func(*editor) error) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.landSteers(); err != nil {
+		return false, err
+	}
+	var native store.Session
 	applied, err := c.apply(ctx, requestID, func(e *editor) error {
 		if err := change(e); err != nil {
 			return err
+		}
+		if e.session.ReadOnly {
+			native = e.session
 		}
 		return c.dismissRequests(e)
 	})
 	if err != nil || !applied {
 		return false, err
 	}
+	if native.ID != "" {
+		c.stopNative(native)
+		return true, nil
+	}
 	c.undelivered = store.Prompt{}
 	if t := c.turn; t != nil {
+		t.steers = nil
 		t.steered, t.superseded = 0, false
 		if !t.delivered {
 			c.abort(errAborted)
@@ -219,6 +253,10 @@ func (c *conversation) halt() {
 	if t := c.turn; t != nil && !t.cancelled {
 		t.cancelled = true
 		t.stop()
+		if t.link != nil {
+			t.link.abortTools()
+			t.link.dismissChildren()
+		}
 		c.manager.spawn(func() { c.deliverCancel(t) })
 		c.manager.spawn(func() { c.enforceCancel(t) })
 	}
@@ -230,9 +268,17 @@ func (c *conversation) deliverCancel(t *turn) {
 	case <-t.done:
 		return
 	}
-	if err := t.link.agent.notify("session/cancel", map[string]string{"sessionId": t.link.acpSessionID}); err != nil {
-		slog.Warn("cancel could not be delivered", "session", c.id, "error", err)
-	}
+	t.link.agent.dispatching(func() {
+		c.mu.Lock()
+		running := c.turn == t
+		c.mu.Unlock()
+		if !running {
+			return
+		}
+		if err := t.link.cancelSession(t.link.acpSessionID); err != nil {
+			slog.Warn("cancel could not be delivered", "session", c.id, "error", err)
+		}
+	})
 }
 
 func (c *conversation) enforceCancel(t *turn) {
@@ -250,7 +296,7 @@ func (c *conversation) enforceCancel(t *turn) {
 	}
 	c.mu.Unlock()
 	if l != nil {
-		l.agent.stop()
+		l.stop()
 	}
 }
 
@@ -258,6 +304,9 @@ func (c *conversation) choose(ctx context.Context, requestID string, change func
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	applied, err := c.apply(ctx, requestID, func(e *editor) error {
+		if err := e.writable(); err != nil {
+			return err
+		}
 		if err := change(&e.config); err != nil {
 			return err
 		}
@@ -325,12 +374,26 @@ func (c *conversation) applySelections(ctx context.Context, l *link) error {
 	for {
 		rejected, err := l.synchronize(ctx)
 		if rejected == nil {
-			return err
+			return errors.Join(err, c.pruneSelections(l))
 		}
 		if err := c.discard(l, *rejected, err); err != nil {
 			return err
 		}
 	}
+}
+
+func (c *conversation) pruneSelections(l *link) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.link != l {
+		return errSuperseded
+	}
+	return c.record(func(e *editor) error {
+		if !e.config.pruneUnoffered() {
+			return nil
+		}
+		return e.configUpdated(nil)
+	})
 }
 
 func (c *conversation) discard(l *link, rejected selection, reason error) error {
@@ -407,7 +470,7 @@ func (c *conversation) release() {
 	c.abandon()
 	c.mu.Unlock()
 	if l != nil {
-		l.agent.stop()
+		l.close()
 	}
 }
 
@@ -418,7 +481,7 @@ func (c *conversation) shutdown() {
 	l := c.link
 	c.mu.Unlock()
 	if l != nil {
-		l.agent.stop()
+		l.close()
 	}
 }
 
@@ -472,7 +535,7 @@ func (c *conversation) attempt(ctx context.Context) (*link, error) {
 		if err = c.applySelections(ctx, l); err != nil {
 			err = fmt.Errorf("apply session settings: %w", err)
 			c.relinquish(l)
-			l.agent.stop()
+			l.stop()
 		}
 	}
 	return l, err
@@ -517,7 +580,7 @@ func (c *conversation) detach() {
 	c.takeRequests()
 	l := c.link
 	c.link = nil
-	if l != nil && !c.manager.spawn(l.agent.stop) {
-		l.agent.stop()
+	if l != nil && !c.manager.spawn(l.close) {
+		l.stop()
 	}
 }

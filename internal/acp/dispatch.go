@@ -20,6 +20,7 @@ type continuation struct {
 	replace bool
 	halt    bool
 	cleared bool
+	steer   *store.QueueItem
 }
 
 type handoff struct {
@@ -49,6 +50,9 @@ func (c *conversation) submit(ctx context.Context, requestID string, decide func
 	}
 	var next continuation
 	applied, err := c.apply(ctx, requestID, func(e *editor) (err error) {
+		if err := e.writable(); err != nil {
+			return err
+		}
 		next, err = decide(e)
 		return err
 	})
@@ -68,6 +72,10 @@ func (c *conversation) proceed(next continuation) {
 	if next.replace {
 		c.detach()
 	}
+	if next.steer != nil {
+		c.turn.steers = append(c.turn.steers, &steer{item: *next.steer})
+		c.resumeSteers()
+	}
 	if next.cleared {
 		c.undelivered = store.Prompt{}
 	}
@@ -78,13 +86,16 @@ func (c *conversation) proceed(next continuation) {
 	}
 }
 
-func (c *conversation) prompt(ctx context.Context, requestID string, prompt store.Prompt) error {
-	return c.submit(ctx, requestID, func(e *editor) (continuation, error) {
+func (c *conversation) prompt(ctx context.Context, requestID string, prompt store.Prompt) (started *turn, err error) {
+	err = c.submit(ctx, requestID, func(e *editor) (continuation, error) {
 		if c.turn != nil {
 			return continuation{}, ErrBusy
 		}
-		return c.dispatch(e, requestID, prompt)
+		next, err := c.dispatch(e, requestID, prompt)
+		started = next.turn
+		return next, err
 	})
+	return started, err
 }
 
 func (c *conversation) dispatch(e *editor, requestID string, prompt store.Prompt) (next continuation, err error) {
@@ -253,6 +264,9 @@ func (c *conversation) steer(ctx context.Context, requestID, itemID string, prom
 			if err != nil {
 				return continuation{}, err
 			}
+			if c.turn.steering(itemID) {
+				return continuation{}, fmt.Errorf("%w: queue item %q is already being delivered", ErrInvalid, itemID)
+			}
 			item = queue[index]
 			queue = slices.Delete(queue, index, index+1)
 		}
@@ -264,8 +278,12 @@ func (c *conversation) steer(ctx context.Context, requestID, itemID string, prom
 			}
 			return c.dispatch(e, requestID, item.Prompt)
 		}
-		if err := e.tx.ReplaceQueue(c.id, slices.Insert(queue, min(c.turn.steered, len(queue)), item)); err != nil {
+		position := min(c.turn.steered+len(c.turn.steers), len(queue))
+		if err := e.tx.ReplaceQueue(c.id, slices.Insert(queue, position, item)); err != nil {
 			return continuation{}, err
+		}
+		if c.turn.accepts(item.Prompt) {
+			return continuation{steer: &item}, nil
 		}
 		return continuation{halt: true}, c.dismissRequests(e)
 	})
@@ -282,16 +300,23 @@ func queuedAt(queue []store.QueueItem, itemID string) (int, error) {
 func (c *conversation) changeQueue(ctx context.Context, requestID string, change func([]store.QueueItem) ([]store.QueueItem, error)) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_, err := c.apply(ctx, requestID, func(e *editor) error {
+	var changed []store.QueueItem
+	applied, err := c.apply(ctx, requestID, func(e *editor) error {
+		if err := e.writable(); err != nil {
+			return err
+		}
 		queue, err := e.tx.Queue(c.id)
 		if err != nil {
 			return err
 		}
-		if queue, err = change(queue); err != nil {
+		if changed, err = change(queue); err != nil {
 			return err
 		}
-		return e.tx.ReplaceQueue(c.id, queue)
+		return e.tx.ReplaceQueue(c.id, changed)
 	})
+	if applied {
+		c.turn.follow(changed)
+	}
 	return err
 }
 

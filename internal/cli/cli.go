@@ -28,11 +28,10 @@ const usage = `Usage:
   chaldea handoff-preview <session-id>
   chaldea subagent spawn --parent <session-id> [--target <target>] [--title <title>] <prompt>
   chaldea artifact <session-id> --kind widget|markdown --title <title> --file <path>
-  chaldea question --session <session-id> [--header <header>] [--option <label>]... [--multi] [--custom] <question>
   chaldea version
 
 Every command accepts --socket <path> (CHALDEA_SOCKET) and --json.
---parent and --session of a question default to CHALDEA_SESSION_ID.
+--parent defaults to CHALDEA_SESSION_ID.
 `
 
 type Environment struct {
@@ -72,8 +71,6 @@ func Run(ctx context.Context, args []string, environment Environment) error {
 		return i.subagent(ctx, args)
 	case "artifact":
 		return i.artifact(ctx, args)
-	case "question":
-		return i.question(ctx, args)
 	case "version":
 		_, err := fmt.Fprintln(i.Stdout, "chaldea", config.Version)
 		return err
@@ -168,7 +165,13 @@ func (i *invocation) transcript(ctx context.Context, args []string) error {
 	if err := i.client().query(ctx, "session.transcript", map[string]any{"sessionId": positional[0], "limit": *turns}, &transcript); err != nil {
 		return err
 	}
-	return i.print(transcript, func(w io.Writer) error { return writeTranscript(w, transcript) })
+	return i.print(transcript, func(w io.Writer) error {
+		text, err := transcript.Text()
+		if err == nil && text != "" {
+			_, err = fmt.Fprintln(w, text)
+		}
+		return err
+	})
 }
 
 func (i *invocation) send(ctx context.Context, args []string) error {
@@ -292,48 +295,4 @@ func (i *invocation) artifact(ctx context.Context, args []string) error {
 	return i.client().command(ctx, "artifact.register", map[string]string{
 		"sessionId": positional[0], "kind": *kind, "title": *title, "path": path, "content": string(content),
 	})
-}
-
-func (i *invocation) question(ctx context.Context, args []string) error {
-	question := acp.Question{Options: []acp.QuestionOption{}}
-	sessionID := i.flags.String("session", i.Getenv(config.SessionVariable), "asking session")
-	i.flags.StringVar(&question.Header, "header", "", "short heading")
-	i.flags.BoolVar(&question.MultiSelect, "multi", false, "accept several options")
-	i.flags.BoolVar(&question.AllowCustom, "custom", false, "accept a written answer")
-	i.flags.Func("option", "answer to offer (repeatable)", func(label string) error {
-		question.Options = append(question.Options, acp.QuestionOption{ID: label, Label: label})
-		return nil
-	})
-	positional, err := i.parse(args, "question")
-	if err != nil {
-		return err
-	}
-	if *sessionID == "" {
-		return errors.New("--session is required")
-	}
-	question.Text = positional[0]
-	var answer acp.QuestionOutcome
-	if err := i.client().query(ctx, "question.ask", struct {
-		sessionPayload
-		acp.Question
-	}{sessionPayload{*sessionID}, question}, &answer); err != nil {
-		return err
-	}
-	if err := i.print(answer, func(w io.Writer) error {
-		for _, line := range append(answer.SelectedIDs, answer.CustomText) {
-			if line == "" {
-				continue
-			}
-			if _, err := fmt.Fprintln(w, line); err != nil {
-				return err
-			}
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	if answer.Outcome != "answered" {
-		return errors.New("the question was cancelled")
-	}
-	return nil
 }

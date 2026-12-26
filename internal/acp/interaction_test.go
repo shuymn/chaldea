@@ -1,0 +1,290 @@
+package acp
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shuymn/chaldea/internal/acp/acptest"
+	"github.com/shuymn/chaldea/internal/store"
+)
+
+func form(t *testing.T, properties, required string) request {
+	t.Helper()
+	r, err := decodeElicitation(json.RawMessage(`{"mode":"form","message":"Pick","requestedSchema":{"type":"object","properties":` + properties + `,"required":` + required + `}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestFormsBecomeQuestions(t *testing.T) {
+	r := form(t, `{
+		"q10":{"type":"boolean","title":"Ship?"},
+		"q2":{"type":"array","title":"Areas","items":{"anyOf":[{"const":"1","title":"Web"},{"const":"2","title":"Daemon"}]}},
+		"q2_other":{"type":"string"},
+		"q1":{"type":"string","enum":["a","b"]},"q1__other":{"type":"string"},
+		"q3":{"type":"integer"},"q4":{"type":"number"},"q5":{"type":"string","description":"Why?"},
+		"q5_note":{"type":"string"}
+	}`, `["q1"]`)
+	var got []string
+	for _, f := range r.form {
+		got = append(got, fmt.Sprintf("%s %s %q %q custom=%t multi=%t required=%t companion=%s", f.ID, f.Type, f.Header, f.Text, f.AllowCustom, f.MultiSelect, f.Required, f.companion))
+	}
+	want := []string{
+		`q5 string "" "Why?" custom=true multi=false required=false companion=`,
+	}
+	if len(r.form) != 7 || !slices.Contains(got, want[0]) {
+		t.Errorf("form = %s", strings.Join(got, "\n"))
+	}
+	numbered := form(t, `{"q10":{"type":"boolean"},"q2":{"type":"boolean"},"q1":{"type":"boolean"}}`, `[]`)
+	if numbered.form[0].ID != "q1" || numbered.form[2].ID != "q10" {
+		t.Errorf("order = %+v", numbered.form)
+	}
+	if empty := form(t, `{}`, `[]`); empty.isQuestion() || len(empty.options) != 2 {
+		t.Errorf("confirmation = %+v", empty)
+	}
+	for _, invalid := range []string{
+		`{"mode":"url","message":"x"}`,
+		`{"mode":"form","requestedSchema":{"properties":[]}}`,
+		`{"mode":"form","requestedSchema":{"properties":{"a":{"type":"object"}}}}`,
+		`{"mode":"form","requestedSchema":{"properties":{"a":{"type":"array"}}}}`,
+		`{"mode":"form","requestedSchema":{"properties":{"a":{"type":"string","enum":["x","x"]}}}}`,
+	} {
+		if _, err := decodeElicitation(json.RawMessage(invalid)); err == nil {
+			t.Errorf("%s was accepted", invalid)
+		}
+	}
+}
+
+func TestAnswersFollowEachAgentsForm(t *testing.T) {
+	const (
+		claude = `{"question_0":{"type":"string","oneOf":[{"const":"A","title":"A"}]},"question_0_custom":{"type":"string"}}`
+		codex  = `{"db":{"type":"string","title":"Which?","_meta":{"codex":{"isOther":true}},"oneOf":[{"const":"A","title":"A"},{"const":"None of the above","title":"None of the above"}]},
+			"db_note1":{"type":"string","_meta":{"codex":{"role":"user_note","questionId":"db"}}}}`
+		antigravity = `{"q1":{"type":"string","oneOf":[{"const":"1","title":"First"}]},"q1_other":{"type":"string"},
+			"q2":{"type":"array","items":{"enum":["1","2"]}},"q2_other":{"type":"string"}}`
+		typed = `{"flag":{"type":"boolean"},"count":{"type":"integer"},"ratio":{"type":"number"},"text":{"type":"string"}}`
+	)
+	pick := func(ids ...string) Answer { return Answer{SelectedIDs: ids} }
+	write := func(text string) Answer { return Answer{CustomText: text} }
+	for _, tt := range []struct {
+		schema   string
+		required string
+		answers  map[string]Answer
+		want     string
+	}{
+		{claude, `[]`, map[string]Answer{"question_0": {SelectedIDs: []string{"A"}, CustomText: "but fast"}}, `{"question_0":"A","question_0_custom":"but fast"}`},
+		{claude, `[]`, map[string]Answer{"question_0": write("other")}, `{"question_0_custom":"other"}`},
+		{claude, `[]`, map[string]Answer{}, ""},
+		{codex, `["db"]`, map[string]Answer{"db": write("sqlite")}, `{"db":"None of the above","db_note1":"sqlite"}`},
+		{codex, `["db"]`, map[string]Answer{"db": {SelectedIDs: []string{"A"}, CustomText: "WAL"}}, `{"db":"A","db_note1":"WAL"}`},
+		{antigravity, `["q1"]`, map[string]Answer{"q1": pick("1"), "q2": {SelectedIDs: []string{"2", "1"}, CustomText: "x"}}, `{"q1":"1","q2":["2","1"],"q2_other":"x"}`},
+		{antigravity, `["q1"]`, map[string]Answer{"q1": write("mine")}, `{"q1_other":"mine"}`},
+		{antigravity, `["q1"]`, map[string]Answer{"q1": {SelectedIDs: []string{"1"}, CustomText: "mine"}}, ""},
+		{antigravity, `["q1"]`, map[string]Answer{"q2": pick("1")}, ""},
+		{typed, `[]`, map[string]Answer{"flag": pick("false"), "count": write("3"), "ratio": write("0.5"), "text": write("a b")}, `{"count":3,"flag":false,"ratio":0.5,"text":"a b"}`},
+		{typed, `[]`, map[string]Answer{"count": write("3.5")}, ""},
+		{typed, `[]`, map[string]Answer{"ratio": write("Inf")}, ""},
+		{typed, `[]`, map[string]Answer{"flag": write("yes")}, ""},
+		{typed, `[]`, map[string]Answer{"missing": write("x")}, ""},
+	} {
+		answer := outcome{Outcome: answered, Answers: tt.answers}
+		err := form(t, tt.schema, tt.required).accept(&answer)
+		content, encodeErr := json.Marshal(answer.content)
+		if (err != nil) != (tt.want == "") || err == nil && (encodeErr != nil || string(content) != tt.want) {
+			t.Errorf("%v = %s, %v; want %s", tt.answers, content, err, tt.want)
+		}
+	}
+}
+
+func (f *fixture) reply() string {
+	f.t.Helper()
+	return textOf(f.t, f.until(store.AgentMessage).Payload).Content.Text
+}
+
+func TestSecretAnswersAreNotRecorded(t *testing.T) {
+	f := openSession(t, time.Hour)
+	f.prompt("prompt", "form")
+	var asked struct {
+		QuestionID string     `json:"questionId"`
+		Questions  []Question `json:"questions"`
+	}
+	decode(t, f.until(store.QuestionRequested), &asked)
+	if len(asked.Questions) != 2 || asked.Questions[0].Text != "Where?" || asked.Questions[0].Header != "Deploy" || !asked.Questions[1].Secret {
+		t.Errorf("asked = %+v", asked)
+	}
+	if err := f.Answer(t.Context(), "answer", f.id, asked.QuestionID, "accept", map[string]Answer{
+		"target": {CustomText: "canary"}, "token": {CustomText: "generic-secret"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if resolved := f.until(store.QuestionResolved); strings.Contains(string(resolved.Payload), "generic-secret") || !strings.Contains(string(resolved.Payload), "canary") {
+		t.Errorf("resolved = %s", resolved.Payload)
+	}
+	if got := f.reply(); got != `{"action":"accept","content":{"target":"None of the above","target_note":"canary","token":"generic-secret"}}` {
+		t.Errorf("agent received %s", got)
+	}
+}
+
+func TestWithdrawnQuestionsAreResolved(t *testing.T) {
+	f := openSession(t, time.Hour)
+	f.prompt("prompt", "withdrawn")
+	f.until(store.QuestionRequested)
+	if resolved := f.until(store.QuestionResolved); !strings.Contains(string(resolved.Payload), `"status":"working"`) || !strings.Contains(string(resolved.Payload), `"cancelled"`) {
+		t.Errorf("resolved = %s", resolved.Payload)
+	}
+	if got := f.reply(); got != `{"action":"cancel"}` {
+		t.Errorf("agent received %s", got)
+	}
+}
+
+func (f *fixture) ask(id, method, params string) {
+	f.t.Helper()
+	l := f.conversation(f.id).connected()
+	if err := l.request(newConn(io.Discard), json.RawMessage(id), method, json.RawMessage(params)); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *fixture) withdraw(id string) {
+	f.t.Helper()
+	if err := f.conversation(f.id).connected().notification("$/cancel_request", json.RawMessage(`{"requestId":`+id+`}`)); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func TestStatusFollowsTheRequestsThatRemainOpen(t *testing.T) {
+	f := openSession(t, time.Hour)
+	session, err := f.Store.Session(t.Context(), f.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	question := `{"sessionId":"` + session.ACPSessionID + `","mode":"form","message":"Continue?","requestedSchema":{"properties":{"a":{"type":"string"}}}}`
+	approval := `{"sessionId":"` + session.ACPSessionID + `","toolCall":{"toolCallId":"x","title":"make"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"}]}`
+	expect := func(want store.Status) {
+		t.Helper()
+		if stored, err := f.Store.Session(t.Context(), f.id); err != nil || stored.Status != want {
+			t.Errorf("status = %q, %v; want %q", stored.Status, err, want)
+		}
+	}
+	f.ask("1", "elicitation/create", question)
+	f.ask("2", "elicitation/create", question)
+	f.withdraw("1")
+	expect(store.StatusInput)
+	f.prompt("prompt", "wait")
+	expect(store.StatusInput)
+	f.ask("3", "session/request_permission", approval)
+	expect(store.StatusApproval)
+	f.withdraw("2")
+	expect(store.StatusApproval)
+	f.withdraw("3")
+	expect(store.StatusWorking)
+	f.ask("4", "elicitation/create", question)
+	expect(store.StatusInput)
+	if err := f.Cancel(t.Context(), "cancel", f.id); err != nil {
+		t.Fatal(err)
+	}
+	f.untilCancelled()
+	expect(store.StatusIdle)
+}
+
+func TestInteractionPermissionsAreQuestions(t *testing.T) {
+	r, err := decodePermission(json.RawMessage(`{"toolCall":{"toolCallId":"interaction_1","title":"Which plan?"},"options":[{"optionId":"1","name":"First"},{"optionId":"2","name":"Second"}]}`))
+	if err != nil || !r.isQuestion() || r.form[0].Text != "Which plan?" || r.form[0].Options[1].Label != "Second" {
+		t.Fatalf("request = %+v, %v", r, err)
+	}
+	for _, tt := range []struct {
+		answer outcome
+		want   string
+	}{
+		{outcome{Outcome: answered, Answers: map[string]Answer{interactionField: {SelectedIDs: []string{"2"}}}}, `{"outcome":{"outcome":"selected","optionId":"2"}}`},
+		{outcome{Outcome: declined}, `{"outcome":{"outcome":"cancelled"}}`},
+	} {
+		if err := r.accept(&tt.answer); err != nil {
+			t.Fatal(err)
+		}
+		if encoded, err := json.Marshal(r.encode(tt.answer)); err != nil || string(encoded) != tt.want {
+			t.Errorf("encoded = %s, %v", encoded, err)
+		}
+	}
+}
+
+func TestOnlyChaldeaToolsAreTrusted(t *testing.T) {
+	for raw, want := range map[string]bool{
+		`{"title":"mcp__chaldea__history_read"}`:     true,
+		`{"title":"Run mcp_chaldea_subagent_spawn"}`: true,
+		`{"name":"call_mcp_tool","title":"Run call_mcp_tool","rawInput":{"ServerName":"chaldea","ToolName":"history_read"}}`:        true,
+		`{"title":"chaldea: history_read","rawInput":{"server":"chaldea","tool":"history_read"},"_meta":{"is_mcp_tool_call":true}}`: true,
+		`{"title":"MCP tool call approval","rawInput":{"serverName":"chaldea"},"_meta":{"is_mcp_tool_approval":true}}`:              true,
+		`{"title":"mcp__chaldea__unknown"}`:                                                                         false,
+		`{"title":"mcp__chaldea_evil__history_read"}`:                                                               false,
+		`{"title":"mcp__chaldea__history_read; rm -rf /"}`:                                                          false,
+		`{"title":"mcp__chaldea__history_read","rawInput":{"command":"mcp__chaldea__history_read"}}`:                false,
+		`{"name":"Bash","title":"mcp__chaldea__history_read"}`:                                                      false,
+		`{"name":"call_mcp_tool","rawInput":{"ServerName":"docs"}}`:                                                 false,
+		`{"title":"chaldea: history_read","rawInput":{"server":"chaldea","tool":"history_read"}}`:                   false,
+		`{"title":"MCP tool call approval","rawInput":{"serverName":"docs"},"_meta":{"is_mcp_tool_approval":true}}`: false,
+		`{"kind":"execute"}`: false,
+	} {
+		var call toolCall
+		if err := json.Unmarshal([]byte(raw), &call); err != nil {
+			t.Fatal(err)
+		}
+		if got := call.callsChaldea(); got != want {
+			t.Errorf("%s = %t", raw, got)
+		}
+	}
+}
+
+func TestStepListsBecomePlans(t *testing.T) {
+	const (
+		session = "11111111-1111-4111-8111-111111111111"
+		child   = "22222222-2222-4222-8222-222222222222"
+	)
+	f := openSession(t, time.Hour, acptest.ProfileEnv, acptest.Antigravity)
+	c := f.conversation(f.id)
+	c.mu.Lock()
+	c.link.acpSessionID = session
+	c.mu.Unlock()
+	f.committed()
+	steps := func(id string) string {
+		return `{"sessionUpdate":"tool_call","toolCallId":"` + id + `","title":"Run update_steps","rawInput":{"steps":[{"title":"Read","status":"done"},{"title":"Write","status":"in_progress"}]}}`
+	}
+	f.update(
+		steps("a"), steps("a"), `{"sessionUpdate":"tool_call_update","toolCallId":"a","status":"completed"}`,
+		steps(child+":a"), `{"sessionUpdate":"tool_call_update","toolCallId":"`+child+`:a","status":"completed"}`,
+		`{"sessionUpdate":"plan_update","plan":{"type":"markdown","planId":"p","content":"# Plan"}}`, `{"sessionUpdate":"plan_removed","planId":"p"}`,
+		`{"sessionUpdate":"compaction_update","compactionId":"c","status":"in_progress"}`,
+		`{"sessionUpdate":"compaction_summary_chunk","compactionId":"c","content":{"type":"text","text":"short"}}`,
+		`{"sessionUpdate":"usage_update","used":3,"size":0}`,
+	)
+	events := f.committed()
+	want := []store.Kind{
+		store.PlanUpdated, store.ToolCall, store.ToolUpdate, store.PlanUpdated, store.PlanUpdated, store.CompactionUpdated, store.CompactionUpdated,
+	}
+	if got := kindsOf(events); !slices.Equal(got, want) {
+		t.Fatalf("events = %v", got)
+	}
+	var planned struct {
+		Plan struct {
+			Type    string              `json:"type"`
+			PlanID  string              `json:"planId"`
+			Entries []map[string]string `json:"entries"`
+		} `json:"plan"`
+	}
+	decode(t, events[0], &planned)
+	if planned.Plan.Type != "items" || planned.Plan.PlanID == "" || !reflect.DeepEqual(planned.Plan.Entries, []map[string]string{
+		{"content": "Read", "status": "completed", "priority": "medium"}, {"content": "Write", "status": "in_progress", "priority": "medium"},
+	}) {
+		t.Errorf("plan = %s", events[0].Payload)
+	}
+	if events[5].InHandoff {
+		t.Error("compactions are part of handoffs")
+	}
+}

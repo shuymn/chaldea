@@ -461,7 +461,7 @@ func TestSwitchingTargetsHandsTheConversationOver(t *testing.T) {
 	}
 	sent := d.sent()
 	briefed := sent[len(sent)-1]
-	for _, wanted := range []string{recorded.Summary, "remember the walrus", "echo: remember the walrus", "chaldea search --session " + id, "what animal?"} {
+	for _, wanted := range []string{recorded.Summary, "remember the walrus", "echo: remember the walrus", "history_search", id, "what animal?"} {
 		if !strings.Contains(briefed, wanted) {
 			t.Errorf("the agent did not receive %q in %q", wanted, briefed)
 		}
@@ -547,8 +547,9 @@ func TestClearAndHandoffCommands(t *testing.T) {
 }
 
 type requestedQuestion struct {
-	QuestionID string `json:"questionId"`
-	acp.Question
+	QuestionID string         `json:"questionId"`
+	Message    string         `json:"message"`
+	Questions  []acp.Question `json:"questions"`
 }
 
 func TestQuestions(t *testing.T) {
@@ -557,47 +558,59 @@ func TestQuestions(t *testing.T) {
 	id := d.createSession(s, object{}).ID
 	d.command("session.prompt", prompt(id, "question"))
 	asked := field[requestedQuestion](t, s.until(store.QuestionRequested))
-	if asked.Header != "Storage" || asked.Text != "Which database?" || len(asked.Options) != 2 || asked.Options[0].Description != "Embedded" || !asked.AllowCustom {
+	if len(asked.Questions) != 1 {
+		t.Fatalf("asked = %+v", asked)
+	}
+	if q := asked.Questions[0]; q.ID != "question_0" || q.Header != "Storage" || q.Text != "Which database?" || len(q.Options) != 2 || q.Options[0].Description != "Embedded" || !q.AllowCustom || q.MultiSelect {
 		t.Errorf("asked = %+v", asked)
 	}
 	if stored, _ := d.session(id); stored.Status != store.StatusInput || !stored.Unread {
 		t.Errorf("stored = %+v", stored)
 	}
-	answer := func(change object) object {
-		payload := object{"sessionId": id, "questionId": asked.QuestionID}
-		for key, value := range change {
-			payload[key] = value
-		}
-		return payload
+	answer := func(answers object) object {
+		return object{"sessionId": id, "questionId": asked.QuestionID, "action": "accept", "answers": answers}
 	}
-	for _, invalid := range []object{{}, {"selectedIds": []string{"mysql"}}, {"selectedIds": []string{"sqlite", "postgres"}}, {"questionId": "other", "customText": "x"}} {
-		if status, _ := d.post("invalid", "question.respond", answer(invalid)); status != http.StatusBadRequest {
+	for _, invalid := range []object{
+		answer(nil),
+		answer(object{"question_0": object{"selectedIds": []string{"mysql"}}}),
+		answer(object{"question_0": object{"selectedIds": []string{"sqlite", "postgres"}}}),
+		answer(object{"question_1": object{"customText": "x"}}),
+		{"sessionId": id, "questionId": asked.QuestionID, "action": "other"},
+		{"sessionId": id, "questionId": "other", "action": "decline"},
+	} {
+		if status, _ := d.post("invalid", "question.respond", invalid); status != http.StatusBadRequest {
 			t.Errorf("%v = %d", invalid, status)
 		}
 	}
 	if status, _ := d.post("kind", "permission.respond", object{"sessionId": id, "permissionId": asked.QuestionID, "optionId": "sqlite"}); status != http.StatusBadRequest {
 		t.Errorf("answered as a permission = %d", status)
 	}
-	d.concurrently(20, "answer", "question.respond", answer(object{"selectedIds": []string{"sqlite"}, "customText": "WAL"}))
+	d.concurrently(20, "answer", "question.respond", answer(object{"question_0": object{"selectedIds": []string{"sqlite"}, "customText": "WAL"}}))
 	resolved := s.until(store.QuestionResolved)
-	if want := `{"outcome":{"outcome":"answered","selectedIds":["sqlite"],"customText":"WAL"},"questionId":"` + asked.QuestionID + `","status":"working"}`; string(resolved.Payload) != want {
+	if want := `{"outcome":{"outcome":"answered","answers":{"question_0":{"selectedIds":["sqlite"],"customText":"WAL"}}},"questionId":"` + asked.QuestionID + `","status":"working"}`; string(resolved.Payload) != want {
 		t.Errorf("resolved = %s", resolved.Payload)
 	}
-	if reply := s.until(store.AgentMessage); !strings.Contains(string(reply.Payload), `\"selectedIds\":[\"sqlite\"]`) {
-		t.Errorf("agent received %s", reply.Payload)
+	if reply := field[store.TextPayload](t, s.until(store.AgentMessage)); reply.Content.Text != `{"action":"accept","content":{"question_0":"sqlite","question_0_custom":"WAL"}}` {
+		t.Errorf("agent received %s", reply.Content.Text)
 	}
 	s.until(store.TurnCompleted)
 
-	d.command("session.prompt", prompt(id, "question"))
-	s.until(store.QuestionRequested)
-	d.command("session.cancel", object{"sessionId": id})
-	if resolved := s.until(store.QuestionResolved); !strings.Contains(string(resolved.Payload), `{"outcome":"cancelled"}`) {
-		t.Errorf("resolved = %s", resolved.Payload)
+	for action, want := range map[string]string{"decline": `{"action":"decline"}`, "cancel": `{"action":"cancel"}`} {
+		d.command("session.prompt", prompt(id, "question"))
+		asked := field[requestedQuestion](t, s.until(store.QuestionRequested))
+		if action == "cancel" {
+			d.command("session.cancel", object{"sessionId": id})
+		} else {
+			d.command("question.respond", object{"sessionId": id, "questionId": asked.QuestionID, "action": action})
+		}
+		if resolved := s.until(store.QuestionResolved); !strings.Contains(string(resolved.Payload), `{"outcome":"`+action) {
+			t.Errorf("resolved = %s", resolved.Payload)
+		}
+		if reply := field[store.TextPayload](t, s.until(store.AgentMessage)); reply.Content.Text != want {
+			t.Errorf("agent received %s", reply.Content.Text)
+		}
+		s.until(store.TurnCompleted)
 	}
-	if reply := s.until(store.AgentMessage); !strings.Contains(string(reply.Payload), "cancelled") {
-		t.Errorf("agent received %s", reply.Payload)
-	}
-	s.until(store.TurnCompleted)
 }
 
 func (d *daemon) ask(kind string, payload any) (int, string) {
@@ -624,29 +637,6 @@ func TestQuestionAskedOutsideATurnIsRecovered(t *testing.T) {
 	d := startDaemon(t, daemonOptions{dataDir: dataDir})
 	s := d.connect(0)
 	id := d.createSession(s, object{}).ID
-	question := object{"sessionId": id, "question": "Continue?", "options": []object{{"id": "yes", "label": "Yes"}, {"id": "no", "label": "No"}}, "multiSelect": true}
-	type reply struct {
-		status int
-		body   string
-	}
-	replies := make(chan reply, 1)
-	ask := func() {
-		go func() {
-			status, body := d.ask("question.ask", question)
-			replies <- reply{status, body}
-		}()
-	}
-	ask()
-	asked := field[requestedQuestion](t, s.until(store.QuestionRequested))
-	d.command("question.respond", object{"sessionId": id, "questionId": asked.QuestionID, "selectedIds": []string{"yes", "no"}})
-	if got := <-replies; got.status != 200 || got.body != `{"data":{"outcome":"answered","selectedIds":["yes","no"]}}` {
-		t.Errorf("reply = %+v", got)
-	}
-	s.until(store.QuestionResolved)
-	if stored, _ := d.session(id); stored.Status != store.StatusIdle {
-		t.Errorf("status = %s", stored.Status)
-	}
-
 	if err := d.store.Update(t.Context(), func(tx *store.Tx) error {
 		session, err := tx.Session(id)
 		if err != nil {
@@ -668,53 +658,6 @@ func TestQuestionAskedOutsideATurnIsRecovered(t *testing.T) {
 	if stored, _ := second.session(id); stored.Status != store.StatusIdle || len(second.history(id, store.TurnFailed)) != 0 {
 		t.Errorf("stored = %+v", stored)
 	}
-}
-
-func TestStatusFollowsTheRequestsThatRemainOpen(t *testing.T) {
-	d := startDaemon(t, daemonOptions{})
-	s := d.connect(0)
-	id := d.createSession(s, object{}).ID
-	ask := func(text string) context.CancelFunc {
-		ctx, disconnect := context.WithCancel(t.Context())
-		go d.dispatcher.Manager.Ask(ctx, id, acp.Question{Text: text, AllowCustom: true})
-		s.until(store.QuestionRequested)
-		return disconnect
-	}
-	type change struct {
-		Status store.Status `json:"status"`
-	}
-	expect := func(kind store.Kind, want store.Status) {
-		t.Helper()
-		if got := field[change](t, s.until(kind)).Status; got != want {
-			t.Errorf("%s announced %q, want %q", kind, got, want)
-		}
-		if stored, _ := d.session(id); stored.Status != want {
-			t.Errorf("stored status = %q, want %q", stored.Status, want)
-		}
-	}
-
-	first, second := ask("One?"), ask("Two?")
-	first()
-	expect(store.QuestionResolved, store.StatusInput)
-	d.command("session.prompt", prompt(id, "wait"))
-	expect(store.TurnStarted, store.StatusInput)
-	second()
-	expect(store.QuestionResolved, store.StatusWorking)
-	d.command("session.cancel", object{"sessionId": id})
-	s.until(store.TurnCompleted)
-
-	d.command("session.prompt", prompt(id, "permission"))
-	expect(store.TurnStarted, store.StatusWorking)
-	s.until(store.PermissionRequested)
-	third := ask("Three?")
-	third()
-	expect(store.QuestionResolved, store.StatusApproval)
-
-	d.command("session.cancel", object{"sessionId": id})
-	s.until(store.TurnCompleted)
-	ask("Four?")
-	d.command("session.handoff", prompt(id, "wait"))
-	expect(store.TurnStarted, store.StatusWorking)
 }
 
 func liveStatus(t *testing.T, events []store.Event, id string) store.Status {
@@ -1009,14 +952,14 @@ func TestRemoteSessions(t *testing.T) {
 	s.until(store.TurnCompleted)
 	calls := ssh.Calls()
 	agent := calls[len(calls)-1]
-	if !slices.Equal(agent.Options, []string{"-T", "-o", "BatchMode=yes"}) || !strings.Contains(agent.Command, "CHALDEA_FAKE_ACP=") || strings.Contains(agent.Command, config.DeviceTokenVariable) || agent.Environment[0] != "token=" {
+	if !slices.Equal(agent.Options[:3], []string{"-T", "-o", "BatchMode=yes"}) || !strings.Contains(agent.Command, "CHALDEA_FAKE_ACP=") || strings.Contains(agent.Command, config.DeviceTokenVariable) || agent.Environment[0] != "token=" {
 		t.Errorf("agent call = %+v", agent)
 	}
 
 	d.command("session.prompt", prompt(parent.ID, "/handoff carry on"))
 	recorded := field[store.Handoff](t, s.until(store.HandoffRecorded))
 	s.until(store.TurnCompleted)
-	if strings.Contains(recorded.Summary, "chaldea search") || !strings.Contains(recorded.Summary, "device token") {
+	if !strings.Contains(recorded.Summary, "history_read") || !strings.Contains(recorded.Summary, "device token") {
 		t.Errorf("remote briefing = %s", recorded.Summary)
 	}
 

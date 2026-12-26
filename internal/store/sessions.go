@@ -55,11 +55,14 @@ type Session struct {
 	UpdatedAt             string          `json:"updatedAt"`
 	PendingHandoffFrom    string          `json:"pendingHandoffFrom"`
 	PendingHandoffModel   string          `json:"-"`
+	ReadOnly              bool            `json:"readOnly"`
+	CanCancel             bool            `json:"canCancel"`
+	Description           string          `json:"description"`
 }
 
 const sessionColumns = `id, parent_id, kind, title, title_locked, host, target, acp_session_id, cwd,
 	additional_directories, branch, status, lifecycle, unread, config_json, created_at, updated_at,
-	pending_handoff_from, pending_handoff_model`
+	pending_handoff_from, pending_handoff_model, read_only, can_cancel, description`
 
 func (t *Tx) CreateSession(session Session) (Session, error) {
 	session.CreatedAt, session.UpdatedAt = t.now, t.now
@@ -71,11 +74,11 @@ func (t *Tx) CreateSession(session Session) (Session, error) {
 		return Session{}, err
 	}
 	_, err = t.tx.ExecContext(t.ctx,
-		`INSERT INTO sessions (`+sessionColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		`INSERT INTO sessions (`+sessionColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		session.ID, session.ParentID, session.Kind, session.Title, session.TitleLocked, session.Host, session.Target,
 		session.ACPSessionID, session.Cwd, string(directories), session.Branch, session.Status, session.Lifecycle,
 		session.Unread, string(session.Config), session.CreatedAt, session.UpdatedAt,
-		session.PendingHandoffFrom, session.PendingHandoffModel)
+		session.PendingHandoffFrom, session.PendingHandoffModel, session.ReadOnly, session.CanCancel, session.Description)
 	return session, err
 }
 
@@ -86,14 +89,21 @@ func (t *Tx) Session(id string) (Session, error) {
 func (t *Tx) SaveSession(session Session) error {
 	_, err := t.tx.ExecContext(t.ctx, `
 		UPDATE sessions SET title = ?, title_locked = ?, target = ?, acp_session_id = ?, status = ?, lifecycle = ?,
-			unread = ?, config_json = ?, updated_at = ?, pending_handoff_from = ?, pending_handoff_model = ? WHERE id = ?`,
+			unread = ?, config_json = ?, updated_at = ?, pending_handoff_from = ?, pending_handoff_model = ?,
+			cwd = ?, can_cancel = ?, description = ? WHERE id = ?`,
 		session.Title, session.TitleLocked, session.Target, session.ACPSessionID, session.Status, session.Lifecycle,
-		session.Unread, string(session.Config), session.UpdatedAt, session.PendingHandoffFrom, session.PendingHandoffModel, session.ID)
+		session.Unread, string(session.Config), session.UpdatedAt, session.PendingHandoffFrom, session.PendingHandoffModel,
+		session.Cwd, session.CanCancel, session.Description, session.ID)
 	return err
 }
 
 func (s *Store) Session(ctx context.Context, id string) (Session, error) {
 	return scanSession(s.reader.QueryRowContext(ctx, `SELECT `+sessionColumns+` FROM sessions WHERE id = ?`, id))
+}
+
+func (s *Store) NativeSubagent(ctx context.Context, parentID, acpSessionID string) (Session, error) {
+	return scanSession(s.reader.QueryRowContext(ctx, `SELECT `+sessionColumns+` FROM sessions
+		WHERE parent_id = ? AND acp_session_id = ? AND read_only = 1`, parentID, acpSessionID))
 }
 
 func (s *Store) Sessions(ctx context.Context) ([]Session, error) {
@@ -128,7 +138,7 @@ func scanSession(row interface{ Scan(...any) error }) (Session, error) {
 	err := row.Scan(&session.ID, &session.ParentID, &session.Kind, &session.Title, &session.TitleLocked, &session.Host,
 		&session.Target, &session.ACPSessionID, &session.Cwd, &directories, &session.Branch, &session.Status,
 		&session.Lifecycle, &session.Unread, &config, &session.CreatedAt, &session.UpdatedAt,
-		&session.PendingHandoffFrom, &session.PendingHandoffModel)
+		&session.PendingHandoffFrom, &session.PendingHandoffModel, &session.ReadOnly, &session.CanCancel, &session.Description)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrSessionNotFound
 	}

@@ -20,6 +20,7 @@ const (
 	ToolCall            Kind = "acp/tool.call"
 	ToolUpdate          Kind = "acp/tool.update"
 	PlanUpdated         Kind = "acp/plan.updated"
+	CompactionUpdated   Kind = "acp/compaction.updated"
 	NoticeReceived      Kind = "acp/notice"
 	PermissionRequested Kind = "acp/permission.requested"
 	PermissionResolved  Kind = "acp/permission.resolved"
@@ -103,6 +104,15 @@ func (t *Tx) TurnText(sessionID, turnID string) (string, error) {
 		SELECT coalesce(group_concat(payload_json ->> '$.content.text', '' ORDER BY seq), '')
 		FROM events WHERE session_id = ? AND turn_id = ? AND kind = ?`,
 		sessionID, turnID, AgentMessageChunk).Scan(&text)
+	return text, err
+}
+
+func (s *Store) LastMessage(ctx context.Context, sessionID, turnID string) (string, error) {
+	var text string
+	err := s.reader.QueryRowContext(ctx, `
+		SELECT coalesce((SELECT payload_json ->> '$.content.text' FROM events
+			WHERE session_id = ? AND turn_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1), '')`,
+		sessionID, turnID, AgentMessage).Scan(&text)
 	return text, err
 }
 

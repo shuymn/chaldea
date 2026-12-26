@@ -207,7 +207,7 @@ func TestHandoffPreviewSummarizesHandoffEvents(t *testing.T) {
 		t.Errorf("preview = %+v", got)
 	}
 	at := -1
-	for _, wanted := range []string{"chaldea search --session session-1", "User:\nfirst question", "- execute go test ./... (failed)", "Assistant:\nfirst answer", "Handed off from one to two.", "second question", "second answer"} {
+	for _, wanted := range []string{"`history_search` and `history_read` (`sessionId: \"session-1\"`)", "User:\nfirst question", "- execute go test ./... (failed)", "Assistant:\nfirst answer", "Handed off from one to two.", "second question", "second answer"} {
 		next := strings.Index(got.Summary, wanted)
 		if next <= at {
 			t.Errorf("%q is missing or out of order in\n%s", wanted, got.Summary)
@@ -225,7 +225,7 @@ func TestHandoffPreviewSummarizesHandoffEvents(t *testing.T) {
 		long[i].SessionID = "remote"
 	}
 	record(t, s, long...)
-	if summary := preview("remote", HandoffBytes).Summary; strings.Contains(summary, "chaldea search") || !strings.Contains(summary, "done") {
+	if summary := preview("remote", HandoffBytes).Summary; !strings.Contains(summary, "`sessionId: \"remote\"`") || !strings.Contains(summary, "done") {
 		t.Errorf("remote preview = %s", summary)
 	}
 

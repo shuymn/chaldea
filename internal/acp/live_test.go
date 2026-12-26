@@ -28,7 +28,7 @@ func (f *fixture) update(updates ...string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, raw := range updates {
-		if err := c.link.update(json.RawMessage(raw)); err != nil {
+		if err := c.link.update(c, json.RawMessage(raw)); err != nil {
 			f.t.Fatal(err)
 		}
 	}

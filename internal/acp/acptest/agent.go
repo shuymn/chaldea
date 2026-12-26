@@ -29,6 +29,13 @@ const (
 	MinimalEnv = "CHALDEA_FAKE_ACP_MINIMAL"
 	ModelEnv   = "CHALDEA_FAKE_ACP_MODEL"
 	DelayEnv   = "CHALDEA_FAKE_ACP_START_DELAY"
+	ProfileEnv = "CHALDEA_FAKE_ACP_PROFILE"
+
+	Claude      = "claude"
+	Codex       = "codex"
+	Antigravity = "antigravity"
+
+	ChildSession = "child-session-1"
 )
 
 type Load string
@@ -108,6 +115,7 @@ type agent struct {
 	effort    string
 	search    bool
 	nextID    int
+	tools     toolServer
 }
 
 func serve(in io.Reader, out io.Writer) error {
@@ -197,14 +205,20 @@ func (a *agent) handle(m Message) error {
 		if delay, err := time.ParseDuration(os.Getenv(DelayEnv)); err == nil {
 			time.Sleep(delay)
 		}
-		capabilities := object{"loadSession": os.Getenv(loadEnv) != string(LoadUnsupported)}
-		if os.Getenv(MinimalEnv) == "" {
-			capabilities["mcpCapabilities"] = object{"http": true, "sse": false}
-			capabilities["sessionCapabilities"] = object{"additionalDirectories": object{}}
-		}
-		return a.respond(m, object{"protocolVersion": 1, "agentCapabilities": capabilities})
+		return a.respond(m, initialized())
+	case "session/options":
+		return a.respond(m, object{"configOptions": a.options(), "modes": modes()})
+	case "session/close", "session/delete":
+		return a.respond(m, object{})
+	case "session/resume":
+		return a.resume(m)
+	case "_session/steering":
+		return a.respond(m, object{"outcome": "promptRequired"})
 	case "session/new":
 		a.sessionID = fmt.Sprintf("agent-session-%d", os.Getpid())
+		if err := a.connect(m); err != nil {
+			return err
+		}
 		return a.respond(m, object{"sessionId": a.sessionID, "configOptions": a.options(), "modes": modes()})
 	case "session/load":
 		return a.load(m)
@@ -288,6 +302,22 @@ func (a *agent) prompt(m Message) error {
 		err = a.requestPermission()
 	case text == "question":
 		err = a.requestInput()
+	case text == "form":
+		err = a.requestForm()
+	case text == "withdrawn":
+		err = a.withdrawQuestion()
+	case text == "own tool":
+		err = a.requestOwnTool()
+	case strings.HasPrefix(text, "steerable"):
+		stopReason, err = a.steerable(text)
+	case text == "guarded":
+		if err = a.requestPermission(); err == nil {
+			stopReason, err = a.steerable(text)
+		}
+	case text == "native":
+		stopReason, err = a.runNative()
+	case strings.HasPrefix(text, toolPrefix):
+		err = a.callTool(strings.TrimPrefix(text, toolPrefix))
 	case text == "wait":
 		stopReason, err = "cancelled", a.awaitCancel()
 	case text == "ignore cancel":
@@ -446,27 +476,31 @@ func (a *agent) requestPermission() error {
 }
 
 func (a *agent) requestInput() error {
-	invalid, err := a.request("session/ask_user", object{"sessionId": a.sessionID, "question": "Which one?"})
+	invalid, err := a.request("elicitation/create", object{"sessionId": a.sessionID, "mode": "url", "message": "Sign in", "url": "https://example.com"})
 	if err != nil {
 		return err
 	}
 	if invalid.Error == nil || invalid.Error.Code != -32602 {
-		return fmt.Errorf("question without answers was not rejected")
+		return fmt.Errorf("an unsupported elicitation was not rejected")
 	}
-	answered, err := a.request("session/request_input", object{
-		"sessionId": a.sessionID,
-		"header":    "Storage",
-		"question":  "Which database?",
-		"options": []object{
-			{"id": "sqlite", "label": "SQLite", "description": "Embedded"},
-			{"id": "postgres", "label": "PostgreSQL"},
-		},
-		"allowCustom": true,
-	})
+	answered, err := a.request("elicitation/create", a.databaseQuestion())
 	if err != nil {
 		return err
 	}
 	return a.say(string(answered.Result))
+}
+
+func (a *agent) databaseQuestion() object {
+	return object{
+		"sessionId": a.sessionID, "mode": "form", "message": "Which database?",
+		"requestedSchema": object{"type": "object", "properties": object{
+			"question_0": object{"type": "string", "title": "Storage", "oneOf": []object{
+				{"const": "sqlite", "title": "SQLite", "description": "Embedded"},
+				{"const": "postgres", "title": "PostgreSQL"},
+			}},
+			"question_0_custom": object{"type": "string", "title": "Other"},
+		}},
+	}
 }
 
 func (a *agent) awaitCancel() error {

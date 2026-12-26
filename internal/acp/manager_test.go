@@ -32,8 +32,12 @@ type fixture struct {
 	pid     int
 }
 
-func openManager(t *testing.T, dataDir string) *fixture {
+func openManager(t *testing.T, dataDir string, env ...string) *fixture {
 	t.Helper()
+	target := acptest.Target(t, filepath.Join(dataDir, "journal"), acptest.LoadUnsupported)
+	for i := 0; i < len(env); i += 2 {
+		target.Env[env[i]] = env[i+1]
+	}
 	f := &fixture{t: t, dataDir: dataDir, journal: filepath.Join(dataDir, "journal"), events: make(chan store.Event, 64), live: make(chan LiveFrame, 1024)}
 	st, err := store.Open(t.Context(), dataDir, func(committed []store.Event) {
 		for _, event := range committed {
@@ -46,7 +50,7 @@ func openManager(t *testing.T, dataDir string) *fixture {
 	t.Cleanup(func() { st.Close() })
 	f.Manager, err = NewManager(t.Context(), Options{
 		Store:   st,
-		Targets: map[string]config.Target{"example": acptest.Target(t, f.journal, acptest.LoadUnsupported)},
+		Targets: map[string]config.Target{"example": target},
 
 		Runner: hostrunner.New(hostrunner.Options{DataDir: dataDir}),
 
@@ -59,10 +63,10 @@ func openManager(t *testing.T, dataDir string) *fixture {
 	return f
 }
 
-func openSession(t *testing.T, cancelGrace time.Duration) *fixture {
+func openSession(t *testing.T, cancelGrace time.Duration, env ...string) *fixture {
 	t.Helper()
 	dataDir := t.TempDir()
-	f := openManager(t, dataDir)
+	f := openManager(t, dataDir, env...)
 	f.cancelGrace = cancelGrace
 
 	if err := f.Create(t.Context(), "create", NewSession{Kind: store.KindMain, Target: "example", Cwd: dataDir}); err != nil {
@@ -136,7 +140,7 @@ func TestStubbornAgentIsStoppedAfterCancel(t *testing.T) {
 		t.Errorf("agent %d still runs", f.pid)
 	}
 	initialize := acptest.Journal(t, f.journal)[0]
-	want := `{"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"session":{"configOptions":{"boolean":{}},"notices":{}},"terminal":false},"clientInfo":{"name":"chaldea","version":"0.1.0"},"protocolVersion":1}`
+	want := `{"clientCapabilities":{"_meta":{"terminal_output":true,"terminal_output_delta":true},"elicitation":{"form":{}},"fs":{"readTextFile":false,"writeTextFile":false},"plan":{},"session":{"compaction":{},"configOptions":{"boolean":{}},"notices":{}},"subagents":{},"terminal":false},"clientInfo":{"name":"chaldea","version":"0.1.0"},"protocolVersion":1}`
 	if string(initialize.Params) != want {
 		t.Errorf("initialize = %s", initialize.Params)
 	}

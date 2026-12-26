@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -13,96 +12,110 @@ import (
 	"github.com/shuymn/chaldea/internal/store"
 )
 
-type outcome struct {
-	Outcome     string   `json:"outcome"`
-	OptionID    string   `json:"optionId,omitempty"`
-	SelectedIDs []string `json:"selectedIds,omitempty"`
-	CustomText  string   `json:"customText,omitempty"`
-}
+const (
+	answered = "answered"
+	declined = "declined"
+	selected = "selected"
 
-type QuestionOutcome = outcome
+	interactionPrefix = "interaction_"
+	interactionField  = "answer"
+)
+
+type outcome struct {
+	Outcome  string            `json:"outcome"`
+	OptionID string            `json:"optionId,omitempty"`
+	Answers  map[string]Answer `json:"answers,omitempty"`
+
+	content map[string]any
+}
 
 var cancelledOutcome = outcome{Outcome: "cancelled"}
 
+type permissionOption struct {
+	ID   string `json:"optionId"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+}
+
 type request struct {
-	turnID   string
-	link     *link
-	question *Question
-	details  map[string]any
-	options  map[string]bool
-	answer   func(outcome)
+	turnID  string
+	link    *link
+	rpcID   string
+	call    toolCall
+	options []permissionOption
+	form    []field
+	details map[string]any
+	encode  func(outcome) any
+	answer  func(outcome)
 }
 
-type QuestionOption struct {
-	ID          string `json:"id"`
-	Label       string `json:"label"`
-	Description string `json:"description,omitempty"`
+func encodePermission(result outcome) any {
+	return map[string]any{"outcome": outcome{Outcome: result.Outcome, OptionID: result.OptionID}}
 }
 
-type Question struct {
-	Header      string           `json:"header,omitempty"`
-	Text        string           `json:"question"`
-	Options     []QuestionOption `json:"options"`
-	MultiSelect bool             `json:"multiSelect,omitempty"`
-	AllowCustom bool             `json:"allowCustom,omitempty"`
+func encodeInteraction(result outcome) any {
+	if chosen, ok := result.content[interactionField].(string); ok {
+		return encodePermission(outcome{Outcome: selected, OptionID: chosen})
+	}
+	return encodePermission(cancelledOutcome)
 }
 
 func decodePermission(params json.RawMessage) (request, error) {
 	var wanted struct {
 		ToolCall json.RawMessage   `json:"toolCall"`
 		Options  []json.RawMessage `json:"options"`
+		Meta     json.RawMessage   `json:"_meta"`
 	}
 	if err := json.Unmarshal(params, &wanted); err != nil {
 		return request{}, err
 	}
-	r := request{options: map[string]bool{}, details: map[string]any{"toolCall": wanted.ToolCall, "options": wanted.Options}}
-	for _, raw := range wanted.Options {
-		var option struct {
-			OptionID string `json:"optionId"`
+	r := request{encode: encodePermission, details: map[string]any{"toolCall": wanted.ToolCall, "options": wanted.Options}}
+	if len(wanted.ToolCall) > 0 {
+		if err := json.Unmarshal(wanted.ToolCall, &r.call); err != nil {
+			return request{}, err
 		}
+	}
+	if len(r.call.Meta) == 0 {
+		r.call.Meta = wanted.Meta
+	}
+	for _, raw := range wanted.Options {
+		var option permissionOption
 		if err := json.Unmarshal(raw, &option); err != nil {
 			return request{}, err
 		}
-		r.options[option.OptionID] = true
+		r.options = append(r.options, option)
 	}
-	return r, nil
+	if !strings.HasPrefix(r.call.ID, interactionPrefix) {
+		return r, nil
+	}
+	choice := field{Question: Question{ID: interactionField, Text: r.call.Title, Type: "string", Options: []QuestionOption{}, Required: true}}
+	for _, option := range r.options {
+		choice.Options = append(choice.Options, QuestionOption{ID: option.ID, Label: option.Name})
+	}
+	return questionnaire(r.call.Title, []field{choice}, encodeInteraction), nil
 }
 
-func decodeQuestion(params json.RawMessage) (request, error) {
-	var question Question
-	if err := json.Unmarshal(params, &question); err != nil {
-		return request{}, err
+func confirmation(toolCallID, message string) request {
+	options := []permissionOption{
+		{ID: acceptOption, Name: "Allow", Kind: "allow_once"},
+		{ID: declineOption, Name: "Decline", Kind: "reject_once"},
 	}
-	return newQuestion(question)
+	shown := map[string]string{"toolCallId": toolCallID, "title": message}
+	return request{
+		call: toolCall{ID: toolCallID}, options: options, encode: encodeElicitation,
+		details: map[string]any{"toolCall": shown, "options": options},
+	}
 }
 
-func newQuestion(question Question) (request, error) {
-	if strings.TrimSpace(question.Text) == "" {
-		return request{}, errors.New("question is required")
+func questionnaire(message string, form []field, encode func(outcome) any) request {
+	questions := make([]Question, len(form))
+	for i, f := range form {
+		questions[i] = f.Question
 	}
-	if len(question.Options) == 0 && !question.AllowCustom {
-		return request{}, errors.New("a question needs options or a custom answer")
-	}
-	question.Options = append([]QuestionOption{}, question.Options...)
-	r := request{question: &question, options: map[string]bool{}}
-	for i := range question.Options {
-		option := &question.Options[i]
-		if option.ID == "" {
-			option.ID = option.Label
-		}
-		if option.Label == "" || r.options[option.ID] {
-			return request{}, errors.New("question options need labels and unique ids")
-		}
-		r.options[option.ID] = true
-	}
-	r.details = map[string]any{
-		"header": question.Header, "question": question.Text, "options": question.Options,
-		"multiSelect": question.MultiSelect, "allowCustom": question.AllowCustom,
-	}
-	return r, nil
+	return request{form: form, encode: encode, details: map[string]any{"message": message, "questions": questions}}
 }
 
-func (r request) isQuestion() bool { return r.question != nil }
+func (r request) isQuestion() bool { return r.form != nil }
 
 func (r request) status() store.Status {
 	if r.isQuestion() {
@@ -118,29 +131,54 @@ func (r request) requested() store.Kind {
 	return store.PermissionRequested
 }
 
-func (r request) accept(answer outcome) error {
+func (r request) grant() (outcome, bool) {
+	for _, kind := range []string{"allow_always", "allow_once"} {
+		for _, option := range r.options {
+			if option.Kind == kind {
+				return outcome{Outcome: selected, OptionID: option.ID}, true
+			}
+		}
+	}
+	return outcome{}, false
+}
+
+func (r request) accept(answer *outcome) error {
 	if !r.isQuestion() {
-		if !r.options[answer.OptionID] {
+		if !slices.ContainsFunc(r.options, func(option permissionOption) bool { return option.ID == answer.OptionID }) {
 			return fmt.Errorf("%w: unknown permission option %q", ErrInvalid, answer.OptionID)
 		}
 		return nil
 	}
-	seen := map[string]bool{}
-	for _, id := range answer.SelectedIDs {
-		if !r.options[id] || seen[id] {
-			return fmt.Errorf("%w: unknown or repeated question option %q", ErrInvalid, id)
-		}
-		seen[id] = true
+	if answer.Outcome != answered {
+		return nil
 	}
-	switch {
-	case len(answer.SelectedIDs) == 0 && answer.CustomText == "":
+	answer.content = map[string]any{}
+	known := map[string]bool{}
+	for _, f := range r.form {
+		known[f.ID] = true
+		if err := f.write(answer.Answers[f.ID], answer.content); err != nil {
+			return err
+		}
+	}
+	for id := range answer.Answers {
+		if !known[id] {
+			return fmt.Errorf("%w: unknown question %q", ErrInvalid, id)
+		}
+	}
+	if len(answer.content) == 0 {
 		return fmt.Errorf("%w: an answer is required", ErrInvalid)
-	case len(answer.SelectedIDs) > 1 && !r.question.MultiSelect:
-		return fmt.Errorf("%w: the question accepts one option", ErrInvalid)
-	case answer.CustomText != "" && !r.question.AllowCustom:
-		return fmt.Errorf("%w: the question does not accept a custom answer", ErrInvalid)
 	}
 	return nil
+}
+
+func (r request) recorded(answer outcome) outcome {
+	answer.Answers = maps.Clone(answer.Answers)
+	for _, f := range r.form {
+		if f.Secret {
+			delete(answer.Answers, f.ID)
+		}
+	}
+	return answer
 }
 
 func requestIdentity(isQuestion bool) (key string, resolved store.Kind) {
@@ -166,13 +204,17 @@ func (e *editor) cancelRequests(open map[string]request) error {
 	return nil
 }
 
-func (c *conversation) open(r request) (id string, err error) {
+func (c *conversation) open(r request, trusted bool) error {
 	if c.turn != nil && c.turn.cancelled {
 		c.reply(r, cancelledOutcome)
-		return "", nil
+		return nil
+	}
+	if granted, ok := r.grant(); ok && trusted {
+		c.reply(r, granted)
+		return nil
 	}
 	r.turnID = c.turnID()
-	id = rand.Text()
+	id := rand.Text()
 	key, _ := requestIdentity(r.isQuestion())
 	details := maps.Clone(r.details)
 	details[key] = id
@@ -186,11 +228,11 @@ func (c *conversation) open(r request) (id string, err error) {
 		e.touch()
 		return e.append(r.requested(), r.turnID, "", details)
 	}); err != nil {
-		return "", err
+		return err
 	}
 	c.live.saved()
 	c.requests[id] = r
-	return id, nil
+	return nil
 }
 
 func (c *conversation) status(except ...string) store.Status {
@@ -231,6 +273,18 @@ func (c *conversation) withdraw(open map[string]request) {
 	}
 }
 
+func (c *conversation) retract(open map[string]request) error {
+	if len(open) == 0 {
+		return nil
+	}
+	c.withdraw(open)
+	c.resumeSteers()
+	return c.record(func(e *editor) error {
+		e.session.Status = c.status()
+		return e.cancelRequests(open)
+	})
+}
+
 func (c *conversation) reply(r request, result outcome) {
 	c.manager.spawn(func() { r.answer(result) })
 }
@@ -243,51 +297,17 @@ func (c *conversation) respond(ctx context.Context, requestID, id string, questi
 		if !open || r.isQuestion() != question {
 			return fmt.Errorf("%w: request %q is not open", ErrInvalid, id)
 		}
-		if err := r.accept(answer); err != nil {
+		if err := r.accept(&answer); err != nil {
 			return err
 		}
 		e.session.Status = c.status(id)
-		return e.resolve(question, id, r.turnID, map[string]any{"outcome": answer})
+		return e.resolve(question, id, r.turnID, map[string]any{"outcome": r.recorded(answer)})
 	})
 	if err != nil || !applied {
 		return err
 	}
 	delete(c.requests, id)
 	c.reply(r, answer)
+	c.resumeSteers()
 	return nil
-}
-
-func (c *conversation) ask(ctx context.Context, question Question) (QuestionOutcome, error) {
-	r, err := newQuestion(question)
-	if err != nil {
-		return QuestionOutcome{}, fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	answered := make(chan outcome, 1)
-	r.answer = func(result outcome) { answered <- result }
-	c.mu.Lock()
-	id, err := c.open(r)
-	c.mu.Unlock()
-	if err != nil {
-		return QuestionOutcome{}, err
-	}
-	select {
-	case result := <-answered:
-		return result, nil
-	case <-c.manager.ctx.Done():
-		return QuestionOutcome{}, errStopped
-	case <-ctx.Done():
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if r, unanswered := c.requests[id]; unanswered {
-		open := map[string]request{id: r}
-		c.withdraw(open)
-		if err := c.record(func(e *editor) error {
-			e.session.Status = c.status()
-			return e.cancelRequests(open)
-		}); err != nil {
-			return QuestionOutcome{}, err
-		}
-	}
-	return cancelledOutcome, context.Cause(ctx)
 }

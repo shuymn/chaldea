@@ -23,6 +23,10 @@ func initialize(ctx context.Context, writer *sql.DB) error {
 	if err != nil {
 		return err
 	}
+	sessionsWithoutOwnership, err := lacksColumn(ctx, tx, "sessions", "read_only")
+	if err != nil {
+		return err
+	}
 	hostsWithoutCommands, err := lacksColumn(ctx, tx, "hosts", "repository_command")
 	if err != nil {
 		return err
@@ -32,6 +36,13 @@ func initialize(ctx context.Context, writer *sql.DB) error {
 		statements = append(statements,
 			`ALTER TABLE sessions ADD COLUMN pending_handoff_from TEXT NOT NULL DEFAULT ''`,
 			`ALTER TABLE sessions ADD COLUMN pending_handoff_model TEXT NOT NULL DEFAULT ''`)
+	}
+	if sessionsWithoutOwnership {
+		statements = append(statements,
+			`ALTER TABLE sessions ADD COLUMN read_only INTEGER NOT NULL DEFAULT 0 CHECK (read_only IN (0, 1))`,
+			`ALTER TABLE sessions ADD COLUMN can_cancel INTEGER NOT NULL DEFAULT 0 CHECK (can_cancel IN (0, 1))`,
+			`ALTER TABLE sessions ADD COLUMN description TEXT NOT NULL DEFAULT ''`,
+			`DROP TRIGGER IF EXISTS sessions_cwd_immutable`)
 	}
 	if unhostedProjections {
 		statements = append(statements,

@@ -22,6 +22,7 @@ type probe struct {
 	retired atomic.Bool
 
 	agent        *agent
+	cwd          string
 	acpSessionID string
 	baseline     projection
 	current      projection
@@ -134,6 +135,11 @@ func (p *probe) configure(ctx context.Context, key string, selections map[string
 	if cached, ok := p.manager.cached(p.key, key); ok {
 		return cached, nil
 	}
+	if p.acpSessionID == "" {
+		if err := p.openSession(ctx); err != nil {
+			return projection{}, err
+		}
+	}
 	for _, wanted := range []map[string]json.RawMessage{p.baseline.values(), selections} {
 		if err := p.apply(ctx, wanted); err != nil {
 			return projection{}, err
@@ -164,23 +170,46 @@ func (p *probe) open(ctx context.Context) error {
 		return err
 	}
 	p.agent = a
-	params, err := a.capabilities.sessionParams(scratch, nil, p.manager.MCPServers)
+	p.cwd = scratch
+	if a.capabilities.SessionCapabilities.Options {
+		var response json.RawMessage
+		if err := a.call(ctx, "session/options", map[string]string{"cwd": scratch}, keep(&response)); err != nil {
+			return err
+		}
+		p.baseline = projection{}
+		if err := json.Unmarshal(response, &p.baseline); err != nil {
+			return err
+		}
+	} else {
+		if err := p.openSession(ctx); err != nil {
+			return err
+		}
+		p.baseline = p.current
+	}
+	if p.retired.Load() {
+		return errRetired
+	}
+	return p.manager.rememberBaseline(p.key, p.baseline)
+}
+
+func (p *probe) openSession(ctx context.Context) error {
+	params, err := p.agent.capabilities.sessionParams(p.cwd, nil, nil)
 	if err != nil {
 		return err
 	}
+	if p.agent.capabilities.ephemeral() {
+		params["_meta"] = map[string]any{"codex": map[string]bool{"ephemeral": true}}
+	}
 	var response json.RawMessage
-	if err := a.call(ctx, "session/new", params, keep(&response)); err != nil {
+	if err := p.agent.call(ctx, "session/new", params, keep(&response)); err != nil {
 		return err
 	}
 	opened, err := decodeOpenedSession(response)
 	if err != nil {
 		return err
 	}
-	p.acpSessionID, p.baseline, p.current = opened.SessionID, opened.projection, opened.projection
-	if p.retired.Load() {
-		return errRetired
-	}
-	return p.manager.rememberBaseline(p.key, p.baseline)
+	p.acpSessionID, p.current = opened.SessionID, opened.projection
+	return nil
 }
 
 func (p *probe) apply(ctx context.Context, selections map[string]json.RawMessage) error {
@@ -213,10 +242,20 @@ func (p *probe) stop() {
 	if p.idle != nil {
 		p.idle.Stop()
 	}
-	if p.agent != nil {
-		p.agent.stop()
-		p.agent = nil
+	if p.agent == nil {
+		return
 	}
+	if p.acpSessionID != "" && p.agent.alive() {
+		offered := p.agent.capabilities
+		switch {
+		case bool(offered.SessionCapabilities.Delete) && !offered.ephemeral():
+			p.agent.farewell("session/delete", p.acpSessionID)
+		case bool(offered.SessionCapabilities.Close):
+			p.agent.farewell("session/close", p.acpSessionID)
+		}
+	}
+	p.agent.stop()
+	p.agent, p.acpSessionID = nil, ""
 }
 
 func (p *probe) shutdown() {

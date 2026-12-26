@@ -139,10 +139,30 @@ func (c *SessionConfig) project(update projection) {
 	}
 }
 
+func (o configOption) isModel() bool { return o.Category == "model" || o.ID == "model" }
+
+func (o configOption) isMode() bool { return o.Category == "mode" || o.ID == "mode" }
+
+func (o configOption) rank() int {
+	switch {
+	case o.isModel():
+		return 0
+	case o.isMode():
+		return 2
+	default:
+		return 1
+	}
+}
+
 func (c *SessionConfig) next(attempted map[string]bool) (selection, bool) {
-	for _, option := range c.options() {
+	options := c.options()
+	slices.SortStableFunc(options, func(a, b configOption) int { return a.rank() - b.rank() })
+	for _, option := range options {
 		wanted, selected := c.Selections[option.ID]
-		if selected && !attempted[option.ID] && scalar(wanted) != scalar(option.CurrentValue) {
+		if !selected || attempted[option.ID] || scalar(wanted) == scalar(option.CurrentValue) {
+			continue
+		}
+		if option.isModel() || option.offers(wanted) {
 			return selection{configID: option.ID, value: wanted}, true
 		}
 	}
@@ -154,7 +174,7 @@ func (c *SessionConfig) next(attempted map[string]bool) (selection, bool) {
 
 func (c *SessionConfig) model() string {
 	for _, option := range c.options() {
-		if option.Category != "model" && option.ID != "model" {
+		if !option.isModel() {
 			continue
 		}
 		if selected, ok := scalar(c.Selections[option.ID]).(string); ok {
@@ -199,7 +219,8 @@ func (c *SessionConfig) adopt(ids ...string) {
 	}
 }
 
-func (c *SessionConfig) pruneUnoffered() {
+func (c *SessionConfig) pruneUnoffered() (pruned bool) {
+	selections, modeID := len(c.Selections), c.SelectedModeID
 	if len(c.ConfigOptions) > 0 {
 		options := c.options()
 		maps.DeleteFunc(c.Selections, func(id string, value json.RawMessage) bool {
@@ -211,6 +232,7 @@ func (c *SessionConfig) pruneUnoffered() {
 	if c.Modes != nil && !c.offersMode(c.SelectedModeID) {
 		c.SelectedModeID = ""
 	}
+	return len(c.Selections) != selections || c.SelectedModeID != modeID
 }
 
 func (c *SessionConfig) discard(s selection) {

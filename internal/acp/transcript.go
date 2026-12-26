@@ -1,12 +1,10 @@
-package cli
+package acp
 
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"strings"
 
-	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/store"
 )
 
@@ -21,7 +19,7 @@ type transcriptPayload struct {
 	ContextReset bool   `json:"contextReset"`
 }
 
-func writeTranscript(w io.Writer, transcript acp.Transcript) error {
+func (t Transcript) Text() (string, error) {
 	var blocks []string
 	add := func(kind store.Kind, raw json.RawMessage) error {
 		block, err := transcriptBlock(kind, raw)
@@ -30,21 +28,17 @@ func writeTranscript(w io.Writer, transcript acp.Transcript) error {
 		}
 		return err
 	}
-	for _, event := range transcript.Events {
+	for _, event := range t.Events {
 		if err := add(event.Kind, event.Payload); err != nil {
-			return err
+			return "", err
 		}
 	}
-	for _, frame := range transcript.Live {
+	for _, frame := range t.Live {
 		if err := add(frame.Kind, frame.Payload); err != nil {
-			return err
+			return "", err
 		}
 	}
-	if len(blocks) == 0 {
-		return nil
-	}
-	_, err := fmt.Fprintln(w, strings.Join(blocks, "\n\n"))
-	return err
+	return strings.Join(blocks, "\n\n"), nil
 }
 
 func transcriptBlock(kind store.Kind, raw json.RawMessage) (string, error) {

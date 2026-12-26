@@ -98,7 +98,11 @@ func (c *conversation) tool(kind store.Kind, toolCallID, title string, raw json.
 			return err
 		}
 	}
-	if err := c.commitText(store.NewEvent{SessionID: c.id, TurnID: c.turnID(), Kind: kind, SearchText: title, Payload: raw, Outcome: update.settles()}); err != nil {
+	commit := c.commitText
+	if c.live.open.endsInsideCode() {
+		commit = c.commit
+	}
+	if err := commit(store.NewEvent{SessionID: c.id, TurnID: c.turnID(), Kind: kind, SearchText: title, Payload: raw, Outcome: update.settles()}); err != nil {
 		return err
 	}
 	terminal.unsaved = false

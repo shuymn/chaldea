@@ -129,7 +129,7 @@ func TestPlanRemovalAndNoticesAreTranscribed(t *testing.T) {
 		`{"sessionUpdate":"notice","title":"Sandbox disabled"}`,
 	} {
 		c.mu.Lock()
-		err := c.link.update(json.RawMessage(raw))
+		err := c.link.update(c, json.RawMessage(raw))
 		c.mu.Unlock()
 		if err != nil {
 			t.Fatal(err)

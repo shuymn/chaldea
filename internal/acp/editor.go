@@ -2,6 +2,7 @@ package acp
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 
 	"github.com/shuymn/chaldea/internal/store"
@@ -37,6 +38,13 @@ func edit(tx *store.Tx, sessionID string, change func(*editor) error) error {
 	}
 	e.announced["session"] = e.session
 	return e.append(store.SessionUpdated, "", "", e.announced)
+}
+
+func (e *editor) writable() error {
+	if e.session.ReadOnly {
+		return fmt.Errorf("%w: the parent agent runs this subagent", ErrInvalid)
+	}
+	return nil
 }
 
 func (e *editor) append(kind store.Kind, turnID, searchText string, payload any) error {

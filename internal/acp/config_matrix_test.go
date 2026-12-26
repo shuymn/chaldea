@@ -63,13 +63,13 @@ func (f *fixture) session() configurable {
 	}
 }
 
-func (f *fixture) reopened() *fixture {
+func (f *fixture) reopened(env ...string) *fixture {
 	f.t.Helper()
 	f.Close()
 	if err := f.Store.Close(); err != nil {
 		f.t.Fatal(err)
 	}
-	next := openManager(f.t, f.dataDir)
+	next := openManager(f.t, f.dataDir, env...)
 	next.id = f.id
 	return next
 }

@@ -156,7 +156,7 @@ func TestCommandLineDrivesTheDaemon(t *testing.T) {
 	if output := d.cli("search", "--session=main-1", "walrus"); !strings.Contains(output, "acp/user.message  remember the walrus") {
 		t.Errorf("search = %s", output)
 	}
-	if preview := d.cli("handoff-preview", "main-1"); !strings.Contains(preview, "User:\nremember the walrus") || !strings.Contains(preview, "chaldea transcript main-1") {
+	if preview := d.cli("handoff-preview", "main-1"); !strings.Contains(preview, "User:\nremember the walrus") || !strings.Contains(preview, "history_read") {
 		t.Errorf("preview = %s", preview)
 	}
 
@@ -176,39 +176,8 @@ func TestCommandLineDrivesTheDaemon(t *testing.T) {
 	d.cli("artifact", "main-1", "--kind", "widget", "--title", "Latency Widget", "--file", file)
 	d.transcriptUntil("main-1", "Artifact: Latency Widget ("+file+")")
 
-	answers := make(chan string, 1)
-	go func() {
-		output, err := d.try("question", "--session", "main-1", "--option", "Yes", "--option", "No", "Proceed?")
-		if err != nil {
-			t.Error(err)
-		}
-		answers <- output
-	}()
-	var questionID string
-	for deadline := time.Now().Add(waitTimeout); questionID == ""; {
-		if time.Now().After(deadline) {
-			t.Fatal("the question was not recorded")
-		}
-		var transcript acp.Transcript
-		d.decode(&transcript, "transcript", "main-1")
-		for _, event := range transcript.Events {
-			var asked struct {
-				QuestionID string `json:"questionId"`
-			}
-			if event.Kind == store.QuestionRequested && json.Unmarshal(event.Payload, &asked) == nil {
-				questionID = asked.QuestionID
-			}
-		}
-	}
-	if status := d.post("question.respond", map[string]any{"sessionId": "main-1", "questionId": questionID, "selectedIds": []string{"Yes"}}); status != http.StatusAccepted {
-		t.Errorf("respond = %d", status)
-	}
-	if answer := <-answers; answer != "Yes\n" {
-		t.Errorf("answer = %q", answer)
-	}
-
 	for _, args := range [][]string{
-		{"unknown"}, {"transcript"}, {"transcript", "missing"}, {"send", "main-1"}, {"send", "main-1", "x", "--steer", "--queue"},
+		{"unknown"}, {"question", "--session", "main-1", "x"}, {"transcript"}, {"transcript", "missing"}, {"send", "main-1"}, {"send", "main-1", "x", "--steer", "--queue"},
 		{"subagent", "spawn", "x"}, {"subagent"}, {"artifact", "main-1", "--kind", "widget", "--title", "x"}, {"sessions", "--socket", "/workspace/missing.sock"},
 	} {
 		if output, err := d.try(args...); err == nil {
@@ -295,24 +264,4 @@ func TestSimultaneousDaemonsShareNoDataDirectory(t *testing.T) {
 		t.Errorf("shutdown: %v", err)
 	}
 	startDaemon(t, dataDir).cli("sessions")
-}
-
-func TestShutdownEndsPendingQuestions(t *testing.T) {
-	d := startDaemon(t, t.TempDir())
-	if status := d.post("session.create", map[string]string{"sessionId": "main-1", "target": "example"}); status != http.StatusAccepted {
-		t.Fatalf("create = %d", status)
-	}
-	asked := make(chan error, 1)
-	go func() {
-		_, err := d.try("question", "--session", "main-1", "--custom", "Name?")
-		asked <- err
-	}()
-	for !strings.Contains(d.cli("transcript", "main-1", "--json"), "Name?") {
-		time.Sleep(time.Millisecond)
-	}
-	started := time.Now()
-	d.stop()
-	if err := <-asked; err == nil || time.Since(started) > shutdownTimeout/2 {
-		t.Errorf("question ended with %v after %s", err, time.Since(started))
-	}
 }

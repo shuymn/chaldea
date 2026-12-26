@@ -22,11 +22,14 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   pending_handoff_from TEXT NOT NULL DEFAULT '',
-  pending_handoff_model TEXT NOT NULL DEFAULT ''
+  pending_handoff_model TEXT NOT NULL DEFAULT '',
+  read_only INTEGER NOT NULL DEFAULT 0 CHECK (read_only IN (0, 1)),
+  can_cancel INTEGER NOT NULL DEFAULT 0 CHECK (can_cancel IN (0, 1)),
+  description TEXT NOT NULL DEFAULT ''
 ) STRICT;
 
 CREATE TRIGGER IF NOT EXISTS sessions_cwd_immutable BEFORE UPDATE OF cwd ON sessions
-WHEN new.cwd IS NOT old.cwd
+WHEN new.cwd IS NOT old.cwd AND old.read_only = 0
 BEGIN
   SELECT RAISE(ABORT, 'session cwd is immutable');
 END;
