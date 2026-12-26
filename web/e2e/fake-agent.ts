@@ -193,6 +193,32 @@ const askForm = () =>
     },
   });
 
+const askNoted = () =>
+  request("elicitation/create", {
+    mode: "form",
+    message: "Codex needs your input to continue.",
+    requestedSchema: {
+      type: "object",
+      required: ["region"],
+      properties: {
+        region: {
+          type: "string",
+          title: "Which region?",
+          description: "Region",
+          _meta: { codex: { isOther: true } },
+          oneOf: ["East", "West", "None of the above"].map((name) => ({
+            const: name,
+            title: name,
+          })),
+        },
+        region_note: {
+          type: "string",
+          _meta: { codex: { role: "user_note", questionId: "region" } },
+        },
+      },
+    },
+  });
+
 const planEntries = (done: number) =>
   ["Read the parser", "Fix the parser", "Run the tests"].map((content, index) => ({
     content,
@@ -304,8 +330,8 @@ async function prompt(text: string): Promise<string> {
     update("agent_message_chunk", { content: { type: "text", text: JSON.stringify(result) } });
     return "end_turn";
   }
-  if (text === "form") {
-    const result = await askForm();
+  if (text === "form" || text === "noted") {
+    const result = await (text === "form" ? askForm() : askNoted());
     update("agent_message_chunk", { content: { type: "text", text: JSON.stringify(result) } });
     return "end_turn";
   }

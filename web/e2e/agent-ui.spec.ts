@@ -1,7 +1,7 @@
 import { expect } from "@playwright/test";
 
 import { test } from "./daemon";
-import { capture, command, composer, openSession, paneWith, prompt } from "./page";
+import { box, capture, command, composer, openSession, paneWith, prompt } from "./page";
 import { observeProblems } from "./problems";
 
 test("answers or skips a form with several questions", async ({ isolatedDaemon: daemon, page }) => {
@@ -25,6 +25,51 @@ test("answers or skips a form with several questions", async ({ isolatedDaemon: 
   await form.getByRole("button", { name: "Skip" }).click();
   await expect(form).toHaveCount(0);
   await expect(page.locator(".answer").last()).toContainText('{"action":"decline"}');
+  await expect(page.locator(".question-trace")).toHaveText([
+    "↳ Answered · Which channel? — Beta · What changed? — Faster resizing",
+    "↳ Skipped question · Which channel? · What changed?",
+  ]);
+});
+
+test("answers a question from the keyboard, apart from the composer", async ({
+  isolatedDaemon: daemon,
+  page,
+}) => {
+  await openSession(page, daemon, "noted");
+  const card = page.getByRole("region", { name: "Question" });
+  const options = card.getByRole("radio");
+  await expect(options).toHaveText(["1East", "2West"]);
+  const [cardBox, composerBox] = [await box(card), await box(composer(page))];
+  expect(composerBox.y - cardBox.y - cardBox.height).toBeCloseTo(8, 0);
+  await prompt(page).fill("a draft");
+  const custom = card.getByRole("textbox", { name: "Custom answer" });
+  await expect(custom).toHaveAttribute("placeholder", "Or type your own answer…");
+  const [optionBox, customBox] = [await box(options.last()), await box(custom)];
+  expect(customBox.y).toBeGreaterThan(optionBox.y + optionBox.height);
+  expect(customBox.width).toBeCloseTo(optionBox.width, 0);
+  expect(customBox.height).toBe(32);
+  await expect(card.locator(".dock-actions").getByRole("button")).toHaveText(["Skip", "Answer"]);
+  await card.locator(".question-title").click();
+  await page.keyboard.press("2");
+  await expect(options.last()).toBeChecked();
+  await custom.click();
+  await page.keyboard.type("12");
+  await expect(custom).toHaveValue("12");
+  await expect(options.last()).toBeChecked();
+  await capture(page, "question-card.png");
+  await custom.fill("");
+  await options.last().click();
+  await expect(options.last()).not.toBeChecked();
+  await custom.fill("Both");
+  await custom.press("Enter");
+  await expect(card).toHaveCount(0);
+  await expect(page.locator(".answer")).toContainText(
+    '{"action":"accept","content":{"region":"None of the above","region_note":"Both"}}',
+  );
+  await expect(page.locator(".question-trace")).toHaveText("↳ Answered · Which region? — Both");
+  await expect(prompt(page)).toHaveText("a draft");
+  await page.reload();
+  await expect(page.locator(".question-trace")).toHaveText("↳ Answered · Which region? — Both");
 });
 
 test("shows the warning of a lasting approval", async ({ isolatedDaemon: daemon, page }) => {

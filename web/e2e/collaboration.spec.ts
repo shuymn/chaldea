@@ -598,7 +598,8 @@ test("answers waiting agents from one dock and hands the session over", async ({
   await expect(options.nth(1)).toHaveCSS("border-color", "rgb(51, 128, 164)");
   const custom = question.getByRole("textbox", { name: "Custom answer" });
   await custom.focus();
-  await expect(custom).toHaveCSS("border-color", "rgb(70, 70, 70)");
+  await expect(custom).toHaveCSS("outline-style", "none");
+  await expect(custom).toHaveCSS("background-color", "rgb(46, 46, 46)");
   await composeThenEnter(custom, "保持は 7 日");
   await expect(question).toBeVisible();
   await capture(page, "question-handoff.png");

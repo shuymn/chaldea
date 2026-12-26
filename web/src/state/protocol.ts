@@ -229,7 +229,12 @@ type EventPayloads = {
   };
   "acp/permission.resolved": { permissionId: string; status?: Status };
   "acp/question.requested": Questionnaire;
-  "acp/question.resolved": { questionId: string; outcome: QuestionOutcome; status?: Status };
+  "acp/question.resolved": {
+    questionId: string;
+    outcome: QuestionOutcome;
+    summary?: string;
+    status?: Status;
+  };
   "acp/config.updated": SessionConfig & { error?: string };
   "acp/usage.updated": Usage;
   "acp/turn.completed": TurnResult;

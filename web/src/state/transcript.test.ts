@@ -217,6 +217,32 @@ describe("permissions", () => {
   });
 });
 
+const questionTrace = (outcome: string, summary?: string) => {
+  const transcript = reduceAll(
+    sequence([
+      ["acp/turn.started", {}],
+      ["acp/agent.message", chunk("before")],
+      ["acp/question.requested", { questionId: "q1", message: "", questions: [] }],
+      ["acp/question.resolved", { questionId: "q1", outcome: { outcome }, summary }],
+      ["acp/agent.message", chunk("after")],
+    ]),
+  );
+  expect(transcript.questions).toEqual([]);
+  return turnOf(transcript).segments.map((segment) =>
+    segment.type === "question" ? `${segment.outcome} ${segment.summary}` : segment.type,
+  );
+};
+
+test("a question leaves a trace where it was resolved", () => {
+  expect(questionTrace("answered", "Which? — A")).toEqual([
+    "message",
+    "answered Which? — A",
+    "message",
+  ]);
+  expect(questionTrace("declined", "Which?")).toEqual(["message", "declined Which?", "message"]);
+  expect(questionTrace("cancelled")).toEqual(["message"]);
+});
+
 const at = (seq: number, turnId: string, kind: DaemonEvent["kind"], payload: unknown = {}) =>
   sequence([[kind, payload]], { turnId, first: seq })[0]!;
 const resetAt = (seq: number, cleared: boolean) =>

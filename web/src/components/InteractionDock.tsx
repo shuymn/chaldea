@@ -1,5 +1,5 @@
 import { ChevronRight, MessageSquare, ShieldAlert } from "lucide-react";
-import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { useImeGuard } from "../input/useImeGuard";
@@ -73,7 +73,7 @@ function Approval({ session, permission, headed }: ApprovalProps) {
           </p>
         ))}
       </div>
-      <div className="approval-actions">
+      <div className="dock-actions">
         {choices.flatMap(({ variant, label }) => {
           const options = permission.options.filter((option) => variantOf(option) === variant);
           return options.map((option) => (
@@ -99,31 +99,14 @@ type QuestionFieldProps = {
   question: Question;
   answers: QuestionAnswers;
   headed: boolean;
-  children?: ReactNode;
   onChange: (answers: QuestionAnswers) => void;
-  onSubmit: () => void;
 };
 
-function QuestionField(props: QuestionFieldProps) {
-  const { question, answers, headed, children, onChange, onSubmit } = props;
-  const { options, multiSelect, allowCustom, secret } = question;
+function QuestionField({ question, answers, headed, onChange }: QuestionFieldProps) {
+  const { id: questionId, options, multiSelect, allowCustom, secret } = question;
   const { selectedIds, customText } = answerOf(answers, question);
-  const toggle = (id: string) => onChange(toggleOption(answers, question, id));
-  const ime = useImeGuard((event) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      onSubmit();
-    }
-  });
-  const chooseByNumber = ({ key, metaKey, ctrlKey, altKey }: KeyboardEvent) => {
-    const option = /^[1-9]$/.test(key) ? options[Number(key) - 1] : undefined;
-    if (option && !metaKey && !ctrlKey && !altKey) {
-      toggle(option.id);
-    }
-  };
-
   return (
-    <>
+    <div className="question-field" data-question={questionId}>
       <header className="question-header">
         {headed && <MessageSquare size={14} aria-hidden />}
         <span className="question-title">{question.question}</span>
@@ -134,7 +117,6 @@ function QuestionField(props: QuestionFieldProps) {
             className="question-options"
             role={multiSelect ? "group" : "radiogroup"}
             aria-label={question.header || question.question}
-            onKeyDown={chooseByNumber}
           >
             {options.map(({ id, label, description }, index) => (
               <button
@@ -143,7 +125,7 @@ function QuestionField(props: QuestionFieldProps) {
                 role={multiSelect ? "checkbox" : "radio"}
                 aria-checked={selectedIds.includes(id)}
                 className="question-option"
-                onClick={() => toggle(id)}
+                onClick={() => onChange(toggleOption(answers, question, id))}
               >
                 <span className="question-key" aria-hidden>
                   {index + 1}
@@ -155,28 +137,18 @@ function QuestionField(props: QuestionFieldProps) {
           </div>
         </ScrollPane>
       )}
-      {(allowCustom || children) && (
-        <div className="question-actions">
-          {allowCustom && (
-            <input
-              className="question-custom"
-              type={secret ? "password" : "text"}
-              autoComplete="off"
-              aria-label="Custom answer"
-              placeholder={
-                options.length > 0
-                  ? "Or type a custom answer or extra constraint…"
-                  : "Type an answer…"
-              }
-              value={customText}
-              onChange={(event) => onChange(writeAnswer(answers, question, event.target.value))}
-              {...ime}
-            />
-          )}
-          {children}
-        </div>
+      {allowCustom && (
+        <input
+          className="question-custom"
+          type={secret ? "password" : "text"}
+          autoComplete="off"
+          aria-label="Custom answer"
+          placeholder={options.length > 0 ? "Or type your own answer…" : "Type an answer…"}
+          value={customText}
+          onChange={(event) => onChange(writeAnswer(answers, question, event.target.value))}
+        />
       )}
-    </>
+    </div>
   );
 }
 
@@ -201,40 +173,62 @@ function QuestionForm({ session, question: pending, headed }: QuestionFormProps)
       void respond("accept", submittedAnswers(questions, answers));
     }
   };
+  const ime = useImeGuard((event) => {
+    const { key, metaKey, ctrlKey, altKey } = event;
+    const target = event.target as HTMLElement;
+    const typing = target instanceof HTMLInputElement;
+    if (key === "Enter" && (typing || (answerable && !target.closest(".dock-actions")))) {
+      event.preventDefault();
+      answer();
+      return;
+    }
+    if (typing || metaKey || ctrlKey || altKey || !/^[1-9]$/.test(key)) {
+      return;
+    }
+    const asked = target.closest<HTMLElement>("[data-question]")?.dataset.question;
+    const question = questions.find(({ id, options }) =>
+      asked === undefined ? options.length > 0 : id === asked,
+    );
+    const option = question?.options[Number(key) - 1];
+    if (question && option) {
+      event.preventDefault();
+      setAnswers(toggleOption(answers, question, option.id));
+    }
+  });
 
-  return questions.map((question, index) => (
-    <QuestionField
-      key={question.id}
-      question={question}
-      answers={answers}
-      headed={headed}
-      onChange={setAnswers}
-      onSubmit={answer}
-    >
-      {index === questions.length - 1 && (
-        <>
-          <button
-            type="button"
-            className="button"
-            data-variant="tertiary"
-            disabled={answering}
-            onClick={() => void respond("decline", {})}
-          >
-            Skip
-          </button>
-          <button
-            type="button"
-            className="button"
-            data-variant="primary"
-            disabled={!answerable}
-            onClick={answer}
-          >
-            Answer
-          </button>
-        </>
-      )}
-    </QuestionField>
-  ));
+  return (
+    <div className="question-form" role="group" aria-label={pending.message} tabIndex={-1} {...ime}>
+      {questions.map((question) => (
+        <QuestionField
+          key={question.id}
+          question={question}
+          answers={answers}
+          headed={headed}
+          onChange={setAnswers}
+        />
+      ))}
+      <div className="dock-actions">
+        <button
+          type="button"
+          className="button"
+          data-variant="tertiary"
+          disabled={answering}
+          onClick={() => void respond("decline", {})}
+        >
+          Skip
+        </button>
+        <button
+          type="button"
+          className="button"
+          data-variant="primary"
+          disabled={!answerable}
+          onClick={answer}
+        >
+          Answer
+        </button>
+      </div>
+    </div>
+  );
 }
 
 function TargetPill(props: { session: Session; active: boolean; onSelect: () => void }) {

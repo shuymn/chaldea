@@ -41,6 +41,7 @@ type Place = { sessionId: string; title: string; cwd: string };
 
 const noTurns: readonly string[] = [];
 const pinnedDistance = 48;
+const questionOutcomes = { answered: "Answered", declined: "Skipped question" } as const;
 
 const messageOrigin = ({ sessionId, title }: Place, turnId: string, id: string): CiteOrigin => ({
   sourceId: `${turnId}:${id}`,
@@ -103,6 +104,12 @@ function Segment(props: { turn: Turn; segment: TurnSegment; place: Place }) {
           time={segment.createdAt}
           place={place}
         />
+      );
+    case "question":
+      return (
+        <p className="question-trace truncate" title={segment.summary}>
+          ↳ {questionOutcomes[segment.outcome]} · {segment.summary}
+        </p>
       );
     case "compaction":
       return (

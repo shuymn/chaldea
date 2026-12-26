@@ -38,12 +38,19 @@ export type CompactionSegment = {
   summary: string;
   error: string;
 };
+export type QuestionSegment = {
+  type: "question";
+  id: string;
+  outcome: "answered" | "declined";
+  summary: string;
+};
 export type TurnSegment =
   | ActivitySegment
   | MessageSegment
   | NoticeSegment
   | PromptSegment
-  | CompactionSegment;
+  | CompactionSegment
+  | QuestionSegment;
 export type Plan = { id: string; entries: PlanEntry[]; markdown: string; path: string };
 
 export type Turn = {
@@ -520,6 +527,28 @@ function markContextReset(transcript: Transcript, event: EventOf<"session/update
   );
 }
 
+function resolveQuestion(
+  transcript: Transcript,
+  event: EventOf<"acp/question.resolved">,
+): Transcript {
+  const { questionId: resolved, summary = "" } = event.payload;
+  const { outcome } = event.payload.outcome;
+  const questions = transcript.questions.filter(({ questionId }) => questionId !== resolved);
+  if (outcome === "cancelled" || summary === "") {
+    return { ...transcript, questions };
+  }
+  const trace: QuestionSegment = {
+    type: "question",
+    id: `question:${resolved}`,
+    outcome,
+    summary,
+  };
+  return changeTurn({ ...transcript, questions }, event, (turn) => ({
+    ...turn,
+    segments: [...turn.segments, trace],
+  }));
+}
+
 export function reduceTranscript(transcript: Transcript, event: Update): Transcript {
   switch (event.kind) {
     case "session/updated":
@@ -590,12 +619,7 @@ export function reduceTranscript(transcript: Transcript, event: Update): Transcr
         questions: [...transcript.questions, { ...event.payload, turnId: event.turnId }],
       };
     case "acp/question.resolved":
-      return {
-        ...transcript,
-        questions: transcript.questions.filter(
-          ({ questionId }) => questionId !== event.payload.questionId,
-        ),
-      };
+      return resolveQuestion(transcript, event);
     default:
       return transcript;
   }
