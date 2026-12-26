@@ -2,22 +2,32 @@ package hostrunner
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 
 	"github.com/shuymn/chaldea/internal/config"
+	"github.com/shuymn/chaldea/internal/store"
+)
+
+const (
+	commandName  = "chaldea"
+	pathVariable = "PATH"
 )
 
 var terminalEnviron = []string{"TERM=xterm-256color", "COLORTERM=truecolor"}
 
 type local struct {
 	runner *Runner
+	host   store.Host
 }
 
 func (local) command(ctx context.Context, dir string, command Command) *exec.Cmd {
@@ -45,8 +55,19 @@ func isLinkedCheckout(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
+func (l local) scratchDir() string {
+	directory := l.host.ScratchDir
+	if directory == "" {
+		return filepath.Join(l.runner.DataDir, "scratch")
+	}
+	if home, err := os.UserHomeDir(); err == nil && !filepath.IsAbs(directory) {
+		return filepath.Join(home, directory)
+	}
+	return directory
+}
+
 func (l local) scratch(context.Context) (string, error) {
-	directory := l.runner.ScratchDir()
+	directory := l.scratchDir()
 	return directory, os.MkdirAll(directory, 0o700)
 }
 
@@ -62,7 +83,51 @@ func (l local) environ(process Process, extra []string) []string {
 	if process.SessionID != "" {
 		environ = append(environ, config.SessionVariable+"="+process.SessionID)
 	}
-	return config.ChildEnviron(append(environ, extra...))
+	environ = append(environ, extra...)
+	if bin := l.runner.bin(); bin != "" {
+		environ = append(environ, pathVariable+"="+prepended(bin, environ))
+	}
+	return config.ChildEnviron(environ)
+}
+
+func prepended(directory string, environ []string) string {
+	for _, entry := range slices.Backward(environ) {
+		if path, found := strings.CutPrefix(entry, pathVariable+"="); found && path != "" {
+			return directory + string(filepath.ListSeparator) + path
+		}
+	}
+	return directory
+}
+
+func (r *Runner) linkExecutable() string {
+	executable, err := os.Executable()
+	if r.DataDir == "" || err != nil {
+		return ""
+	}
+	directory := filepath.Join(r.DataDir, "bin")
+	if err := replaceLink(directory, executable); err != nil {
+		slog.Warn("the chaldea command could not be linked", "error", err)
+		return ""
+	}
+	return directory
+}
+
+func replaceLink(directory, executable string) error {
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		return err
+	}
+	link := filepath.Join(directory, commandName)
+	if target, err := os.Readlink(link); err == nil && target == executable {
+		return nil
+	}
+	pending := filepath.Join(directory, "."+commandName+"-"+rand.Text())
+	if err := os.Symlink(executable, pending); err != nil {
+		return err
+	}
+	if err := os.Rename(pending, link); err != nil {
+		return errors.Join(err, os.Remove(pending))
+	}
+	return nil
 }
 
 func (l local) agent(process Process) (*exec.Cmd, error) {

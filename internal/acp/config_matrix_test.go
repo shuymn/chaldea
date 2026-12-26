@@ -230,7 +230,7 @@ func TestChangedBaselineDiscardsConfiguredProjections(t *testing.T) {
 	}
 }
 
-func TestWarmAnnouncesOnlyChangedBaselines(t *testing.T) {
+func TestWarmSkipsKnownTargets(t *testing.T) {
 	first := openManager(t, t.TempDir())
 	if targets := first.Targets(); len(targets[0].ConfigOptions) != 0 {
 		t.Errorf("targets = %+v", targets)
@@ -245,8 +245,10 @@ func TestWarmAnnouncesOnlyChangedBaselines(t *testing.T) {
 
 	second := first.reopened()
 	second.Warm()
-	second.eventually("warming the target again", func() bool { return second.received("session/new") == 2 })
 	second.probe(map[string]string{"model": "large"})
+	if opened := second.received("session/new"); opened != 2 {
+		t.Errorf("warming a known target opened %d sessions", opened)
+	}
 	if len(second.events) != 0 {
 		t.Errorf("an unchanged baseline was announced: %+v", <-second.events)
 	}

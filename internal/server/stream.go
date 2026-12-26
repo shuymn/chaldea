@@ -30,16 +30,17 @@ type Stream struct {
 	Store      *store.Store
 	Manager    *acp.Manager
 	Terminals  *Terminals
-	ScratchDir string
+	ScratchDir func(context.Context) (string, error)
 
 	heartbeat time.Duration
 }
 
 type bootstrapFrame struct {
-	Type       string           `json:"type"`
-	Targets    []acp.TargetInfo `json:"targets"`
-	Terminals  []pty.Info       `json:"terminals"`
-	ScratchDir string           `json:"scratchDir"`
+	Type          string              `json:"type"`
+	Targets       []acp.TargetInfo    `json:"targets"`
+	TargetCatalog []acp.CatalogTarget `json:"targetCatalog"`
+	Terminals     []pty.Info          `json:"terminals"`
+	ScratchDir    string              `json:"scratchDir"`
 	store.Snapshot
 	InitialTranscript *acp.Transcript `json:"initialTranscript,omitempty"`
 }
@@ -113,12 +114,17 @@ func (s *Stream) pump(ctx context.Context, socket *websocket.Conn, c *client, si
 	if since == 0 || since > snapshot.Seq {
 		last = snapshot.Seq
 	}
+	scratchDir, err := s.ScratchDir(ctx)
+	if err != nil {
+		return err
+	}
 	bootstrap := bootstrapFrame{
-		Type:       "bootstrap",
-		Snapshot:   snapshot,
-		Targets:    s.Manager.Targets(),
-		Terminals:  s.Terminals.List(),
-		ScratchDir: s.ScratchDir,
+		Type:          "bootstrap",
+		Snapshot:      snapshot,
+		Targets:       s.Manager.Targets(),
+		TargetCatalog: s.Manager.TargetCatalog(),
+		Terminals:     s.Terminals.List(),
+		ScratchDir:    scratchDir,
 	}
 	if slices.ContainsFunc(snapshot.Sessions, func(session store.Session) bool { return session.ID == sessionID }) {
 		transcript, err := s.Manager.Transcript(ctx, sessionID, 0, 0)

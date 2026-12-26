@@ -1,10 +1,12 @@
 package config
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,6 +22,11 @@ const (
 )
 
 const (
+	LocalHostAlias = "local"
+	MCPServerName  = "chaldea"
+)
+
+const (
 	targetsFile = "targets.json"
 	mcpFile     = "mcp.json"
 )
@@ -28,6 +35,35 @@ type Target struct {
 	Command string            `json:"command"`
 	Args    []string          `json:"args"`
 	Env     map[string]string `json:"env"`
+
+	Hosts         []string                  `json:"hosts,omitempty"`
+	HostOverrides map[string]TargetOverride `json:"hostOverrides,omitempty"`
+}
+
+type TargetOverride struct {
+	Command string            `json:"command,omitempty"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+}
+
+func (t Target) ForHost(hostID string) (Target, bool) {
+	alias := cmp.Or(hostID, LocalHostAlias)
+	if len(t.Hosts) > 0 && !slices.Contains(t.Hosts, alias) {
+		return Target{}, false
+	}
+	resolved := Target{Command: t.Command, Args: t.Args, Env: t.Env}
+	override, overridden := t.HostOverrides[alias]
+	if !overridden {
+		return resolved, true
+	}
+	resolved.Command = cmp.Or(override.Command, t.Command)
+	if override.Args != nil {
+		resolved.Args = override.Args
+	}
+	resolved.Env = map[string]string{}
+	maps.Copy(resolved.Env, t.Env)
+	maps.Copy(resolved.Env, override.Env)
+	return resolved, true
 }
 
 type Config struct {
@@ -50,6 +86,14 @@ func Load(configDir string) (Config, error) {
 	}
 	if err := readJSON(filepath.Join(configDir, mcpFile), &cfg.MCPServers); err != nil {
 		return Config{}, err
+	}
+	for _, raw := range cfg.MCPServers {
+		var server struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(raw, &server) == nil && server.Name == MCPServerName {
+			return Config{}, fmt.Errorf("%s: the server name %q is reserved", mcpFile, MCPServerName)
+		}
 	}
 	return cfg, nil
 }

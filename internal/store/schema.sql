@@ -67,12 +67,17 @@ CREATE TABLE IF NOT EXISTS preferences (
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS hosts (
-  id TEXT PRIMARY KEY CHECK (id <> ''),
+  id TEXT PRIMARY KEY,
   name TEXT NOT NULL CHECK (name <> ''),
-  address TEXT NOT NULL CHECK (address <> '' AND address NOT LIKE '-%'),
+  address TEXT NOT NULL CHECK (address NOT LIKE '-%'),
   scratch_dir TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  repository_command TEXT NOT NULL DEFAULT '[]' CHECK (json_type(repository_command) = 'array'),
+  worktree_command TEXT NOT NULL DEFAULT '[]' CHECK (json_type(worktree_command) = 'array'),
+  default_target TEXT NOT NULL DEFAULT '',
+  default_config TEXT NOT NULL DEFAULT '{}' CHECK (json_type(default_config) = 'object'),
+  CHECK ((id = '') = (address = ''))
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS queue_items (

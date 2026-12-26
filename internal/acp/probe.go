@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sync/atomic"
 	"time"
 
@@ -29,9 +28,9 @@ type probe struct {
 }
 
 func (m *Manager) probe(key targetKey) (*probe, error) {
-	target, ok := m.Options.Targets[key.target]
-	if !ok {
-		return nil, fmt.Errorf("%w: unknown target %q", ErrInvalid, key.target)
+	target, err := m.target(key.host, key.target)
+	if err != nil {
+		return nil, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

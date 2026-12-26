@@ -161,15 +161,40 @@ func (m *Manager) spawn(task func()) bool {
 	return !m.closed
 }
 
+func (m *Manager) target(host, name string) (config.Target, error) {
+	configured, ok := m.Options.Targets[name]
+	if !ok {
+		return config.Target{}, fmt.Errorf("%w: unknown target %q", ErrInvalid, name)
+	}
+	target, enabled := configured.ForHost(host)
+	if !enabled {
+		return config.Target{}, fmt.Errorf("%w: target %q is not enabled on this host", ErrInvalid, name)
+	}
+	return target, nil
+}
+
+func (m *Manager) localTargets() []targetKey {
+	var keys []targetKey
+	for _, name := range slices.Sorted(maps.Keys(m.Options.Targets)) {
+		if _, enabled := m.Options.Targets[name].ForHost(store.LocalHost.ID); enabled {
+			keys = append(keys, targetKey{target: name})
+		}
+	}
+	return keys
+}
+
 func (m *Manager) Warm() {
-	for target := range m.Options.Targets {
+	for _, key := range m.localTargets() {
+		if _, hydrated := m.cached(key, baselineKey); hydrated {
+			continue
+		}
 		m.spawn(func() {
-			p, err := m.probe(targetKey{target: target})
+			p, err := m.probe(key)
 			if err == nil {
 				err = p.refresh(m.ctx)
 			}
 			if err != nil && m.ctx.Err() == nil {
-				slog.Warn("target could not be warmed", "target", target, "error", err)
+				slog.Warn("target could not be warmed", "target", key.target, "error", err)
 			}
 		})
 	}
@@ -178,13 +203,31 @@ func (m *Manager) Warm() {
 func (m *Manager) Targets() []TargetInfo {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	targets := make([]TargetInfo, 0, len(m.Options.Targets))
-	for id := range m.Options.Targets {
-		key := targetKey{target: id}
+	targets := []TargetInfo{}
+	for _, key := range m.localTargets() {
 		targets = append(targets, newTargetInfo(key, m.projections[key][baselineKey]))
 	}
-	slices.SortFunc(targets, func(a, b TargetInfo) int { return cmp.Compare(a.ID, b.ID) })
 	return targets
+}
+
+type CatalogTarget struct {
+	ID    string   `json:"id"`
+	Hosts []string `json:"hosts"`
+}
+
+func (m *Manager) TargetCatalog() []CatalogTarget {
+	catalog := []CatalogTarget{}
+	for _, name := range slices.Sorted(maps.Keys(m.Options.Targets)) {
+		entry := CatalogTarget{ID: name, Hosts: []string{}}
+		for _, host := range m.Options.Targets[name].Hosts {
+			if host == config.LocalHostAlias {
+				host = store.LocalHost.ID
+			}
+			entry.Hosts = append(entry.Hosts, host)
+		}
+		catalog = append(catalog, entry)
+	}
+	return catalog
 }
 
 type NewSession struct {
@@ -202,8 +245,8 @@ type NewSession struct {
 }
 
 func (m *Manager) Validate(ctx context.Context, request NewSession) error {
-	if _, ok := m.Options.Targets[request.Target]; !ok {
-		return fmt.Errorf("%w: unknown target %q", ErrInvalid, request.Target)
+	if _, err := m.target(request.Host, request.Target); err != nil {
+		return err
 	}
 	switch request.Kind {
 	case store.KindMain:
@@ -371,8 +414,12 @@ func (m *Manager) HandOff(ctx context.Context, requestID, sessionID string, prom
 }
 
 func (m *Manager) SetTarget(ctx context.Context, requestID, sessionID, target string, selections map[string]json.RawMessage, modeID string) error {
-	if _, ok := m.Options.Targets[target]; !ok {
-		return fmt.Errorf("%w: unknown target %q", ErrInvalid, target)
+	session, err := m.Store.Session(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	if _, err := m.target(session.Host, target); err != nil {
+		return err
 	}
 	if err := validateSelections(selections); err != nil {
 		return err

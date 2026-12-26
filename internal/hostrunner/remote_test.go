@@ -178,7 +178,10 @@ func TestLocalAgentEnvironment(t *testing.T) {
 
 func TestShells(t *testing.T) {
 	t.Setenv("SHELL", "/bin/sh")
-	runner := New(Options{DataDir: t.TempDir(), SSHBinary: "/usr/bin/ssh", Hosts: func(context.Context, string) (store.Host, error) {
+	runner := New(Options{DataDir: t.TempDir(), SSHBinary: "/usr/bin/ssh", Hosts: func(_ context.Context, id string) (store.Host, error) {
+		if id == store.LocalHost.ID {
+			return store.LocalHost, nil
+		}
 		return store.Host{ID: "remote-dev", Name: "Remote dev", Address: "remote-box"}, nil
 	}})
 	for id, want := range map[string]string{

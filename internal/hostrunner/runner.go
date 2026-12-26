@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shuymn/chaldea/internal/config"
@@ -91,26 +92,44 @@ type Options struct {
 
 type Runner struct {
 	Options
+	bin func() string
 }
 
 func New(options Options) *Runner {
 	if options.SSHBinary == "" {
 		options.SSHBinary = defaultSSHBinary
 	}
-	return &Runner{Options: options}
+	r := &Runner{Options: options}
+	r.bin = sync.OnceValue(r.linkExecutable)
+	return r
 }
 
-func (r *Runner) ScratchDir() string { return filepath.Join(r.DataDir, "scratch") }
+func (r *Runner) ScratchDir(ctx context.Context) (string, error) {
+	host, err := r.host(ctx, store.LocalHost.ID)
+	return local{runner: r, host: host}.scratchDir(), err
+}
 
-func (r *Runner) Host(ctx context.Context, id string) (*HostRunner, error) {
-	if id == store.LocalHost.ID {
-		return &HostRunner{host: store.LocalHost, commands: r.Commands, transport: local{runner: r}}, nil
+func (r *Runner) host(ctx context.Context, id string) (store.Host, error) {
+	if id == store.LocalHost.ID && r.Hosts == nil {
+		return store.LocalHost, nil
 	}
 	host, err := r.Hosts(ctx, id)
 	if err != nil {
-		return nil, fmt.Errorf("host %q: %w", id, err)
+		return store.Host{}, fmt.Errorf("host %q: %w", id, err)
 	}
-	return &HostRunner{host: host, commands: r.Commands, transport: remote{binary: r.SSHBinary, host: host}}, nil
+	return host, nil
+}
+
+func (r *Runner) Host(ctx context.Context, id string) (*HostRunner, error) {
+	host, err := r.host(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	h := &HostRunner{host: host, preferred: r.Commands, transport: remote{binary: r.SSHBinary, host: host}}
+	if id == store.LocalHost.ID {
+		h.transport = local{runner: r, host: host}
+	}
+	return h, nil
 }
 
 type transport interface {
@@ -127,12 +146,30 @@ type Process struct {
 	SessionID string
 	Cwd       string
 	Target    config.Target
+	MCPPort   int
 }
+
+func (p Process) forwardsMCP() bool { return p.SessionID != "" && p.MCPPort > 0 }
 
 type HostRunner struct {
 	transport
-	host     store.Host
-	commands func(context.Context) (Commands, error)
+	host      store.Host
+	preferred func(context.Context) (Commands, error)
+}
+
+func (h *HostRunner) commands(ctx context.Context) (commands Commands, err error) {
+	if h.preferred != nil {
+		if commands, err = h.preferred(ctx); err != nil {
+			return commands, err
+		}
+	}
+	if len(h.host.RepositoryCommand) > 0 {
+		commands.Repositories = h.host.RepositoryCommand
+	}
+	if len(h.host.WorktreeCommand) > 0 {
+		commands.Worktree = h.host.WorktreeCommand
+	}
+	return commands, nil
 }
 
 func (h *HostRunner) Scratch(ctx context.Context) (string, error) { return h.scratch(ctx) }

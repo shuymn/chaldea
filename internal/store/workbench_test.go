@@ -27,6 +27,11 @@ func TestPreviousSchemaIsUpgradedInPlace(t *testing.T) {
 		`CREATE TABLE target_projections (
 			target TEXT NOT NULL, selections_key TEXT NOT NULL, projection_json TEXT NOT NULL, updated_at TEXT NOT NULL,
 			PRIMARY KEY (target, selections_key)) STRICT`,
+		`CREATE TABLE hosts (
+			id TEXT PRIMARY KEY CHECK (id <> ''), name TEXT NOT NULL CHECK (name <> ''),
+			address TEXT NOT NULL CHECK (address <> '' AND address NOT LIKE '-%'), scratch_dir TEXT NOT NULL,
+			created_at TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT`,
+		`INSERT INTO hosts VALUES ('devbox', 'Devbox', 'devbox.example.test', '/srv/scratch', '1', '1')`,
 		`INSERT INTO target_projections VALUES ('example', '', '{"kept":1}', '1')`,
 	} {
 		if _, err := db.Exec(statement); err != nil {
@@ -43,6 +48,9 @@ func TestPreviousSchemaIsUpgradedInPlace(t *testing.T) {
 		}
 		if upgraded, err := s.Session(t.Context(), "session-1"); err != nil || upgraded.ACPSessionID != "agent-1" || upgraded.PendingHandoffFrom != "" {
 			t.Errorf("session = %+v, %v", upgraded, err)
+		}
+		if host, err := s.Host(t.Context(), "devbox"); err != nil || host.ScratchDir != "/srv/scratch" || host.Local || len(host.RepositoryCommand) != 0 || string(host.DefaultConfig) != "{}" {
+			t.Errorf("host = %+v, %v", host, err)
 		}
 		projections, err := s.TargetProjections(t.Context())
 		if want := []TargetProjection{{Target: "example", Projection: json.RawMessage(`{"kept":1}`)}}; err != nil || !reflect.DeepEqual(projections, want) {
@@ -96,8 +104,25 @@ func TestHostsAreOrderedAndConstrained(t *testing.T) {
 	if !reflect.DeepEqual(ids, []string{"", "z", "a", "b"}) || !snapshot.Hosts[0].Local || snapshot.Hosts[2].Address != "a.example.test" || snapshot.Hosts[2].Local {
 		t.Errorf("hosts = %+v", snapshot.Hosts)
 	}
+	if snapshot.Hosts[0].Name != "Local" || string(snapshot.Hosts[0].DefaultConfig) != "{}" {
+		t.Errorf("local = %+v", snapshot.Hosts[0])
+	}
+	local := Host{
+		Name: "Local", ScratchDir: "/srv/local", RepositoryCommand: []string{"list-repositories"}, WorktreeCommand: []string{"git", "wt", "{branch}"},
+		DefaultTarget: "example", DefaultConfig: json.RawMessage(`{"model":"large"}`),
+	}
+	if err := save(local); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := s.Host(t.Context(), "")
+	if local.Local, local.CreatedAt, local.UpdatedAt = true, saved.CreatedAt, saved.UpdatedAt; err != nil || !reflect.DeepEqual(saved, local) {
+		t.Errorf("local = %+v, %v", saved, err)
+	}
 	remove := func(id string) error {
 		return s.Update(t.Context(), func(tx *Tx) error { return tx.RemoveHost(id) })
+	}
+	if err := remove(""); !errors.Is(err, ErrHostNotFound) {
+		t.Errorf("removing the local host = %v", err)
 	}
 	if err := remove("a"); err != nil {
 		t.Fatal(err)

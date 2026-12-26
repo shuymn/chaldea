@@ -35,8 +35,18 @@ func (r remote) batch(ctx context.Context, script string) *exec.Cmd {
 	return cmd
 }
 
-func (r remote) batchArguments(script string) []string {
-	return []string{"-T", "-o", "BatchMode=yes", "--", r.host.Address, posix(script)}
+func (r remote) batchArguments(script string, options ...string) []string {
+	return slices.Concat([]string{"-T", "-o", "BatchMode=yes"}, options, []string{"--", r.host.Address, posix(script)})
+}
+
+func forwardOptions(process Process) []string {
+	if !process.forwardsMCP() {
+		return nil
+	}
+	return []string{
+		"-o", "LogLevel=INFO", "-o", "ExitOnForwardFailure=no",
+		"-R", fmt.Sprintf("127.0.0.1:0:127.0.0.1:%d", process.MCPPort),
+	}
 }
 
 func posix(script string) string { return "exec /bin/sh -c " + quote(script) }
@@ -110,7 +120,7 @@ func (r remote) agent(process Process) (*exec.Cmd, error) {
 		script += "export " + name + "=" + quote(process.Target.Env[name]) + " && "
 	}
 	script += "exec " + quoteAll(append([]string{process.Target.Command}, process.Target.Args...))
-	cmd := exec.Command(r.binary, r.batchArguments(script)...)
+	cmd := exec.Command(r.binary, r.batchArguments(script, forwardOptions(process)...)...)
 	cmd.Env = config.IsolatedEnviron(os.Environ())
 	return cmd, nil
 }

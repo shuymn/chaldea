@@ -57,9 +57,9 @@ func (c *conversation) establish(ctx context.Context) (*link, error) {
 }
 
 func (c *conversation) launch(ctx context.Context, session store.Session) (*link, error) {
-	target, ok := c.manager.Options.Targets[session.Target]
-	if !ok {
-		return nil, fmt.Errorf("target %q is not configured", session.Target)
+	target, err := c.manager.target(session.Host, session.Target)
+	if err != nil {
+		return nil, err
 	}
 	host, err := c.manager.Runner.Host(ctx, session.Host)
 	if err != nil {

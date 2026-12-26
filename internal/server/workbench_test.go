@@ -890,6 +890,11 @@ func TestHostsAreAnnouncedAndConstrained(t *testing.T) {
 		{"id": "x", "name": "x", "address": "-oProxyCommand=true"},
 		{"id": "x", "name": "x", "address": "a b"},
 		{"id": "x", "name": "x", "address": "x", "scratchDir": "~/scratch"},
+		{"id": "local", "name": "x", "address": "x"},
+		{"id": "", "scratchDir": "~/scratch"},
+		{"id": "", "worktreeCommand": []string{"git", "worktree"}},
+		{"id": "", "repositoryCommand": []string{""}},
+		{"id": "", "defaultConfig": nil},
 	} {
 		if status, _ := d.post("invalid", "host.save", invalid); status != http.StatusBadRequest {
 			t.Errorf("%v = %d", invalid, status)
@@ -910,6 +915,79 @@ func TestHostsAreAnnouncedAndConstrained(t *testing.T) {
 	}
 	if status, body := d.ask("pairing.info", nil); status != 200 || body != `{"data":{"listenUrl":"http://127.0.0.1:0","deviceTokenConfigured":true,"hostName":"workstation"}}` {
 		t.Errorf("pairing = %d %s", status, body)
+	}
+}
+
+func TestHostSettingsAreSymmetric(t *testing.T) {
+	ssh := sshtest.Install(t)
+	d := startDaemon(t, daemonOptions{ssh: ssh.Binary})
+	s := d.connect(0)
+	d.command("preferences.save", object{"key": "repositoryCommand", "value": []string{"echo", "/workspace/acme/legacy"}})
+	d.command("host.save", object{"id": "devbox", "name": "Devbox", "address": sshtest.Address})
+	s.until(store.HostUpdated)
+	repositories := func(host string) string {
+		t.Helper()
+		status, body := d.ask("discovery.repos", object{"host": host})
+		if status != http.StatusOK {
+			t.Errorf("repositories = %d %s", status, body)
+		}
+		return body
+	}
+	for _, host := range []string{"", "devbox"} {
+		if listed := repositories(host); !strings.Contains(listed, "acme/legacy") {
+			t.Errorf("host %q lists %s", host, listed)
+		}
+		scratch := filepath.Join(t.TempDir(), "scratch")
+		d.command("host.save", object{"id": host, "scratchDir": scratch, "repositoryCommand": []string{"echo", "/workspace/acme/own"}})
+		d.command("host.save", object{"id": host, "defaultTarget": "example", "defaultConfig": object{"model": "large"}})
+		s.until(store.HostUpdated)
+		saved := field[store.Host](t, s.until(store.HostUpdated))
+		if saved.ID != host || saved.ScratchDir != scratch || saved.DefaultTarget != "example" || string(saved.DefaultConfig) != `{"model":"large"}` || saved.Local != (host == "") {
+			t.Errorf("saved = %+v", saved)
+		}
+		if listed := repositories(host); !strings.Contains(listed, "acme/own") {
+			t.Errorf("host %q lists %s", host, listed)
+		}
+		if created := d.createSession(s, object{"host": host}); created.Cwd != scratch {
+			t.Errorf("host %q starts in %q", host, created.Cwd)
+		}
+	}
+	if b := d.connect(0).bootstrap; b.ScratchDir != b.Hosts[0].ScratchDir {
+		t.Errorf("bootstrap = %+v", b)
+	}
+}
+
+func TestTargetsFollowTheirHosts(t *testing.T) {
+	ssh := sshtest.Install(t)
+	target := acptest.Target(t, "", acptest.LoadUnsupported)
+	local, remote := target, target
+	local.Hosts = []string{"local"}
+	remote.Hosts = []string{"devbox"}
+	remote.HostOverrides = map[string]config.TargetOverride{"devbox": {Env: map[string]string{acptest.ModelEnv: "large"}}}
+	d := startDaemon(t, daemonOptions{ssh: ssh.Binary, targets: map[string]config.Target{"everywhere": target, "here": local, "there": remote}})
+	s := d.connect(0)
+	d.command("host.save", object{"id": "devbox", "name": "Devbox", "address": sshtest.Address})
+	var listed []string
+	for _, info := range s.bootstrap.Targets {
+		listed = append(listed, info.ID)
+	}
+	catalog, err := json.Marshal(s.bootstrap.TargetCatalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `[{"id":"everywhere","hosts":[]},{"id":"here","hosts":[""]},{"id":"there","hosts":["devbox"]}]`; string(catalog) != want || !slices.Equal(listed, []string{"everywhere", "here"}) {
+		t.Errorf("targets = %q, catalog = %s", listed, catalog)
+	}
+	for _, disabled := range []object{{"target": "there"}, {"target": "here", "host": "devbox"}} {
+		if status, _ := d.post("disabled", "session.create", disabled); status != http.StatusBadRequest {
+			t.Errorf("%v = %d", disabled, status)
+		}
+		if status, _ := d.ask("target.probe", disabled); status != http.StatusBadRequest {
+			t.Errorf("probe of %v = %d", disabled, status)
+		}
+	}
+	if status, body := d.ask("target.probe", object{"target": "there", "host": "devbox"}); status != http.StatusOK || !strings.Contains(body, `"currentValue":"large"`) {
+		t.Errorf("probe = %d %s", status, body)
 	}
 }
 

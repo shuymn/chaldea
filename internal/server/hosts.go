@@ -2,61 +2,103 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
+	"github.com/shuymn/chaldea/internal/config"
+	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/store"
 )
 
 var hostIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
-type hostPayload struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Address    string `json:"address"`
-	ScratchDir string `json:"scratchDir"`
+func validateHost(host store.Host) error {
+	if host.ID == store.LocalHost.ID {
+		if host.Address != "" {
+			return errors.New("the local host has no SSH destination")
+		}
+	} else if err := validateRemote(host); err != nil {
+		return err
+	}
+	if strings.HasPrefix(host.ScratchDir, "~") {
+		return errors.New("the scratch directory is an absolute path or relative to the home directory")
+	}
+	if command := hostrunner.Command(host.RepositoryCommand); len(command) > 0 {
+		if err := command.Validate(); err != nil {
+			return fmt.Errorf("repository command: %w", err)
+		}
+	}
+	if command := hostrunner.Command(host.WorktreeCommand); len(command) > 0 {
+		if err := command.ValidateWorktree(); err != nil {
+			return err
+		}
+	}
+	var defaults map[string]any
+	if json.Unmarshal(host.DefaultConfig, &defaults) != nil || defaults == nil {
+		return errors.New("the default configuration must be an object")
+	}
+	return nil
 }
 
-func (p hostPayload) validate() error {
+func validateRemote(host store.Host) error {
 	switch {
-	case !hostIDPattern.MatchString(p.ID):
+	case !hostIDPattern.MatchString(host.ID):
 		return errors.New("a host id has up to 64 letters, digits, dots, hyphens or underscores and starts with a letter or digit")
-	case p.Name == "":
+	case host.ID == config.LocalHostAlias:
+		return fmt.Errorf("the host id %q names this machine", host.ID)
+	case host.Name == "":
 		return errors.New("a host needs a name")
-	case p.Address == "" || strings.HasPrefix(p.Address, "-") || strings.ContainsFunc(p.Address, func(r rune) bool {
+	case host.Address == "" || strings.HasPrefix(host.Address, "-") || strings.ContainsFunc(host.Address, func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r)
 	}):
 		return errors.New("a host needs an SSH destination")
-	case strings.HasPrefix(p.ScratchDir, "~"):
-		return errors.New("the scratch directory is an absolute path or relative to the home directory")
 	default:
 		return nil
 	}
 }
 
-func (d *Dispatcher) saveHost(ctx context.Context, requestID string, p hostPayload) error {
-	p.Name = strings.TrimSpace(p.Name)
-	if err := p.validate(); err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidCommand, err)
-	}
-	previous, err := d.Store.Host(ctx, p.ID)
-	if err != nil && !errors.Is(err, store.ErrHostNotFound) {
-		return err
-	}
+func (d *Dispatcher) saveHost(ctx context.Context, requestID, id string, changes json.RawMessage) error {
+	moved := false
 	applied, err := d.Store.Apply(ctx, requestID, func(tx *store.Tx) error {
-		host, err := tx.SaveHost(store.Host{ID: p.ID, Name: p.Name, Address: p.Address, ScratchDir: p.ScratchDir})
-		if err != nil {
+		previous, err := tx.Host(id)
+		if errors.Is(err, store.ErrHostNotFound) {
+			previous = store.Host{DefaultConfig: store.LocalHost.DefaultConfig}
+		} else if err != nil {
 			return err
 		}
+		host := previous
+		host.DefaultConfig = slices.Clone(previous.DefaultConfig)
+		if err := json.Unmarshal(changes, &host); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidCommand, err)
+		}
+		host.Name = strings.TrimSpace(host.Name)
+		if id == store.LocalHost.ID {
+			host.Name = store.LocalHost.Name
+		}
+		if err := validateHost(host); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidCommand, err)
+		}
+		if host, err = tx.SaveHost(host); err != nil {
+			return err
+		}
+		moved = previous.Address != host.Address || previous.ScratchDir != host.ScratchDir
 		return tx.Append(store.NewEvent{Kind: store.HostUpdated, Payload: host})
 	})
-	if err != nil || !applied || previous.Address == p.Address && previous.ScratchDir == p.ScratchDir {
+	if err != nil || !applied || !moved {
 		return err
 	}
-	return d.Manager.ForgetHost(p.ID)
+	if err := d.Manager.ForgetHost(id); err != nil {
+		return err
+	}
+	if id == store.LocalHost.ID {
+		d.Manager.Warm()
+	}
+	return nil
 }
 
 func (d *Dispatcher) removeHost(ctx context.Context, requestID, id string) error {

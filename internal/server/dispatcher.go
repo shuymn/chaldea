@@ -173,7 +173,11 @@ func (d *Dispatcher) dispatch(ctx context.Context, command Command) error {
 	case "artifact.register":
 		return decoded(command, func(p artifactPayload) error { return d.registerArtifact(ctx, command.RequestID, p) })
 	case "host.save":
-		return decoded(command, func(p hostPayload) error { return d.saveHost(ctx, command.RequestID, p) })
+		return decoded(command, func(p struct {
+			ID string `json:"id"`
+		}) error {
+			return d.saveHost(ctx, command.RequestID, p.ID, command.Payload)
+		})
 	case "host.remove":
 		return decoded(command, func(p struct {
 			ID string `json:"id"`

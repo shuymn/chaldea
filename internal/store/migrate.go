@@ -23,6 +23,10 @@ func initialize(ctx context.Context, writer *sql.DB) error {
 	if err != nil {
 		return err
 	}
+	hostsWithoutCommands, err := lacksColumn(ctx, tx, "hosts", "repository_command")
+	if err != nil {
+		return err
+	}
 	var statements []string
 	if sessionsWithoutHandoff {
 		statements = append(statements,
@@ -50,6 +54,14 @@ func initialize(ctx context.Context, writer *sql.DB) error {
 					)
 				), created_at FROM partless_queue_items`,
 			`DROP TABLE partless_queue_items`)
+	}
+	if hostsWithoutCommands {
+		statements = append(statements,
+			`ALTER TABLE hosts RENAME TO commandless_hosts`,
+			schema,
+			`INSERT INTO hosts (id, name, address, scratch_dir, created_at, updated_at)
+				SELECT id, name, address, scratch_dir, created_at, updated_at FROM commandless_hosts`,
+			`DROP TABLE commandless_hosts`)
 	}
 	for _, statement := range append(statements, schema) {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
