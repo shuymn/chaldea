@@ -49,7 +49,9 @@
     "Atkinson Hyperlegible Next Variable", "Hiragino Sans", -apple-system, BlinkMacSystemFont,
     sans-serif;
   --font-mono:
-    "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, "Hiragino Sans", monospace;
+    "JetBrains Mono Variable", "Symbols Nerd Font Mono", "Symbols Nerd Font",
+    "JetBrainsMono Nerd Font Mono", "JetBrainsMono Nerd Font", "MesloLGS NF", ui-monospace,
+    SFMono-Regular, Menlo, "Hiragino Sans", monospace;
   --type-primary: 14px;
   --type-secondary: 14px;
   --type-code: 13px;
