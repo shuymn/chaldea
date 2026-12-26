@@ -23,11 +23,11 @@ const searchDelay = 120;
 
 export function toggleSidebar(daemon: DaemonClient): void {
   const collapsed = daemon.getState().preferences[collapsedPreference] === true;
-  const leaving = document.querySelector(collapsed ? ".band-chrome" : ".sidebar");
+  const leaving = document.querySelector(collapsed ? ".band-chrome:not([inert] *)" : ".sidebar");
   const focusLeaves = leaving?.contains(document.activeElement) ?? false;
   flushSync(() => daemon.savePreference(collapsedPreference, !collapsed));
   if (focusLeaves) {
-    document.querySelector<HTMLElement>(".sidebar-toggle:not([hidden] *)")?.focus();
+    document.querySelector<HTMLElement>(".sidebar-toggle:not([hidden] *, [inert] *)")?.focus();
   }
 }
 

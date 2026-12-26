@@ -72,8 +72,6 @@ export class WorkbenchController {
     this.edit((workbench) => openTab(workbench, tab, destination));
   };
 
-  readonly openSettings = (): void => this.open({ kind: "settings" });
-
   readonly close = async (id: string): Promise<void> => {
     const tab = openTabs(this.read()).find((candidate) => tabId(candidate) === id);
     if (!tab || !this.isClosable(tab)) {

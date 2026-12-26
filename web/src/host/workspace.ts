@@ -40,6 +40,7 @@ export class WorkspaceController {
   readonly daemon: DaemonClient;
   #layout: WorkspaceLayout;
   #route: string | null | undefined;
+  #settingsOpen = false;
   readonly #listeners = new Set<() => void>();
   readonly #controllers = new Map<string | null, WorkbenchController>();
 
@@ -98,7 +99,26 @@ export class WorkspaceController {
     return shown === undefined ? this.focused() : this.workbench(shown);
   }
 
+  readonly settingsOpen = (): boolean => this.#settingsOpen;
+
+  readonly openSettings = (): void => this.#coverWithSettings(true);
+
+  readonly closeSettings = (): void => this.#coverWithSettings(false);
+
+  #coverWithSettings(open: boolean): void {
+    if (open !== this.#settingsOpen) {
+      this.#settingsOpen = open;
+      this.#notify();
+    }
+  }
+
+  readonly newTerminal = (): void => {
+    this.closeSettings();
+    void this.focused().newTerminal();
+  };
+
   readonly show = (sessionId: string | null): void => {
+    this.closeSettings();
     const slot = this.#rootSlot(sessionId);
     this.edit((layout) => showSession(layout, slot), "push");
   };
@@ -116,6 +136,7 @@ export class WorkspaceController {
   };
 
   readonly place = (sessionId: string | null, placement: Placement): void => {
+    this.closeSettings();
     const slot = this.#rootSlot(sessionId);
     this.edit((layout) => placeSession(layout, slot, placement), "push");
   };
@@ -129,6 +150,10 @@ export class WorkspaceController {
   };
 
   readonly closeActiveTab = (): void => {
+    if (this.#settingsOpen) {
+      this.closeSettings();
+      return;
+    }
     const layout = this.read();
     if (isSplit(layout) && this.focused().showsRoot()) {
       this.close(layout.focusedSlotId);
@@ -149,14 +174,19 @@ export class WorkspaceController {
     this.#layout = changed;
     this.daemon.savePreference(workspacePreference, changed);
     this.#syncRoute(method);
+    this.#notify();
+  };
+
+  #notify(): void {
     for (const listener of this.#listeners) {
       listener();
     }
-  };
+  }
 
   follow(route: string | null): void {
     if (route !== this.#route) {
       this.#route = route;
+      this.closeSettings();
       const slot = this.#rootSlot(route);
       this.edit((layout) => showSession(layout, slot));
       if (slot.sessionId !== route) {
@@ -200,6 +230,10 @@ export function useWorkspace(controller: WorkspaceController): WorkspaceLayout {
   const stored = useSyncExternalStore(controller.subscribe, controller.stored);
   const sessions = useDaemonState((state) => state.sessions);
   return useMemo(() => reconciled(stored, sessions), [stored, sessions]);
+}
+
+export function useSettingsOpen(controller: WorkspaceController): boolean {
+  return useSyncExternalStore(controller.subscribe, controller.settingsOpen);
 }
 
 export const WorkspaceContext = createContext<WorkspaceController | null>(null);

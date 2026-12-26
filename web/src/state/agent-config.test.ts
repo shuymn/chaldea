@@ -1,6 +1,12 @@
 import { describe, expect, test } from "vitest";
 
-import { firstEnabled, hostAgent, noSelections, type AgentChoice } from "./agent-config";
+import {
+  firstEnabled,
+  hostAgent,
+  hostSelections,
+  noSelections,
+  type AgentChoice,
+} from "./agent-config";
 import type { Host } from "./protocol";
 import { enabledTargets } from "./reducer";
 
@@ -29,8 +35,15 @@ describe("host defaults", () => {
       target: "there",
       selections: noSelections,
     });
-    const defaultConfig = { configOptions: { model: "large" }, modeId: "code" };
+    const defaultConfig = {
+      targets: { there: choice("there").selections, here: { modeId: "ask" } },
+    };
     expect(hostAgent({ ...host, defaultTarget: "there", defaultConfig })).toEqual(choice("there"));
+    expect(hostSelections({ ...host, defaultConfig }, "here")).toEqual({
+      configOptions: {},
+      modeId: "ask",
+    });
+    expect(hostSelections({ ...host, defaultConfig }, "elsewhere")).toBeUndefined();
   });
 
   test("take the first choice that the host enables", () => {

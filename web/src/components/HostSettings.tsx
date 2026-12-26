@@ -3,6 +3,7 @@ import { Plus, QrCode } from "lucide-react";
 import { useState, type FormEvent, type ReactElement, type ReactNode } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
+import { messageOf } from "../client/daemon";
 import { useQuery } from "../client/useQuery";
 import { useImeGuard } from "../input/useImeGuard";
 import { unusedHostId } from "../state/hosts";
@@ -64,14 +65,19 @@ export function AddHost({ onAdded }: { onAdded: (id: string) => void }) {
   const hosts = useDaemonState((state) => state.hosts);
   const [open, setOpen] = useState(false);
   const [fields, setFields] = useState(emptyFields);
+  const [error, setError] = useState<string | null>(null);
   const add = async (event: FormEvent) => {
     event.preventDefault();
     const id = unusedHostId(fields.name, hosts);
     const host = { id, name: fields.name.trim(), address: fields.address.trim() };
-    if (await daemon.attempt("host.save", host)) {
+    setError(null);
+    try {
+      await daemon.command("host.save", host);
       setOpen(false);
       setFields(emptyFields);
       onAdded(id);
+    } catch (failure) {
+      setError(messageOf(failure));
     }
   };
   return (
@@ -101,6 +107,11 @@ export function AddHost({ onAdded }: { onAdded: (id: string) => void }) {
           value={fields.address}
           onChange={(address) => setFields({ ...fields, address })}
         />
+        {error !== null && (
+          <p className="settings-error-text" role="alert">
+            {error}
+          </p>
+        )}
         <div className="settings-form-actions">
           <button type="submit" className="button" data-variant="primary">
             Add host

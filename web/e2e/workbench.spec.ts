@@ -351,6 +351,24 @@ test("keeps live surfaces through every layout change", async ({
   await aligned("iframe", "Latency Widget");
   await survives();
 
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  await page.keyboard.press("Meta+,");
+  await expect(settings).toBeVisible();
+  await expect(pane(page)).toHaveCount(0);
+  await expect(terminal(page)).toBeHidden();
+  expect(await box(settings)).toMatchObject({ x: 0, y: 0, width: 1440, height: 900 });
+  await expect(page.locator(".band-chrome:visible")).toHaveCount(1);
+  await settings.getByRole("button", { name: "Show sidebar" }).click();
+  await expect(page.getByRole("button", { name: "Hide sidebar" })).toBeFocused();
+  await page.keyboard.press("Meta+b");
+  await expect(settings.getByRole("button", { name: "Show sidebar" })).toBeFocused();
+  await survives();
+  await page.keyboard.press("Meta+w");
+  await expect(settings).toHaveCount(0);
+  await expect(pane(page)).toHaveCount(3);
+  await aligned("iframe", "Latency Widget");
+  await survives();
+
   await choose(page, "Latency Widget", "Pane layout", "Maximize pane");
   await expect(pane(page)).toHaveCount(1);
   await expect(page.locator(".band-chrome:visible")).toHaveCount(1);
@@ -506,6 +524,10 @@ test.describe("settings", () => {
     const open = (name: string) => rail.getByRole("button", { name }).click();
     const section = (name: string) => page.getByRole("region", { name });
     const configuration = page.getByRole("button", { name: "Agent configuration" });
+    const provider = (name: string) => page.getByRole("group", { name, exact: true });
+    const configured = (name: string) =>
+      provider(name).getByRole("button", { name: "Agent configuration" });
+    const permission = (name: string) => provider(name).getByRole("button", { name: "Permission" });
     expect((await box(rail)).width).toBe(212);
     await expect(rail).toHaveCSS("border-right", "1px solid rgb(70, 70, 70)");
     await expect(rail.getByRole("group", { name: "Workspace" }).getByRole("button")).toHaveText([
@@ -539,16 +561,19 @@ test.describe("settings", () => {
       "Workspace & Git on Local",
       "Providers on Local",
     ]);
-    for (const item of await page.locator(".settings-item").all()) {
+    const plain = page.locator(".settings-item").filter({ hasNot: page.getByRole("group") });
+    await expect(plain).toHaveCount(5);
+    for (const item of await plain.all()) {
       expect((await box(item)).height).toBe(40);
       await expect(item).toHaveCSS("border-radius", "0px");
       await expect(item).toHaveCSS("border-top-width", "0px");
       await expect(item).toHaveCSS("border-bottom", "1px solid rgb(70, 70, 70)");
     }
     await expect(section("Local — Connection")).toContainText("This Mac");
-    await expect(section("Providers on Local").locator(".settings-label")).toHaveText([
-      "claude-fixture",
-      "custom-agent",
+    const names = page.locator(".settings-provider-name");
+    await expect(names).toHaveText(["claude-fixture", "custom-agent"]);
+    await expect(section("Defaults on Local").locator(".settings-label")).toHaveText([
+      "Default provider",
     ]);
 
     const discovery = page.getByRole("textbox", { name: "Repository discovery" });
@@ -571,25 +596,39 @@ test.describe("settings", () => {
     await scratch.press("Enter");
     await expect(scratch).toHaveValue(original);
 
-    await configuration.click();
-    await expect(page.getByRole("radiogroup", { name: "Provider" }).getByRole("radio")).toHaveText([
-      "claude-fixture",
-      "custom-agent",
-    ]);
-    await page.getByRole("radio", { name: "custom-agent" }).click();
+    await expect(provider("claude-fixture").locator(".settings-badge")).toHaveText("Default");
+    await configured("claude-fixture").click();
+    const popover = page.getByRole("dialog", { name: "Agent configuration" });
+    await expect(popover.getByRole("radiogroup")).toHaveCount(2);
+    await expect(popover.getByRole("radiogroup", { name: "Provider" })).toHaveCount(0);
+    await expect(popover.getByText("Permission")).toHaveCount(0);
+    await popover.getByRole("radio", { name: "Orchestrator (Carbon)" }).click();
+    await popover.getByRole("radio", { name: "Persistent" }).click();
+    await page.keyboard.press("Escape");
+    await expect(configured("claude-fixture")).toHaveText("Orchestrator (Carbon)Persistent");
+    await configured("custom-agent").click();
     await page.getByRole("radio", { name: "Deep 2" }).click();
     await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: "Default permission" }).click();
+    await permission("custom-agent").click();
     await page.getByRole("menuitemradio", { name: "Auto-accept edits" }).click();
-    await expect(page.getByRole("button", { name: "Default permission" })).toHaveText(
-      "Auto-accept edits",
-    );
-    await expect(configuration).toHaveText("Deep 2Medium");
+    await expect(permission("custom-agent")).toHaveText("Auto-accept edits");
+    await expect(configured("custom-agent")).toHaveText("Deep 2Medium");
+    await expect(configured("claude-fixture")).toHaveText("Orchestrator (Carbon)Persistent");
+    await expect(permission("claude-fixture")).toHaveText("Ask first");
+    await page.getByRole("button", { name: "Default provider" }).click();
+    await page.getByRole("menuitemradio", { name: "custom-agent" }).click();
+    await expect(provider("custom-agent").locator(".settings-badge")).toHaveText("Default");
+    await expect(provider("claude-fixture").locator(".settings-badge")).toHaveCount(0);
     await capture(page, "settings-local.png");
 
     await rail.getByRole("button", { name: "Add host" }).click();
     const form = page.getByRole("dialog", { name: "Add host" });
     await form.getByRole("textbox", { name: "Name" }).fill("Build server");
+    await form.getByRole("textbox", { name: "SSH address" }).fill("-oProxyCommand=true");
+    await form.getByRole("button", { name: "Add host" }).click();
+    await expect(form.getByRole("alert")).toContainText("a host needs an SSH destination");
+    await expect(form.getByRole("alert")).toHaveCSS("color", "rgb(232, 144, 137)");
+    await capture(page, "settings-add-host.png");
     await form.getByRole("textbox", { name: "SSH address" }).fill("builder@host.invalid");
     await form.getByRole("button", { name: "Add host" }).click();
     await expect(form).toHaveCount(0);
@@ -602,14 +641,21 @@ test.describe("settings", () => {
     );
     await expect(scratch).toHaveValue(".chaldea/scratch");
     await expect(discovery).not.toHaveValue(/local-only/);
-    await expect(section("Providers on Build server").locator(".settings-label")).toHaveText([
-      "custom-agent",
-      "ssh-agent",
-    ]);
-    await configuration.click();
-    await page.getByRole("radio", { name: "ssh-agent" }).click();
-    await page.keyboard.press("Escape");
-    await expect(configuration).toHaveText("ssh-agent");
+    await expect(names).toHaveText(["custom-agent", "ssh-agent"]);
+    const failure = provider("ssh-agent").getByRole("alert");
+    await expect(failure).not.toBeEmpty({ timeout: 20_000 });
+    const probed = page.waitForRequest((request) =>
+      Boolean(request.postData()?.includes("target.probe")),
+    );
+    await provider("ssh-agent").getByRole("button", { name: "Retry ssh-agent" }).click();
+    expect((await probed).postDataJSON().payload).toEqual({
+      host: "build-server",
+      target: "ssh-agent",
+    });
+    await expect(failure).not.toBeEmpty({ timeout: 20_000 });
+    await page.getByRole("button", { name: "Default provider" }).click();
+    await page.getByRole("menuitemradio", { name: "ssh-agent" }).click();
+    await expect(provider("ssh-agent").locator(".settings-badge")).toHaveText("Default");
     await capture(page, "settings-remote.png");
 
     const search = page.getByRole("searchbox", { name: "Search settings" });
@@ -628,7 +674,14 @@ test.describe("settings", () => {
     expect((await box(chip)).height).toBe(24);
     await expect(configuration).toHaveText("Deep 2Medium");
     await configuration.click();
-    await expect(page.getByRole("button", { name: "Permission" })).toHaveText("Auto-accept edits");
+    const chosen = page.getByRole("button", { name: "Permission" });
+    await expect(chosen).toHaveText("Auto-accept edits");
+    await page.getByRole("radio", { name: "claude-fixture" }).click();
+    await expect(configuration).toHaveText("Orchestrator (Carbon)Persistent");
+    await expect(chosen).toHaveText("Ask first");
+    await page.getByRole("radio", { name: "custom-agent" }).click();
+    await expect(configuration).toHaveText("Deep 2Medium");
+    await expect(chosen).toHaveText("Auto-accept edits");
     await page.keyboard.press("Escape");
     await chip.click();
     await expect(page.getByRole("menuitemradio")).toHaveText(["Local", "Build server"]);
@@ -658,6 +711,50 @@ test.describe("settings", () => {
     await expect(prompt(page)).toBeVisible();
     expect(problems.filter((problem) => !problem.includes("400"))).toEqual([]);
   });
+});
+
+test("covers the workspace with one settings page", async ({ isolatedDaemon: daemon, page }) => {
+  const sessionId = await openSession(page, daemon, "hello");
+  await expect(page.locator(".answer")).toContainText("echo: hello");
+  await command(page, daemon, "preferences.save", {
+    key: `workbench:${sessionId}`,
+    value: {
+      panes: {
+        "1": { tabs: [{ kind: "chat", sessionId }], activeTab: `chat:${sessionId}` },
+        "2": { tabs: [{ kind: "settings" }], activeTab: "settings" },
+      },
+      splits: { id: "3", axis: "row", ratio: 0.5, first: "1", second: "2" },
+      focusedPaneId: "2",
+      maximizedPaneId: null,
+      closedTabs: [{ kind: "settings" }],
+    },
+  });
+  await page.reload();
+  await expect(page.locator(".band-tab")).toHaveText(["Chat"]);
+  await expect(pane(page)).toHaveCount(1);
+
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  const open = async () => {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(settings.getByRole("heading", { name: "Settings" })).toBeVisible();
+    await expect(pane(page)).toHaveCount(0);
+  };
+  await open();
+  await page.keyboard.press("Meta+,");
+  await expect(page.locator('.band-tab[data-tab="settings"]')).toHaveCount(1);
+  await settings.getByRole("button", { name: "Close Settings" }).click();
+  await expect(settings).toHaveCount(0);
+  await expect(prompt(page)).toBeFocused();
+
+  await open();
+  await page.locator(".sidebar .row-open").click();
+  await expect(settings).toHaveCount(0);
+  await expect(page.locator(".answer")).toContainText("echo: hello");
+  await open();
+  await page.getByRole("button", { name: "New session" }).click();
+  await expect(settings).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "New session" })).toBeVisible();
+  await expect(prompt(page)).toBeFocused();
 });
 
 test("captures the split workbench", async ({ isolatedDaemon: daemon, page }) => {

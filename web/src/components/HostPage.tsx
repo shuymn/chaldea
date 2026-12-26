@@ -2,8 +2,9 @@ import { ChevronDown } from "lucide-react";
 import { useState } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
+import { useEnabledTargets } from "../client/useTargetProjection";
 import { useImeGuard } from "../input/useImeGuard";
-import type { AgentChoice } from "../state/agent-config";
+import type { AgentChoice, Selections } from "../state/agent-config";
 import {
   defaultRepositoryCommand,
   defaultWorktreeCommand,
@@ -13,8 +14,9 @@ import {
 import type { Host } from "../state/protocol";
 import { enabledTargets } from "../state/reducer";
 import { AgentConfig, DefaultPermission } from "./AgentConfig";
+import { GhostSelect } from "./GhostSelect";
 import { HarnessGlyph } from "./HarnessGlyph";
-import { useDefaultAgent, usePreference } from "./preferences";
+import { useDefaultAgent, useHostSelections, usePreference } from "./preferences";
 import { note, setting, type Section } from "./settings";
 
 const remoteScratch = ".chaldea/scratch";
@@ -93,35 +95,85 @@ function HostCommand({ host, label, field, fallback }: CommandField & { host: Ho
   );
 }
 
-function useHostAgent({ id, updatedAt }: Host) {
+function DefaultProvider({ host: { id } }: { host: Host }) {
   const daemon = useDaemon();
-  const saved = useDefaultAgent(id);
-  const [edited, setEdited] = useState<{ since: string; agent: AgentChoice } | null>(null);
-  const save = async (agent: AgentChoice) => {
-    setEdited({ since: updatedAt, agent });
-    const { target: defaultTarget, selections: defaultConfig } = agent;
-    if (!(await daemon.attempt("host.save", { id, defaultTarget, defaultConfig }))) {
-      setEdited(null);
-    }
-  };
-  return { agent: edited?.since === updatedAt ? edited.agent : saved, save };
-}
-
-function DefaultModel({ host }: { host: Host }) {
-  const { agent, save } = useHostAgent(host);
+  const targets = useEnabledTargets(id);
   return (
-    <AgentConfig
-      side="bottom"
-      permission={false}
-      indicator={<ChevronDown size={12} aria-hidden />}
-      scope={{ kind: "draft", host: host.id, ...agent, onChange: (next) => void save(next) }}
+    <GhostSelect
+      label="Default provider"
+      choices={targets.map((target) => ({ value: target, name: target }))}
+      value={useDefaultAgent(id).target}
+      onChange={(defaultTarget) => void daemon.attempt("host.save", { id, defaultTarget })}
     />
   );
 }
 
-function DefaultHostPermission({ host }: { host: Host }) {
-  const { agent, save } = useHostAgent(host);
-  return <DefaultPermission host={host.id} agent={agent} onChange={(next) => void save(next)} />;
+function useProviderDefaults({ id, updatedAt }: Host, target: string) {
+  const daemon = useDaemon();
+  const saved = useHostSelections(id)(target);
+  const [edited, setEdited] = useState<{ since: string; selections: Selections } | null>(null);
+  const save = async ({ selections }: AgentChoice) => {
+    setEdited({ since: updatedAt, selections });
+    const defaultConfig = { targets: { [target]: selections } };
+    if (!(await daemon.attempt("host.save", { id, defaultConfig }))) {
+      setEdited(null);
+    }
+  };
+  return { selections: edited?.since === updatedAt ? edited.selections : saved, save };
+}
+
+function ProviderError({ host, target }: { host: string; target: string }) {
+  const daemon = useDaemon();
+  const error = useDaemonState((state) => state.probeErrors[host]?.[target]);
+  return (
+    error !== undefined && (
+      <div className="settings-error">
+        <p className="settings-error-text" role="alert">
+          {error}
+        </p>
+        <button
+          type="button"
+          className="ghost-trigger settings-action"
+          aria-label={`Retry ${target}`}
+          onClick={() => void daemon.probe(host, target)}
+        >
+          Retry
+        </button>
+      </div>
+    )
+  );
+}
+
+function Provider({ host, target }: { host: Host; target: string }) {
+  const { selections, save } = useProviderDefaults(host, target);
+  const isDefault = useDefaultAgent(host.id).target === target;
+  const agent = { target, selections };
+  const onChange = (next: AgentChoice) => void save(next);
+  return (
+    <div className="settings-provider" role="group" aria-label={target}>
+      <div className="settings-row">
+        <span className="settings-label settings-provider-name">
+          <HarnessGlyph target={target} />
+          {target}
+        </span>
+        {isDefault && <span className="settings-badge">Default</span>}
+      </div>
+      <ProviderError host={host.id} target={target} />
+      <div className="settings-row">
+        <span className="settings-label">Model</span>
+        <AgentConfig
+          locked
+          side="bottom"
+          indicator={<ChevronDown size={12} aria-hidden />}
+          scope={{ kind: "draft", host: host.id, ...agent, onChange }}
+        />
+      </div>
+      <div className="settings-row">
+        <span className="settings-label">Permission</span>
+        <DefaultPermission host={host.id} agent={agent} onChange={onChange} />
+      </div>
+    </div>
+  );
 }
 
 function RemoveHost({ id }: { id: string }) {
@@ -150,7 +202,7 @@ export function hostSections(host: Host, catalog: Parameters<typeof enabledTarge
   return [
     {
       key: `${key}:connection`,
-      name: local ? `${name} — Connection` : `${name} — SSH Connection`,
+      name: `${name} — Connection`,
       actions: !local && <RemoveHost id={id} />,
       rows: local
         ? [setting("Connection", <span className="settings-note">This Mac</span>)]
@@ -162,10 +214,7 @@ export function hostSections(host: Host, catalog: Parameters<typeof enabledTarge
     {
       key: `${key}:defaults`,
       name: `Defaults on ${name}`,
-      rows: [
-        setting("Default model", <DefaultModel host={host} />),
-        setting("Default permission", <DefaultHostPermission host={host} />),
-      ],
+      rows: [setting("Default provider", <DefaultProvider host={host} />)],
     },
     {
       key: `${key}:workspace`,
@@ -212,15 +261,8 @@ export function hostSections(host: Host, catalog: Parameters<typeof enabledTarge
           ? [note("No providers are enabled on this host")]
           : targets.map((target) => ({
               key: target,
-              label: target,
-              content: (
-                <div className="settings-row">
-                  <span className="settings-label">
-                    <HarnessGlyph target={target} />
-                    {target}
-                  </span>
-                </div>
-              ),
+              label: `${target} Model Permission`,
+              content: <Provider host={host} target={target} />,
             })),
     },
   ];

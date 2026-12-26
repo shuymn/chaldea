@@ -3,11 +3,12 @@ import { useMemo, useState } from "react";
 import { PersistentSurfaceHost } from "../host/PersistentSurfaceHost";
 import { SlotRegistry } from "../host/slots";
 import { useWorkbenches } from "../host/workbench";
-import type { WorkspaceController } from "../host/workspace";
+import { useSettingsOpen, type WorkspaceController } from "../host/workspace";
 import { minimumExtent, placements, type Axis } from "../state/splits";
 import { resizeSplit } from "../state/workbench";
 import { isSplit, resizeSlots, type WorkspaceLayout } from "../state/workspace";
 import { DropLayer } from "./DropLayer";
+import { SettingsStage } from "./SettingsPane";
 import { Splitter } from "./Splitter";
 import { SlotView } from "./Workbench";
 
@@ -26,6 +27,7 @@ export function Workspace({ workspace, layout: stored, sidebarCollapsed }: Works
     resizing?.slotId === null ? resizeSlots(stored, resizing.splitId, resizing.ratio) : stored;
   const placed = useMemo(() => placements(layout.splits), [layout.splits]);
   const { slots } = stored;
+  const covered = useSettingsOpen(workspace);
   const controllers = useMemo(
     () => placed.panes.map(({ id }) => workspace.workbench(slots[id]?.sessionId ?? null)),
     [workspace, placed, slots],
@@ -37,7 +39,7 @@ export function Workspace({ workspace, layout: stored, sidebarCollapsed }: Works
       ...slot,
       controller,
       workbench: resized ? resizeSplit(workbench, resized.splitId, resized.ratio) : workbench,
-      focused: slot.id === layout.focusedSlotId,
+      focused: !covered && slot.id === layout.focusedSlotId,
     };
   });
   const leafExtent = (id: string, axis: Axis) => {
@@ -47,40 +49,45 @@ export function Workspace({ workspace, layout: stored, sidebarCollapsed }: Works
   const focus = (slotId: string) => workspace.focus(slotId);
   return (
     <main className="workspace">
-      {open.map(({ id, controller, ...slot }) => (
-        <SlotView
-          key={id}
-          slotId={id}
-          controller={controller}
-          {...slot}
-          shared={isSplit(layout)}
-          sidebarCollapsed={sidebarCollapsed}
-          surfaces={surfaces}
-          onFocus={() => focus(id)}
-          onResize={(splitId, ratio) => setResizing({ slotId: id, splitId, ratio })}
-          onCommit={(splitId, ratio) => {
-            setResizing(null);
-            controller.edit((current) => resizeSplit(current, splitId, ratio));
-          }}
-        />
-      ))}
-      <PersistentSurfaceHost open={open} slots={surfaces} onFocus={focus} />
-      {placed.splits.map((placement) => {
-        const { id: splitId } = placement.split;
-        return (
-          <Splitter
-            key={splitId}
-            label="Resize sessions"
-            placement={placement}
-            leafExtent={leafExtent}
-            onResize={(ratio) => setResizing({ slotId: null, splitId, ratio })}
-            onCommit={(ratio) => {
+      <div className="workspace-layout" data-covered={covered || undefined} inert={covered}>
+        {open.map(({ id, controller, ...slot }) => (
+          <SlotView
+            key={id}
+            slotId={id}
+            controller={controller}
+            {...slot}
+            shared={isSplit(layout)}
+            sidebarCollapsed={sidebarCollapsed}
+            surfaces={surfaces}
+            onFocus={() => focus(id)}
+            onResize={(splitId, ratio) => setResizing({ slotId: id, splitId, ratio })}
+            onCommit={(splitId, ratio) => {
               setResizing(null);
-              workspace.edit((current) => resizeSlots(current, splitId, ratio));
+              controller.edit((current) => resizeSplit(current, splitId, ratio));
             }}
           />
-        );
-      })}
+        ))}
+        <PersistentSurfaceHost open={open} slots={surfaces} onFocus={focus} />
+        {placed.splits.map((placement) => {
+          const { id: splitId } = placement.split;
+          return (
+            <Splitter
+              key={splitId}
+              label="Resize sessions"
+              placement={placement}
+              leafExtent={leafExtent}
+              onResize={(ratio) => setResizing({ slotId: null, splitId, ratio })}
+              onCommit={(ratio) => {
+                setResizing(null);
+                workspace.edit((current) => resizeSlots(current, splitId, ratio));
+              }}
+            />
+          );
+        })}
+      </div>
+      {covered && (
+        <SettingsStage sidebarCollapsed={sidebarCollapsed} onClose={workspace.closeSettings} />
+      )}
       <DropLayer />
     </main>
   );

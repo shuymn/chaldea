@@ -52,8 +52,8 @@ describe("tabs", () => {
     const beside = openTab(initialWorkbench(main), canvas, { beside: "1" });
     expect(layout(beside)).toEqual([[primary], ["canvas:a"]]);
     expect(beside.focusedPaneId).toBe(paneOf(beside, "canvas:a"));
-    const again = openTab(beside, { kind: "settings" }, { beside: "1" });
-    expect(layout(again)).toEqual([[primary], ["canvas:a", "settings"]]);
+    const again = openTab(beside, { kind: "subagents", openSessionId: null }, { beside: "1" });
+    expect(layout(again)).toEqual([[primary], ["canvas:a", "subagents"]]);
   });
 
   test("activates the neighbour of a closed tab and remembers only restorable ones", () => {
@@ -200,6 +200,19 @@ describe("reconciliation", () => {
     const reconciled = reconcile(stored, inventory({ terminalIds: ["1"] }));
     expect(layout(reconciled)).toEqual([[primary, "terminal:1"]]);
     expect(reconciled.closedTabs).toEqual([]);
+  });
+
+  test("drops tabs of a kind that no longer exists", () => {
+    const settings = { kind: "settings" } as unknown as Tab;
+    const stored = openTab(open(settings, canvas), settings, { beside: "1" });
+    const closed = { ...activateTab(stored, "settings"), closedTabs: [settings, canvas] };
+    const reconciled = reconcile(closed, inventory());
+    expect(layout(reconciled)).toEqual([[primary, "canvas:a"]]);
+    expect(isVisible(reconciled, "canvas:a")).toBe(true);
+    expect(reconciled.closedTabs).toEqual([canvas]);
+    const alone = splitPane(open(settings), "1", "right", primary);
+    expect(layout(alone)).toHaveLength(2);
+    expect(layout(reconcile(alone, inventory()))).toEqual([[primary]]);
   });
 
   test("surfaces terminals opened elsewhere without taking focus", () => {

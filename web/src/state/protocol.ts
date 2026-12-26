@@ -113,6 +113,7 @@ export type Terminal = {
   exitCode: number | null;
   createdAt: string;
 };
+export type HostSelections = { configOptions?: Record<string, Scalar>; modeId?: string };
 export type Host = {
   id: string;
   name: string;
@@ -121,7 +122,7 @@ export type Host = {
   repositoryCommand: string[];
   worktreeCommand: string[];
   defaultTarget: string;
-  defaultConfig: { configOptions?: Record<string, Scalar> | null; modeId?: string };
+  defaultConfig: { targets?: Record<string, HostSelections> };
   local: boolean;
   createdAt: string;
   updatedAt: string;

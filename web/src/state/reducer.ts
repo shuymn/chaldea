@@ -35,6 +35,7 @@ export type State = {
   targetCatalog: readonly CatalogTarget[];
   hostTargets: Readonly<Record<string, readonly TargetInfo[]>>;
   probing: readonly string[];
+  probeErrors: Readonly<Record<string, Readonly<Record<string, string>>>>;
   hosts: readonly Host[];
   terminals: Readonly<Record<string, Terminal>>;
   terminalActivity: Readonly<Record<string, number>>;
@@ -62,6 +63,7 @@ export const initialState: State = {
   targetCatalog: [],
   hostTargets: {},
   probing: [],
+  probeErrors: {},
   hosts: [],
   terminals: {},
   terminalActivity: {},
@@ -116,6 +118,22 @@ export function applyTarget(state: State, info: TargetInfo): State {
 
 export function targetKey(host: string, target: string): string {
   return JSON.stringify([host, target]);
+}
+
+export function withProbeError(
+  state: State,
+  host: string,
+  target: string,
+  error: string | null,
+): State {
+  const errors = without(state.probeErrors[host] ?? {}, target);
+  return {
+    ...state,
+    probeErrors: {
+      ...state.probeErrors,
+      [host]: error === null ? errors : { ...errors, [target]: error },
+    },
+  };
 }
 
 export function targetInfo(state: State, host: string, target: string): TargetInfo | undefined {
@@ -242,6 +260,7 @@ function applyMetadata(state: State, event: DaemonEvent, unsaved: Unsaved): Stat
         ...state,
         hosts: state.hosts.filter((host) => host.id !== id),
         hostTargets: without(state.hostTargets, id),
+        probeErrors: without(state.probeErrors, id),
       };
     }
     case "terminal/created":

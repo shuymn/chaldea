@@ -6,7 +6,6 @@ export type Tab =
   | { kind: "chat"; sessionId: string | null }
   | { kind: "terminal"; terminalId: string }
   | { kind: "subagents"; openSessionId: string | null }
-  | { kind: "settings" }
   | ({ kind: "canvas" } & ArtifactSource)
   | ({ kind: "markdown" } & ArtifactSource);
 export type TabKind = Tab["kind"];
@@ -32,6 +31,13 @@ export type Inventory = {
 };
 
 const closedTabLimit = 20;
+const tabKinds: Readonly<Record<TabKind, true>> = {
+  chat: true,
+  terminal: true,
+  subagents: true,
+  canvas: true,
+  markdown: true,
+};
 
 export function tabId(tab: Tab): string {
   switch (tab.kind) {
@@ -291,7 +297,7 @@ function survives(tab: Tab, { mainId, terminalIds, sessionIds }: Inventory): boo
     case "chat":
       return tab.sessionId === mainId || sessionIds.has(tab.sessionId ?? "");
     default:
-      return true;
+      return Object.hasOwn(tabKinds, tab.kind);
   }
 }
 

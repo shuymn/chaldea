@@ -17,6 +17,7 @@ import {
   lastAgentsPreference,
   useDefaultAgent,
   useDefaultHost,
+  useHostSelections,
   usePreference,
   type AgentChoices,
 } from "./preferences";
@@ -199,6 +200,7 @@ export function NewSession({ focused }: { focused: boolean }) {
   const host = hosts.find(({ id }) => id === draft.host)?.id ?? defaultHost;
   const defaultAgent = useDefaultAgent(host);
   const agent = firstEnabled(useEnabledTargets(host), [draft.agents[host], defaultAgent]);
+  const defaultsOf = useHostSelections(host);
   const lastAgents = usePreference<AgentChoices>(lastAgentsPreference);
 
   const change = (changes: Partial<Draft>) => daemon.saveDraft(draftKey, { ...draft, ...changes });
@@ -255,6 +257,7 @@ export function NewSession({ focused }: { focused: boolean }) {
                 kind: "draft",
                 host,
                 ...agent,
+                defaultsOf,
                 onChange: (next) => change({ agents: { ...draft.agents, [host]: next } }),
               }}
             />

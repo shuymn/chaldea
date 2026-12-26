@@ -214,6 +214,14 @@
   min-block-size: 208px;
 }
 
+.agent-popover[data-locked] {
+  inline-size: min(408px, calc(100vw - 32px));
+
+  .agent-columns {
+    grid-template-columns: minmax(0, 1fr) 144px;
+  }
+}
+
 .agent-column {
   display: flex;
   flex-direction: column;

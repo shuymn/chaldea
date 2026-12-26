@@ -1,3 +1,11 @@
+.settings-stage {
+  inset: 0;
+
+  .band-rest {
+    padding-inline-end: var(--space-12);
+  }
+}
+
 .settings {
   display: flex;
   flex: 1;
@@ -126,6 +134,30 @@
     margin-inline-end: calc(-1 * var(--space-8));
     padding-inline: var(--space-8);
   }
+}
+
+.settings-provider-name {
+  font-weight: 500;
+}
+
+.settings-provider .settings-label:not(.settings-provider-name) {
+  color: var(--text-secondary);
+}
+
+.settings-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-12);
+  padding: 0 var(--space-4) var(--space-8) var(--space-12);
+}
+
+.settings-error-text {
+  flex: 1;
+  min-inline-size: 0;
+  color: var(--text-negative);
+  font-size: var(--type-tertiary);
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .settings-label {

@@ -129,11 +129,16 @@ export function withPermission(
     : selections;
 }
 
-export function hostAgent({ defaultTarget, defaultConfig }: Host): AgentChoice | undefined {
-  const { configOptions, modeId = "" } = defaultConfig;
-  return defaultTarget === ""
+export function hostSelections({ defaultConfig }: Host, target: string): Selections | undefined {
+  const saved = defaultConfig.targets?.[target];
+  return saved && { ...noSelections, ...saved };
+}
+
+export function hostAgent(host: Host): AgentChoice | undefined {
+  const { defaultTarget: target } = host;
+  return target === ""
     ? undefined
-    : { target: defaultTarget, selections: { configOptions: configOptions ?? {}, modeId } };
+    : { target, selections: hostSelections(host, target) ?? noSelections };
 }
 
 export function firstEnabled(

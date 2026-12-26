@@ -18,6 +18,7 @@ import {
   initialState,
   applyTarget,
   targetKey,
+  withProbeError,
   withValue,
   type State,
   type Unsaved,
@@ -30,6 +31,9 @@ const shortestRetry = 250;
 const longestRetry = 5000;
 const keepaliveLimit = 60_000;
 export const noticeDuration = 8000;
+
+export const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : "The request failed";
 
 type Waiter<T> = { resolve: (value: T) => void; reject: (reason: Error) => void };
 
@@ -115,7 +119,7 @@ export class DaemonClient {
     this.#noticeTimer = undefined;
     this.#update({
       ...this.#state,
-      notice: error instanceof Error ? error.message : "The request failed",
+      notice: messageOf(error),
     });
   }
 
@@ -194,11 +198,13 @@ export class DaemonClient {
     if (this.#state.probing.includes(key)) {
       return;
     }
-    this.#update({ ...this.#state, probing: [...this.#state.probing, key] });
+    const retried = withProbeError(this.#state, host, target, null);
+    this.#update({ ...retried, probing: [...retried.probing, key] });
     try {
       const info = await this.query("target.probe", { host, target });
       this.#update(applyTarget(this.#state, info));
     } catch (error) {
+      this.#update(withProbeError(this.#state, host, target, messageOf(error)));
       this.report(error);
     } finally {
       const probing = this.#state.probing.filter((probed) => probed !== key);

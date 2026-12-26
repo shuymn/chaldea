@@ -1,8 +1,17 @@
-import { Keyboard, Laptop, Search, Server, SlidersHorizontal } from "lucide-react";
+import {
+  Keyboard,
+  Laptop,
+  Search,
+  Server,
+  Settings as SettingsIcon,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { useImeGuard } from "../input/useImeGuard";
+import { BandStatus } from "./Band";
 import { GhostSelect } from "./GhostSelect";
 import { hostSections } from "./HostPage";
 import { AddHost, PairMobile } from "./HostSettings";
@@ -15,6 +24,7 @@ import {
 } from "./preferences";
 import { ScrollPane } from "./ScrollPane";
 import { setting, type Section } from "./settings";
+import { SidebarToggle } from "./Sidebar";
 
 type Page = {
   key: string;
@@ -152,7 +162,7 @@ function matching(pages: readonly Page[], text: string): Section[] {
     .filter(({ rows }) => rows.length > 0);
 }
 
-export function SettingsPane() {
+function Settings() {
   const [selected, setSelected] = useState("general");
   const [query, setQuery] = useState("");
   const text = query.trim().toLowerCase();
@@ -216,5 +226,41 @@ export function SettingsPane() {
         </div>
       </ScrollPane>
     </div>
+  );
+}
+
+type SettingsStageProps = { sidebarCollapsed: boolean; onClose: () => void };
+
+export function SettingsStage({ sidebarCollapsed, onClose }: SettingsStageProps) {
+  return (
+    <section className="pane settings-stage" aria-label="Settings" data-focused>
+      <header className="band">
+        {sidebarCollapsed && (
+          <div className="band-chrome">
+            <SidebarToggle collapsed />
+          </div>
+        )}
+        <div className="band-tabs">
+          <h2 className="band-tab" data-active data-tab="settings">
+            <span className="band-tab-label">
+              <SettingsIcon size={14} aria-hidden />
+              <span className="truncate">Settings</span>
+            </span>
+            <button
+              type="button"
+              className="band-tab-close"
+              aria-label="Close Settings"
+              onClick={onClose}
+            >
+              <X size={12} aria-hidden />
+            </button>
+          </h2>
+        </div>
+        <div className="band-rest">
+          <BandStatus />
+        </div>
+      </header>
+      <Settings />
+    </section>
   );
 }

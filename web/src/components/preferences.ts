@@ -1,6 +1,14 @@
 import { useDaemonState } from "../client/context";
 import { useEnabledTargets } from "../client/useTargetProjection";
-import { firstEnabled, hostAgent, withPermission, type AgentChoice } from "../state/agent-config";
+import {
+  firstEnabled,
+  hostAgent,
+  hostSelections,
+  noSelections,
+  withPermission,
+  type AgentChoice,
+  type Selections,
+} from "../state/agent-config";
 import { targetInfo } from "../state/reducer";
 import { defaultFilter, type SessionFilter } from "../state/sessions";
 
@@ -47,6 +55,11 @@ export function useDefaultHost(): string {
   );
 }
 
+export function useHostSelections(host: string): (target: string) => Selections {
+  const settings = useDaemonState((state) => state.hosts.find(({ id }) => id === host));
+  return (target) => (settings && hostSelections(settings, target)) ?? noSelections;
+}
+
 export function useDefaultAgent(host: string): AgentChoice {
   const enabled = useEnabledTargets(host);
   const settings = useDaemonState((state) => state.hosts.find(({ id }) => id === host));
@@ -57,7 +70,11 @@ export function useDefaultAgent(host: string): AgentChoice {
   const mode = usePreference<string>(defaultModePreference);
   const choice = firstEnabled(enabled, [own, preferred, last, lastAnywhere]);
   const projection = useDaemonState((state) => targetInfo(state, host, choice.target));
+  const saved = settings && hostSelections(settings, choice.target);
   return choice === own
     ? choice
-    : { ...choice, selections: withPermission(projection, choice.selections, mode) };
+    : {
+        ...choice,
+        selections: saved ?? withPermission(projection, choice.selections, mode),
+      };
 }

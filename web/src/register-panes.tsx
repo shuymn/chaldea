@@ -1,10 +1,9 @@
-import { ChartColumn, FileText, MessagesSquare, Settings, Terminal, Workflow } from "lucide-react";
+import { ChartColumn, FileText, MessagesSquare, Terminal, Workflow } from "lucide-react";
 
 import { useDaemonState } from "./client/context";
 import { CanvasSurface, MarkdownPane } from "./components/ArtifactPane";
 import { ChatPane } from "./components/ChatPane";
 import { HarnessGlyph } from "./components/HarnessGlyph";
-import { SettingsPane } from "./components/SettingsPane";
 import { activeSubagents, subagentsOf } from "./components/subagents";
 import { SubagentsPane } from "./components/SubagentsPane";
 import { registerPane } from "./host/panes";
@@ -70,12 +69,6 @@ export function registerPanes(): void {
         .map(({ id, status }) => `${id}:${status}`)
         .join(),
     Pane: SubagentsPane,
-  });
-  registerPane("settings", {
-    title: () => "Settings",
-    Icon: () => <Settings size={14} aria-hidden />,
-    closing: "forget",
-    Pane: SettingsPane,
   });
   registerPane("canvas", {
     title: artifactTitle,

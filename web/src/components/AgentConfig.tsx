@@ -31,6 +31,7 @@ export type AgentConfigScope =
       host: string;
       target: string;
       selections: Selections;
+      defaultsOf?: (target: string) => Selections;
       onChange: (next: AgentChoice) => void;
     }
   | { kind: "session"; session: Session };
@@ -122,7 +123,7 @@ function useConfiguration(scope: AgentConfigScope): Configuration {
     loading,
     onTarget: (next) => {
       if (next !== target) {
-        scope.onChange({ target: next, selections: noSelections });
+        scope.onChange({ target: next, selections: scope.defaultsOf?.(next) ?? noSelections });
       }
       probe(next);
     },
@@ -219,7 +220,7 @@ export function DefaultPermission({ host, agent, onChange }: DefaultPermissionPr
   const permission = projection && agentColumns(projection, selections).permission;
   return (
     <GhostSelect
-      label="Default permission"
+      label="Permission"
       choices={permission?.choices ?? []}
       value={permission?.current ?? ""}
       onChange={(value) =>
@@ -244,11 +245,11 @@ export function AgentSummary({ session: { target, config } }: { session: Session
 type AgentConfigProps = {
   scope: AgentConfigScope;
   side: "top" | "bottom";
-  permission?: boolean;
+  locked?: boolean;
   indicator?: ReactNode;
 };
 
-export function AgentConfig({ scope, side, permission = true, indicator }: AgentConfigProps) {
+export function AgentConfig({ scope, side, locked = false, indicator }: AgentConfigProps) {
   const { target, probe, targets, projection, selections, loading, onTarget, onSelect } =
     useConfiguration(scope);
   const columns = projection ? agentColumns(projection, selections) : {};
@@ -262,8 +263,10 @@ export function AgentConfig({ scope, side, permission = true, indicator }: Agent
   return (
     <Popover.Root onOpenChange={retry}>
       <Popover.Trigger className="ghost-trigger agent-trigger" aria-label="Agent configuration">
-        {target !== "" && <HarnessGlyph target={target} />}
-        <span className="agent-model truncate">{model || target || "No agent"}</span>
+        {target !== "" && !locked && <HarnessGlyph target={target} />}
+        <span className="agent-model truncate">
+          {model || (locked ? "—" : target) || "No agent"}
+        </span>
         {effort !== "" && <span className="agent-effort">{effort}</span>}
         {indicator}
       </Popover.Trigger>
@@ -273,30 +276,33 @@ export function AgentConfig({ scope, side, permission = true, indicator }: Agent
             className="popover agent-popover"
             aria-label="Agent configuration"
             aria-busy={loading || undefined}
+            data-locked={locked || undefined}
             data-loading={loading || undefined}
           >
             {target !== "" ? (
               <>
                 <div className="agent-columns">
-                  <AgentColumn title="Provider">
-                    {targets.map((id) => (
-                      <Option
-                        key={id}
-                        selected={id === target}
-                        icon={<HarnessGlyph target={id} />}
-                        name={id}
-                        mark={
-                          targets.length > 1 ? (
-                            <ChevronRight size={12} className="chevron" aria-hidden />
-                          ) : (
-                            <Check size={12} aria-hidden />
-                          )
-                        }
-                        disabled={onTarget === undefined && id !== target}
-                        onSelect={() => onTarget?.(id)}
-                      />
-                    ))}
-                  </AgentColumn>
+                  {!locked && (
+                    <AgentColumn title="Provider">
+                      {targets.map((id) => (
+                        <Option
+                          key={id}
+                          selected={id === target}
+                          icon={<HarnessGlyph target={id} />}
+                          name={id}
+                          mark={
+                            targets.length > 1 ? (
+                              <ChevronRight size={12} className="chevron" aria-hidden />
+                            ) : (
+                              <Check size={12} aria-hidden />
+                            )
+                          }
+                          disabled={onTarget === undefined && id !== target}
+                          onSelect={() => onTarget?.(id)}
+                        />
+                      ))}
+                    </AgentColumn>
+                  )}
                   <Choices
                     title="Model"
                     column={columns.model}
@@ -310,7 +316,7 @@ export function AgentConfig({ scope, side, permission = true, indicator }: Agent
                     onSelect={onSelect}
                   />
                 </div>
-                {permission && (
+                {!locked && (
                   <div className="agent-footer">
                     <span>Permission</span>
                     {columns.permission && (

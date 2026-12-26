@@ -36,13 +36,12 @@ function Shell() {
   const [drag] = useState(() => new DragCoordinator());
   const layout = useWorkspace(workspace);
   const selected = focusedSession(layout);
-  const openSettings = () => workspace.focused().openSettings();
   useRouteSync(workspace, selected);
   useEffect(() => {
     const commands = {
       "toggle-sidebar": () => toggleSidebar(daemon),
-      "new-terminal": () => void workspace.focused().newTerminal(),
-      "open-settings": () => workspace.focused().openSettings(),
+      "new-terminal": workspace.newTerminal,
+      "open-settings": workspace.openSettings,
       "close-tab": workspace.closeActiveTab,
     };
     return onMenuCommand((command) => commands[command]());
@@ -56,7 +55,7 @@ function Shell() {
               selected={selected}
               collapsed={collapsed}
               onNewSession={workspace.newSession}
-              onOpenSettings={openSettings}
+              onOpenSettings={workspace.openSettings}
             />
             <Workspace workspace={workspace} layout={layout} sidebarCollapsed={collapsed} />
           </div>
