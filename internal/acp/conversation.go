@@ -32,6 +32,7 @@ type turn struct {
 	id        string
 	prompt    store.Prompt
 	handoff   *handoff
+	answers   *request
 	startedAt time.Time
 	ctx       context.Context
 	stop      context.CancelFunc
@@ -92,6 +93,9 @@ func (c *conversation) run(t *turn) {
 }
 
 func (c *conversation) exchange(t *turn) error {
+	if t.answers != nil {
+		t.answers.answer(cancelledOutcome)
+	}
 	l, err := c.connect(t.ctx)
 	if err != nil {
 		return err
@@ -164,14 +168,21 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 	payload["durationMs"] = time.Since(t.startedAt).Milliseconds()
 	payload["tools"] = t.tools.counts()
 	payload["lastToolTitle"] = t.tools.lastTitle
-	open := c.takeRequests()
+	open := maps.Clone(c.requests)
+	if kind == store.TurnCompleted && !t.cancelled {
+		maps.DeleteFunc(open, func(_ string, r request) bool { return r.async && c.attached(r.link) })
+	}
+	c.withdraw(open)
 	streamed := c.live.all(c.id, t.id)
 	c.live = liveBuffer{}
-	status := c.status()
+	remaining := c.status()
+	status := remaining
+	if t.failed {
+		status = store.StatusFailed
+	}
 	if !t.delivered && (t.superseded || len(c.undelivered.Parts) > 0) {
 		c.undelivered = c.undelivered.Then(t.prompt)
 	}
-	inactive := false
 	var next continuation
 	err := c.record(func(e *editor) error {
 		if err := appendAll(e.tx, streamed); err != nil {
@@ -180,15 +191,14 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 		if err := e.land(t.id, t.delivering()); err != nil {
 			return err
 		}
-		inactive = e.session.Lifecycle != store.LifecycleActive
-		e.session.Status = status
+		e.session.Status = remaining
 		if err := e.cancelRequests(open); err != nil {
 			return err
 		}
 		if t.handoff != nil && !t.delivered {
 			t.handoff.restore(e)
 		}
-		if err := e.finish(t.id, kind, payload); err != nil || kind != store.TurnCompleted || e.session.Lifecycle == store.LifecycleArchived {
+		if err := e.finish(t.id, kind, status, payload); err != nil || kind != store.TurnCompleted || e.session.Lifecycle == store.LifecycleArchived {
 			return err
 		}
 		var err error
@@ -199,10 +209,22 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 		return err
 	}
 	c.proceed(next)
-	if inactive && next.turn == nil {
+	c.vacate()
+	return nil
+}
+
+func (c *conversation) vacate() {
+	if c.turn != nil || len(c.requests) > 0 {
+		return
+	}
+	session, err := c.manager.Store.Session(context.Background(), c.id)
+	if err != nil {
+		slog.Error("the session could not be read", "session", c.id, "error", err)
+		return
+	}
+	if session.Lifecycle != store.LifecycleActive {
 		c.manager.spawn(c.release)
 	}
-	return nil
 }
 
 func (c *conversation) cancel(ctx context.Context, requestID string, change func(*editor) error) (bool, error) {
@@ -260,6 +282,7 @@ func (c *conversation) halt() {
 		c.manager.spawn(func() { c.deliverCancel(t) })
 		c.manager.spawn(func() { c.enforceCancel(t) })
 	}
+	c.manager.spawn(func() { c.manager.cancelSubagents(c.id) })
 }
 
 func (c *conversation) deliverCancel(t *turn) {
@@ -282,7 +305,6 @@ func (c *conversation) deliverCancel(t *turn) {
 }
 
 func (c *conversation) enforceCancel(t *turn) {
-	c.manager.spawn(func() { c.manager.cancelSubagents(c.id) })
 	select {
 	case <-t.done:
 		return
@@ -466,6 +488,9 @@ func (c *conversation) release() {
 	if c.turn != nil {
 		l = nil
 	} else {
+		if err := c.retract(maps.Clone(c.requests)); err != nil {
+			slog.Error("withdrawn requests could not be recorded", "session", c.id, "error", err)
+		}
 		c.link = nil
 	}
 	c.abandon()

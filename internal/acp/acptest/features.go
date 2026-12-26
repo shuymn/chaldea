@@ -177,6 +177,12 @@ func (a *agent) requestForm() error {
 	return a.say(string(answered.Result))
 }
 
+func (a *agent) askAsync() error {
+	question := a.databaseQuestion()
+	question["_meta"] = object{"codex": object{"delivery": "async"}}
+	return a.write(object{"id": "async-1", "method": "elicitation/create", "params": question})
+}
+
 func (a *agent) withdrawQuestion() error {
 	const id = `"withdrawn-1"`
 	if err := a.write(object{"id": json.RawMessage(id), "method": "elicitation/create", "params": a.databaseQuestion()}); err != nil {

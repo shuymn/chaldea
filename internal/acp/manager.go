@@ -140,7 +140,7 @@ func (m *Manager) recover(ctx context.Context, session store.Session) error {
 			if turnID == "" {
 				return nil
 			}
-			return e.finish(turnID, store.TurnFailed, map[string]any{"error": errStopped.Error()})
+			return e.finish(turnID, store.TurnFailed, store.StatusFailed, map[string]any{"error": errStopped.Error()})
 		})
 	})
 }

@@ -296,6 +296,135 @@ func TestTrustedCallsAreAllowedOnce(t *testing.T) {
 	}
 }
 
+func (f *fixture) asked() (id string) {
+	f.t.Helper()
+	var question struct {
+		QuestionID string `json:"questionId"`
+	}
+	decode(f.t, f.until(store.QuestionRequested), &question)
+	return question.QuestionID
+}
+
+func (f *fixture) status() store.Status {
+	f.t.Helper()
+	session, err := f.Store.Session(f.t.Context(), f.id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return session.Status
+}
+
+func (f *fixture) exchanged(from int) []string {
+	f.t.Helper()
+	var received []string
+	for _, m := range acptest.Journal(f.t, f.journal) {
+		if m.Method == "session/prompt" || m.Method == "" && len(m.Result) > 0 {
+			received = append(received, m.Method+string(m.Result))
+		}
+	}
+	return received[min(from, len(received)):]
+}
+
+func TestAsyncQuestionsOutliveTheirTurn(t *testing.T) {
+	answer := map[string]Answer{"question_0": {SelectedIDs: []string{"sqlite"}, CustomText: "with WAL"}}
+	for _, tt := range []struct {
+		name, action string
+		want         []string
+	}{
+		{"accepted", "accept", []string{`{"action":"cancel"}`, "session/prompt"}},
+		{"declined", "decline", []string{`{"action":"decline"}`}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := openSession(t, time.Hour, acptest.ProfileEnv, acptest.Codex)
+			f.prompt("prompt", "async question")
+			id := f.asked()
+			if completed := f.until(store.TurnCompleted); !strings.Contains(string(completed.Payload), `"status":"input"`) || f.status() != store.StatusInput {
+				t.Errorf("completed = %s with status %s", completed.Payload, f.status())
+			}
+			if err := f.Answer(t.Context(), "answer", f.id, id, tt.action, answer); err != nil {
+				t.Fatal(err)
+			}
+			if tt.action == "accept" {
+				want := []string{"turn", "user: > Which database?\n\nSQLite\nwith WAL", "agent: echo: > Which database?\n\nSQLite\nwith WAL"}
+				if said := f.conversationOf(1); !slices.Equal(said, want) {
+					t.Errorf("said %q", said)
+				}
+			}
+			f.eventually("answering the agent", func() bool { return len(f.exchanged(1)) == len(tt.want) })
+			if got := f.exchanged(1); !slices.Equal(got, tt.want) || f.status() != store.StatusIdle {
+				t.Errorf("agent received %q, status %s", got, f.status())
+			}
+		})
+	}
+}
+
+func TestAnAsyncAnswerJoinsTheRunningTurn(t *testing.T) {
+	f := openSession(t, time.Hour, acptest.ProfileEnv, acptest.Codex)
+	f.prompt("prompt", "async question")
+	id := f.asked()
+	f.until(store.TurnCompleted)
+	f.prompt("next", "wait")
+	f.untilStreamed()
+	if f.status() != store.StatusInput {
+		t.Errorf("status = %s", f.status())
+	}
+	if err := f.Answer(t.Context(), "answer", f.id, id, "accept", map[string]Answer{"question_0": {SelectedIDs: []string{"sqlite"}}}); err != nil {
+		t.Fatal(err)
+	}
+	f.eventually("answering the agent", func() bool { return len(f.exchanged(2)) == 1 })
+	if got := f.exchanged(2)[0]; got != `{"action":"accept","content":{"question_0":"sqlite"}}` || f.status() != store.StatusWorking {
+		t.Errorf("agent received %s, status %s", got, f.status())
+	}
+}
+
+func TestAsyncQuestionsEndWithTheirSession(t *testing.T) {
+	for name, end := range map[string]func(*fixture) error{
+		"stop":   func(f *fixture) error { return f.Cancel(f.t.Context(), "end", f.id) },
+		"clear":  func(f *fixture) error { return f.Clear(f.t.Context(), "end", f.id) },
+		"settle": func(f *fixture) error { return f.SetLifecycle(f.t.Context(), "end", f.id, store.LifecycleSettled) },
+		"lost":   func(f *fixture) error { f.conversation(f.id).connected().stop(); return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := openSession(t, time.Hour, acptest.ProfileEnv, acptest.Codex)
+			f.prompt("prompt", "async question")
+			f.asked()
+			f.until(store.TurnCompleted)
+			if err := end(f); err != nil {
+				t.Fatal(err)
+			}
+			if resolved := f.until(store.QuestionResolved); !strings.Contains(string(resolved.Payload), `"cancelled"`) || f.status() != store.StatusIdle {
+				t.Errorf("resolved = %s, status %s", resolved.Payload, f.status())
+			}
+		})
+	}
+}
+
+func TestASettledSessionKeepsItsAgentWhileAQuestionIsOpen(t *testing.T) {
+	f := openSession(t, time.Hour, acptest.ProfileEnv, acptest.Codex)
+	c := f.conversation(f.id)
+	f.prompt("prompt", "async question after a permission")
+	var permission struct {
+		PermissionID string `json:"permissionId"`
+	}
+	decode(t, f.until(store.PermissionRequested), &permission)
+	if err := f.SetLifecycle(t.Context(), "settle", f.id, store.LifecycleSettled); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Respond(t.Context(), "respond", f.id, permission.PermissionID, "allow"); err != nil {
+		t.Fatal(err)
+	}
+	id := f.asked()
+	f.until(store.TurnCompleted)
+	time.Sleep(20 * time.Millisecond)
+	if c.connected() == nil {
+		t.Fatal("the agent was released with an open question")
+	}
+	if err := f.Answer(t.Context(), "answer", f.id, id, "decline", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.eventually("releasing the agent", func() bool { return c.connected() == nil })
+}
+
 func TestStepListsBecomePlans(t *testing.T) {
 	const (
 		session = "11111111-1111-4111-8111-111111111111"

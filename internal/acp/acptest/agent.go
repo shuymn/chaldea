@@ -302,6 +302,12 @@ func (a *agent) prompt(m Message) error {
 		err = a.requestPermission()
 	case text == "question":
 		err = a.requestInput()
+	case text == "async question":
+		err = a.askAsync()
+	case text == "async question after a permission":
+		if err = a.requestPermission(); err == nil {
+			err = a.askAsync()
+		}
 	case text == "form":
 		err = a.requestForm()
 	case text == "withdrawn":

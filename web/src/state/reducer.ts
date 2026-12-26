@@ -176,7 +176,7 @@ function changedSession(session: Session, event: DaemonEvent): Session {
     case "acp/turn.started":
       return { ...touched, status: event.payload.status ?? "working" };
     case "acp/turn.completed":
-      return { ...touched, status: "idle", unread: true };
+      return { ...touched, status: event.payload.status ?? "idle", unread: true };
     case "acp/turn.failed":
       return { ...touched, status: "failed", unread: true };
     case "acp/permission.requested":

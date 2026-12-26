@@ -149,8 +149,9 @@ const askPermission = (title: string) =>
     ],
   });
 
-const askQuestion = () =>
+const askQuestion = (meta: object = {}) =>
   request("elicitation/create", {
+    ...meta,
     mode: "form",
     message: "Which store should hold the latency samples?",
     requestedSchema: {
@@ -292,6 +293,10 @@ async function prompt(text: string): Promise<string> {
   if (text.startsWith("permit ")) {
     const result = await askPermission(text.slice("permit ".length));
     update("agent_message_chunk", { content: { type: "text", text: JSON.stringify(result) } });
+    return "end_turn";
+  }
+  if (text === "ask later") {
+    void askQuestion({ _meta: { codex: { delivery: "async" } } });
     return "end_turn";
   }
   if (text === "question") {

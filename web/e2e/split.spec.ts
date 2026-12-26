@@ -298,3 +298,15 @@ test("discards an untouched side chat and briefs a used one", async ({
   await page.getByRole("button", { name: "Close Side: what animal?" }).click();
   await closed(1);
 });
+
+test("answers a question after its turn has ended", async ({ isolatedDaemon: daemon, page }) => {
+  await openSession(page, daemon, "ask later");
+  const question = page.getByRole("region", { name: "Question" });
+  await expect(page.locator(".assistant-message .message-footer")).toBeVisible();
+  await expect(question).toBeVisible();
+  await question.getByText("SQLite").click();
+  const submit = question.getByRole("button", { name: "Answer" });
+  await submit.click();
+  await expect(question).toHaveCount(0);
+  await expect(page.locator(".answer")).toContainText("echo: > Which store");
+});

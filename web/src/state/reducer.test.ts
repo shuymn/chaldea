@@ -505,3 +505,23 @@ test("the scratch directory follows the local host", () => {
   expect(remote.scratchDir).toBe("/srv/work");
   expect(applyEvent(remote, hostUpdated(3, {}), saved).scratchDir).toBe("/data/scratch");
 });
+
+test("a finished turn keeps the session waiting for an open question", () => {
+  const base: State = { ...initialState, sessions: { s1: session } };
+  const finish = (payload: object) =>
+    applyEvent(
+      base,
+      {
+        seq: 1,
+        sessionId: "s1",
+        turnId: "t1",
+        kind: "acp/turn.completed",
+        inHandoff: false,
+        payload,
+        createdAt: "2026-01-01T00:00:01Z",
+      },
+      saved,
+    ).sessions.s1?.status;
+  expect(finish({ status: "input" })).toBe("input");
+  expect(finish({})).toBe("idle");
+});

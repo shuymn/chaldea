@@ -41,6 +41,7 @@ type request struct {
 	turnID  string
 	link    *link
 	rpcID   string
+	async   bool
 	call    toolCall
 	options []permissionOption
 	form    []field
@@ -171,6 +172,17 @@ func (r request) accept(answer *outcome) error {
 	return nil
 }
 
+func (r request) transcribed(answer outcome) store.Prompt {
+	var blocks []string
+	for _, f := range r.form {
+		if text := f.describe(answer.Answers[f.ID]); text != "" {
+			question := strings.ReplaceAll(strings.TrimSpace(f.Text), "\n", "\n> ")
+			blocks = append(blocks, "> "+question+"\n\n"+text)
+		}
+	}
+	return store.TextPrompt(strings.Join(blocks, "\n\n"))
+}
+
 func (r request) recorded(answer outcome) outcome {
 	answer.Answers = maps.Clone(answer.Answers)
 	for _, f := range r.form {
@@ -292,7 +304,11 @@ func (c *conversation) reply(r request, result outcome) {
 func (c *conversation) respond(ctx context.Context, requestID, id string, question bool, answer outcome) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.flushDetached(); err != nil {
+		return err
+	}
 	r, open := c.requests[id]
+	var next continuation
 	applied, err := c.apply(ctx, requestID, func(e *editor) error {
 		if !open || r.isQuestion() != question {
 			return fmt.Errorf("%w: request %q is not open", ErrInvalid, id)
@@ -301,13 +317,30 @@ func (c *conversation) respond(ctx context.Context, requestID, id string, questi
 			return err
 		}
 		e.session.Status = c.status(id)
-		return e.resolve(question, id, r.turnID, map[string]any{"outcome": r.recorded(answer)})
+		if err := e.resolve(question, id, r.turnID, map[string]any{"outcome": r.recorded(answer)}); err != nil {
+			return err
+		}
+		if !r.async || c.turn != nil || answer.Outcome != answered || e.session.ReadOnly {
+			return nil
+		}
+		t, err := c.begin(e, requestID, r.transcribed(answer), c.statusOver(store.StatusWorking, id))
+		if err != nil {
+			return err
+		}
+		t.answers, t.link = &r, r.link
+		next.turn = t
+		return nil
 	})
 	if err != nil || !applied {
 		return err
 	}
 	delete(c.requests, id)
+	if next.turn != nil {
+		c.proceed(next)
+		return nil
+	}
 	c.reply(r, answer)
 	c.resumeSteers()
+	c.vacate()
 	return nil
 }

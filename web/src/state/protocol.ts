@@ -183,6 +183,7 @@ export type ToolCounts = {
   other: number;
 };
 export type TurnResult = {
+  status?: Session["status"];
   durationMs?: number;
   tools?: ToolCounts;
   lastToolTitle?: string;

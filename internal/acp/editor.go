@@ -71,15 +71,12 @@ func (e *editor) configUpdated(failure error) error {
 	return e.append(store.ConfigUpdated, "", "", payload)
 }
 
-func (e *editor) finish(turnID string, kind store.Kind, payload map[string]any) error {
+func (e *editor) finish(turnID string, kind store.Kind, status store.Status, payload map[string]any) error {
 	text, err := e.tx.TurnText(e.session.ID, turnID)
 	if err != nil {
 		return err
 	}
-	e.session.Status = store.StatusIdle
-	if kind == store.TurnFailed {
-		e.session.Status = store.StatusFailed
-	}
+	e.session.Status, payload["status"] = status, status
 	e.session.Unread = true
 	e.touch()
 	return e.append(kind, turnID, text, payload)

@@ -237,6 +237,19 @@ func (f field) offers(id string) bool {
 	return slices.ContainsFunc(f.Options, func(option QuestionOption) bool { return option.ID == id })
 }
 
+func (f field) describe(answer Answer) string {
+	var parts []string
+	for _, option := range f.Options {
+		if slices.Contains(answer.SelectedIDs, option.ID) {
+			parts = append(parts, option.Label)
+		}
+	}
+	if custom := strings.TrimSpace(answer.CustomText); custom != "" {
+		parts = append(parts, custom)
+	}
+	return strings.Join(parts, "\n")
+}
+
 func (f field) write(answer Answer, content map[string]any) error {
 	seen := map[string]bool{}
 	for _, id := range answer.SelectedIDs {
@@ -306,16 +319,23 @@ func decodeElicitation(params json.RawMessage) (request, error) {
 	if err != nil {
 		return request{}, err
 	}
-	var approval struct {
-		Kind string `json:"codex_approval_kind"`
+	var meta struct {
+		ApprovalKind string `json:"codex_approval_kind"`
+		Codex        struct {
+			Delivery string `json:"delivery"`
+		} `json:"codex"`
 	}
-	if json.Unmarshal(wanted.Meta, &approval) == nil && approval.Kind == "mcp_tool_call" {
+	readable := json.Unmarshal(wanted.Meta, &meta) == nil
+	if readable && meta.ApprovalKind == "mcp_tool_call" {
 		form = nil
 	}
 	if len(form) == 0 {
 		return confirmation(wanted.ToolCallID, wanted.Message), nil
 	}
-	return questionnaire(wanted.Message, form, encodeElicitation), nil
+	r := questionnaire(wanted.Message, form, encodeElicitation)
+	secret := slices.ContainsFunc(form, func(f field) bool { return f.Secret })
+	r.async = readable && meta.Codex.Delivery == "async" && !secret
+	return r, nil
 }
 
 func encodeElicitation(result outcome) any {

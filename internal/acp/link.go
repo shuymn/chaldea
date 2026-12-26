@@ -590,6 +590,9 @@ func (l *link) withdrawRequest(params json.RawMessage) error {
 		open := c.requestsOf(l)
 		maps.DeleteFunc(open, func(_ string, r request) bool { return r.rpcID != string(cancelled.RequestID) })
 		err := c.retract(open)
+		if len(open) > 0 {
+			c.vacate()
+		}
 		c.mu.Unlock()
 		if err != nil {
 			return err
