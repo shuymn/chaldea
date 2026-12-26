@@ -45,6 +45,8 @@ function HostInput({ label, saved, prose, onCommit }: HostInputProps) {
   });
   return (
     <input
+      autoComplete="off"
+      data-1p-ignore
       className="settings-input"
       data-prose={prose || undefined}
       aria-label={label}
@@ -146,32 +148,24 @@ function ProviderError({ host, target }: { host: string; target: string }) {
 
 function Provider({ host, target }: { host: Host; target: string }) {
   const { selections, save } = useProviderDefaults(host, target);
-  const isDefault = useDefaultAgent(host.id).target === target;
   const agent = { target, selections };
   const onChange = (next: AgentChoice) => void save(next);
   return (
-    <div className="settings-provider" role="group" aria-label={target}>
+    <div role="group" aria-label={target}>
       <div className="settings-row">
         <span className="settings-label settings-provider-name">
           <HarnessGlyph target={target} />
           {target}
         </span>
-        {isDefault && <span className="settings-badge">Default</span>}
-      </div>
-      <ProviderError host={host.id} target={target} />
-      <div className="settings-row">
-        <span className="settings-label">Model</span>
         <AgentConfig
           locked
           side="bottom"
           indicator={<ChevronDown size={12} aria-hidden />}
           scope={{ kind: "draft", host: host.id, ...agent, onChange }}
         />
-      </div>
-      <div className="settings-row">
-        <span className="settings-label">Permission</span>
         <DefaultPermission host={host.id} agent={agent} onChange={onChange} />
       </div>
+      <ProviderError host={host.id} target={target} />
     </div>
   );
 }

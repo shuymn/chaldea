@@ -561,9 +561,10 @@ test.describe("settings", () => {
       "Workspace & Git on Local",
       "Providers on Local",
     ]);
-    const plain = page.locator(".settings-item").filter({ hasNot: page.getByRole("group") });
-    await expect(plain).toHaveCount(5);
-    for (const item of await plain.all()) {
+    const items = page.locator(".settings-item");
+    await expect(items).toHaveCount(7);
+    await expect(items.locator(".settings-badge")).toHaveCount(0);
+    for (const item of await items.all()) {
       expect((await box(item)).height).toBe(40);
       await expect(item).toHaveCSS("border-radius", "0px");
       await expect(item).toHaveCSS("border-top-width", "0px");
@@ -596,7 +597,6 @@ test.describe("settings", () => {
     await scratch.press("Enter");
     await expect(scratch).toHaveValue(original);
 
-    await expect(provider("claude-fixture").locator(".settings-badge")).toHaveText("Default");
     await configured("claude-fixture").click();
     const popover = page.getByRole("dialog", { name: "Agent configuration" });
     await expect(popover.getByRole("radiogroup")).toHaveCount(2);
@@ -617,8 +617,7 @@ test.describe("settings", () => {
     await expect(permission("claude-fixture")).toHaveText("Ask first");
     await page.getByRole("button", { name: "Default provider" }).click();
     await page.getByRole("menuitemradio", { name: "custom-agent" }).click();
-    await expect(provider("custom-agent").locator(".settings-badge")).toHaveText("Default");
-    await expect(provider("claude-fixture").locator(".settings-badge")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Default provider" })).toHaveText("custom-agent");
     await capture(page, "settings-local.png");
 
     await rail.getByRole("button", { name: "Add host" }).click();
@@ -655,7 +654,7 @@ test.describe("settings", () => {
     await expect(failure).not.toBeEmpty({ timeout: 20_000 });
     await page.getByRole("button", { name: "Default provider" }).click();
     await page.getByRole("menuitemradio", { name: "ssh-agent" }).click();
-    await expect(provider("ssh-agent").locator(".settings-badge")).toHaveText("Default");
+    await expect(page.getByRole("button", { name: "Default provider" })).toHaveText("ssh-agent");
     await capture(page, "settings-remote.png");
 
     const search = page.getByRole("searchbox", { name: "Search settings" });
@@ -747,6 +746,19 @@ test("covers the workspace with one settings page", async ({ isolatedDaemon: dae
   await expect(prompt(page)).toBeFocused();
 
   await open();
+  const from = await box(page.locator(".sidebar .session-row"));
+  const over = await box(settings);
+  await page.mouse.move(from.x + 40, from.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(over.x + over.width / 2, over.y + over.height / 2, { steps: 4 });
+  await page.mouse.move(over.x + 20, over.y + over.height / 2, { steps: 4 });
+  await expect(page.locator(".drag-pill")).toBeVisible();
+  await expect(page.locator(".drop-preview")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(page.locator(".drag-pill")).toHaveCount(0);
+  await expect(settings).toBeVisible();
+  await expect(page.locator(".slot")).toHaveCount(1);
+
   await page.locator(".sidebar .row-open").click();
   await expect(settings).toHaveCount(0);
   await expect(page.locator(".answer")).toContainText("echo: hello");

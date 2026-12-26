@@ -140,10 +140,6 @@
   font-weight: 500;
 }
 
-.settings-provider .settings-label:not(.settings-provider-name) {
-  color: var(--text-secondary);
-}
-
 .settings-error {
   display: flex;
   align-items: flex-start;
