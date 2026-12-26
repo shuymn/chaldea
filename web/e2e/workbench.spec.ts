@@ -78,9 +78,11 @@ test("runs a login shell in a DOM terminal", async ({ isolatedDaemon: daemon, pa
   await expect(output).toHaveCSS("color", "rgb(198, 198, 198)");
   await expect(output).toHaveCSS("user-select", "text");
   await expect(terminal(page)).toHaveCSS("background-color", "rgb(27, 27, 27)");
-  const size = traffic.sizes.at(-1);
-  await run(page, "stty size");
-  await expect(terminal(page)).toContainText(`${size?.rows} ${size?.cols}`);
+  await expect(async () => {
+    const size = traffic.sizes.at(-1);
+    await run(page, "clear; stty size");
+    await expect(terminal(page)).toContainText(`${size?.rows} ${size?.cols}`, { timeout: 1000 });
+  }).toPass();
 
   await run(
     page,
