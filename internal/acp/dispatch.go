@@ -143,7 +143,7 @@ func (c *conversation) begin(e *editor, requestID string, prompt store.Prompt, s
 	if err := e.append(store.TurnStarted, t.id, "", map[string]any{"requestId": requestID, "status": status}); err != nil {
 		return nil, err
 	}
-	if e.session.PendingHandoffFrom != "" {
+	if e.session.PendingHandoffFrom != "" && e.session.PendingHandoffSession == "" {
 		if err := c.handOff(e, t); err != nil {
 			return nil, err
 		}
@@ -169,14 +169,27 @@ func (c *conversation) handOff(e *editor, t *turn) error {
 		return nil
 	}
 	t.handoff = &handoff{source: source, briefing: preview.Summary}
-	return e.append(store.HandoffRecorded, t.id, "", store.Handoff{
+	recorded := c.handoffFrom(e, source)
+	recorded.Turns, recorded.Summary = preview.Turns, preview.Summary
+	return e.append(store.HandoffRecorded, t.id, "", recorded)
+}
+
+func (c *conversation) handoffFrom(e *editor, source briefingSource) store.Handoff {
+	return store.Handoff{
 		FromSession: source.session,
 		FromTarget:  source.target,
 		FromModel:   source.model,
 		ToTarget:    e.session.Target,
 		ToModel:     c.manager.modelOf(e.session, e.config),
-		Turns:       preview.Turns,
-		Summary:     preview.Summary,
+	}
+}
+
+func (c *conversation) briefFromOrigin(t *turn) error {
+	return c.record(func(e *editor) error {
+		if e.session.PendingHandoffSession == "" {
+			return nil
+		}
+		return c.handOff(e, t)
 	})
 }
 

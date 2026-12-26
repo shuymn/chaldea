@@ -105,6 +105,10 @@ func (c *conversation) exchange(t *turn) error {
 		c.mu.Unlock()
 		return context.Canceled
 	}
+	if err := c.briefFromOrigin(t); err != nil {
+		c.mu.Unlock()
+		return err
+	}
 	carried := c.undelivered
 	t.link, t.delivered, t.inflight, c.undelivered = l, true, 1, store.Prompt{}
 	c.mu.Unlock()

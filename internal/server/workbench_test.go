@@ -1487,6 +1487,22 @@ func TestSessionsStartWithTheirHostDefaults(t *testing.T) {
 			t.Errorf("%s: target = %q, config = %+v", name, session.Target, cfg)
 		}
 	}
+	chosen, _ := create(object{"host": "devbox", "target": "gamma", "configOptions": object{"effort": "high"}, "modeId": "ask"})
+	for name, tt := range map[string]struct {
+		payload object
+		effort  string
+		mode    string
+	}{
+		"same target":  {object{"target": "gamma"}, `"high"`, "ask"},
+		"no target":    {object{}, `"high"`, "ask"},
+		"own mode":     {object{"modeId": "code"}, "", "code"},
+		"other target": {object{"target": "beta"}, "", ""},
+	} {
+		tt.payload["kind"], tt.payload["parentId"] = "side", chosen.ID
+		if _, cfg := create(tt.payload); string(cfg.Selections["effort"]) != tt.effort || cfg.SelectedModeID != tt.mode {
+			t.Errorf("%s side chat = %+v", name, cfg)
+		}
+	}
 	parent, _ := create(object{"host": "devbox", "target": "beta"})
 	if child, cfg := create(object{"kind": "side", "parentId": parent.ID}); child.Target != "beta" || len(cfg.Selections) != 0 {
 		t.Errorf("child = %+v, %+v", child, cfg)

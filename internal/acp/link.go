@@ -19,6 +19,7 @@ import (
 )
 
 const (
+	forkMethod   = "session/fork"
 	resumeMethod = "session/resume"
 	loadMethod   = "session/load"
 )
@@ -81,12 +82,12 @@ func (c *conversation) establish(ctx context.Context) (*link, error) {
 	if err != nil {
 		return nil, err
 	}
-	if method := l.agent.capabilities.restoration(); session.ACPSessionID != "" && method != "" {
-		restoreErr := l.restore(ctx, method, session)
-		if restoreErr == nil {
+	if method, reopen := c.reopening(ctx, l, session); method != "" {
+		reopenErr := reopen()
+		if reopenErr == nil {
 			return l, nil
 		}
-		slog.Warn("agent session could not be restored", "session", c.id, "method", method, "error", restoreErr)
+		slog.Warn("agent session could not be reopened", "session", c.id, "method", method, "error", reopenErr)
 		c.relinquish(l)
 		if ctx.Err() != nil {
 			l.stop()
@@ -99,12 +100,27 @@ func (c *conversation) establish(ctx context.Context) (*link, error) {
 			}
 		}
 	}
-	if err := l.open(ctx, session); err != nil {
+	if err := l.open(ctx, session, ""); err != nil {
 		c.relinquish(l)
 		l.stop()
 		return nil, fmt.Errorf("open agent session: %w", err)
 	}
 	return l, nil
+}
+
+func (c *conversation) reopening(ctx context.Context, l *link, session store.Session) (method string, reopen func() error) {
+	if session.ACPSessionID != "" {
+		method = l.agent.capabilities.restoration()
+		return method, func() error { return l.restore(ctx, method, session) }
+	}
+	if session.PendingHandoffSession == "" || !l.agent.capabilities.SessionCapabilities.Fork {
+		return "", nil
+	}
+	origin, err := c.manager.Store.Session(ctx, session.PendingHandoffSession)
+	if err != nil || origin.Host != session.Host || origin.Target != session.Target || origin.ACPSessionID == "" {
+		return "", nil
+	}
+	return forkMethod, func() error { return l.open(ctx, session, origin.ACPSessionID) }
 }
 
 func (c *conversation) launch(ctx context.Context, session store.Session) (*link, error) {
@@ -195,13 +211,17 @@ func (l *link) sessionParams(ctx context.Context, session store.Session) (map[st
 	return params, err
 }
 
-func (l *link) open(ctx context.Context, session store.Session) error {
+func (l *link) open(ctx context.Context, session store.Session, originID string) error {
 	c := l.conversation
 	params, err := l.sessionParams(ctx, session)
 	if err != nil {
 		return err
 	}
-	return l.agent.call(ctx, "session/new", params, func(raw json.RawMessage) error {
+	method, forked := "session/new", originID != ""
+	if forked {
+		method, params["sessionId"] = forkMethod, originID
+	}
+	return l.agent.call(ctx, method, params, func(raw json.RawMessage) error {
 		result, err := decodeOpenedSession(raw)
 		if err != nil {
 			return err
@@ -214,15 +234,26 @@ func (l *link) open(ctx context.Context, session store.Session) error {
 		l.opening.Store(false)
 		l.acpSessionID, l.restoring = result.SessionID, false
 		c.link = l
-		if err := c.manager.rememberBaseline(targetKey{session.Host, session.Target}, result.projection); err != nil {
-			return err
+		if !forked {
+			if err := c.manager.rememberBaseline(targetKey{session.Host, session.Target}, result.projection); err != nil {
+				return err
+			}
 		}
 		return c.record(func(e *editor) error {
-			e.config.ConfigOptions, e.config.Modes, e.config.Usage = []json.RawMessage{}, nil, nil
+			if !forked {
+				e.config.ConfigOptions, e.config.Modes = []json.RawMessage{}, nil
+			}
+			e.config.Usage = nil
 			e.config.project(result.projection)
-			e.announce(nil)
 			e.session.ACPSessionID = result.SessionID
-			return nil
+			e.announce(nil)
+			if !forked {
+				return nil
+			}
+			recorded := c.handoffFrom(e, e.pendingBriefing())
+			recorded.Forked = true
+			e.awaitBriefing(briefingSource{})
+			return e.append(store.HandoffRecorded, c.turnID(), "", recorded)
 		})
 	})
 }

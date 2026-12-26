@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/shuymn/chaldea/internal/store"
 )
 
 const modeSelection = ""
@@ -248,6 +250,23 @@ func (c *SessionConfig) inherited() (selections map[string]json.RawMessage, mode
 		return selections, ""
 	}
 	return selections, c.Modes.CurrentModeID
+}
+
+func InheritedDefaults(parent store.Session) (Defaults, error) {
+	var cfg SessionConfig
+	if err := json.Unmarshal(parent.Config, &cfg); err != nil {
+		return Defaults{}, err
+	}
+	selections, modeID := cfg.inherited()
+	if selections == nil {
+		selections = map[string]json.RawMessage{}
+	}
+	for _, option := range cfg.options() {
+		if _, selected := selections[option.ID]; !selected && !option.isMode() && scalar(option.CurrentValue) != nil {
+			selections[option.ID] = option.CurrentValue
+		}
+	}
+	return Defaults{ConfigOptions: selections, ModeID: modeID}, nil
 }
 
 func (c *SessionConfig) mode() string {

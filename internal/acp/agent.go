@@ -64,6 +64,7 @@ type capabilities struct {
 		AdditionalDirectories feature         `json:"additionalDirectories"`
 		Options               feature         `json:"options"`
 		Resume                feature         `json:"resume"`
+		Fork                  feature         `json:"fork"`
 		Close                 feature         `json:"close"`
 		Delete                feature         `json:"delete"`
 		SystemPrompt          feature         `json:"systemPrompt"`

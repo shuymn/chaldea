@@ -44,9 +44,14 @@ func transcriptBlock(kind store.Kind, raw json.RawMessage) (string, error) {
 		})
 	case store.HandoffRecorded:
 		return described(raw, func(payload struct {
-			FromTarget string `json:"fromTarget"`
-			ToTarget   string `json:"toTarget"`
+			FromSession string `json:"fromSession"`
+			FromTarget  string `json:"fromTarget"`
+			ToTarget    string `json:"toTarget"`
+			Forked      bool   `json:"forked"`
 		}) string {
+			if payload.Forked {
+				return "Forked from session " + payload.FromSession
+			}
 			return fmt.Sprintf("Handed off from %s to %s", payload.FromTarget, payload.ToTarget)
 		})
 	case store.ArtifactRegistered:

@@ -34,7 +34,7 @@ func initialized() object {
 	if profile == "" {
 		return result
 	}
-	sessions["resume"], sessions["close"] = object{}, object{}
+	sessions["resume"], sessions["close"], sessions["fork"] = object{}, object{}, object{}
 	if profile == Antigravity {
 		capabilities["_meta"] = object{"antigravity": object{"systemPrompt": object{"append": true}}}
 		return result
@@ -76,6 +76,17 @@ func (a *agent) resume(m Message) error {
 	}
 	a.model, a.effort = "large", "medium"
 	return a.respond(m, object{"configOptions": a.options(), "modes": modes()})
+}
+
+func (a *agent) fork(m Message) error {
+	if os.Getenv(RefuseForkEnv) != "" {
+		return a.reject(m, "session cannot be forked")
+	}
+	a.sessionID = fmt.Sprintf("forked-session-%d", os.Getpid())
+	if err := a.connect(m); err != nil {
+		return err
+	}
+	return a.respond(m, object{"sessionId": a.sessionID, "configOptions": a.options(), "modes": modes()})
 }
 
 func (a *agent) callTool(call string) error {

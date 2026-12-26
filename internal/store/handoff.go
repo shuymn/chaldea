@@ -31,6 +31,7 @@ type Handoff struct {
 	ToModel     string `json:"toModel"`
 	Turns       int    `json:"turns"`
 	Summary     string `json:"summary"`
+	Forked      bool   `json:"forked,omitempty"`
 }
 
 func (s *Store) HandoffPreview(ctx context.Context, sessionID string, maxBytes int) (HandoffPreview, error) {
@@ -58,6 +59,7 @@ func handoffPreview(ctx context.Context, db querier, session Session, maxBytes i
 			payload_json ->> '$.toolCallId', payload_json ->> '$.title', payload_json ->> '$.kind',
 			payload_json ->> '$.status', payload_json ->> '$.path',
 			payload_json ->> '$.fromTarget', payload_json ->> '$.toTarget',
+			CASE WHEN payload_json ->> '$.forked' THEN payload_json ->> '$.fromSession' END,
 			CASE WHEN kind = ?2 THEN payload_json END
 		FROM events
 		WHERE session_id = ?1 AND in_handoff = 1
@@ -94,7 +96,7 @@ func handoffPreview(ctx context.Context, db querier, session Session, maxBytes i
 		var turnID string
 		var record handoffRecord
 		if err := rows.Scan(&turnID, &record.kind, &record.messageID, &record.text, &record.toolCallID, &record.title,
-			&record.toolKind, &record.status, &record.path, &record.fromTarget, &record.toTarget, &record.prompt); err != nil {
+			&record.toolKind, &record.status, &record.path, &record.fromTarget, &record.toTarget, &record.forkedFrom, &record.prompt); err != nil {
 			return preview, err
 		}
 		if turnID != turn.id && len(turn.records) > 0 && !settle() {
@@ -131,6 +133,7 @@ type handoffRecord struct {
 	path       *string
 	fromTarget *string
 	toTarget   *string
+	forkedFrom *string
 	prompt     *string
 }
 
@@ -212,7 +215,11 @@ func (t handoffTurn) render(entryBytes int) (text string, clipped bool) {
 			}
 		case HandoffRecorded:
 			flushTools()
-			entries = append(entries, fmt.Sprintf("Handed off from %s to %s.", value(record.fromTarget), value(record.toTarget)))
+			if origin := value(record.forkedFrom); origin != "" {
+				entries = append(entries, fmt.Sprintf("Forked from session %q.", origin))
+			} else {
+				entries = append(entries, fmt.Sprintf("Handed off from %s to %s.", value(record.fromTarget), value(record.toTarget)))
+			}
 		case ArtifactRegistered:
 			flushTools()
 			entries = append(entries, fmt.Sprintf("Artifact: %s (%s)", value(record.title), value(record.path)))

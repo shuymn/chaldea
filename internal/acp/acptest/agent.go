@@ -26,7 +26,9 @@ const (
 	BurstChunks = 300
 	BurstDeltas = 50
 
-	MinimalEnv = "CHALDEA_FAKE_ACP_MINIMAL"
+	MinimalEnv    = "CHALDEA_FAKE_ACP_MINIMAL"
+	RefuseForkEnv = "CHALDEA_FAKE_ACP_REFUSE_FORK"
+
 	ModelEnv   = "CHALDEA_FAKE_ACP_MODEL"
 	DelayEnv   = "CHALDEA_FAKE_ACP_START_DELAY"
 	ProfileEnv = "CHALDEA_FAKE_ACP_PROFILE"
@@ -214,6 +216,8 @@ func (a *agent) handle(m Message) error {
 		return a.resume(m)
 	case "_session/steering":
 		return a.respond(m, object{"outcome": "promptRequired"})
+	case "session/fork":
+		return a.fork(m)
 	case "session/new":
 		a.sessionID = fmt.Sprintf("agent-session-%d", os.Getpid())
 		if err := a.connect(m); err != nil {

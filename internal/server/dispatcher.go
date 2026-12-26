@@ -261,7 +261,7 @@ func (d *Dispatcher) create(ctx context.Context, requestID string, p createPaylo
 		ConfigOptions:         p.ConfigOptions,
 		ModeID:                p.ModeID,
 	}
-	inherited, follows := false, false
+	inherited := false
 	if p.Host != nil {
 		request.Host = *p.Host
 	}
@@ -273,9 +273,15 @@ func (d *Dispatcher) create(ctx context.Context, requestID string, p createPaylo
 		if p.Host == nil {
 			request.Host = parent.Host
 		}
-		if request.Host == parent.Host && request.Target == "" {
-			follows = true
-			request.Target = parent.Target
+		if request.Host == parent.Host {
+			request.Target = cmp.Or(request.Target, parent.Target)
+			if request.Target == parent.Target && request.ConfigOptions == nil && request.ModeID == "" {
+				defaults, err := acp.InheritedDefaults(parent)
+				if err != nil {
+					return err
+				}
+				request.ConfigOptions, request.ModeID = defaults.ConfigOptions, defaults.ModeID
+			}
 		}
 		if request.Host == parent.Host && p.Repository == "" && p.Worktree == "" && !p.NewWorktree {
 			inherited = true
@@ -285,10 +291,8 @@ func (d *Dispatcher) create(ctx context.Context, requestID string, p createPaylo
 			}
 		}
 	}
-	if !follows {
-		if err := d.Manager.ApplyHostDefaults(ctx, &request); err != nil {
-			return err
-		}
+	if err := d.Manager.ApplyHostDefaults(ctx, &request); err != nil {
+		return err
 	}
 	if err := d.Manager.Validate(ctx, request); err != nil {
 		return err
