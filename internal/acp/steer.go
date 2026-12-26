@@ -12,8 +12,9 @@ import (
 const steeringMethod = "_session/steering"
 
 type steer struct {
-	item store.QueueItem
-	sent bool
+	item    store.QueueItem
+	sent    bool
+	written bool
 }
 
 type reply struct {
@@ -74,14 +75,30 @@ func (t *turn) steerOf(itemID string) *steer {
 	return t.steers[index]
 }
 
-func (t *turn) delivering() []*steer {
-	var sent []*steer
+func (t *turn) steersWhere(matches func(*steer) bool) []*steer {
+	var matching []*steer
 	for _, s := range t.steers {
-		if s.sent {
-			sent = append(sent, s)
+		if matches(s) {
+			matching = append(matching, s)
 		}
 	}
-	return sent
+	return matching
+}
+
+func (t *turn) delivering() []*steer { return t.steersWhere(func(s *steer) bool { return s.written }) }
+
+func (t *turn) waiting() []*steer { return t.steersWhere(func(s *steer) bool { return !s.sent }) }
+
+func (t *turn) withheld() []*steer {
+	return t.steersWhere(func(s *steer) bool { return s.sent && !s.written })
+}
+
+func items(steers []*steer) []store.QueueItem {
+	queued := make([]store.QueueItem, len(steers))
+	for i, s := range steers {
+		queued[i] = s.item
+	}
+	return queued
 }
 
 func (t *turn) follow(queue []store.QueueItem) {
@@ -89,12 +106,42 @@ func (t *turn) follow(queue []store.QueueItem) {
 		return
 	}
 	t.steers = slices.DeleteFunc(t.steers, func(s *steer) bool {
+		if s.sent {
+			return false
+		}
 		index := slices.IndexFunc(queue, func(item store.QueueItem) bool { return item.ID == s.item.ID })
-		if index >= 0 && !s.sent {
+		if index >= 0 {
 			s.item = queue[index]
 		}
-		return index < 0 && !s.sent
+		return index < 0
 	})
+}
+
+func (c *conversation) interruptible(t *turn) bool {
+	return t.link.agent.capabilities.steering || t.active && len(c.requests) == 0
+}
+
+func (e *editor) requeue(t *turn, items ...store.QueueItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	queue, err := e.tx.Queue(e.session.ID)
+	if err != nil {
+		return err
+	}
+	return e.tx.ReplaceQueue(e.session.ID, slices.Insert(queue, min(t.steered, len(queue)), items...))
+}
+
+func (e *editor) unqueue(itemID string) error {
+	queue, err := e.tx.Queue(e.session.ID)
+	if err != nil {
+		return err
+	}
+	index, err := queuedAt(queue, itemID)
+	if err != nil {
+		return err
+	}
+	return e.tx.ReplaceQueue(e.session.ID, slices.Delete(queue, index, index+1))
 }
 
 func (c *conversation) active() {
@@ -113,18 +160,41 @@ func (c *conversation) resumeSteers() {
 func (c *conversation) nextSteer(t *turn) *steer {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	interruptible := t.link.agent.capabilities.steering || t.active && len(c.requests) == 0
-	if c.turn != t || t.cancelled || !interruptible {
+	if c.turn != t || t.cancelled {
 		return nil
 	}
-	for _, s := range t.steers {
-		if !s.sent {
-			s.sent = true
-			t.inflight++
-			return s
+	if !c.interruptible(t) {
+		c.withhold(t)
+		return nil
+	}
+	index := slices.IndexFunc(t.steers, func(s *steer) bool { return !s.written })
+	if index < 0 {
+		return nil
+	}
+	s := t.steers[index]
+	if !s.sent {
+		if err := c.record(func(e *editor) error { return e.unqueue(s.item.ID) }); err != nil {
+			slog.Error("a message could not be claimed", "session", c.id, "error", err)
+			return nil
 		}
 	}
-	return nil
+	s.sent, s.written = true, true
+	t.inflight++
+	return s
+}
+
+func (c *conversation) withhold(t *turn) {
+	withheld := t.withheld()
+	if len(withheld) == 0 {
+		return
+	}
+	if err := c.record(func(e *editor) error { return e.requeue(t, items(withheld)...) }); err != nil {
+		slog.Error("a message could not be returned to the queue", "session", c.id, "error", err)
+		return
+	}
+	for _, s := range withheld {
+		s.sent = false
+	}
 }
 
 func (c *conversation) deliverSteers(t *turn) {
@@ -177,11 +247,13 @@ func (c *conversation) steered(t *turn, s *steer, err error, stopReason string) 
 	}
 	if err == nil && stopReason != "" {
 		t.stopReason = stopReason
-	} else if index := slices.Index(t.steers, s); index >= 0 {
+	} else if index := slices.Index(t.steers, s); index < 0 {
+		t.err = cmp.Or(t.err, err)
+	} else if err := c.record(func(e *editor) error { return e.requeue(t, s.item) }); err != nil {
+		t.err = cmp.Or(t.err, err)
+	} else {
 		t.steers = slices.Delete(t.steers, index, index+1)
 		t.steered++
-	} else {
-		t.err = cmp.Or(t.err, err)
 	}
 	c.settle(t)
 }
@@ -211,18 +283,6 @@ func (c *conversation) landSteers(only ...*steer) error {
 func (e *editor) land(turnID string, landed []*steer) error {
 	if len(landed) == 0 {
 		return nil
-	}
-	queue, err := e.tx.Queue(e.session.ID)
-	if err != nil {
-		return err
-	}
-	waiting := slices.DeleteFunc(slices.Clone(queue), func(item store.QueueItem) bool {
-		return slices.ContainsFunc(landed, func(s *steer) bool { return s.item.ID == item.ID })
-	})
-	if len(waiting) < len(queue) {
-		if err := e.tx.ReplaceQueue(e.session.ID, waiting); err != nil {
-			return err
-		}
 	}
 	e.touch()
 	for _, s := range landed {

@@ -191,6 +191,9 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 		if err := e.land(t.id, t.delivering()); err != nil {
 			return err
 		}
+		if err := e.requeue(t, items(t.withheld())...); err != nil {
+			return err
+		}
 		e.session.Status = remaining
 		if err := e.cancelRequests(open); err != nil {
 			return err
@@ -208,6 +211,7 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 	if err != nil {
 		return err
 	}
+	t.steers = nil
 	c.proceed(next)
 	c.vacate()
 	return nil
@@ -235,6 +239,11 @@ func (c *conversation) cancel(ctx context.Context, requestID string, change func
 	}
 	var native store.Session
 	applied, err := c.apply(ctx, requestID, func(e *editor) error {
+		if t := c.turn; t != nil {
+			if err := e.requeue(t, items(t.withheld())...); err != nil {
+				return err
+			}
+		}
 		if err := change(e); err != nil {
 			return err
 		}

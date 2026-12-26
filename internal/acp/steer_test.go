@@ -147,6 +147,109 @@ func TestADeliveredMessageLeavesTheQueueDuringASlowTool(t *testing.T) {
 	f.untilCancelled()
 }
 
+func (f *fixture) queueUpdatesUntil(turns int) (updates []int) {
+	f.t.Helper()
+	for turns > 0 {
+		event := f.next()
+		switch event.Kind {
+		case store.QueueUpdated:
+			var queue struct {
+				Items []store.QueueItem `json:"items"`
+			}
+			decode(f.t, event, &queue)
+			updates = append(updates, len(queue.Items))
+		case store.TurnCompleted, store.TurnFailed:
+			turns--
+		}
+	}
+	return updates
+}
+
+func TestASteeredMessageNeverWaitsInTheQueue(t *testing.T) {
+	for _, profile := range []string{acptest.Claude, acptest.Codex} {
+		f := openSession(t, time.Hour, acptest.ProfileEnv, profile)
+		f.prompt("prompt", "hold steering")
+		f.untilStreamed()
+		if err := f.Enqueue(t.Context(), "queue", f.id, store.TextPrompt("promoted")); err != nil {
+			t.Fatal(err)
+		}
+		snapshot, err := f.Store.Snapshot(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		promoted := snapshot.Queues[f.id][0].ID
+		for _, requestID := range []string{"promote", "again"} {
+			if err := f.Steer(t.Context(), requestID, f.id, promoted, store.Prompt{}); err != nil {
+				t.Errorf("%s: %v", requestID, err)
+			}
+		}
+		if err := f.RemoveQueued(t.Context(), "remove", f.id, promoted); !errors.Is(err, ErrInvalid) || f.queued() != 0 {
+			t.Errorf("a claimed message was removed: %v", err)
+		}
+		f.eventually("sending the message", func() bool { return f.received(steeringMethod) == 1 })
+		f.steer("steer", "direct")
+		if f.queued() != 0 {
+			t.Errorf("%d messages wait", f.queued())
+		}
+		if updates := f.queueUpdatesUntil(1); !slices.Equal(updates, []int{1, 0}) {
+			t.Errorf("%s: the queue went through %v", profile, updates)
+		}
+		transcript, err := f.Transcript(t.Context(), f.id, 0, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if text, err := transcript.Text(); err != nil || text != "User:\nhold steering\n\nAssistant:\nbefore\n\nUser:\npromoted\n\nUser:\ndirect" {
+			t.Errorf("transcript = %q, %v", text, err)
+		}
+	}
+}
+
+func TestARefusedMessageStartsTheNextTurn(t *testing.T) {
+	f := openSession(t, time.Hour, acptest.ProfileEnv, acptest.Codex)
+	f.prompt("prompt", "steerable once idle")
+	f.untilStreamed()
+	if err := f.Enqueue(t.Context(), "queue", f.id, store.TextPrompt("later")); err != nil {
+		t.Fatal(err)
+	}
+	f.steer("steer", "join")
+	if updates := f.queueUpdatesUntil(3); !slices.Equal(updates, []int{1, 2, 1, 0}) {
+		t.Errorf("the queue went through %v", updates)
+	}
+	snapshot, err := f.Transcript(t.Context(), f.id, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := snapshot.Text()
+	if err != nil || !strings.HasSuffix(text, "User:\njoin\n\nAssistant:\necho: join\n\nUser:\nlater\n\nAssistant:\necho: later") {
+		t.Errorf("transcript = %q, %v", text, err)
+	}
+}
+
+func TestAWaitingMessageLeavesTheQueueWhenItIsClaimed(t *testing.T) {
+	f := openSession(t, time.Hour, acptest.ProfileEnv, acptest.Antigravity)
+	f.prompt("prompt", "guarded")
+	var requested struct {
+		PermissionID string `json:"permissionId"`
+	}
+	decode(t, f.until(store.PermissionRequested), &requested)
+	f.steer("steer", "join")
+	if f.queued() != 1 {
+		t.Errorf("%d messages wait", f.queued())
+	}
+	if err := f.Respond(t.Context(), "respond", f.id, requested.PermissionID, "allow"); err != nil {
+		t.Fatal(err)
+	}
+	var order []store.Kind
+	for len(order) == 0 || order[len(order)-1] != store.UserMessage {
+		if event := f.next(); event.Kind == store.QueueUpdated || event.Kind == store.UserMessage {
+			order = append(order, event.Kind)
+		}
+	}
+	if !slices.Equal(order, []store.Kind{store.QueueUpdated, store.QueueUpdated, store.UserMessage}) || f.queued() != 0 {
+		t.Errorf("events = %v with %d waiting", order, f.queued())
+	}
+}
+
 func TestAWaitingMessageCanBeSteeredAgainOrWithdrawn(t *testing.T) {
 	f := openSession(t, time.Hour, acptest.ProfileEnv, acptest.Antigravity)
 	f.prompt("prompt", "guarded")
@@ -199,7 +302,10 @@ func TestStoppingKeepsDeliveredMessages(t *testing.T) {
 	f.untilStreamed()
 	c := f.conversation(f.id)
 	c.mu.Lock()
-	c.turn.steers = []*steer{{item: store.QueueItem{ID: "sent", Prompt: store.TextPrompt("delivered")}, sent: true}}
+	c.turn.steers = []*steer{
+		{item: store.QueueItem{ID: "written", Prompt: store.TextPrompt("delivered")}, sent: true, written: true},
+		{item: store.QueueItem{ID: "claimed", Prompt: store.TextPrompt("withheld")}, sent: true},
+	}
 	c.mu.Unlock()
 	if err := f.Enqueue(t.Context(), "queue", f.id, store.TextPrompt("later")); err != nil {
 		t.Fatal(err)
@@ -207,11 +313,11 @@ func TestStoppingKeepsDeliveredMessages(t *testing.T) {
 	if err := f.Cancel(t.Context(), "cancel", f.id); err != nil {
 		t.Fatal(err)
 	}
-	if said := f.conversationOf(1); !slices.Contains(said, "user: delivered") {
+	if said := f.conversationOf(1); !slices.Contains(said, "user: delivered") || slices.Contains(said, "user: withheld") {
 		t.Errorf("said %q", said)
 	}
 	snapshot, err := f.Store.Snapshot(t.Context())
-	if draft := string(snapshot.Drafts["session:"+f.id]); err != nil || !strings.Contains(draft, "later") || strings.Contains(draft, "delivered") {
+	if draft := string(snapshot.Drafts["session:"+f.id]); err != nil || !strings.Contains(draft, `withheld\n\nlater`) || strings.Contains(draft, "delivered") {
 		t.Errorf("draft = %s, %v", draft, err)
 	}
 }

@@ -186,6 +186,30 @@ func (a *agent) runSlowTool() (stopReason string, err error) {
 	}
 }
 
+func (a *agent) holdSteering() error {
+	if err := a.say("before"); err != nil {
+		return err
+	}
+	var held []Message
+	for len(held) < 2 {
+		m, err := a.read()
+		if err != nil {
+			return err
+		}
+		if m.Method == "_session/steering" {
+			held = append(held, m)
+		} else if err := a.handle(m); err != nil {
+			return err
+		}
+	}
+	for _, m := range held {
+		if err := a.respond(m, object{"outcome": "injected"}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (a *agent) requestForm() error {
 	form := object{
 		"sessionId": a.sessionID, "mode": "form", "message": "Codex needs your input to continue.",

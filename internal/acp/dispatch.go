@@ -17,7 +17,7 @@ type continuation struct {
 	turn    *turn
 	replace bool
 	halt    bool
-	steer   *store.QueueItem
+	steer   *steer
 }
 
 type briefingSource struct {
@@ -92,7 +92,7 @@ func (c *conversation) proceed(next continuation) {
 		c.detach()
 	}
 	if next.steer != nil {
-		c.turn.steers = append(c.turn.steers, &steer{item: *next.steer})
+		c.turn.steers = append(c.turn.steers, next.steer)
 		c.resumeSteers()
 	}
 	if t := next.turn; t != nil {
@@ -276,32 +276,33 @@ func (c *conversation) steer(ctx context.Context, requestID, itemID string, prom
 		}
 		item := store.QueueItem{ID: rand.Text(), Prompt: prompt}
 		if itemID != "" {
+			if c.turn.steerOf(itemID) != nil {
+				return continuation{}, nil
+			}
 			index, err := queuedAt(queue, itemID)
 			if err != nil {
 				return continuation{}, err
 			}
-			if s := c.turn.steerOf(itemID); s != nil && s.sent {
-				return continuation{}, fmt.Errorf("%w: queue item %q is already being delivered", ErrInvalid, itemID)
-			} else if s != nil {
-				return continuation{}, nil
-			}
 			item = queue[index]
 			queue = slices.Delete(queue, index, index+1)
 		}
-		if c.turn == nil {
+		if c.turn == nil || c.turn.accepts(item.Prompt) && c.interruptible(c.turn) {
 			if itemID != "" {
 				if err := e.tx.ReplaceQueue(c.id, queue); err != nil {
 					return continuation{}, err
 				}
 			}
-			return c.dispatch(e, requestID, item.Prompt)
+			if c.turn == nil {
+				return c.dispatch(e, requestID, item.Prompt)
+			}
+			return continuation{steer: &steer{item: item, sent: true}}, nil
 		}
-		position := min(c.turn.steered+len(c.turn.steers), len(queue))
+		position := min(c.turn.steered+len(c.turn.waiting()), len(queue))
 		if err := e.tx.ReplaceQueue(c.id, slices.Insert(queue, position, item)); err != nil {
 			return continuation{}, err
 		}
 		if c.turn.accepts(item.Prompt) {
-			return continuation{steer: &item}, nil
+			return continuation{steer: &steer{item: item}}, nil
 		}
 		return continuation{halt: true}, c.dismissRequests(e)
 	})
