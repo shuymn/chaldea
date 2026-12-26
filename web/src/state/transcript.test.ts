@@ -18,6 +18,7 @@ const activitiesOf = (transcript: Transcript) =>
   turnOf(transcript).segments.filter(
     (segment): segment is ActivitySegment => segment.type === "activity",
   );
+const message = (text: string) => ({ parts: [{ text }] });
 const chunk = (text: string, messageId?: string) => ({
   messageId,
   content: { type: "text", text },
@@ -464,4 +465,31 @@ test("a steered message stays between the answers around it", () => {
     { type: "prompt", prompt: { parts: [{ text: "join" }] } },
     { type: "message", text: "after" },
   ]);
+});
+
+test("a message that arrives between turns is shown where it arrived", () => {
+  const transcript = reduceAll([
+    ...sequence([["acp/user.message", message("queued")]], { turnId: "" }),
+    ...sequence([["acp/turn.started", {}]], { first: 2 }),
+    ...sequence([["acp/agent.message.chunk", chunk("done")]], { first: 3 }),
+    ...sequence([["acp/turn.completed", {}]], { first: 4 }),
+    ...sequence(
+      [
+        ["acp/agent.message.chunk", chunk("afterwards")],
+        ["acp/user.message", message("more")],
+      ],
+      { turnId: "", first: 5 },
+    ),
+  ]);
+  const [queued, started, late] = transcript.order.map((id) => transcript.turns[id]);
+  expect(transcript.order).toHaveLength(3);
+  expect(queued).toMatchObject({ phase: "detached", prompt: message("queued"), segments: [] });
+  expect(started).toMatchObject({ phase: "completed", prompt: null });
+  expect(late).toMatchObject({
+    prompt: null,
+    segments: [
+      { type: "message", text: "afterwards" },
+      { type: "prompt", prompt: message("more") },
+    ],
+  });
 });

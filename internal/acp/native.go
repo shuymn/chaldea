@@ -235,9 +235,6 @@ func (c *conversation) receiveNative(text string, messageIDs ...string) error {
 	if c.seen(messageIDs...) {
 		return nil
 	}
-	if err := c.beginNative(); err != nil {
-		return err
-	}
 	if err := c.commitAll(); err != nil {
 		return err
 	}

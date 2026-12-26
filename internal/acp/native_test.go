@@ -110,3 +110,39 @@ func TestSubagentsEndWithTheirAgent(t *testing.T) {
 		t.Errorf("child = %+v, failed = %+v", child, failed)
 	}
 }
+
+func TestAMessageDoesNotStartASubagent(t *testing.T) {
+	f := openSession(t, time.Hour, acptest.ProfileEnv, acptest.Codex)
+	l := f.conversation(f.id).connected()
+	notify := func(update string) {
+		t.Helper()
+		if err := l.notification("session/update", json.RawMessage(`{"sessionId":"`+l.acpSessionID+`","update":`+update+`}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func(state string) {
+		t.Helper()
+		notify(`{"sessionUpdate":"subagent_update","sessionId":"` + acptest.ChildSession + `","state":{"state":"` + state + `"}}`)
+	}
+	state("idle")
+	notify(`{"sessionUpdate":"session_message","messageId":"m","senderSessionId":"` + l.acpSessionID + `","recipientSessionId":"` + acptest.ChildSession + `","content":[{"type":"text","text":"for later"}]}`)
+	child := f.child()
+	if child.Status != store.StatusIdle || child.Title != "for later" {
+		t.Errorf("child = %+v", child)
+	}
+	state("running")
+	if child := f.child(); child.Status != store.StatusWorking {
+		t.Errorf("status = %s", child.Status)
+	}
+	state("idle")
+	page, err := f.Transcript(t.Context(), child.ID, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := kindsOf(page.Events); !slices.Equal(got, []store.Kind{store.UserMessage, store.TurnStarted, store.TurnCompleted}) || page.Events[0].TurnID != "" {
+		t.Errorf("events = %v", got)
+	}
+	if said, err := page.Text(); err != nil || said != "User:\nfor later" {
+		t.Errorf("text = %q, %v", said, err)
+	}
+}

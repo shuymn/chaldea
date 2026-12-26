@@ -473,7 +473,7 @@ function updateCompaction(turn: Turn, event: EventOf<"acp/compaction.updated">):
 
 function writePrompt(turn: Turn, event: EventOf<"acp/user.message">): Turn {
   const prompt = readPrompt(event.payload);
-  if (!turn.prompt) {
+  if (!turn.prompt && turn.segments.length === 0) {
     return { ...turn, prompt };
   }
   const { createdAt } = event;

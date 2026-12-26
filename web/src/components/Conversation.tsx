@@ -210,6 +210,7 @@ const TurnView = memo(function TurnView({ turnId, place }: { turnId: string; pla
   const hidden =
     turn?.phase === "detached" &&
     !turn.contextReset &&
+    !turn.prompt &&
     turn.artifacts.length === 0 &&
     turn.plans.length === 0 &&
     turn.segments.every(({ type }) => type === "activity");
