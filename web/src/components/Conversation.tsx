@@ -370,8 +370,8 @@ function ChildHeader({ session, origin }: { session: Session; origin?: Conversat
       <div className="subagent-status">
         {readOnly && (
           <>
-            <AgentSummary session={session} />
             <ContextRing usage={config.usage} />
+            <AgentSummary session={session} />
             <span className="subagent-state">{statusLabel(session)}</span>
           </>
         )}

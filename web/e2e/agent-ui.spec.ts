@@ -123,6 +123,9 @@ test("watches and stops a subagent that its parent runs", async ({
   await expect(header).toContainText("Swift 1Medium");
   await expect(header.getByRole("img", { name: "Context 25%" })).toBeVisible();
   expect((await box(header)).height).toBe(36);
+  const status = header.locator(".subagent-status > *");
+  await expect(status.nth(0)).toHaveAccessibleName("Context 25%");
+  await expect(status.nth(1)).toHaveText("Swift 1Medium");
   await expect(subagents.locator(".composer")).toHaveCount(0);
   await expect(subagents.getByRole("textbox")).toHaveCount(0);
   const approval = subagents.getByRole("region", { name: "Approval request" });
