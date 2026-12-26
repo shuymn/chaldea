@@ -187,6 +187,8 @@ function Settings() {
         <div className="settings-search">
           <Search size={14} aria-hidden />
           <input
+            autoComplete="off"
+            data-1p-ignore
             type="search"
             className="search-input"
             placeholder="Search settings"

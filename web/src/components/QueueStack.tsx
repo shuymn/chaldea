@@ -57,6 +57,8 @@ function QueueEditor({ item, onClose }: { item: QueueItem; onClose: () => void }
           <QuoteSummary key={index} quote={part.quote} />
         ) : (
           <input
+            autoComplete="off"
+            data-1p-ignore
             // oxlint-disable-next-line react/no-array-index-key -- Parts keep their places while they are edited.
             key={index}
             className="queue-input"

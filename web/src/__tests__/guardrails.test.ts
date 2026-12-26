@@ -29,7 +29,7 @@ describe("repository", () => {
     expect(violationsByFile(files, cssViolations)).toEqual([]);
   });
 
-  test("scripts avoid browser storage, forbidden packages, and off-scale icons", () => {
+  test("scripts avoid browser storage, forbidden packages, off-scale icons, and autofill", () => {
     const files = sources("src/**/*.{ts,tsx}");
     expect(files).not.toHaveLength(0);
     expect(violationsByFile(files, scriptViolations)).toEqual([]);
@@ -177,6 +177,9 @@ describe("rules", () => {
     'import { Check as Done } from "lucide-react"; <Done onClick={() => run()} size="20" />;',
     'import * as Icons from "lucide-react"; <Icons.Check size={24} />;',
     'import { Check } from "lucide-react"; <Check size={wide ? 18 : 16} />;',
+    '<input className="name" autoComplete="off" />;',
+    "<textarea data-1p-ignore rows={1} />;",
+    '<Combobox.Input onKeyDown={() => submit("autoComplete")} data-1p-ignore />;',
   ])("rejects script %s", (text) => {
     expect(scriptViolations({ path: "src/example.tsx", text })).toHaveLength(1);
   });
@@ -184,6 +187,7 @@ describe("rules", () => {
   test.each([
     'import { Check, X } from "lucide-react"; <><Check size={12} /><X size={16} /></>;',
     'import { Check } from "lucide-react"; <><Check /><Avatar size={40} /></>;',
+    '<input onChange={() => {}} autoComplete="off" data-1p-ignore />;',
   ])("accepts script %s", (text) => {
     expect(scriptViolations({ path: "src/example.tsx", text })).toEqual([]);
   });

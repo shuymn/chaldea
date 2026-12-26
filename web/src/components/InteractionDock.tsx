@@ -139,9 +139,10 @@ function QuestionField({ question, answers, headed, onChange }: QuestionFieldPro
       )}
       {allowCustom && (
         <input
+          autoComplete="off"
+          data-1p-ignore
           className="question-custom"
           type={secret ? "password" : "text"}
-          autoComplete="off"
           aria-label="Custom answer"
           placeholder={options.length > 0 ? "Or type your own answer…" : "Type an answer…"}
           value={customText}

@@ -237,6 +237,7 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
       <div className="composer" data-variant={props.variant}>
         <div className="composer-input">
           <Composer.Prompt
+            data-1p-ignore
             aria-label="Message"
             data-pane-input={autoFocus || undefined}
             placeholder={props.placeholder}

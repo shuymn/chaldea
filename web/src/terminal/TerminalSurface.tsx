@@ -305,12 +305,13 @@ function TerminalScreen({ session, label, visible, focused }: ScreenProps) {
         </div>
         {frame.cursor && exitCode === null && <CursorView cursor={frame.cursor} />}
         <textarea
+          autoComplete="off"
+          data-1p-ignore
           ref={input}
           className="terminal-input"
           data-pane-input={focused || undefined}
           aria-label="Terminal input"
           autoCapitalize="off"
-          autoComplete="off"
           autoCorrect="off"
           spellCheck={false}
           rows={1}

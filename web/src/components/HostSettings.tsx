@@ -44,6 +44,8 @@ function Field(props: {
     <label className="settings-field">
       <span className="settings-field-label">{props.label}</span>
       <input
+        autoComplete="off"
+        data-1p-ignore
         className="settings-field-input"
         data-code={props.code || undefined}
         placeholder={props.placeholder}
@@ -91,7 +93,7 @@ export function AddHost({ onAdded }: { onAdded: (id: string) => void }) {
         </button>
       }
     >
-      <form className="settings-form" onSubmit={(event) => void add(event)}>
+      <form autoComplete="off" className="settings-form" onSubmit={(event) => void add(event)}>
         <Field
           label="Name"
           placeholder="build-server"

@@ -93,6 +93,8 @@ function RenameField(props: { title: string; onDone: (title: string | null) => v
   });
   return (
     <input
+      autoComplete="off"
+      data-1p-ignore
       ref={input}
       className="row-rename"
       aria-label="Session title"
