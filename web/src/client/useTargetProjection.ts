@@ -1,8 +1,8 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 
 import { hasProjection, type Selections } from "../state/agent-config";
 import type { TargetInfo } from "../state/protocol";
-import { targetInfo, targetKey } from "../state/reducer";
+import { enabledTargets, targetInfo, targetKey } from "../state/reducer";
 import { useDaemon, useDaemonState } from "./context";
 import { useQueryStatus } from "./useQuery";
 
@@ -12,6 +12,11 @@ export type TargetProjection = {
   loading: boolean;
 };
 
+export function useEnabledTargets(host: string): readonly string[] {
+  const targetCatalog = useDaemonState((state) => state.targetCatalog);
+  return useMemo(() => enabledTargets({ targetCatalog }, host), [targetCatalog, host]);
+}
+
 export function useTargetProjection(
   host: string,
   target: string,
@@ -19,7 +24,7 @@ export function useTargetProjection(
 ): TargetProjection {
   const daemon = useDaemon();
   const connected = useDaemonState((state) => state.connection === "open");
-  const offered = useDaemonState((state) => state.targets.some(({ id }) => id === target));
+  const offered = useEnabledTargets(host).includes(target);
   const baseline = useDaemonState((state) => targetInfo(state, host, target));
   const probing = useDaemonState((state) => state.probing.includes(targetKey(host, target)));
   const missing = connected && offered && !hasProjection(baseline);

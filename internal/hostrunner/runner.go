@@ -104,6 +104,8 @@ func New(options Options) *Runner {
 	return r
 }
 
+func (r *Runner) DefaultScratchDir() string { return filepath.Join(r.DataDir, "scratch") }
+
 func (r *Runner) ScratchDir(ctx context.Context) (string, error) {
 	host, err := r.host(ctx, store.LocalHost.ID)
 	return local{runner: r, host: host}.scratchDir(), err

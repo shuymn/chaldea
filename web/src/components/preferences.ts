@@ -1,5 +1,6 @@
 import { useDaemonState } from "../client/context";
-import { noSelections, withPermission, type Selections } from "../state/agent-config";
+import { useEnabledTargets } from "../client/useTargetProjection";
+import { firstEnabled, hostAgent, withPermission, type AgentChoice } from "../state/agent-config";
 import { targetInfo } from "../state/reducer";
 import { defaultFilter, type SessionFilter } from "../state/sessions";
 
@@ -11,9 +12,10 @@ export const defaultModePreference = "defaultMode";
 export const defaultHostPreference = "defaultHost";
 export const enterWhileRunningPreference = "enterWhileRunning";
 export const lastAgentPreference = "newSessionAgent";
+export const lastAgentsPreference = "newSessionAgents";
 
 export type Shelves = { working: boolean; settled: boolean };
-export type AgentChoice = { target: string; selections: Selections };
+export type AgentChoices = Readonly<Record<string, AgentChoice>>;
 export type EnterWhileRunning = "steer" | "queue";
 
 const closedShelves: Shelves = { working: false, settled: false };
@@ -46,13 +48,16 @@ export function useDefaultHost(): string {
 }
 
 export function useDefaultAgent(host: string): AgentChoice {
-  const targets = useDaemonState((state) => state.targets);
+  const enabled = useEnabledTargets(host);
+  const settings = useDaemonState((state) => state.hosts.find(({ id }) => id === host));
+  const own = settings && hostAgent(settings);
   const preferred = usePreference<AgentChoice>(defaultAgentPreference);
-  const last = usePreference<AgentChoice>(lastAgentPreference);
+  const last = usePreference<AgentChoices>(lastAgentsPreference)?.[host];
+  const lastAnywhere = usePreference<AgentChoice>(lastAgentPreference);
   const mode = usePreference<string>(defaultModePreference);
-  const { target, selections } = [preferred, last].find((choice) =>
-    targets.some(({ id }) => id === choice?.target),
-  ) ?? { target: targets[0]?.id ?? "", selections: noSelections };
-  const projection = useDaemonState((state) => targetInfo(state, host, target));
-  return { target, selections: withPermission(projection, selections, mode) };
+  const choice = firstEnabled(enabled, [own, preferred, last, lastAnywhere]);
+  const projection = useDaemonState((state) => targetInfo(state, host, choice.target));
+  return choice === own
+    ? choice
+    : { ...choice, selections: withPermission(projection, choice.selections, mode) };
 }

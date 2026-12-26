@@ -58,7 +58,7 @@ func isLinkedCheckout(path string) bool {
 func (l local) scratchDir() string {
 	directory := l.host.ScratchDir
 	if directory == "" {
-		return filepath.Join(l.runner.DataDir, "scratch")
+		return l.runner.DefaultScratchDir()
 	}
 	if home, err := os.UserHomeDir(); err == nil && !filepath.IsAbs(directory) {
 		return filepath.Join(home, directory)

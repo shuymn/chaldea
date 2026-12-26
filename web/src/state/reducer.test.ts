@@ -76,6 +76,7 @@ function bootstrap(changes: Partial<BootstrapFrame> = {}): BootstrapFrame {
     terminals: [],
     queues: {},
     scratchDir: "/data/scratch",
+    defaultScratchDir: "/data/scratch",
     ...changes,
   };
 }
@@ -480,4 +481,27 @@ test("targets are offered on the hosts that enable them", () => {
   const state = applyBootstrap(initialState, bootstrap({ targetCatalog }), saved);
   expect(enabledTargets(state, "")).toEqual(["everywhere", "here"]);
   expect(enabledTargets(state, "devbox")).toEqual(["everywhere", "there"]);
+});
+
+const hostUpdated = (seq: number, changes: Partial<Host>): DaemonEvent => ({
+  seq,
+  sessionId: "",
+  turnId: "",
+  kind: "host/updated",
+  inHandoff: false,
+  payload: { ...host("", ""), ...changes },
+  createdAt: "2026-01-01T00:00:00Z",
+});
+
+test("the scratch directory follows the local host", () => {
+  const state = { ...initialState, scratchDir: "/old", defaultScratchDir: "/data/scratch" };
+  const moved = applyEvent(state, hostUpdated(1, { scratchDir: "/srv/work" }), saved);
+  expect(moved.scratchDir).toBe("/srv/work");
+  const remote = applyEvent(
+    moved,
+    hostUpdated(2, { local: false, id: "devbox", scratchDir: "/x" }),
+    none,
+  );
+  expect(remote.scratchDir).toBe("/srv/work");
+  expect(applyEvent(remote, hostUpdated(3, {}), saved).scratchDir).toBe("/data/scratch");
 });

@@ -5,6 +5,8 @@ import { useState, type ReactNode } from "react";
 import { useDaemon, useDaemonState } from "../client/context";
 import { openSession, parseRoute } from "../client/route";
 import { useQuery } from "../client/useQuery";
+import { useEnabledTargets } from "../client/useTargetProjection";
+import { firstEnabled } from "../state/agent-config";
 import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
 import type { Repository } from "../state/protocol";
 import { baseName } from "../state/sessions";
@@ -12,10 +14,11 @@ import { AgentConfig } from "./AgentConfig";
 import { ComposerSurface } from "./ComposerSurface";
 import { GhostSelect } from "./GhostSelect";
 import {
-  lastAgentPreference,
+  lastAgentsPreference,
   useDefaultAgent,
   useDefaultHost,
-  type AgentChoice,
+  usePreference,
+  type AgentChoices,
 } from "./preferences";
 import { RepositoryPicker, repositoryNames } from "./RepositoryPicker";
 import { ScrollPane } from "./ScrollPane";
@@ -28,13 +31,13 @@ type Draft = {
   worktree: string;
   newWorktree: boolean;
   additionalDirectories: string[];
-  agent: AgentChoice | null;
+  agents: AgentChoices;
 };
 
 const draftKey = "draft:new";
 const noWorktree = { worktree: "", newWorktree: false };
 const noProject = { ...noWorktree, repository: "", additionalDirectories: [] };
-const emptyDraft: Draft = { ...noProject, message: [], host: null, agent: null };
+const emptyDraft: Draft = { ...noProject, message: [], host: null, agents: {} };
 const noRepositories: Repository[] = [];
 
 function ProjectChip(props: {
@@ -182,7 +185,6 @@ function ScopeBar(props: {
 export function NewSession({ focused }: { focused: boolean }) {
   const daemon = useDaemon();
   const stored = useDaemonState((state) => state.drafts[draftKey]) as Partial<Draft> | undefined;
-  const targets = useDaemonState((state) => state.targets);
   const hosts = useDaemonState((state) => state.hosts);
   const defaultHost = useDefaultHost();
   const [submitting, setSubmitting] = useState(false);
@@ -195,8 +197,8 @@ export function NewSession({ focused }: { focused: boolean }) {
   const draft = restored.repository === "" ? { ...restored, ...noProject } : restored;
   const host = hosts.find(({ id }) => id === draft.host)?.id ?? defaultHost;
   const defaultAgent = useDefaultAgent(host);
-  const chosen = targets.some(({ id }) => id === draft.agent?.target) ? draft.agent : null;
-  const agent = chosen ?? defaultAgent;
+  const agent = firstEnabled(useEnabledTargets(host), [draft.agents[host], defaultAgent]);
+  const lastAgents = usePreference<AgentChoices>(lastAgentsPreference);
 
   const change = (changes: Partial<Draft>) => daemon.saveDraft(draftKey, { ...draft, ...changes });
 
@@ -218,7 +220,7 @@ export function NewSession({ focused }: { focused: boolean }) {
         configOptions: agent.selections.configOptions,
         modeId: agent.selections.modeId,
       });
-      daemon.savePreference(lastAgentPreference, agent);
+      daemon.savePreference(lastAgentsPreference, { ...lastAgents, [host]: agent });
       daemon.saveDraft(draftKey, null);
       if (parseRoute(window.location.hash) === null) {
         openSession(session.id);
@@ -250,7 +252,12 @@ export function NewSession({ focused }: { focused: boolean }) {
           controls={
             <AgentConfig
               side="bottom"
-              scope={{ kind: "draft", host, ...agent, onChange: (next) => change({ agent: next }) }}
+              scope={{
+                kind: "draft",
+                host,
+                ...agent,
+                onChange: (next) => change({ agents: { ...draft.agents, [host]: next } }),
+              }}
             />
           }
         />

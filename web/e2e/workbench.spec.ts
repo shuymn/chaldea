@@ -469,90 +469,177 @@ test("renders a registered document beside the conversation", async ({
   await expect(document).toContainText("First and last only.");
 });
 
-test("configures defaults and hosts in the settings tab", async ({
-  isolatedDaemon: daemon,
-  page,
-}) => {
-  const problems = await observeProblems(page);
-  await page.goto(daemon.url);
-  await expect(page.locator(".host-chip")).toHaveCount(0);
-  await page.getByRole("button", { name: "Settings" }).click();
-  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-  const rail = page.getByRole("navigation", { name: "Settings categories" });
-  expect((await box(rail)).width).toBe(212);
-  await expect(rail).toHaveCSS("border-right", "1px solid rgb(70, 70, 70)");
-  for (const item of await page.locator(".settings-item").all()) {
-    expect((await box(item)).height).toBe(40);
-    await expect(item).toHaveCSS("border-radius", "0px");
-    await expect(item).toHaveCSS("border-top-width", "0px");
-    await expect(item).toHaveCSS("border-bottom", "1px solid rgb(70, 70, 70)");
-  }
-  await expect(page.getByRole("region", { name: "Shortcuts" })).toContainText("New terminal⌘J");
-  await capture(page, "settings-all.png");
+test.describe("settings", () => {
+  test.use({
+    targets: {
+      "claude-fixture": { hosts: ["local"] },
+      "custom-agent": {},
+      "ssh-agent": { hosts: ["build-server"] },
+    },
+  });
 
-  const discovery = page.getByRole("textbox", { name: "Repository discovery" });
-  await expect(discovery).toHaveValue(/^printf "%s\\+n" /);
-  await discovery.fill("");
-  await discovery.press("Enter");
-  await expect(discovery).toHaveValue("ghq list --full-path");
-  const worktree = page.getByRole("textbox", { name: "Worktree command" });
-  await worktree.fill("example list");
-  await worktree.press("Enter");
-  await expect(page.getByRole("status")).toContainText("{branch}");
-  await expect(worktree).toHaveValue(/\{branch\} \{path\}$/);
+  test("configures each host on its own page", async ({ isolatedDaemon: daemon, page }) => {
+    const problems = await observeProblems(page);
+    await page.goto(daemon.url);
+    await expect(page.locator(".host-chip")).toHaveCount(0);
+    await page.getByRole("button", { name: "Settings" }).click();
+    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+    const rail = page.getByRole("navigation", { name: "Settings categories" });
+    const open = (name: string) => rail.getByRole("button", { name }).click();
+    const section = (name: string) => page.getByRole("region", { name });
+    const configuration = page.getByRole("button", { name: "Agent configuration" });
+    expect((await box(rail)).width).toBe(212);
+    await expect(rail).toHaveCSS("border-right", "1px solid rgb(70, 70, 70)");
+    await expect(rail.getByRole("group", { name: "Workspace" }).getByRole("button")).toHaveText([
+      "General",
+      "Shortcuts",
+    ]);
+    await expect(rail.locator(".settings-category").last()).toHaveText("LocalDefault");
+    await expect(page.locator(".settings-label")).toHaveText([
+      "Enter while running",
+      "Default host",
+    ]);
+    await page.getByRole("button", { name: "Enter while running" }).click();
+    await page.getByRole("menuitemradio", { name: "Queue follow-up" }).click();
+    await page.getByRole("button", { name: "Pair mobile" }).click();
+    await expect(page.getByRole("dialog", { name: "Pair mobile" })).toContainText("Not configured");
+    await page.keyboard.press("Escape");
+    await capture(page, "settings-general.png");
 
-  await page.getByRole("button", { name: "Agent configuration" }).click();
-  await page.getByRole("radio", { name: "custom-agent" }).click();
-  await page.getByRole("radio", { name: "Deep 2" }).click();
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Default permission" }).click();
-  await page.getByRole("menuitemradio", { name: "Auto-accept edits" }).click();
-  await expect(page.getByRole("button", { name: "Default permission" })).toHaveText(
-    "Auto-accept edits",
-  );
-  await page.getByRole("button", { name: "Enter while running" }).click();
-  await page.getByRole("menuitemradio", { name: "Queue follow-up" }).click();
+    await open("Shortcuts");
+    await expect(page.locator(".settings-row")).toHaveText([
+      "New terminal⌘J",
+      "Toggle sidebar⌘B",
+      "Settings⌘,",
+      "Close tab⌘W",
+    ]);
 
-  await page.getByRole("searchbox", { name: "Search settings" }).fill("shortcut nothing");
-  await expect(page.getByText("No matching settings")).toBeVisible();
-  await page.getByRole("searchbox", { name: "Search settings" }).fill("");
-  await rail.getByRole("button", { name: "Hosts" }).click();
-  await expect(page.locator(".settings-section")).toHaveCount(1);
-  await page.getByRole("button", { name: "Pair mobile" }).click();
-  await expect(page.getByRole("dialog", { name: "Pair mobile" })).toContainText("Not configured");
-  await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Add" }).click();
-  const form = page.getByRole("dialog", { name: "Add host" });
-  await form.getByRole("textbox", { name: "Name" }).fill("Build server");
-  await form.getByRole("textbox", { name: "SSH address" }).fill("builder@host.invalid");
-  await form.getByRole("button", { name: "Add host" }).click();
-  await expect(form).toHaveCount(0);
-  await expect(page.locator(".settings-host")).toHaveText("Build serverbuilder@host.invalid");
-  await capture(page, "settings-hosts.png");
+    await open("Local");
+    await expect(page.locator(".settings-title")).toHaveText([
+      "Local — Connection",
+      "Defaults on Local",
+      "Workspace & Git on Local",
+      "Providers on Local",
+    ]);
+    for (const item of await page.locator(".settings-item").all()) {
+      expect((await box(item)).height).toBe(40);
+      await expect(item).toHaveCSS("border-radius", "0px");
+      await expect(item).toHaveCSS("border-top-width", "0px");
+      await expect(item).toHaveCSS("border-bottom", "1px solid rgb(70, 70, 70)");
+    }
+    await expect(section("Local — Connection")).toContainText("This Mac");
+    await expect(section("Providers on Local").locator(".settings-label")).toHaveText([
+      "claude-fixture",
+      "custom-agent",
+    ]);
 
-  await page.locator(".new-session").click();
-  const chip = page.getByRole("button", { name: "Host" });
-  await expect(chip).toHaveText("Local");
-  expect((await box(chip)).height).toBe(24);
-  await expect(page.getByRole("button", { name: "Agent configuration" })).toHaveText(
-    "Deep 2Medium",
-  );
-  await page.getByRole("button", { name: "Agent configuration" }).click();
-  await expect(page.getByRole("button", { name: "Permission" })).toHaveText("Auto-accept edits");
-  await page.keyboard.press("Escape");
-  await chip.click();
-  await expect(page.getByRole("menuitemradio")).toHaveText(["Local", "Build server"]);
-  await capture(page, "new-session-hosts.png");
-  await page.keyboard.press("Escape");
+    const discovery = page.getByRole("textbox", { name: "Repository discovery" });
+    await expect(discovery).toHaveValue(/^printf "%s\\+n" /);
+    await discovery.fill("printf '%s\\n' /workspace/local-only");
+    await discovery.press("Enter");
+    await expect(discovery).toHaveValue(/local-only$/);
+    const worktree = page.getByRole("textbox", { name: "Worktree command" });
+    await worktree.fill("example list");
+    await worktree.press("Enter");
+    await expect(page.getByRole("status")).toContainText("{branch}");
+    await expect(worktree).toHaveValue(/\{branch\} \{path\}$/);
+    const scratch = page.getByRole("textbox", { name: "Scratch directory" });
+    await expect(scratch).toHaveValue(/\/data\/scratch$/);
+    const original = await scratch.inputValue();
+    await scratch.fill(`${original}-moved`);
+    await scratch.press("Enter");
+    await expect(scratch).toHaveValue(`${original}-moved`);
+    await scratch.fill("");
+    await scratch.press("Enter");
+    await expect(scratch).toHaveValue(original);
 
-  await page.keyboard.press("Meta+,");
-  await page.locator(".settings-host").click();
-  await page.getByRole("button", { name: "Remove" }).click();
-  await expect(page.locator(".settings-host")).toHaveCount(0);
-  await page.getByRole("button", { name: "Close Settings" }).click();
-  await expect(chip).toHaveCount(0);
-  await expect(prompt(page)).toBeVisible();
-  expect(problems.filter((problem) => !problem.includes("400"))).toEqual([]);
+    await configuration.click();
+    await expect(page.getByRole("radiogroup", { name: "Provider" }).getByRole("radio")).toHaveText([
+      "claude-fixture",
+      "custom-agent",
+    ]);
+    await page.getByRole("radio", { name: "custom-agent" }).click();
+    await page.getByRole("radio", { name: "Deep 2" }).click();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Default permission" }).click();
+    await page.getByRole("menuitemradio", { name: "Auto-accept edits" }).click();
+    await expect(page.getByRole("button", { name: "Default permission" })).toHaveText(
+      "Auto-accept edits",
+    );
+    await expect(configuration).toHaveText("Deep 2Medium");
+    await capture(page, "settings-local.png");
+
+    await rail.getByRole("button", { name: "Add host" }).click();
+    const form = page.getByRole("dialog", { name: "Add host" });
+    await form.getByRole("textbox", { name: "Name" }).fill("Build server");
+    await form.getByRole("textbox", { name: "SSH address" }).fill("builder@host.invalid");
+    await form.getByRole("button", { name: "Add host" }).click();
+    await expect(form).toHaveCount(0);
+    await expect(rail.getByRole("button", { name: "Build server" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    await expect(page.getByRole("textbox", { name: "SSH address" })).toHaveValue(
+      "builder@host.invalid",
+    );
+    await expect(scratch).toHaveValue(".chaldea/scratch");
+    await expect(discovery).not.toHaveValue(/local-only/);
+    await expect(section("Providers on Build server").locator(".settings-label")).toHaveText([
+      "custom-agent",
+      "ssh-agent",
+    ]);
+    await configuration.click();
+    await page.getByRole("radio", { name: "ssh-agent" }).click();
+    await page.keyboard.press("Escape");
+    await expect(configuration).toHaveText("ssh-agent");
+    await capture(page, "settings-remote.png");
+
+    const search = page.getByRole("searchbox", { name: "Search settings" });
+    await search.fill("shortcut nothing");
+    await expect(page.getByText("No matching settings")).toBeVisible();
+    await search.fill("worktree");
+    await expect(page.locator(".settings-title")).toHaveText([
+      "Workspace & Git on Local",
+      "Workspace & Git on Build server",
+    ]);
+    await search.press("Escape");
+
+    await page.locator(".new-session").click();
+    const chip = page.getByRole("button", { name: "Host" });
+    await expect(chip).toHaveText("Local");
+    expect((await box(chip)).height).toBe(24);
+    await expect(configuration).toHaveText("Deep 2Medium");
+    await configuration.click();
+    await expect(page.getByRole("button", { name: "Permission" })).toHaveText("Auto-accept edits");
+    await page.keyboard.press("Escape");
+    await chip.click();
+    await expect(page.getByRole("menuitemradio")).toHaveText(["Local", "Build server"]);
+    await capture(page, "new-session-hosts.png");
+    await page.getByRole("menuitemradio", { name: "Build server" }).click();
+    await expect(configuration).toHaveText("ssh-agent");
+    await configuration.click();
+    await expect(page.getByRole("radiogroup", { name: "Provider" }).getByRole("radio")).toHaveText([
+      "custom-agent",
+      "ssh-agent",
+    ]);
+    await page.keyboard.press("Escape");
+    await chip.click();
+    await page.getByRole("menuitemradio", { name: "Local" }).click();
+    await expect(configuration).toHaveText("Deep 2Medium");
+
+    await page.keyboard.press("Meta+,");
+    await open("Build server");
+    await page.getByRole("button", { name: "Remove host" }).click();
+    await expect(rail.getByRole("button", { name: "Build server" })).toHaveCount(0);
+    await expect(rail.getByRole("button", { name: "General" })).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+    await page.getByRole("button", { name: "Close Settings" }).click();
+    await expect(chip).toHaveCount(0);
+    await expect(prompt(page)).toBeVisible();
+    expect(problems.filter((problem) => !problem.includes("400"))).toEqual([]);
+  });
 });
 
 test("captures the split workbench", async ({ isolatedDaemon: daemon, page }) => {

@@ -41,6 +41,7 @@ export type State = {
   queues: Readonly<Record<string, readonly QueueItem[]>>;
   artifacts: Readonly<Record<string, Artifact>>;
   scratchDir: string;
+  defaultScratchDir: string;
   notice: string | null;
 };
 
@@ -67,6 +68,7 @@ export const initialState: State = {
   queues: {},
   artifacts: {},
   scratchDir: "",
+  defaultScratchDir: "",
   notice: null,
 };
 
@@ -164,6 +166,7 @@ export function applyBootstrap(state: State, frame: BootstrapFrame, unsaved: Uns
     terminals: Object.fromEntries(frame.terminals.map((terminal) => [terminal.id, terminal])),
     queues: frame.queues,
     scratchDir: frame.scratchDir,
+    defaultScratchDir: frame.defaultScratchDir,
   };
 }
 
@@ -225,8 +228,14 @@ function applyMetadata(state: State, event: DaemonEvent, unsaved: Unsaved): Stat
     }
     case "target/updated":
       return applyTarget(state, event.payload);
-    case "host/updated":
-      return { ...state, hosts: withHost(state.hosts, event.payload) };
+    case "host/updated": {
+      const { local, scratchDir } = event.payload;
+      return {
+        ...state,
+        hosts: withHost(state.hosts, event.payload),
+        scratchDir: local ? scratchDir || state.defaultScratchDir : state.scratchDir,
+      };
+    }
     case "host/removed": {
       const { id } = event.payload;
       return {

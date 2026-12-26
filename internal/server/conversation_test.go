@@ -101,7 +101,7 @@ func startDaemon(t *testing.T, options daemonOptions) *daemon {
 		Commands: d.dispatcher,
 		Queries:  d.dispatcher,
 		PTY:      TerminalStream{Terminals: terminals},
-		Events:   &Stream{Hub: d.hub, Store: st, Manager: manager, Terminals: terminals, ScratchDir: runner.ScratchDir, heartbeat: 20 * time.Millisecond},
+		Events:   &Stream{Hub: d.hub, Store: st, Manager: manager, Terminals: terminals, ScratchDir: runner.ScratchDir, DefaultScratchDir: runner.DefaultScratchDir(), heartbeat: 20 * time.Millisecond},
 	}))
 	d.url = httpServer.URL
 	stopped := false

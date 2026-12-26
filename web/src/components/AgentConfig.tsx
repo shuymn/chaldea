@@ -2,8 +2,8 @@ import { Popover } from "@base-ui/react/popover";
 import { Check, ChevronRight } from "lucide-react";
 import { useEffect, type ReactNode } from "react";
 
-import { useDaemon, useDaemonState } from "../client/context";
-import { useTargetProjection } from "../client/useTargetProjection";
+import { useDaemon } from "../client/context";
+import { useEnabledTargets, useTargetProjection } from "../client/useTargetProjection";
 import {
   agentColumns,
   appliesSelections,
@@ -13,6 +13,7 @@ import {
   offeredSelections,
   select,
   sessionSelections,
+  type AgentChoice,
   type Column,
   type Selections,
   type Setting,
@@ -30,7 +31,7 @@ export type AgentConfigScope =
       host: string;
       target: string;
       selections: Selections;
-      onChange: (next: { target: string; selections: Selections }) => void;
+      onChange: (next: AgentChoice) => void;
     }
   | { kind: "session"; session: Session };
 
@@ -56,9 +57,9 @@ function pruned(before: Selections, after: Selections): boolean {
 
 function useConfiguration(scope: AgentConfigScope): Configuration {
   const daemon = useDaemon();
-  const targets = useDaemonState((state) => state.targets);
   const config = scope.kind === "session" ? scope.session.config : null;
   const { host, target } = scope.kind === "session" ? scope.session : scope;
+  const targets = useEnabledTargets(host);
   const requested =
     scope.kind === "session" ? sessionSelections(scope.session.config) : scope.selections;
   const applied = config !== null && hasProjection(config) && appliesSelections(config);
@@ -86,7 +87,7 @@ function useConfiguration(scope: AgentConfigScope): Configuration {
     return {
       target,
       probe,
-      targets: [...new Set([...targets.map(({ id }) => id), target])],
+      targets: [...new Set([...targets, target])],
       projection:
         settled && projection
           ? { ...projection, modes: session.config.modes ?? projection.modes }
@@ -115,7 +116,7 @@ function useConfiguration(scope: AgentConfigScope): Configuration {
   return {
     target,
     probe,
-    targets: targets.map(({ id }) => id),
+    targets,
     projection,
     selections: offered,
     loading,
@@ -208,22 +209,23 @@ function PermissionSelect({ column, onSelect }: { column: Column; onSelect: OnSe
 
 type DefaultPermissionProps = {
   host: string;
-  target: string;
-  value: string;
-  onChange: (value: string) => void;
+  agent: AgentChoice;
+  onChange: (agent: AgentChoice) => void;
 };
 
-export function DefaultPermission({ host, target, value, onChange }: DefaultPermissionProps) {
-  const { projection } = useTargetProjection(host, target, noSelections.configOptions);
-  const permission = projection && agentColumns(projection, noSelections).permission;
-  const choices = permission?.choices ?? [];
-  const offered = choices.some((choice) => choice.value === value);
+export function DefaultPermission({ host, agent, onChange }: DefaultPermissionProps) {
+  const { target, selections } = agent;
+  const { projection } = useTargetProjection(host, target, selections.configOptions);
+  const permission = projection && agentColumns(projection, selections).permission;
   return (
     <GhostSelect
       label="Default permission"
-      choices={choices}
-      value={offered ? value : (permission?.current ?? "")}
-      onChange={onChange}
+      choices={permission?.choices ?? []}
+      value={permission?.current ?? ""}
+      onChange={(value) =>
+        permission &&
+        onChange({ target, selections: select(selections, permission.setting, value) })
+      }
     />
   );
 }

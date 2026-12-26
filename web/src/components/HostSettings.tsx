@@ -1,16 +1,12 @@
 import { Popover } from "@base-ui/react/popover";
-import { ChevronRight, Laptop, Plus, QrCode, Server } from "lucide-react";
+import { Plus, QrCode } from "lucide-react";
 import { useState, type FormEvent, type ReactElement, type ReactNode } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { useQuery } from "../client/useQuery";
 import { useImeGuard } from "../input/useImeGuard";
 import { unusedHostId } from "../state/hosts";
-import type { Host } from "../state/protocol";
-
-type HostFields = Pick<Host, "name" | "address" | "scratchDir">;
-
-const emptyFields: HostFields = { name: "", address: "", scratchDir: "" };
+const emptyFields = { name: "", address: "" };
 const everything = {};
 
 function SettingsPopover(props: {
@@ -63,120 +59,55 @@ function Field(props: {
   );
 }
 
-function HostForm({ host, onDone }: { host?: Host; onDone: () => void }) {
+export function AddHost({ onAdded }: { onAdded: (id: string) => void }) {
   const daemon = useDaemon();
   const hosts = useDaemonState((state) => state.hosts);
-  const [fields, setFields] = useState<HostFields>(host ?? emptyFields);
-  const change = (changes: Partial<HostFields>) => setFields({ ...fields, ...changes });
-  const apply = async (type: "host.save" | "host.remove", payload: unknown) => {
-    if (await daemon.attempt(type, payload)) {
-      onDone();
+  const [open, setOpen] = useState(false);
+  const [fields, setFields] = useState(emptyFields);
+  const add = async (event: FormEvent) => {
+    event.preventDefault();
+    const id = unusedHostId(fields.name, hosts);
+    const host = { id, name: fields.name.trim(), address: fields.address.trim() };
+    if (await daemon.attempt("host.save", host)) {
+      setOpen(false);
+      setFields(emptyFields);
+      onAdded(id);
     }
   };
-  const save = (event: FormEvent) => {
-    event.preventDefault();
-    void apply("host.save", {
-      id: host?.id ?? unusedHostId(fields.name, hosts),
-      name: fields.name.trim(),
-      address: fields.address.trim(),
-      scratchDir: fields.scratchDir.trim(),
-    });
-  };
-  return (
-    <form className="settings-form" onSubmit={save}>
-      <Field
-        label="Name"
-        placeholder="build-server"
-        required
-        value={fields.name}
-        onChange={(name) => change({ name })}
-      />
-      <Field
-        label="SSH address"
-        placeholder="user@example.com"
-        code
-        required
-        value={fields.address}
-        onChange={(address) => change({ address })}
-      />
-      <Field
-        label="Scratch directory"
-        placeholder=".chaldea/scratch"
-        code
-        value={fields.scratchDir}
-        onChange={(scratchDir) => change({ scratchDir })}
-      />
-      <div className="settings-form-actions">
-        {host && (
-          <button
-            type="button"
-            className="button"
-            data-variant="tertiary"
-            data-negative
-            onClick={() => void apply("host.remove", { id: host.id })}
-          >
-            Remove
-          </button>
-        )}
-        <button type="submit" className="button" data-variant="primary">
-          {host ? "Save" : "Add host"}
-        </button>
-      </div>
-    </form>
-  );
-}
-
-export function AddHost() {
-  const [open, setOpen] = useState(false);
   return (
     <SettingsPopover
       label="Add host"
       open={open}
       onOpenChange={setOpen}
       trigger={
-        <button type="button" className="ghost-trigger settings-action">
+        <button type="button" className="icon-button" aria-label="Add host">
           <Plus size={14} aria-hidden />
-          Add
         </button>
       }
     >
-      <HostForm onDone={() => setOpen(false)} />
+      <form className="settings-form" onSubmit={(event) => void add(event)}>
+        <Field
+          label="Name"
+          placeholder="build-server"
+          required
+          value={fields.name}
+          onChange={(name) => setFields({ ...fields, name })}
+        />
+        <Field
+          label="SSH address"
+          placeholder="user@example.com"
+          code
+          required
+          value={fields.address}
+          onChange={(address) => setFields({ ...fields, address })}
+        />
+        <div className="settings-form-actions">
+          <button type="submit" className="button" data-variant="primary">
+            Add host
+          </button>
+        </div>
+      </form>
     </SettingsPopover>
-  );
-}
-
-export function EditHost({ host }: { host: Host }) {
-  const [open, setOpen] = useState(false);
-  return (
-    <SettingsPopover
-      label={`Edit ${host.name}`}
-      open={open}
-      onOpenChange={setOpen}
-      trigger={
-        <button type="button" className="settings-row settings-host">
-          <span className="settings-label">
-            <Server size={14} aria-hidden />
-            {host.name}
-          </span>
-          <span className="settings-value truncate">{host.address}</span>
-          <ChevronRight size={12} aria-hidden />
-        </button>
-      }
-    >
-      <HostForm host={host} onDone={() => setOpen(false)} />
-    </SettingsPopover>
-  );
-}
-
-export function LocalHostRow({ host }: { host: Host }) {
-  return (
-    <div className="settings-row">
-      <span className="settings-label">
-        <Laptop size={14} aria-hidden />
-        {host.name}
-      </span>
-      <span className="settings-note">This Mac</span>
-    </div>
   );
 }
 

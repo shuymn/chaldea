@@ -32,6 +32,8 @@ type Stream struct {
 	Terminals  *Terminals
 	ScratchDir func(context.Context) (string, error)
 
+	DefaultScratchDir string
+
 	heartbeat time.Duration
 }
 
@@ -41,6 +43,8 @@ type bootstrapFrame struct {
 	TargetCatalog []acp.CatalogTarget `json:"targetCatalog"`
 	Terminals     []pty.Info          `json:"terminals"`
 	ScratchDir    string              `json:"scratchDir"`
+
+	DefaultScratchDir string `json:"defaultScratchDir"`
 	store.Snapshot
 	InitialTranscript *acp.Transcript `json:"initialTranscript,omitempty"`
 }
@@ -125,6 +129,8 @@ func (s *Stream) pump(ctx context.Context, socket *websocket.Conn, c *client, si
 		TargetCatalog: s.Manager.TargetCatalog(),
 		Terminals:     s.Terminals.List(),
 		ScratchDir:    scratchDir,
+
+		DefaultScratchDir: s.DefaultScratchDir,
 	}
 	if slices.ContainsFunc(snapshot.Sessions, func(session store.Session) bool { return session.ID == sessionID }) {
 		transcript, err := s.Manager.Transcript(ctx, sessionID, 0, 0)

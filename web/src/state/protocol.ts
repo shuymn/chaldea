@@ -121,7 +121,7 @@ export type Host = {
   repositoryCommand: string[];
   worktreeCommand: string[];
   defaultTarget: string;
-  defaultConfig: Record<string, unknown>;
+  defaultConfig: { configOptions?: Record<string, Scalar> | null; modeId?: string };
   local: boolean;
   createdAt: string;
   updatedAt: string;
@@ -289,6 +289,7 @@ export type BootstrapFrame = {
   terminals: Terminal[];
   queues: Record<string, QueueItem[]>;
   scratchDir: string;
+  defaultScratchDir: string;
   initialTranscript?: TranscriptPage;
 };
 export type EventFrame = { type: "event"; event: DaemonEvent };

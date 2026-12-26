@@ -24,10 +24,32 @@
 }
 
 .settings-categories {
+  flex: 1;
+}
+
+.settings-group {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-8);
+  padding: var(--space-8) var(--space-8) 0;
+}
+
+.settings-group-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  block-size: var(--size-medium);
+  padding-inline: var(--space-8) var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
+  font-weight: 500;
+}
+
+.settings-badge {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
 }
 
 .settings-category {
@@ -80,6 +102,10 @@
   block-size: var(--size-small);
   padding-inline: var(--space-6);
   color: var(--text-secondary);
+
+  &[data-negative] {
+    color: var(--text-negative);
+  }
 }
 
 .settings-item {
@@ -100,10 +126,6 @@
     margin-inline-end: calc(-1 * var(--space-8));
     padding-inline: var(--space-8);
   }
-}
-
-.settings-host:hover {
-  background: var(--ghost-hover);
 }
 
 .settings-label {
@@ -133,6 +155,11 @@
   border-block-end: 1px solid var(--border-secondary);
   outline: 0;
   text-align: end;
+
+  &[data-prose] {
+    color: var(--text-primary);
+    font: inherit;
+  }
 
   &:focus {
     border-block-end-color: var(--fill-selected);

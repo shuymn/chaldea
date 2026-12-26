@@ -1,10 +1,19 @@
-import type { ConfigOption, Projection, Scalar, SelectChoice, SessionConfig } from "./protocol";
+import type {
+  ConfigOption,
+  Host,
+  Projection,
+  Scalar,
+  SelectChoice,
+  SessionConfig,
+} from "./protocol";
 
 export type Choice = { value: string; name: string };
 export type Setting = { source: "option"; id: string } | { source: "mode" };
 export type Column = { setting: Setting; choices: Choice[]; current: string };
 export type AgentColumns = { model?: Column; effort?: Column; permission?: Column };
 export type Selections = { configOptions: Record<string, Scalar>; modeId: string };
+
+export type AgentChoice = { target: string; selections: Selections };
 
 export const noSelections: Selections = { configOptions: {}, modeId: "" };
 
@@ -118,4 +127,23 @@ export function withPermission(
   return permission?.choices.some((choice) => choice.value === value) && value !== undefined
     ? select(selections, permission.setting, value)
     : selections;
+}
+
+export function hostAgent({ defaultTarget, defaultConfig }: Host): AgentChoice | undefined {
+  const { configOptions, modeId = "" } = defaultConfig;
+  return defaultTarget === ""
+    ? undefined
+    : { target: defaultTarget, selections: { configOptions: configOptions ?? {}, modeId } };
+}
+
+export function firstEnabled(
+  enabled: readonly string[],
+  candidates: readonly (AgentChoice | null | undefined)[],
+): AgentChoice {
+  return (
+    candidates.find((candidate) => enabled.includes(candidate?.target ?? "")) ?? {
+      target: enabled[0] ?? "",
+      selections: noSelections,
+    }
+  );
 }

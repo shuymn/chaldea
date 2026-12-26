@@ -52,7 +52,7 @@ CGO_ENABLED=0 go build ./cmd/chaldea
 
 ### ホスト
 
-デーモンが動くホスト（`id` は空文字列）と SSH ホストは、同じ項目を設定できます。`host.save` は、指定した項目だけを変更します。
+デーモンが動くホスト（`id` は空文字列）と SSH ホストは、同じ項目を設定できます。設定タブではホストごとのページで変更します。`host.save` は、指定した項目だけを変更します。
 
 | 項目 | 用途 | デフォルト |
 | --- | --- | --- |
@@ -61,11 +61,11 @@ CGO_ENABLED=0 go build ./cmd/chaldea
 | `worktreeCommand` | worktree の作成 | `["git", "worktree", "add", "-b", "{branch}", "{path}"]` |
 | `defaultTarget`、`defaultConfig` | エージェントや設定を指定せずに作ったセッションの初期値。`defaultConfig` は `{"configOptions": {…}, "modeId": "…"}` の形式で、`defaultTarget` のセッションに適用する | そのホストで有効な最初のエージェント |
 
-`worktreeCommand` は対象リポジトリで実行し、`{branch}` を必ず含めます。`{branch}`、`{path}`、`{repository}` は実行時に置き換えます。設定タブの General か `preferences.save` で保存した `repositoryCommand` と `worktreeCommand` は、コマンドを設定していないすべてのホストに適用します。
+`worktreeCommand` は対象リポジトリで実行し、`{branch}` を必ず含めます。`{branch}`、`{path}`、`{repository}` は実行時に置き換えます。`preferences.save` で保存した `repositoryCommand` と `worktreeCommand` は、コマンドを設定していないすべてのホストに適用します。
 
 ### SSH ホスト
 
-設定タブの Hosts か `host.save` で SSH の接続先を登録すると、リモートのリポジトリでセッションとターミナルを使えます。接続には `/usr/bin/ssh` を使い、鍵、`ProxyJump`、`ControlMaster` などの設定は `~/.ssh/config` に従います。エージェントの起動とリポジトリの列挙は `BatchMode=yes` で実行するため、パスワードやパスフレーズの入力が必要な接続先は使えません。
+設定タブの Hosts にある `+` か `host.save` で SSH の接続先を登録すると、リモートのリポジトリでセッションとターミナルを使えます。接続には `/usr/bin/ssh` を使い、鍵、`ProxyJump`、`ControlMaster` などの設定は `~/.ssh/config` に従います。ただし、組み込みの MCP サーバへの転送を伴うエージェントの起動では、`ControlMaster` による接続の共有を使いません。エージェントの起動とリポジトリの列挙は `BatchMode=yes` で実行するため、パスワードやパスフレーズの入力が必要な接続先は使えません。
 
 - 新しい worktree は、リモートの `~/.chaldea/worktrees` に作成します。
 - `targets.json` の `command` と `repositoryCommand` などのコマンドは、リモートの非ログインシェルの `PATH` で解決します。

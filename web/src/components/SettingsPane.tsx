@@ -1,130 +1,40 @@
-import {
-  ChevronDown,
-  Keyboard,
-  LayoutList,
-  Search,
-  Server,
-  SlidersHorizontal,
-  Terminal,
-} from "lucide-react";
+import { Keyboard, Laptop, Search, Server, SlidersHorizontal } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { useImeGuard } from "../input/useImeGuard";
-import {
-  defaultRepositoryCommand,
-  defaultWorktreeCommand,
-  formatCommandLine,
-  parseCommandLine,
-} from "../state/command-line";
-import { AgentConfig, DefaultPermission } from "./AgentConfig";
 import { GhostSelect } from "./GhostSelect";
-import { HarnessGlyph } from "./HarnessGlyph";
-import { AddHost, EditHost, LocalHostRow, PairMobile } from "./HostSettings";
+import { hostSections } from "./HostPage";
+import { AddHost, PairMobile } from "./HostSettings";
 import {
-  defaultAgentPreference,
   defaultHostPreference,
-  defaultModePreference,
   enterWhileRunningPreference,
-  useDefaultAgent,
   useDefaultHost,
   useEnterWhileRunning,
-  usePreference,
   type EnterWhileRunning,
 } from "./preferences";
 import { ScrollPane } from "./ScrollPane";
+import { setting, type Section } from "./settings";
 
-type Row = { key: string; label: string; content: ReactNode };
-type SectionName = "General" | "Hosts" | "Providers" | "Shortcuts";
-type Category = "All" | SectionName;
-type Section = { name: SectionName; actions?: ReactNode; rows: Row[] };
-
-const categories = [
-  { name: "All", icon: <LayoutList size={14} aria-hidden /> },
-  { name: "General", icon: <SlidersHorizontal size={14} aria-hidden /> },
-  { name: "Hosts", icon: <Server size={14} aria-hidden /> },
-  { name: "Providers", icon: <Terminal size={14} aria-hidden /> },
-  { name: "Shortcuts", icon: <Keyboard size={14} aria-hidden /> },
-] as const;
+type Page = {
+  key: string;
+  name: string;
+  icon: ReactNode;
+  badge?: string | undefined;
+  sections: Section[];
+};
 
 const enterChoices: { value: EnterWhileRunning; name: string }[] = [
   { value: "steer", name: "Steer current turn" },
   { value: "queue", name: "Queue follow-up" },
 ];
 
-type CommandInputProps = {
-  label: string;
-  preference: "repositoryCommand" | "worktreeCommand";
-  fallback: readonly string[];
-};
-
-function CommandInput({ label, preference, fallback }: CommandInputProps) {
-  const daemon = useDaemon();
-  const saved = formatCommandLine(usePreference<string[]>(preference) ?? fallback);
-  const [edited, setEdited] = useState<string | null>(null);
-  const commit = async () => {
-    if (edited !== null && edited.trim() !== saved) {
-      const tokens = parseCommandLine(edited);
-      const value = tokens.length === 0 ? null : tokens;
-      await daemon.attempt("preferences.save", { key: preference, value });
-    }
-    setEdited(null);
-  };
-  const ime = useImeGuard((event) => {
-    if (event.key === "Enter") {
-      void commit();
-    } else if (event.key === "Escape") {
-      setEdited(null);
-    }
-  });
-  return (
-    <input
-      className="settings-input"
-      aria-label={label}
-      spellCheck={false}
-      autoCapitalize="off"
-      autoCorrect="off"
-      value={edited ?? saved}
-      onChange={(event) => setEdited(event.target.value)}
-      onBlur={() => void commit()}
-      onCompositionEnd={ime.onCompositionEnd}
-      onKeyDown={ime.onKeyDown}
-    />
-  );
-}
-
-function DefaultModel() {
-  const daemon = useDaemon();
-  const host = useDefaultHost();
-  const agent = useDefaultAgent(host);
-  return (
-    <AgentConfig
-      side="bottom"
-      permission={false}
-      indicator={<ChevronDown size={12} aria-hidden />}
-      scope={{
-        kind: "draft",
-        host,
-        ...agent,
-        onChange: (next) => daemon.savePreference(defaultAgentPreference, next),
-      }}
-    />
-  );
-}
-
-function DefaultPermissionSetting() {
-  const daemon = useDaemon();
-  const host = useDefaultHost();
-  const { target } = useDefaultAgent(host);
-  return (
-    <DefaultPermission
-      host={host}
-      target={target}
-      value={usePreference<string>(defaultModePreference) ?? ""}
-      onChange={(value) => daemon.savePreference(defaultModePreference, value)}
-    />
-  );
-}
+const shortcuts = [
+  ["New terminal", "⌘J"],
+  ["Toggle sidebar", "⌘B"],
+  ["Settings", "⌘,"],
+  ["Close tab", "⌘W"],
+] as const;
 
 function EnterWhileRunningSetting() {
   const daemon = useDaemon();
@@ -151,95 +61,99 @@ function DefaultHostSetting() {
   );
 }
 
-function setting(label: string, control: ReactNode): Row {
-  return {
-    key: label,
-    label,
-    content: (
-      <div className="settings-row">
-        <span className="settings-label">{label}</span>
-        {control}
-      </div>
-    ),
-  };
+const workspacePages: Page[] = [
+  {
+    key: "general",
+    name: "General",
+    icon: <SlidersHorizontal size={14} aria-hidden />,
+    sections: [
+      {
+        key: "general",
+        name: "General",
+        actions: <PairMobile />,
+        rows: [
+          setting("Enter while running", <EnterWhileRunningSetting />),
+          setting("Default host", <DefaultHostSetting />),
+        ],
+      },
+    ],
+  },
+  {
+    key: "shortcuts",
+    name: "Shortcuts",
+    icon: <Keyboard size={14} aria-hidden />,
+    sections: [
+      {
+        key: "shortcuts",
+        name: "Shortcuts",
+        rows: shortcuts.map(([label, keys]) =>
+          setting(label, <span className="settings-shortcut">{keys}</span>),
+        ),
+      },
+    ],
+  },
+];
+
+const hostKey = (id: string) => `host:${id}`;
+
+function useHostPages(): Page[] {
+  const hosts = useDaemonState((state) => state.hosts);
+  const targetCatalog = useDaemonState((state) => state.targetCatalog);
+  const defaultHost = useDefaultHost();
+  return hosts.map((host) => ({
+    key: hostKey(host.id),
+    name: host.name,
+    icon: host.local ? <Laptop size={14} aria-hidden /> : <Server size={14} aria-hidden />,
+    badge: host.id === defaultHost ? "Default" : undefined,
+    sections: hostSections(host, { targetCatalog }),
+  }));
 }
 
-function useSections(): Section[] {
-  const scratchDir = useDaemonState((state) => state.scratchDir);
-  const hosts = useDaemonState((state) => state.hosts);
-  const targets = useDaemonState((state) => state.targets);
-  return [
-    {
-      name: "General",
-      rows: [
-        setting("Default model", <DefaultModel />),
-        setting("Default permission", <DefaultPermissionSetting />),
-        setting("Enter while running", <EnterWhileRunningSetting />),
-        setting(
-          "Repository discovery",
-          <CommandInput
-            label="Repository discovery"
-            preference="repositoryCommand"
-            fallback={defaultRepositoryCommand}
-          />,
-        ),
-        setting(
-          "Scratch directory",
-          <span className="settings-value truncate" title={scratchDir}>
-            {scratchDir}
-          </span>,
-        ),
-        setting(
-          "Worktree command",
-          <CommandInput
-            label="Worktree command"
-            preference="worktreeCommand"
-            fallback={defaultWorktreeCommand}
-          />,
-        ),
-      ],
-    },
-    {
-      name: "Hosts",
-      actions: (
-        <>
-          <PairMobile />
-          <AddHost />
-        </>
-      ),
-      rows: [
-        setting("Default host", <DefaultHostSetting />),
-        ...hosts.map((host) => ({
-          key: `host:${host.id}`,
-          label: `${host.name} ${host.address}`,
-          content: host.local ? <LocalHostRow host={host} /> : <EditHost host={host} />,
-        })),
-      ],
-    },
-    {
-      name: "Providers",
-      rows: targets.map(({ id }) => ({
-        key: id,
-        label: id,
-        content: (
-          <div className="settings-row">
-            <span className="settings-label">
-              <HarnessGlyph target={id} />
-              {id}
-            </span>
-          </div>
-        ),
-      })),
-    },
-    {
-      name: "Shortcuts",
-      rows: [setting("New terminal", <span className="settings-shortcut">⌘J</span>)],
-    },
-  ];
+type PageGroupProps = {
+  title: string;
+  actions?: ReactNode;
+  pages: readonly Page[];
+  selected: string | undefined;
+  onSelect: (key: string) => void;
+};
+
+function PageGroup({ title, actions, pages, selected, onSelect }: PageGroupProps) {
+  return (
+    <div className="settings-group" role="group" aria-label={title}>
+      <header className="settings-group-heading">
+        <span>{title}</span>
+        {actions}
+      </header>
+      {pages.map(({ key, name, icon, badge }) => (
+        <button
+          key={key}
+          type="button"
+          className="settings-category"
+          aria-current={key === selected ? "true" : undefined}
+          onClick={() => onSelect(key)}
+        >
+          {icon}
+          <span className="truncate">{name}</span>
+          {badge !== undefined && <span className="settings-badge">{badge}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function matching(pages: readonly Page[], text: string): Section[] {
+  return pages
+    .flatMap(({ sections }) => sections)
+    .map((section) => {
+      const named = section.name.toLowerCase().includes(text);
+      const rows = section.rows.filter(({ label }) => named || label.toLowerCase().includes(text));
+      return { ...section, rows };
+    })
+    .filter(({ rows }) => rows.length > 0);
 }
 
 export function SettingsPane() {
-  const [category, setCategory] = useState<Category>("All");
+  const [selected, setSelected] = useState("general");
   const [query, setQuery] = useState("");
   const text = query.trim().toLowerCase();
   const ime = useImeGuard((event) => {
@@ -247,13 +161,15 @@ export function SettingsPane() {
       setQuery("");
     }
   });
-  const sections = useSections()
-    .filter(({ name }) => text !== "" || category === "All" || category === name)
-    .map((section) => ({
-      ...section,
-      rows: section.rows.filter(({ label }) => label.toLowerCase().includes(text)),
-    }))
-    .filter(({ rows }) => text === "" || rows.length > 0);
+  const hostPages = useHostPages();
+  const pages = [...workspacePages, ...hostPages];
+  const page = pages.find(({ key }) => key === selected) ?? pages[0];
+  const sections = text === "" ? (page?.sections ?? []) : matching(pages, text);
+  const show = (key: string) => {
+    setSelected(key);
+    setQuery("");
+  };
+  const group = { selected: text === "" ? page?.key : undefined, onSelect: show };
 
   return (
     <div className="settings">
@@ -263,7 +179,7 @@ export function SettingsPane() {
           <input
             type="search"
             className="search-input"
-            placeholder="Search"
+            placeholder="Search settings"
             aria-label="Search settings"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -271,34 +187,26 @@ export function SettingsPane() {
             onKeyDown={ime.onKeyDown}
           />
         </div>
-        <div className="settings-categories">
-          {categories.map(({ name, icon }) => (
-            <button
-              key={name}
-              type="button"
-              className="settings-category"
-              aria-current={category === name && text === "" ? "true" : undefined}
-              onClick={() => {
-                setCategory(name);
-                setQuery("");
-              }}
-            >
-              {icon}
-              {name}
-            </button>
-          ))}
-        </div>
+        <ScrollPane fade className="settings-categories">
+          <PageGroup title="Workspace" pages={workspacePages} {...group} />
+          <PageGroup
+            title="Hosts"
+            actions={<AddHost onAdded={(id) => show(hostKey(id))} />}
+            pages={hostPages}
+            {...group}
+          />
+        </ScrollPane>
       </nav>
       <ScrollPane className="settings-scroll">
         <div className="settings-content">
-          {sections.map(({ name, actions, rows }) => (
-            <section key={name} className="settings-section" aria-label={name}>
+          {sections.map(({ key, name, actions, rows }) => (
+            <section key={key} className="settings-section" aria-label={name}>
               <header className="settings-heading">
                 <h3 className="settings-title">{name}</h3>
                 {actions}
               </header>
-              {rows.map(({ key, content }) => (
-                <div key={key} className="settings-item">
+              {rows.map(({ key: row, content }) => (
+                <div key={row} className="settings-item">
                   {content}
                 </div>
               ))}
