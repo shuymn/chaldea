@@ -1,10 +1,10 @@
 import { Collapsible } from "@base-ui/react/collapsible";
-import { Check, ChevronRight, Circle, CircleDot } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { memo } from "react";
 
 import { useNow } from "../client/clock";
 import { activitySummary, foldSummary, formatDuration, liveActivity } from "../state/format";
-import type { PlanEntry, TurnResult } from "../state/protocol";
+import type { TurnResult } from "../state/protocol";
 import { isSettled } from "../state/steps";
 import type { ActivitySegment } from "../state/transcript";
 import { StepItem } from "./StepItem";
@@ -35,18 +35,6 @@ export function StepStatus({ running, startedAt, result }: StepStatusProps) {
   );
 }
 
-const planIcons: Record<string, typeof Circle> = { completed: Check, in_progress: CircleDot };
-
-function PlanItem({ entry }: { entry: PlanEntry }) {
-  const Icon = planIcons[entry.status] ?? Circle;
-  return (
-    <li className="plan-item" data-status={entry.status}>
-      <Icon size={12} aria-hidden />
-      <span className="truncate">{entry.content}</span>
-    </li>
-  );
-}
-
 type StepFoldProps = {
   segment: ActivitySegment;
   cwd: string;
@@ -58,25 +46,28 @@ type StepFoldProps = {
 
 export const StepFold = memo(function StepFold(props: StepFoldProps) {
   const { segment, cwd, stopReason } = props;
-  const { steps, plan, startedAt, endedAt } = segment;
+  const { steps, startedAt, endedAt } = segment;
   const active = props.trailing || (props.running && !steps.every(isSettled));
   const durationMs = props.durationMs ?? Date.parse(endedAt) - Date.parse(startedAt);
+  const summary = active ? (
+    <LiveSummary startedAt={startedAt} activity={liveActivity(segment, cwd)} />
+  ) : (
+    <span className="truncate">{activitySummary(steps, cwd, { durationMs, stopReason })}</span>
+  );
+  if (steps.length === 0) {
+    return (
+      <div className="fold fold-status" data-running={active || undefined}>
+        {summary}
+      </div>
+    );
+  }
   return (
     <Collapsible.Root key={active ? "running" : "finished"} className="fold">
       <Collapsible.Trigger className="fold-trigger" data-running={active || undefined}>
-        {active ? (
-          <LiveSummary startedAt={startedAt} activity={liveActivity(segment, cwd)} />
-        ) : (
-          <span className="truncate">
-            {activitySummary(steps, cwd, { durationMs, stopReason })}
-          </span>
-        )}
+        {summary}
         <ChevronRight size={12} className="chevron" aria-hidden />
       </Collapsible.Trigger>
       <Collapsible.Panel className="fold-panel" render={<ul />}>
-        {plan.map((entry) => (
-          <PlanItem key={entry.content} entry={entry} />
-        ))}
         {steps.map((step, index) => (
           <StepItem
             key={step.id}

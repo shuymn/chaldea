@@ -316,13 +316,26 @@
   }
 }
 
+.plan-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .plan-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--space-8);
   min-inline-size: 0;
-  font-size: var(--type-tertiary);
-  line-height: 16px;
+  overflow-wrap: anywhere;
+  user-select: text;
+
+  svg {
+    margin-block-start: 3px;
+  }
 
   &[data-status="in_progress"] {
     color: var(--text-primary);
@@ -591,6 +604,11 @@
 .approval-cwd {
   color: var(--text-secondary);
   font-size: var(--type-tertiary);
+}
+
+.approval-warning {
+  color: var(--text-secondary);
+  font: var(--type-tertiary) / 1.4 var(--font-ui);
 }
 
 .approval-actions {

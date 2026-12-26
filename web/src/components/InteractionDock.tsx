@@ -13,7 +13,7 @@ import {
   writeAnswer,
 } from "../state/questions";
 import { sessionTitle } from "../state/sessions";
-import { presentStep } from "../state/steps";
+import { permissionWarnings, presentStep } from "../state/steps";
 import type { PendingPermission, PendingQuestion } from "../state/transcript";
 import { useOpenBeside } from "./FileCard";
 import { HarnessGlyph } from "./HarnessGlyph";
@@ -67,6 +67,11 @@ function Approval({ session, permission, headed }: ApprovalProps) {
           <pre className="approval-command">{view.detail.fullCommand || view.target}</pre>
         </ScrollPane>
         <div className="approval-cwd">cwd: {session.cwd}</div>
+        {permissionWarnings(permission.options).map((warning) => (
+          <p key={warning} className="approval-warning">
+            {warning}
+          </p>
+        ))}
       </div>
       <div className="approval-actions">
         {choices.flatMap(({ variant, label }) => {
@@ -184,19 +189,16 @@ function QuestionForm({ session, question: pending, headed }: QuestionFormProps)
   const [answers, setAnswers] = useState<QuestionAnswers>({});
   const answerable = !answering && isAnswerable(questions, answers);
 
-  const answer = async () => {
-    if (!answerable) {
-      return;
-    }
+  const respond = async (action: "accept" | "decline", submitted: QuestionAnswers) => {
     setAnswering(true);
-    const response = {
-      sessionId: session.id,
-      questionId,
-      action: "accept",
-      answers: submittedAnswers(questions, answers),
-    };
+    const response = { sessionId: session.id, questionId, action, answers: submitted };
     if (!(await daemon.attempt("question.respond", response))) {
       setAnswering(false);
+    }
+  };
+  const answer = () => {
+    if (answerable) {
+      void respond("accept", submittedAnswers(questions, answers));
     }
   };
 
@@ -207,18 +209,29 @@ function QuestionForm({ session, question: pending, headed }: QuestionFormProps)
       answers={answers}
       headed={headed}
       onChange={setAnswers}
-      onSubmit={() => void answer()}
+      onSubmit={answer}
     >
       {index === questions.length - 1 && (
-        <button
-          type="button"
-          className="button"
-          data-variant="primary"
-          disabled={!answerable}
-          onClick={() => void answer()}
-        >
-          Answer
-        </button>
+        <>
+          <button
+            type="button"
+            className="button"
+            data-variant="tertiary"
+            disabled={answering}
+            onClick={() => void respond("decline", {})}
+          >
+            Skip
+          </button>
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            disabled={!answerable}
+            onClick={answer}
+          >
+            Answer
+          </button>
+        </>
       )}
     </QuestionField>
   ));

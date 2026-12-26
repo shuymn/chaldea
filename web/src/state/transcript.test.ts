@@ -373,6 +373,42 @@ describe("plans", () => {
   });
 });
 
+test("a plan removed in a later turn leaves the earlier one, unnamed plans stay", () => {
+  const entries = [{ content: "Read", status: "completed" }];
+  const named = { sessionUpdate: "plan_update", plan: { type: "items", planId: "a", entries } };
+  const planned = sequence([
+    ["acp/plan.updated", named],
+    ["acp/plan.updated", { entries }],
+  ]);
+  const removed = sequence(
+    [
+      ["acp/plan.updated", { sessionUpdate: "plan_removed", planId: "a" }],
+      ["acp/plan.updated", { entries: [] }],
+    ],
+    { first: 10 },
+  ).map((event) => ({ ...event, turnId: "t2" }));
+  const { order, turns } = reduceAll(removed, reduceAll(planned));
+  expect(order).toEqual(["t1"]);
+  expect(turns.t1?.plans.map(({ id }) => id)).toEqual([""]);
+});
+
+test("a re-registered artifact replaces its card", () => {
+  const artifact = { artifactId: "w", kind: "widget" as const, title: "Draft", path: "" };
+  const { artifacts } = turnOf(
+    reduceAll(
+      sequence([
+        ["artifact/registered", { ...artifact, revision: 1 }],
+        ["artifact/registered", { ...artifact, artifactId: "x" }],
+        ["artifact/registered", { ...artifact, title: "Final", revision: 2 }],
+      ]),
+    ),
+  );
+  expect(artifacts.map(({ artifactId, title }) => [artifactId, title])).toEqual([
+    ["w", "Final"],
+    ["x", "Draft"],
+  ]);
+});
+
 test("a compaction is patched in place", () => {
   const { segments } = turnOf(
     reduceAll(

@@ -18,8 +18,9 @@ import { proseOf } from "../state/prompt";
 import type { Prompt, QuoteChip, Session } from "../state/protocol";
 import { isRunning, sessionTitle } from "../state/sessions";
 import { finalMessage, type Turn, type TurnSegment } from "../state/transcript";
-import { AgentConfig } from "./AgentConfig";
+import { AgentConfig, AgentSummary } from "./AgentConfig";
 import { AnswerMarkdown } from "./AnswerMarkdown";
+import { CompactionFold } from "./CompactionFold";
 import { ComposerSurface } from "./ComposerSurface";
 import { ContextRing } from "./ContextRing";
 import { FileCard } from "./FileCard";
@@ -27,12 +28,13 @@ import { HandoffDivider } from "./HandoffDivider";
 import { InteractionDock } from "./InteractionDock";
 import { MessageFooter } from "./MessageFooter";
 import { MessageQuote } from "./MessageQuote";
+import { PlanView } from "./PlanView";
 import { useEnterWhileRunning, type EnterWhileRunning } from "./preferences";
 import { QueueStack } from "./QueueStack";
 import { ScrollPane } from "./ScrollPane";
 import { StepFold, StepStatus } from "./StepFold";
 import { SubagentBar } from "./SubagentBar";
-import { groupByTurn, useSubagents } from "./subagents";
+import { groupByTurn, statusLabel, useSubagents } from "./subagents";
 import { TurnNotice } from "./TurnNotice";
 
 type Place = { sessionId: string; title: string; cwd: string };
@@ -103,7 +105,15 @@ function Segment(props: { turn: Turn; segment: TurnSegment; place: Place }) {
         />
       );
     case "compaction":
-      return null;
+      return (
+        <CompactionFold
+          segment={
+            running || segment.status !== "in_progress"
+              ? segment
+              : { ...segment, status: "cancelled" }
+          }
+        />
+      );
   }
 }
 
@@ -120,6 +130,14 @@ function AssistantMessage({ turn, place }: { turn: Turn; place: Place }) {
     <div className="assistant-message">
       {segments.map((segment) => (
         <Segment key={segment.id} turn={turn} segment={segment} place={place} />
+      ))}
+      {turn.plans.map((plan) => (
+        <PlanView
+          key={plan.id}
+          plan={plan}
+          running={running}
+          origin={messageOrigin(place, turn.id, `plan:${plan.id}`)}
+        />
       ))}
       {turn.artifacts.length > 0 && (
         <div className="turn-artifacts">
@@ -192,6 +210,7 @@ const TurnView = memo(function TurnView({ turnId, place }: { turnId: string; pla
     turn?.phase === "detached" &&
     !turn.contextReset &&
     turn.artifacts.length === 0 &&
+    turn.plans.length === 0 &&
     turn.segments.every(({ type }) => type === "activity");
   if (!turn || hidden) {
     return null;
@@ -290,7 +309,9 @@ function SessionComposer({ session, focused }: { session: Session; focused: bool
     <>
       {session.pendingHandoffFrom !== "" && (
         <p className="handoff-armed">
-          Switching from {session.pendingHandoffFrom} — context will hand off on your next message
+          {session.pendingHandoffSession === ""
+            ? `Switching from ${session.pendingHandoffFrom} — context will hand off on your next message`
+            : "Context from the main chat goes with your first message"}
         </p>
       )}
       <QueueStack sessionId={sessionId} />
@@ -314,6 +335,28 @@ function SessionComposer({ session, focused }: { session: Session; focused: bool
         }
       />
     </>
+  );
+}
+
+function ReadOnlyFooter({ session }: { session: Session }) {
+  const daemon = useDaemon();
+  const { id: sessionId, canCancel, config } = session;
+  return (
+    <footer className="read-only" aria-label="Subagent">
+      <span className="read-only-status">{statusLabel(session)}</span>
+      <ContextRing usage={config.usage} />
+      <AgentSummary session={session} />
+      {isRunning(session) && canCancel && (
+        <button
+          type="button"
+          className="button"
+          data-variant="tertiary"
+          onClick={() => void daemon.attempt("session.cancel", { sessionId })}
+        >
+          Stop
+        </button>
+      )}
+    </footer>
   );
 }
 
@@ -427,7 +470,11 @@ export function Conversation({ session, focused }: { session: Session; focused: 
       </ScrollPane>
       <div className="composer-dock">
         <InteractionDock session={session} />
-        <SessionComposer session={session} focused={focused} />
+        {session.readOnly ? (
+          <ReadOnlyFooter session={session} />
+        ) : (
+          <SessionComposer session={session} focused={focused} />
+        )}
       </div>
     </div>
   );

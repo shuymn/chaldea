@@ -1,4 +1,11 @@
-import type { DiffContent, ToolContent, ToolCounts, ToolLocation, ToolPayload } from "./protocol";
+import type {
+  DiffContent,
+  PermissionOption,
+  ToolContent,
+  ToolCounts,
+  ToolLocation,
+  ToolPayload,
+} from "./protocol";
 
 export type ToolStep = {
   type: "tool";
@@ -538,4 +545,9 @@ export function countTools(steps: readonly Step[]): ToolCounts {
     }
   }
   return counts;
+}
+
+export function permissionWarnings(options: readonly PermissionOption[]): string[] {
+  const warnings = options.map(({ _meta }) => textOf(_meta?.["agy.security.warning"]));
+  return [...new Set(warnings)].filter((warning) => warning !== "");
 }

@@ -18,7 +18,7 @@ function useModelName(sessionId: string, target: string, model: string): string 
 type HandoffDividerProps = { sessionId: string; handoff: Handoff; time: string };
 
 export function HandoffDivider({ sessionId, handoff, time }: HandoffDividerProps) {
-  const { fromTarget, fromModel, toTarget, toModel, turns, summary } = handoff;
+  const { fromSession, fromTarget, fromModel, toTarget, toModel, turns, summary } = handoff;
   const from = useModelName(sessionId, fromTarget, fromModel);
   const to = useModelName(sessionId, toTarget, toModel);
   return (
@@ -29,8 +29,10 @@ export function HandoffDivider({ sessionId, handoff, time }: HandoffDividerProps
           <ArrowRight size={12} aria-hidden />
           <HarnessGlyph target={toTarget} />
           <span className="truncate">
-            {from || fromTarget} → {to || toTarget} · Context handed off ({turns}{" "}
-            {turns === 1 ? "turn" : "turns"})
+            {fromSession
+              ? "Context from the main chat"
+              : `${from || fromTarget} → ${to || toTarget} · Context handed off`}{" "}
+            ({turns} {turns === 1 ? "turn" : "turns"})
           </span>
           <ChevronRight size={12} className="chevron" aria-hidden />
         </Collapsible.Trigger>

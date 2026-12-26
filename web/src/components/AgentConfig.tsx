@@ -228,6 +228,17 @@ export function DefaultPermission({ host, target, value, onChange }: DefaultPerm
   );
 }
 
+export function AgentSummary({ session: { target, config } }: { session: Session }) {
+  const { model, effort } = agentColumns(config, sessionSelections(config));
+  return (
+    <span className="agent-summary">
+      <HarnessGlyph target={target} />
+      <span className="agent-model truncate">{choiceName(model) || target}</span>
+      {choiceName(effort) !== "" && <span className="agent-effort">{choiceName(effort)}</span>}
+    </span>
+  );
+}
+
 type AgentConfigProps = {
   scope: AgentConfigScope;
   side: "top" | "bottom";

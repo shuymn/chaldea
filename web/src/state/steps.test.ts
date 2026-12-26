@@ -7,6 +7,7 @@ import {
   diffLines,
   displayPath,
   mergeTool,
+  permissionWarnings,
   presentStep,
   unwrapShellCommand,
   type ToolStep,
@@ -261,4 +262,16 @@ test.each([
 ])("exit code %i of a completed command decides its outcome", (exit_code, failed) => {
   const command = tool({ kind: "execute", status: "completed", rawOutput: { exit_code } });
   expect(view(command)).toMatchObject({ exitCode: exit_code, failed });
+});
+
+test("a warning on several options is shown once", () => {
+  const warned = { "agy.security.warning": "Runs outside the workspace" };
+  expect(
+    permissionWarnings([
+      { optionId: "once", name: "Allow", _meta: warned },
+      { optionId: "always", name: "Always", _meta: warned },
+      { optionId: "deny", name: "Deny", _meta: { "agy.security.warning": 1 } },
+      { optionId: "other", name: "Other" },
+    ]),
+  ).toEqual(["Runs outside the workspace"]);
 });

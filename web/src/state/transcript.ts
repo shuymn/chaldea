@@ -387,20 +387,55 @@ const isEmptyPlan = (update: PlanUpdate): boolean => {
 
 function updatePlan(turn: Turn, event: EventOf<"acp/plan.updated">): Turn {
   const changed = changedPlan(event.payload);
-  const removed = isEmptyPlan(event.payload);
   const known = turn.plans.some(({ id }) => id === changed.id);
-  const replaced = turn.plans.flatMap((plan) => {
-    if (plan.id !== changed.id) {
-      return [plan];
-    }
-    return removed ? [] : [changed];
-  });
-  const plans = known || removed ? replaced : [...turn.plans, changed];
+  const plans = known
+    ? turn.plans.map((plan) => (plan.id === changed.id ? changed : plan))
+    : [...turn.plans, changed];
   const plan = plans.flatMap(({ entries }) => entries);
   const planned = { ...turn, plans, plan };
   return plan.length > 0 || turn.segments.at(-1)?.type === "activity"
     ? changeActivity(planned, event, () => ({ plan }))
     : planned;
+}
+
+function removePlan(transcript: Transcript, event: EventOf<"acp/plan.updated">): Transcript {
+  const { id: planId } = changedPlan(event.payload);
+  const current = turnKey(transcript, event);
+  const holds = ({ id: turnId, plans }: Turn) =>
+    (planId !== "" || turnId === current) && plans.some(({ id }) => id === planId);
+  const holding = Object.values(transcript.turns).filter(holds);
+  if (holding.length === 0) {
+    return transcript;
+  }
+  const cleared = holding.map((turn) => {
+    const plans = turn.plans.filter(({ id }) => id !== planId);
+    const plan = plans.flatMap(({ entries }) => entries);
+    const last = turn.segments.at(-1);
+    const segments =
+      last?.type === "activity"
+        ? [...turn.segments.slice(0, -1), { ...last, plan }]
+        : turn.segments;
+    return [turn.id, { ...turn, plans, plan, segments }] as const;
+  });
+  return { ...transcript, turns: { ...transcript.turns, ...Object.fromEntries(cleared) } };
+}
+
+export function planProgress({ entries }: Pick<Plan, "entries">): string {
+  const done = entries.filter(({ status }) => status === "completed").length;
+  return entries.length === 0 ? "" : `${done}/${entries.length}`;
+}
+
+export function compactionLabel({ status }: Pick<CompactionSegment, "status">): string {
+  switch (status) {
+    case "completed":
+      return "Compacted context";
+    case "cancelled":
+      return "Context compaction cancelled";
+    case "failed":
+      return "Context compaction failed";
+    default:
+      return "Compacting context…";
+  }
 }
 
 const joinedText = (blocks: readonly { text?: string }[]): string =>
@@ -499,7 +534,11 @@ export function reduceTranscript(transcript: Transcript, event: Update): Transcr
     case "artifact/registered":
       return changeTurn(transcript, event, (turn) => ({
         ...turn,
-        artifacts: [...turn.artifacts, event.payload],
+        artifacts: turn.artifacts.some(({ artifactId }) => artifactId === event.payload.artifactId)
+          ? turn.artifacts.map((artifact) =>
+              artifact.artifactId === event.payload.artifactId ? event.payload : artifact,
+            )
+          : [...turn.artifacts, event.payload],
       }));
     case "acp/agent.message":
     case "acp/agent.message.chunk":
@@ -513,9 +552,9 @@ export function reduceTranscript(transcript: Transcript, event: Update): Transcr
         updateTool(turn, event),
       );
     case "acp/plan.updated":
-      return !isEmptyPlan(event.payload) || transcript.turns[turnKey(transcript, event)]
-        ? changeTurn(transcript, event, (turn) => updatePlan(turn, event))
-        : transcript;
+      return isEmptyPlan(event.payload)
+        ? removePlan(transcript, event)
+        : changeTurn(transcript, event, (turn) => updatePlan(turn, event));
     case "acp/compaction.updated":
       return changeTurn(transcript, event, (turn) => updateCompaction(turn, event));
     case "acp/notice":

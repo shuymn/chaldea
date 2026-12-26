@@ -45,6 +45,10 @@ const statusLabels = {
   failed: "Failed",
 } as const;
 
+export function statusLabel({ status }: Session): string {
+  return statusLabels[status];
+}
+
 export function subagentSummary(session: Session, transcript: Transcript | undefined): string {
   const turn = transcript?.turns[transcript.order.at(-1) ?? ""];
   const activity = turn?.segments.findLast((segment) => segment.type === "activity");
@@ -53,5 +57,5 @@ export function subagentSummary(session: Session, transcript: Transcript | undef
   }
   return session.status === "idle" && turn?.phase === "completed"
     ? foldSummary(turn.result)
-    : statusLabels[session.status];
+    : statusLabel(session);
 }
