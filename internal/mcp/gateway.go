@@ -282,7 +282,8 @@ func (g *Gateway) dispatch(ctx context.Context, sessionID string, message reques
 	case "ping":
 		return struct{}{}, nil
 	case "tools/list":
-		return map[string]any{"tools": tools}, nil
+		tools, err := g.backend.tools(ctx, sessionID)
+		return map[string]any{"tools": tools}, err
 	case "tools/call":
 		return g.backend.call(ctx, sessionID, message.Params)
 	default:

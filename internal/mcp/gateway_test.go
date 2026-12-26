@@ -216,8 +216,14 @@ func TestProtocolMessages(t *testing.T) {
 	var listed struct {
 		Result struct {
 			Tools []struct {
-				Name string          `json:"name"`
-				Meta map[string]bool `json:"_meta"`
+				Name        string          `json:"name"`
+				Meta        map[string]bool `json:"_meta"`
+				InputSchema struct {
+					Properties map[string]struct {
+						Type string   `json:"type"`
+						Enum []string `json:"enum"`
+					} `json:"properties"`
+				} `json:"inputSchema"`
 			} `json:"tools"`
 		} `json:"result"`
 	}
@@ -233,6 +239,20 @@ func TestProtocolMessages(t *testing.T) {
 	}
 	if want := []string{"history_search", "history_read", "subagent_spawn", "artifact_upsert"}; !slices.Equal(names, want) {
 		t.Errorf("tools = %q", names)
+	}
+	spawn := listed.Result.Tools[2].InputSchema.Properties
+	if !slices.Equal(spawn["target"].Enum, []string{"example"}) || spawn["model"].Type != "string" || spawn["effort"].Type != "string" {
+		t.Errorf("subagent_spawn takes %+v", spawn)
+	}
+	if err := f.store.Update(t.Context(), func(tx *store.Tx) error {
+		_, err := tx.CreateSession(store.Session{ID: "on-devbox", Kind: store.KindMain, Host: "devbox", Target: "remote", Status: store.StatusIdle, Lifecycle: store.LifecycleActive, Config: json.RawMessage(`{}`)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.token = f.Register("on-devbox")
+	if _, body := f.post(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`); !strings.Contains(body, `"enum":["example","remote"]`) {
+		t.Errorf("tools on another host = %s", body)
 	}
 }
 
@@ -277,12 +297,20 @@ func TestToolsServeTheCallingSession(t *testing.T) {
 	for name, arguments := range map[string]string{
 		"history_read":    `{"sessionId":"missing"}`,
 		"history_search":  `{"query":1}`,
-		"subagent_spawn":  `{"prompt":"x","target":"remote"}`,
+		"subagent_spawn":  `{"prompt":"x","model":"large","effort":"persistent"}`,
 		"artifact_upsert": `{"kind":"image","title":"x","content":"x"}`,
 	} {
 		if failure := f.call(name, arguments, nil); failure == "" {
 			t.Errorf("%s %s succeeded", name, arguments)
 		}
+	}
+	if failure := f.call("subagent_spawn", `{"prompt":"x","target":"remote"}`, nil); !strings.HasSuffix(failure, "enabled targets: example") {
+		t.Errorf("a target of another host = %s", failure)
+	}
+	if failure := f.call("subagent_spawn", `{"prompt":"hello","model":"large","effort":"high"}`, &spawned); failure != "" {
+		t.Error(failure)
+	} else if child, err := f.store.Session(t.Context(), spawned.SessionID); err != nil || !strings.Contains(string(child.Config), `"selections":{"effort":"high","model":"large"}`) {
+		t.Errorf("child = %s, %v", child.Config, err)
 	}
 	if f.call("subagent_spawn", `{"prompt":"wait","wait":false}`, &spawned); spawned.Status != store.StatusWorking || spawned.SessionID == "" {
 		t.Errorf("spawned = %+v", spawned)
