@@ -208,8 +208,11 @@ func (c *conversation) forgetAgentSession(e *editor) error {
 func (c *conversation) clear(e *editor) error {
 	e.awaitBriefing(briefingSource{})
 	e.touch()
+	if err := c.forgetAgentSession(e); err != nil {
+		return err
+	}
 	e.announce(map[string]any{"contextReset": true, "cleared": true})
-	return c.forgetAgentSession(e)
+	return e.publish()
 }
 
 func (c *conversation) requestHandoff(e *editor) error {

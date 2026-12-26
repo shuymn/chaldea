@@ -3,9 +3,11 @@ import { describe, expect, test } from "vitest";
 import { reduceAll, sequence, stepsOf, traceEvents, traceNames } from "../__tests__/traces";
 import { activitySummary, liveActivity } from "./format";
 import { presentStep } from "./steps";
-import type { LiveFrame } from "./protocol";
+import type { DaemonEvent, LiveFrame } from "./protocol";
 import {
   finalMessage,
+  hydrateTranscript,
+  prependTranscript,
   reduceTranscript,
   type ActivitySegment,
   type Transcript,
@@ -212,6 +214,63 @@ describe("permissions", () => {
       ]),
     );
     expect(transcript.permissions).toEqual([]);
+  });
+});
+
+const at = (seq: number, turnId: string, kind: DaemonEvent["kind"], payload: unknown = {}) =>
+  sequence([[kind, payload]], { turnId, first: seq })[0]!;
+const resetAt = (seq: number, cleared: boolean) =>
+  at(seq, "", "session/updated", { contextReset: true, ...(cleared ? { cleared } : {}) });
+const pageOf = (events: DaemonEvent[]) => ({
+  sessionId: "s1",
+  seq: events.at(-1)?.seq ?? 0,
+  events,
+  live: [],
+  hasEarlier: false,
+  beforeSeq: events[0]?.seq ?? 0,
+});
+const resets = ({ order, turns }: Transcript) =>
+  order.map((id) => [id, turns[id]?.contextReset ?? false]);
+
+describe("context resets", () => {
+  const events = [
+    at(1, "t1", "acp/turn.started"),
+    at(2, "t1", "acp/user.message", message("first")),
+    at(3, "t1", "acp/agent.message", { messageId: "", content: { type: "text", text: "a" } }),
+    at(4, "t1", "acp/user.message", message("steered")),
+    at(5, "t1", "acp/turn.completed"),
+    resetAt(6, true),
+    at(7, "t2", "acp/turn.started"),
+    at(8, "t2", "acp/user.message", message("second")),
+  ];
+  const cleared = [
+    ["t1", false],
+    ["reset:6", true],
+    ["t2", false],
+  ];
+
+  test("clearing follows the completed turn while streaming, reloading and paging", () => {
+    expect(resets(reduceAll(events))).toEqual(cleared);
+    expect(resets(hydrateTranscript(pageOf(events), []))).toEqual(cleared);
+    for (const boundary of [5, 6]) {
+      const recent = hydrateTranscript(pageOf(events.slice(boundary)), []);
+      const joined = prependTranscript(recent, pageOf(events.slice(0, boundary)));
+      expect(resets(joined)).toEqual(cleared);
+    }
+  });
+
+  test("a replaced agent session is marked where the agent starts to answer", () => {
+    expect(resets(reduceAll([...events.slice(0, 2), resetAt(9, false)]))).toEqual([["t1", true]]);
+    for (const answered of [3, 5]) {
+      expect(resets(reduceAll([...events.slice(0, answered), resetAt(9, false)]))).toEqual([
+        ["t1", false],
+        ["reset:9", true],
+      ]);
+    }
+    expect(resets(reduceAll([...events.slice(0, 2), resetAt(9, true)]))).toEqual([
+      ["t1", false],
+      ["reset:9", true],
+    ]);
   });
 });
 

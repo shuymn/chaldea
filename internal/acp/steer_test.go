@@ -180,6 +180,36 @@ func TestAWaitingMessageCanBeSteeredAgainOrWithdrawn(t *testing.T) {
 	}
 }
 
+func TestAQueuedClearResetsTheContextBetweenTurns(t *testing.T) {
+	f := openSession(t, time.Hour, acptest.ProfileEnv, acptest.Antigravity)
+	f.prompt("prompt", "slow tool")
+	f.until(store.ToolCall)
+	f.steer("steer", "join")
+	f.until(store.UserMessage)
+	for _, text := range []string{"/clear", "hello"} {
+		if err := f.Enqueue(t.Context(), "queue "+text, f.id, store.TextPrompt(text)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.Steer(t.Context(), "stop", f.id, "", store.TextPrompt("/handoff")); err != nil {
+		t.Fatal(err)
+	}
+	f.until(store.TurnCompleted)
+	var resets []string
+	for {
+		event := f.next()
+		if event.Kind == store.TurnStarted {
+			break
+		}
+		if event.Kind == store.SessionUpdated && strings.Contains(string(event.Payload), `"cleared":true`) {
+			resets = append(resets, event.TurnID)
+		}
+	}
+	if !slices.Equal(resets, []string{""}) {
+		t.Errorf("reset %d times before the next turn", len(resets))
+	}
+}
+
 func (f *fixture) changeQueued(from, to string) error {
 	snapshot, err := f.Store.Snapshot(f.t.Context())
 	if err != nil {

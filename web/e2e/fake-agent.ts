@@ -338,6 +338,7 @@ async function handle({ id, method, params = {}, result }: Message): Promise<voi
         agentCapabilities: {
           loadSession: false,
           sessionCapabilities: { additionalDirectories: {} },
+          ...(process.env.FAKE_AGENT_ANTIGRAVITY ? { _meta: { antigravity: {} } } : {}),
         },
       });
     case "session/new":

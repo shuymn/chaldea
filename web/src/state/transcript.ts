@@ -130,8 +130,8 @@ function changeTurn(
   transcript: Transcript,
   event: Update,
   change: (turn: Turn) => Turn,
+  id = turnKey(transcript, event),
 ): Transcript {
-  const id = turnKey(transcript, event);
   const existing = transcript.turns[id];
   const turn = existing ?? {
     id,
@@ -508,23 +508,22 @@ function appendNotice(transcript: Transcript, event: EventOf<"acp/notice">): Tra
   };
 }
 
-function markContextReset(transcript: Transcript): Transcript {
-  const last = transcript.order.at(-1);
-  const turn = last === undefined ? undefined : transcript.turns[last];
-  return {
-    ...transcript,
-    permissions: [],
-    questions: [],
-    turns: turn
-      ? { ...transcript.turns, [turn.id]: { ...turn, contextReset: true } }
-      : transcript.turns,
-  };
+function markContextReset(transcript: Transcript, event: EventOf<"session/updated">): Transcript {
+  const last = transcript.turns[transcript.order.at(-1) ?? ""];
+  const starting = last?.phase === "running" && last.segments.length === 0;
+  const id = !event.payload.cleared && starting ? last.id : `reset:${markOf(event)}`;
+  return changeTurn(
+    { ...transcript, permissions: [], questions: [] },
+    event,
+    (turn) => ({ ...turn, contextReset: true }),
+    id,
+  );
 }
 
 export function reduceTranscript(transcript: Transcript, event: Update): Transcript {
   switch (event.kind) {
     case "session/updated":
-      return event.payload.contextReset ? markContextReset(transcript) : transcript;
+      return event.payload.contextReset ? markContextReset(transcript, event) : transcript;
     case "acp/turn.started":
       return changeTurn(transcript, event, (turn) => turn);
     case "acp/user.message":
