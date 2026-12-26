@@ -8,17 +8,6 @@ import (
 	"github.com/shuymn/chaldea/internal/store"
 )
 
-type transcriptPayload struct {
-	store.TextPayload
-	ToolCallID   string `json:"toolCallId"`
-	Title        string `json:"title"`
-	Path         string `json:"path"`
-	Error        string `json:"error"`
-	FromTarget   string `json:"fromTarget"`
-	ToTarget     string `json:"toTarget"`
-	ContextReset bool   `json:"contextReset"`
-}
-
 func (t Transcript) Text() (string, error) {
 	var blocks []string
 	add := func(kind store.Kind, raw json.RawMessage) error {
@@ -42,36 +31,55 @@ func (t Transcript) Text() (string, error) {
 }
 
 func transcriptBlock(kind store.Kind, raw json.RawMessage) (string, error) {
-	var payload transcriptPayload
 	switch kind {
 	case store.UserMessage:
-	case store.AgentMessage, store.AgentMessageChunk, store.ToolCall, store.HandoffRecorded,
-		store.ArtifactRegistered, store.TurnFailed, store.SessionUpdated:
-		if err := json.Unmarshal(raw, &payload); err != nil {
-			return "", err
-		}
-	default:
-		return "", nil
-	}
-	switch kind {
-	case store.UserMessage:
-		var prompt store.Prompt
-		err := json.Unmarshal(raw, &prompt)
-		return "User:\n" + prompt.AgentText(), err
+		return described(raw, func(prompt store.Prompt) string { return "User:\n" + prompt.AgentText() })
 	case store.AgentMessage, store.AgentMessageChunk:
-		return "Assistant:\n" + payload.Content.Text, nil
+		return described(raw, func(payload store.TextPayload) string { return "Assistant:\n" + payload.Content.Text })
 	case store.ToolCall:
-		return "Tool: " + payload.Title, nil
+		return described(raw, func(payload struct {
+			Title string `json:"title"`
+		}) string {
+			return "Tool: " + payload.Title
+		})
 	case store.HandoffRecorded:
-		return fmt.Sprintf("Handed off from %s to %s", payload.FromTarget, payload.ToTarget), nil
+		return described(raw, func(payload struct {
+			FromTarget string `json:"fromTarget"`
+			ToTarget   string `json:"toTarget"`
+		}) string {
+			return fmt.Sprintf("Handed off from %s to %s", payload.FromTarget, payload.ToTarget)
+		})
 	case store.ArtifactRegistered:
-		return fmt.Sprintf("Artifact: %s (%s)", payload.Title, payload.Path), nil
+		return described(raw, func(payload struct {
+			Title string `json:"title"`
+			Path  string `json:"path"`
+		}) string {
+			return fmt.Sprintf("Artifact: %s (%s)", payload.Title, payload.Path)
+		})
 	case store.TurnFailed:
-		return "Failed: " + payload.Error, nil
+		return described(raw, func(payload struct {
+			Error string `json:"error"`
+		}) string {
+			return "Failed: " + payload.Error
+		})
+	case store.SessionUpdated:
+		return described(raw, func(payload struct {
+			ContextReset bool `json:"contextReset"`
+		}) string {
+			if payload.ContextReset {
+				return "Context reset"
+			}
+			return ""
+		})
 	default:
-		if payload.ContextReset {
-			return "Context reset", nil
-		}
 		return "", nil
 	}
+}
+
+func described[P any](raw json.RawMessage, describe func(P) string) (string, error) {
+	var payload P
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return "", err
+	}
+	return describe(payload), nil
 }

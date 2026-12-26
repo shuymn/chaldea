@@ -134,6 +134,13 @@ func TestADeliveredMessageLeavesTheQueueDuringASlowTool(t *testing.T) {
 		t.Errorf("recorded %q with %d waiting while %s", prompt.Summary(), f.queued(), f.status())
 	}
 	f.eventually("sending the message", func() bool { return f.received("session/prompt") == 2 })
+	transcript, err := f.Transcript(t.Context(), f.id, 0, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, err := transcript.Text(); err != nil || text != "User:\nslow tool\n\nTool: make\n\nUser:\njoin" {
+		t.Errorf("transcript = %q, %v", text, err)
+	}
 	if err := f.Cancel(t.Context(), "cancel", f.id); err != nil {
 		t.Fatal(err)
 	}

@@ -32,9 +32,13 @@ type fixture struct {
 	token   string
 }
 
-func open(t *testing.T) *fixture {
+func open(t *testing.T, env ...string) *fixture {
 	t.Helper()
 	dataDir := t.TempDir()
+	target := acptest.Target(t, filepath.Join(dataDir, "journal"), acptest.LoadUnsupported)
+	for i := 0; i < len(env); i += 2 {
+		target.Env[env[i]] = env[i+1]
+	}
 	st, err := store.Open(t.Context(), dataDir, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +50,7 @@ func open(t *testing.T) *fixture {
 	manager, err := acp.NewManager(t.Context(), acp.Options{
 		Store: st, Runner: hostrunner.New(hostrunner.Options{DataDir: dataDir}), Tools: gateway,
 		Targets: map[string]config.Target{
-			"example": acptest.Target(t, filepath.Join(dataDir, "journal"), acptest.LoadUnsupported),
+			"example": target,
 			"remote":  {Command: "agent", Hosts: []string{"devbox"}},
 		},
 	})
@@ -283,6 +287,29 @@ func TestToolsServeTheCallingSession(t *testing.T) {
 	if f.call("subagent_spawn", `{"prompt":"wait","wait":false}`, &spawned); spawned.Status != store.StatusWorking || spawned.SessionID == "" {
 		t.Errorf("spawned = %+v", spawned)
 	}
+}
+
+func TestHistoryIncludesToolOutputAndSteeredMessages(t *testing.T) {
+	f := open(t, acptest.ProfileEnv, acptest.Antigravity)
+	if err := f.manager.Prompt(t.Context(), "prompt", "main-1", store.TextPrompt("slow tool")); err != nil {
+		t.Fatal(err)
+	}
+	transcript := func() string {
+		var read struct {
+			Transcript string `json:"transcript"`
+		}
+		if failure := f.call("history_read", `{}`, &read); failure != "" {
+			t.Fatal(failure)
+		}
+		return read.Transcript
+	}
+	f.eventually("starting the tool", func() bool { return strings.HasSuffix(transcript(), "Tool: make") })
+	if err := f.manager.Steer(t.Context(), "steer", "main-1", "", store.TextPrompt("join")); err != nil {
+		t.Fatal(err)
+	}
+	f.eventually("delivering the message", func() bool {
+		return transcript() == "User:\nslow tool\n\nTool: make\n\nUser:\njoin"
+	})
 }
 
 func TestStoppingATurnAbortsItsCalls(t *testing.T) {
