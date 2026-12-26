@@ -23,20 +23,24 @@ type Leaving = { popup: Element | null; onLeave: () => void };
 
 export const slotKey = (sessionId: string | null) => sessionId ?? "";
 
+const covered = "[inert], [data-covered], [data-hidden]";
+
 function candidatesFor({ among }: DragItem): DropCandidate[] {
   const selector =
     "slots" in among
       ? "[data-slot]"
-      : `[data-slot-session="${CSS.escape(slotKey(among.panesOf))}"] [data-pane]:not([data-hidden])`;
-  return [...document.querySelectorAll<HTMLElement>(selector)].map((element) => {
-    const { slot, pane } = element.dataset;
-    const band = pane === undefined ? null : element.querySelector(".band");
-    return {
-      id: slot ?? pane ?? "",
-      rect: element.getBoundingClientRect(),
-      centerAbove: band?.getBoundingClientRect().height ?? 0,
-    };
-  });
+      : `[data-slot-session="${CSS.escape(slotKey(among.panesOf))}"] [data-pane]`;
+  return [...document.querySelectorAll<HTMLElement>(selector)]
+    .filter((element) => !element.closest(covered))
+    .map((element) => {
+      const { slot, pane } = element.dataset;
+      const band = pane === undefined ? null : element.querySelector(".band");
+      return {
+        id: slot ?? pane ?? "",
+        rect: element.getBoundingClientRect(),
+        centerAbove: band?.getBoundingClientRect().height ?? 0,
+      };
+    });
 }
 
 function swallow(event: MouseEvent): void {
