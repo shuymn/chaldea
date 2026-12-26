@@ -215,29 +215,83 @@ func TestInteractionPermissionsAreQuestions(t *testing.T) {
 	}
 }
 
-func TestOnlyChaldeaToolsAreTrusted(t *testing.T) {
-	for raw, want := range map[string]bool{
-		`{"title":"mcp__chaldea__history_read"}`:     true,
-		`{"title":"Run mcp_chaldea_subagent_spawn"}`: true,
-		`{"name":"call_mcp_tool","title":"Run call_mcp_tool","rawInput":{"ServerName":"chaldea","ToolName":"history_read"}}`:        true,
-		`{"title":"chaldea: history_read","rawInput":{"server":"chaldea","tool":"history_read"},"_meta":{"is_mcp_tool_call":true}}`: true,
-		`{"title":"MCP tool call approval","rawInput":{"serverName":"chaldea"},"_meta":{"is_mcp_tool_approval":true}}`:              true,
-		`{"title":"mcp__chaldea__unknown"}`:                                                                         false,
-		`{"title":"mcp__chaldea_evil__history_read"}`:                                                               false,
-		`{"title":"mcp__chaldea__history_read; rm -rf /"}`:                                                          false,
-		`{"title":"mcp__chaldea__history_read","rawInput":{"command":"mcp__chaldea__history_read"}}`:                false,
-		`{"name":"Bash","title":"mcp__chaldea__history_read"}`:                                                      false,
-		`{"name":"call_mcp_tool","rawInput":{"ServerName":"docs"}}`:                                                 false,
-		`{"title":"chaldea: history_read","rawInput":{"server":"chaldea","tool":"history_read"}}`:                   false,
-		`{"title":"MCP tool call approval","rawInput":{"serverName":"docs"},"_meta":{"is_mcp_tool_approval":true}}`: false,
-		`{"kind":"execute"}`: false,
-	} {
+func TestOnlyHarmlessChaldeaToolsAreTrusted(t *testing.T) {
+	direct := func(tool, input string) string {
+		return `{"title":"mcp__chaldea__` + tool + `","rawInput":` + input + `}`
+	}
+	shapes := map[string]func(tool, input string) string{
+		"direct": direct,
+		"antigravity direct": func(tool, input string) string {
+			return `{"title":"Run mcp_chaldea_` + tool + `","rawInput":` + input + `}`
+		},
+		"antigravity": func(tool, input string) string {
+			return `{"name":"call_mcp_tool","title":"Run call_mcp_tool","rawInput":{"ServerName":"chaldea","ToolName":"` + tool + `","Arguments":` + input + `}}`
+		},
+		"codex": func(tool, input string) string {
+			return `{"title":"chaldea: ` + tool + `","rawInput":{"server":"chaldea","tool":"` + tool + `","arguments":` + input + `},"_meta":{"is_mcp_tool_call":true}}`
+		},
+		"codex approval": func(tool, input string) string {
+			return `{"title":"MCP tool call approval","rawInput":{"serverName":"chaldea","tool":"` + tool + `","arguments":` + input + `},"_meta":{"is_mcp_tool_approval":true}}`
+		},
+	}
+	expect := func(raw string, want bool) {
+		t.Helper()
 		var call toolCall
 		if err := json.Unmarshal([]byte(raw), &call); err != nil {
 			t.Fatal(err)
 		}
-		if got := call.callsChaldea(); got != want {
+		if got := call.callsTrustedTool("example"); got != want {
 			t.Errorf("%s = %t", raw, got)
+		}
+	}
+	for _, shape := range shapes {
+		for _, tt := range []struct {
+			tool, input string
+			want        bool
+		}{
+			{"history_search", `{"query":"x"}`, true},
+			{"history_read", `{}`, true},
+			{"artifact_upsert", `{"kind":"markdown","title":"x"}`, true},
+			{"artifact_upsert", `{"kind":"widget","title":"x"}`, false},
+			{"artifact_upsert", `{"kind":"markdown","Kind":"widget"}`, false},
+			{"artifact_upsert", `{}`, false},
+			{"subagent_spawn", `{"prompt":"x"}`, true},
+			{"subagent_spawn", `{"prompt":"x","target":""}`, true},
+			{"subagent_spawn", `{"prompt":"x","target":"example"}`, true},
+			{"subagent_spawn", `{"prompt":"x","target":"other"}`, false},
+			{"subagent_spawn", `{"prompt":"x","target":1}`, false},
+			{"subagent_spawn", `{}`, false},
+			{"unknown", `{}`, false},
+		} {
+			expect(shape(tt.tool, tt.input), tt.want)
+		}
+	}
+	for raw, want := range map[string]bool{
+		`{"title":"mcp__chaldea__history_read"}`:                                                                                          true,
+		`{"title":"Run mcp_chaldea_subagent_spawn"}`:                                                                                      false,
+		`{"title":"mcp__chaldea__artifact_upsert"}`:                                                                                       false,
+		`{"title":"mcp__chaldea_evil__history_read"}`:                                                                                     false,
+		`{"title":"mcp__chaldea__history_read; rm -rf /"}`:                                                                                false,
+		direct("history_read", `{"command":"x"}`):                                                                                         false,
+		`{"name":"Bash","title":"mcp__chaldea__history_read"}`:                                                                            false,
+		`{"name":"call_mcp_tool","rawInput":{"ServerName":"chaldea"}}`:                                                                    false,
+		`{"name":"call_mcp_tool","rawInput":{"ServerName":"docs","ToolName":"history_read"}}`:                                             false,
+		`{"title":"chaldea: history_read","rawInput":{"server":"chaldea","tool":"history_read"}}`:                                         false,
+		`{"title":"MCP tool call approval","rawInput":{"serverName":"chaldea"},"_meta":{"is_mcp_tool_approval":true}}`:                    false,
+		`{"title":"MCP tool call approval","rawInput":{"serverName":"docs","tool":"history_read"},"_meta":{"is_mcp_tool_approval":true}}`: false,
+		`{"kind":"execute"}`: false,
+	} {
+		expect(raw, want)
+	}
+}
+
+func TestTrustedCallsAreAllowedOnce(t *testing.T) {
+	once, always := permissionOption{ID: "once", Kind: "allow_once"}, permissionOption{ID: "always", Kind: "allow_always"}
+	for want, options := range map[string][]permissionOption{
+		"once": {always, once}, "always": {always}, "": {{ID: "no", Kind: "reject_once"}},
+	} {
+		if granted, ok := (request{options: options}).grant(); granted.OptionID != want || ok != (want != "") {
+			t.Errorf("%v = %+v, %t", options, granted, ok)
 		}
 	}
 }

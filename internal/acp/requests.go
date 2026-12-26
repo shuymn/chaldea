@@ -132,7 +132,7 @@ func (r request) requested() store.Kind {
 }
 
 func (r request) grant() (outcome, bool) {
-	for _, kind := range []string{"allow_always", "allow_once"} {
+	for _, kind := range []string{"allow_once", "allow_always"} {
 		for _, option := range r.options {
 			if option.Kind == kind {
 				return outcome{Outcome: selected, OptionID: option.ID}, true

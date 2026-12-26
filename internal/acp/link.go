@@ -35,11 +35,12 @@ type link struct {
 	acpSessionID string
 	restoring    bool
 
-	remote    bool
-	token     string
-	port      int
-	ownCalls  map[string]bool
-	planCalls map[string]bool
+	target       string
+	remote       bool
+	token        string
+	port         int
+	trustedCalls map[string]bool
+	planCalls    map[string]bool
 
 	childMu  sync.Mutex
 	children map[string]*conversation
@@ -124,8 +125,8 @@ func (c *conversation) launch(ctx context.Context, session store.Session) (*link
 		return nil, err
 	}
 	l := &link{
-		conversation: c, remote: session.Host != store.LocalHost.ID,
-		ownCalls: map[string]bool{}, planCalls: map[string]bool{}, children: map[string]*conversation{},
+		conversation: c, target: session.Target, remote: session.Host != store.LocalHost.ID,
+		trustedCalls: map[string]bool{}, planCalls: map[string]bool{}, children: map[string]*conversation{},
 	}
 	a, err := startAgent(ctx, cmd, l)
 	if err != nil {
@@ -498,7 +499,7 @@ func (l *link) tool(c *conversation, sessionUpdate string, call toolCall, raw js
 		}
 	}
 	if kind == store.ToolCall || call.identified() {
-		l.ownCalls[call.ID] = call.callsChaldea()
+		l.trustedCalls[call.ID] = call.callsTrustedTool(l.target)
 	}
 	if c.turn != nil {
 		c.turn.tools.observe(call.ID, call.Kind, call.Title)
@@ -573,7 +574,7 @@ func (l *link) request(peer *conn, id json.RawMessage, method string, params jso
 		c.reply(r, cancelledOutcome)
 		return nil
 	}
-	return c.open(r, l.token != "" && (r.call.callsChaldea() || l.ownCalls[r.call.ID] && !r.call.identified()))
+	return c.open(r, l.token != "" && (r.call.callsTrustedTool(l.target) || l.trustedCalls[r.call.ID] && !r.call.identified()))
 }
 
 func (l *link) withdrawRequest(params json.RawMessage) error {

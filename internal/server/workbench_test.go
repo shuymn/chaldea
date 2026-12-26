@@ -1036,7 +1036,7 @@ func TestToolsReachLocalAndRemoteAgents(t *testing.T) {
 		s.untilMatch(func(event store.Event) bool {
 			return event.SessionID == session.ID && event.Kind == store.TurnCompleted
 		})
-		if replies := d.history(session.ID, store.AgentMessage); !strings.Contains(string(replies[len(replies)-1].Payload), `\"optionId\":\"session\"`) || len(d.history(session.ID, store.PermissionRequested)) != 0 {
+		if replies := d.history(session.ID, store.AgentMessage); !strings.Contains(string(replies[len(replies)-1].Payload), `\"optionId\":\"once\"`) || len(d.history(session.ID, store.PermissionRequested)) != 0 {
 			t.Errorf("own tool = %s", replies[len(replies)-1].Payload)
 		}
 	}

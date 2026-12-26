@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/shuymn/chaldea/internal/config"
+	"github.com/shuymn/chaldea/internal/store"
 )
 
 const (
@@ -17,8 +18,6 @@ const (
 )
 
 var (
-	chaldeaTools = []string{"history_search", "history_read", "subagent_spawn", "artifact_upsert"}
-
 	chaldeaCall = regexp.MustCompile(`^(?:Run )?(?:mcp__chaldea__|mcp_chaldea_)(\w+)$`)
 
 	commandFields = []string{"command", "cmd", "CommandLine"}
@@ -49,7 +48,27 @@ func stringOf(raw json.RawMessage) (value string) {
 	return value
 }
 
-func (t toolCall) callsChaldea() bool {
+func autoApproved(tool string, arguments json.RawMessage, target string) bool {
+	switch tool {
+	case "history_search", "history_read":
+		return true
+	case "artifact_upsert":
+		var input struct {
+			Kind store.ArtifactKind `json:"kind"`
+		}
+		return json.Unmarshal(arguments, &input) == nil && input.Kind == store.ArtifactMarkdown
+	case "subagent_spawn":
+		var input struct {
+			Prompt string `json:"prompt"`
+			Target string `json:"target"`
+		}
+		return json.Unmarshal(arguments, &input) == nil && input.Prompt != "" && (input.Target == "" || input.Target == target)
+	default:
+		return false
+	}
+}
+
+func (t toolCall) callsTrustedTool(target string) bool {
 	input := t.input()
 	if slices.ContainsFunc(commandFields, func(field string) bool { return input[field] != nil }) {
 		return false
@@ -59,18 +78,20 @@ func (t toolCall) callsChaldea() bool {
 		name = t.Title
 	}
 	if match := chaldeaCall.FindStringSubmatch(name); match != nil {
-		return slices.Contains(chaldeaTools, match[1])
+		return autoApproved(match[1], t.RawInput, target)
 	}
+	server, tool, arguments := "", "", ""
 	switch {
 	case strings.TrimPrefix(name, "Run ") == mcpCallTool:
-		return stringOf(input["ServerName"]) == config.MCPServerName
+		server, tool, arguments = "ServerName", "ToolName", "Arguments"
 	case advertises(t.Meta, "is_mcp_tool_call"):
-		return stringOf(input["server"]) == config.MCPServerName && slices.Contains(chaldeaTools, stringOf(input["tool"]))
-	case advertises(t.Meta, "is_mcp_tool_approval"):
-		return t.Title == codexApproval && stringOf(input["serverName"]) == config.MCPServerName
+		server, tool, arguments = "server", "tool", "arguments"
+	case advertises(t.Meta, "is_mcp_tool_approval") && t.Title == codexApproval:
+		server, tool, arguments = "serverName", "tool", "arguments"
 	default:
 		return false
 	}
+	return stringOf(input[server]) == config.MCPServerName && autoApproved(stringOf(input[tool]), input[arguments], target)
 }
 
 func (t toolCall) plan() (json.RawMessage, bool) {
