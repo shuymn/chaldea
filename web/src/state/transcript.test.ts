@@ -326,3 +326,106 @@ test("a turn keeps its quotes, handoff and artifacts", () => {
     segments: [],
   });
 });
+
+describe("plans", () => {
+  const entries = [{ content: "Read", status: "completed" }];
+
+  test("items and documents are tracked by plan", () => {
+    const updates = sequence([
+      [
+        "acp/plan.updated",
+        { sessionUpdate: "plan_update", plan: { type: "items", planId: "a", entries } },
+      ],
+      [
+        "acp/plan.updated",
+        { sessionUpdate: "plan_update", plan: { type: "markdown", planId: "b", content: "# One" } },
+      ],
+      [
+        "acp/plan.updated",
+        {
+          sessionUpdate: "plan_update",
+          plan: { type: "markdown", planId: "b", content: "# Two", path: "/workspace/plan.md" },
+        },
+      ],
+      ["acp/plan.updated", { sessionUpdate: "plan_removed", planId: "a" }],
+    ]);
+    const before = turnOf(reduceAll(updates.slice(0, 3)));
+    expect(before.plan).toEqual(entries);
+    expect(before.plans.map(({ id, markdown }) => [id, markdown])).toEqual([
+      ["a", ""],
+      ["b", "# Two"],
+    ]);
+    const after = turnOf(reduceAll(updates));
+    expect(after.plan).toEqual([]);
+    expect(after.plans).toEqual([
+      { id: "b", entries: [], markdown: "# Two", path: "/workspace/plan.md" },
+    ]);
+  });
+
+  test("an unnamed plan is replaced and cleared", () => {
+    const updates = sequence([
+      ["acp/plan.updated", { entries }],
+      ["acp/plan.updated", { entries: [...entries, ...entries] }],
+      ["acp/plan.updated", { entries: [] }],
+    ]);
+    expect(turnOf(reduceAll(updates.slice(0, 2))).plan).toHaveLength(2);
+    expect(turnOf(reduceAll(updates)).plans).toEqual([]);
+  });
+});
+
+test("a compaction is patched in place", () => {
+  const { segments } = turnOf(
+    reduceAll(
+      sequence([
+        [
+          "acp/compaction.updated",
+          { sessionUpdate: "compaction_update", compactionId: "c", status: "in_progress" },
+        ],
+        [
+          "acp/compaction.updated",
+          {
+            sessionUpdate: "compaction_summary_chunk",
+            compactionId: "c",
+            content: chunk("one ").content,
+          },
+        ],
+        [
+          "acp/compaction.updated",
+          {
+            sessionUpdate: "compaction_summary_chunk",
+            compactionId: "c",
+            content: chunk("two").content,
+          },
+        ],
+        ["acp/agent.message.chunk", chunk("after")],
+        [
+          "acp/compaction.updated",
+          { sessionUpdate: "compaction_update", compactionId: "c", status: "completed" },
+        ],
+      ]),
+    ),
+  );
+  expect(segments).toMatchObject([
+    { type: "compaction", status: "completed", summary: "one two", error: "" },
+    { type: "message", text: "after" },
+  ]);
+});
+
+test("a steered message stays between the answers around it", () => {
+  const { prompt, segments } = turnOf(
+    reduceAll(
+      sequence([
+        ["acp/user.message", { parts: [{ text: "first" }] }],
+        ["acp/agent.message.chunk", chunk("before")],
+        ["acp/user.message", { parts: [{ text: "join" }] }],
+        ["acp/agent.message.chunk", chunk("after")],
+      ]),
+    ),
+  );
+  expect(prompt).toEqual({ parts: [{ text: "first" }] });
+  expect(segments).toMatchObject([
+    { type: "message", text: "before" },
+    { type: "prompt", prompt: { parts: [{ text: "join" }] } },
+    { type: "message", text: "after" },
+  ]);
+});

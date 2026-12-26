@@ -140,15 +140,24 @@ const askPermission = (title: string) =>
   });
 
 const askQuestion = () =>
-  request("session/request_input", {
-    header: "Storage",
-    question: "Which store should hold the latency samples?",
-    options: [
-      { id: "sqlite", label: "SQLite", description: "Embedded, one file per workspace" },
-      { id: "postgres", label: "PostgreSQL", description: "Shared across machines" },
-      { id: "memory", label: "Memory only" },
-    ],
-    allowCustom: true,
+  request("elicitation/create", {
+    mode: "form",
+    message: "Which store should hold the latency samples?",
+    requestedSchema: {
+      type: "object",
+      properties: {
+        question_0: {
+          type: "string",
+          title: "Storage",
+          oneOf: [
+            { const: "sqlite", title: "SQLite", description: "Embedded, one file per workspace" },
+            { const: "postgres", title: "PostgreSQL", description: "Shared across machines" },
+            { const: "memory", title: "Memory only" },
+          ],
+        },
+        question_0_custom: { type: "string", title: "Other" },
+      },
+    },
   });
 
 async function replay(name: string): Promise<void> {

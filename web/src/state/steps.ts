@@ -493,7 +493,7 @@ export function presentStep(
         return command === "" ? clip(summary || "command") : commandTarget(command);
     }
   };
-  const failed = step.status === "failed";
+  const failed = step.status === "failed" || (step.exitCode !== null && step.exitCode !== 0);
   const line = target();
   const diff = describeDiffs(diffs, cwd);
   const output = diffs.length > 0 && !failed ? "" : outputOf(step);

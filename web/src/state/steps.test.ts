@@ -254,3 +254,11 @@ describe("diffs", () => {
     expect(rows).toHaveLength(120_000);
   });
 });
+
+test.each([
+  [0, false],
+  [2, true],
+])("exit code %i of a completed command decides its outcome", (exit_code, failed) => {
+  const command = tool({ kind: "execute", status: "completed", rawOutput: { exit_code } });
+  expect(view(command)).toMatchObject({ exitCode: exit_code, failed });
+});

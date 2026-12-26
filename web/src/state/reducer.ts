@@ -1,5 +1,6 @@
 import type {
   BootstrapFrame,
+  CatalogTarget,
   DaemonEvent,
   Host,
   LiveFrame,
@@ -30,6 +31,7 @@ export type State = {
   drafts: Readonly<Record<string, unknown>>;
   preferences: Readonly<Record<string, unknown>>;
   targets: readonly TargetInfo[];
+  targetCatalog: readonly CatalogTarget[];
   hostTargets: Readonly<Record<string, readonly TargetInfo[]>>;
   probing: readonly string[];
   hosts: readonly Host[];
@@ -54,6 +56,7 @@ export const initialState: State = {
   drafts: {},
   preferences: {},
   targets: [],
+  targetCatalog: [],
   hostTargets: {},
   probing: [],
   hosts: [],
@@ -115,6 +118,12 @@ export function targetInfo(state: State, host: string, target: string): TargetIn
   return targets?.find(({ id }) => id === target);
 }
 
+export function enabledTargets(state: Pick<State, "targetCatalog">, host: string): string[] {
+  return state.targetCatalog
+    .filter(({ hosts }) => hosts.length === 0 || hosts.includes(host))
+    .map(({ id }) => id);
+}
+
 function keepUnsaved(
   remote: Readonly<Record<string, unknown>>,
   local: Readonly<Record<string, unknown>>,
@@ -147,6 +156,7 @@ export function applyBootstrap(state: State, frame: BootstrapFrame, unsaved: Uns
     drafts: keepUnsaved(frame.drafts, state.drafts, unsaved.drafts),
     preferences: keepUnsaved(frame.preferences, state.preferences, unsaved.preferences),
     targets: frame.targets,
+    targetCatalog: frame.targetCatalog,
     hosts: frame.hosts,
     terminals: Object.fromEntries(frame.terminals.map((terminal) => [terminal.id, terminal])),
     queues: frame.queues,

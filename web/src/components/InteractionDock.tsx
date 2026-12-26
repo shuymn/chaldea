@@ -1,10 +1,17 @@
 import { ChevronRight, MessageSquare, ShieldAlert } from "lucide-react";
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { useImeGuard } from "../input/useImeGuard";
 import { awaitsOperator, needsTargets, waitingTargets } from "../state/interactions";
-import type { PermissionOption, Session } from "../state/protocol";
+import type { PermissionOption, Question, QuestionAnswers, Session } from "../state/protocol";
+import {
+  answerOf,
+  isAnswerable,
+  submittedAnswers,
+  toggleOption,
+  writeAnswer,
+} from "../state/questions";
 import { sessionTitle } from "../state/sessions";
 import { presentStep } from "../state/steps";
 import type { PendingPermission, PendingQuestion } from "../state/transcript";
@@ -83,39 +90,24 @@ function Approval({ session, permission, headed }: ApprovalProps) {
   );
 }
 
-type QuestionFormProps = { session: Session; question: PendingQuestion; headed: boolean };
+type QuestionFieldProps = {
+  question: Question;
+  answers: QuestionAnswers;
+  headed: boolean;
+  children?: ReactNode;
+  onChange: (answers: QuestionAnswers) => void;
+  onSubmit: () => void;
+};
 
-function QuestionForm({ session, question, headed }: QuestionFormProps) {
-  const { questionId, options, multiSelect, allowCustom } = question;
-  const daemon = useDaemon();
-  const [answering, setAnswering] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
-  const [custom, setCustom] = useState("");
-  const customText = custom.trim();
-  const answerable = !answering && (selectedIds.length > 0 || customText !== "");
-
-  const toggle = (id: string) =>
-    setSelectedIds((selected) => {
-      const others = selected.filter((other) => other !== id);
-      if (others.length < selected.length) {
-        return others;
-      }
-      return multiSelect ? [...selected, id] : [id];
-    });
-  const answer = async () => {
-    if (!answerable) {
-      return;
-    }
-    setAnswering(true);
-    const response = { sessionId: session.id, questionId, selectedIds, customText };
-    if (!(await daemon.attempt("question.respond", response))) {
-      setAnswering(false);
-    }
-  };
+function QuestionField(props: QuestionFieldProps) {
+  const { question, answers, headed, children, onChange, onSubmit } = props;
+  const { options, multiSelect, allowCustom, secret } = question;
+  const { selectedIds, customText } = answerOf(answers, question);
+  const toggle = (id: string) => onChange(toggleOption(answers, question, id));
   const ime = useImeGuard((event) => {
     if (event.key === "Enter") {
       event.preventDefault();
-      void answer();
+      onSubmit();
     }
   });
   const chooseByNumber = ({ key, metaKey, ctrlKey, altKey }: KeyboardEvent) => {
@@ -158,17 +150,66 @@ function QuestionForm({ session, question, headed }: QuestionFormProps) {
           </div>
         </ScrollPane>
       )}
-      <div className="question-actions">
-        {allowCustom && (
-          <input
-            className="question-custom"
-            aria-label="Custom answer"
-            placeholder="Or type a custom answer or extra constraint…"
-            value={custom}
-            onChange={(event) => setCustom(event.target.value)}
-            {...ime}
-          />
-        )}
+      {(allowCustom || children) && (
+        <div className="question-actions">
+          {allowCustom && (
+            <input
+              className="question-custom"
+              type={secret ? "password" : "text"}
+              autoComplete="off"
+              aria-label="Custom answer"
+              placeholder={
+                options.length > 0
+                  ? "Or type a custom answer or extra constraint…"
+                  : "Type an answer…"
+              }
+              value={customText}
+              onChange={(event) => onChange(writeAnswer(answers, question, event.target.value))}
+              {...ime}
+            />
+          )}
+          {children}
+        </div>
+      )}
+    </>
+  );
+}
+
+type QuestionFormProps = { session: Session; question: PendingQuestion; headed: boolean };
+
+function QuestionForm({ session, question: pending, headed }: QuestionFormProps) {
+  const { questionId, questions } = pending;
+  const daemon = useDaemon();
+  const [answering, setAnswering] = useState(false);
+  const [answers, setAnswers] = useState<QuestionAnswers>({});
+  const answerable = !answering && isAnswerable(questions, answers);
+
+  const answer = async () => {
+    if (!answerable) {
+      return;
+    }
+    setAnswering(true);
+    const response = {
+      sessionId: session.id,
+      questionId,
+      action: "accept",
+      answers: submittedAnswers(questions, answers),
+    };
+    if (!(await daemon.attempt("question.respond", response))) {
+      setAnswering(false);
+    }
+  };
+
+  return questions.map((question, index) => (
+    <QuestionField
+      key={question.id}
+      question={question}
+      answers={answers}
+      headed={headed}
+      onChange={setAnswers}
+      onSubmit={() => void answer()}
+    >
+      {index === questions.length - 1 && (
         <button
           type="button"
           className="button"
@@ -178,9 +219,9 @@ function QuestionForm({ session, question, headed }: QuestionFormProps) {
         >
           Answer
         </button>
-      </div>
-    </>
-  );
+      )}
+    </QuestionField>
+  ));
 }
 
 function TargetPill(props: { session: Session; active: boolean; onSelect: () => void }) {

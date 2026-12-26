@@ -582,8 +582,8 @@ test("answers waiting agents from one dock and hands the session over", async ({
   );
   await question.getByRole("button", { name: "Answer" }).click();
   expect((await answered).postDataJSON().payload).toMatchObject({
-    selectedIds: ["postgres"],
-    customText: "保持は 7 日",
+    action: "accept",
+    answers: { question_0: { selectedIds: ["postgres"], customText: "保持は 7 日" } },
   });
   await expect(question).toHaveCount(0);
   expect(problems).toEqual([]);

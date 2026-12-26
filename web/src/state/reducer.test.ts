@@ -17,6 +17,7 @@ import {
   applyLive,
   applyTranscript,
   awaitTranscript,
+  enabledTargets,
   initialState,
   type State,
 } from "./reducer";
@@ -42,6 +43,9 @@ const session: Session = {
   createdAt: "2026-01-01T00:00:00Z",
   updatedAt: "2026-01-01T00:00:00Z",
   pendingHandoffFrom: "",
+  readOnly: false,
+  canCancel: false,
+  description: "",
 };
 
 const host = (id: string, name: string): Host => ({
@@ -49,6 +53,10 @@ const host = (id: string, name: string): Host => ({
   name,
   address: id === "" ? "" : `${id}.example.test`,
   scratchDir: "",
+  repositoryCommand: [],
+  worktreeCommand: [],
+  defaultTarget: "",
+  defaultConfig: {},
   local: id === "",
   createdAt: "",
   updatedAt: "",
@@ -62,6 +70,7 @@ function bootstrap(changes: Partial<BootstrapFrame> = {}): BootstrapFrame {
     drafts: {},
     preferences: {},
     targets: [],
+    targetCatalog: [],
     hosts: [host("", "Local")],
     terminals: [],
     queues: {},
@@ -199,7 +208,7 @@ describe("workbench slices", () => {
   });
 
   test("questions wait for input until they are resolved", () => {
-    const question = { questionId: "q", header: "", question: "Which?", options: [] };
+    const question = { questionId: "q", message: "Which?", questions: [] };
     const state = apply(opened, events(1, ["acp/question.requested", question]));
     expect(state.sessions.s1).toMatchObject({ status: "input", unread: true });
     expect(state.transcripts.s1?.questions).toMatchObject([{ questionId: "q", turnId: "t1" }]);
@@ -459,4 +468,15 @@ describe("on-demand transcripts", () => {
     expect(extended.transcripts.s1?.turns.t3).toBe(state.transcripts.s1?.turns.t3);
     expect(applyEarlier(extended, 5, earlier)).toBe(extended);
   });
+});
+
+test("targets are offered on the hosts that enable them", () => {
+  const targetCatalog = [
+    { id: "everywhere", hosts: [] },
+    { id: "here", hosts: [""] },
+    { id: "there", hosts: ["devbox"] },
+  ];
+  const state = applyBootstrap(initialState, bootstrap({ targetCatalog }), saved);
+  expect(enabledTargets(state, "")).toEqual(["everywhere", "here"]);
+  expect(enabledTargets(state, "devbox")).toEqual(["everywhere", "there"]);
 });

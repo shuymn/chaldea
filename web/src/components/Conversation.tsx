@@ -92,6 +92,18 @@ function Segment(props: { turn: Turn; segment: TurnSegment; place: Place }) {
       );
     case "notice":
       return <TurnNotice notice={segment} />;
+    case "prompt":
+      return (
+        <UserMessage
+          prompt={segment.prompt}
+          turnId={turn.id}
+          id={segment.id}
+          time={segment.createdAt}
+          place={place}
+        />
+      );
+    case "compaction":
+      return null;
   }
 }
 
@@ -135,11 +147,17 @@ function AssistantMessage({ turn, place }: { turn: Turn; place: Place }) {
   );
 }
 
-type UserMessageProps = { prompt: Prompt; turnId: string; time: string; place: Place };
+type UserMessageProps = {
+  prompt: Prompt;
+  turnId: string;
+  id: string;
+  time: string;
+  place: Place;
+};
 
-function UserMessage({ prompt, turnId, time, place }: UserMessageProps) {
+function UserMessage({ prompt, turnId, id, time, place }: UserMessageProps) {
   const citations = useCitations();
-  const origin = messageOrigin(place, turnId, "prompt");
+  const origin = messageOrigin(place, turnId, id);
   const source = useCiteSource(origin);
   return (
     <div className="user-message">
@@ -187,7 +205,13 @@ const TurnView = memo(function TurnView({ turnId, place }: { turnId: string; pla
         <p className="context-reset">Context reset — started a new agent session</p>
       )}
       {turn.prompt && turn.prompt.parts.length > 0 && (
-        <UserMessage prompt={turn.prompt} turnId={turnId} time={turn.startedAt} place={place} />
+        <UserMessage
+          prompt={turn.prompt}
+          turnId={turnId}
+          id="prompt"
+          time={turn.startedAt}
+          place={place}
+        />
       )}
       <AssistantMessage turn={turn} place={place} />
     </article>

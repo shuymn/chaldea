@@ -17,6 +17,7 @@ export type Modes = { currentModeId: string; availableModes: Mode[] | null };
 export type Usage = { used: number; size: number };
 export type Projection = { configOptions: ConfigOption[] | null; modes: Modes | null };
 export type TargetInfo = Projection & { id: string; host: string };
+export type CatalogTarget = { id: string; hosts: string[] };
 export type SessionConfig = Projection & {
   selections: Record<string, Scalar> | null;
   selectedModeId: string;
@@ -42,6 +43,9 @@ export type Session = {
   createdAt: string;
   updatedAt: string;
   pendingHandoffFrom: string;
+  readOnly: boolean;
+  canCancel: boolean;
+  description: string;
 };
 
 export type Quote = {
@@ -73,17 +77,22 @@ export type Handoff = {
 };
 export type QuestionOption = { id: string; label: string; description?: string };
 export type Question = {
-  questionId: string;
+  id: string;
   header: string;
   question: string;
+  type: "string" | "array" | "boolean" | "number" | "integer";
   options: QuestionOption[];
   multiSelect: boolean;
   allowCustom: boolean;
+  secret: boolean;
+  required: boolean;
 };
+export type Questionnaire = { questionId: string; message: string; questions: Question[] };
+export type QuestionAnswer = { selectedIds?: string[]; customText?: string };
+export type QuestionAnswers = Record<string, QuestionAnswer>;
 export type QuestionOutcome = {
-  outcome: "answered" | "cancelled";
-  selectedIds?: string[];
-  customText?: string;
+  outcome: "answered" | "declined" | "cancelled";
+  answers?: QuestionAnswers;
 };
 export type Artifact = {
   artifactId: string;
@@ -106,6 +115,10 @@ export type Host = {
   name: string;
   address: string;
   scratchDir: string;
+  repositoryCommand: string[];
+  worktreeCommand: string[];
+  defaultTarget: string;
+  defaultConfig: Record<string, unknown>;
   local: boolean;
   createdAt: string;
   updatedAt: string;
@@ -136,6 +149,24 @@ export type ToolPayload = {
 };
 export type PermissionOption = { optionId: string; name: string; kind?: string | null };
 export type PlanEntry = { content: string; status: string; priority?: string };
+export type PlanContent =
+  | { type: "items"; planId: string; entries: PlanEntry[] }
+  | { type: "markdown"; planId: string; content: string; path?: string | null };
+export type PlanUpdate = {
+  sessionUpdate?: "plan" | "plan_update" | "plan_removed";
+  entries?: PlanEntry[] | null;
+  plan?: PlanContent;
+  planId?: string;
+};
+type ContentBlock = { type: string; text?: string };
+export type CompactionUpdate = {
+  sessionUpdate: "compaction_update" | "compaction_summary_chunk";
+  compactionId: string;
+  status?: string;
+  summary?: ContentBlock[] | null;
+  error?: string | null;
+  content?: ContentBlock;
+};
 export type ToolCounts = {
   read: number;
   search?: number;
@@ -175,7 +206,8 @@ type EventPayloads = {
   "acp/agent.thought.chunk": TextPayload;
   "acp/tool.call": ToolPayload;
   "acp/tool.update": ToolPayload;
-  "acp/plan.updated": { entries?: PlanEntry[] | null };
+  "acp/plan.updated": PlanUpdate;
+  "acp/compaction.updated": CompactionUpdate;
   "acp/notice": {
     severity?: "info" | "warning" | "error";
     title: string;
@@ -187,7 +219,7 @@ type EventPayloads = {
     options: PermissionOption[];
   };
   "acp/permission.resolved": { permissionId: string; status?: Status };
-  "acp/question.requested": Question;
+  "acp/question.requested": Questionnaire;
   "acp/question.resolved": { questionId: string; outcome: QuestionOutcome; status?: Status };
   "acp/config.updated": SessionConfig & { error?: string };
   "acp/usage.updated": Usage;
@@ -244,6 +276,7 @@ export type BootstrapFrame = {
   drafts: Record<string, unknown>;
   preferences: Record<string, unknown>;
   targets: TargetInfo[];
+  targetCatalog: CatalogTarget[];
   hosts: Host[];
   terminals: Terminal[];
   queues: Record<string, QueueItem[]>;
