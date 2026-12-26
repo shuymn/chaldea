@@ -1,23 +1,14 @@
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
-
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "./daemon";
-import { box, composer, prompt, startSession } from "./page";
+import { box, capture, composer, prompt, startSession } from "./page";
 import { observeProblems } from "./problems";
 
-const shots = "/tmp/chaldea-golden-shots";
 const positive = "rgb(117, 190, 149)";
 const negative = "rgb(232, 144, 137)";
 
 const footer = (page: Page) => page.locator(".assistant-message .message-footer");
 const steps = (page: Page) => page.locator(".step-row");
-
-async function capture(page: Page, name: string): Promise<void> {
-  await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: join(shots, name), animations: "disabled" });
-}
 
 async function expectSingleLineSteps(page: Page, count: number): Promise<void> {
   await expect(steps(page)).toHaveCount(count);
@@ -37,10 +28,6 @@ async function headingGaps(page: Page, name: string) {
     };
   });
 }
-
-test.beforeAll(() => {
-  mkdirSync(shots, { recursive: true });
-});
 
 test("discloses a claude turn in two stages", async ({ daemon, page }) => {
   const problems = await observeProblems(page);

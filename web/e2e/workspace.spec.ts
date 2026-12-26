@@ -1,25 +1,15 @@
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
-
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "./daemon";
-import { box, composer, prompt, startSession } from "./page";
+import { box, capture, composer, prompt, startSession } from "./page";
 import { observeProblems } from "./problems";
 
-const shots = "/tmp/chaldea-golden-shots";
 const trigger = (page: Page) => page.getByRole("button", { name: "Agent configuration" });
 const configuration = (page: Page) => page.getByRole("dialog", { name: "Agent configuration" });
 const row = (page: Page, title: string) =>
   page.locator(".session-row", { has: page.getByRole("button", { name: title, exact: true }) });
 const column = (page: Page, name: string) => configuration(page).getByRole("radiogroup", { name });
 const option = (page: Page, name: string) => configuration(page).getByRole("radio", { name });
-
-async function capture(page: Page, name: string): Promise<void> {
-  mkdirSync(shots, { recursive: true });
-  await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: join(shots, name), animations: "disabled" });
-}
 
 async function horizontal(page: Page, name: string) {
   const { x, width } = await box(page.getByRole("dialog", { name }));

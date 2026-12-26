@@ -1,27 +1,17 @@
-import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
 
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "./daemon";
-import { box, command, openSession, pane, paneWith, prompt } from "./page";
+import { box, capture, command, openSession, pane, paneWith, prompt } from "./page";
 import { observeProblems } from "./problems";
 
-const shots = "/tmp/chaldea-cp2-shots";
 const terminal = (page: Page) => page.locator(".terminal");
 const terminalInput = (page: Page) => page.getByRole("textbox", { name: "Terminal input" });
 
 test.use({
   agentEnvironment: { SHELL: "/bin/sh", PS1: "$ ", HOME: tmpdir(), LC_ALL: "en_US.UTF-8" },
 });
-
-async function capture(page: Page, name: string): Promise<void> {
-  mkdirSync(shots, { recursive: true });
-  await page.evaluate(() => document.fonts.ready);
-  await page.mouse.move(0, 0);
-  await page.screenshot({ path: join(shots, name), animations: "disabled" });
-}
 
 async function choose(page: Page, tab: string, menu: string, item: string): Promise<void> {
   await paneWith(page, tab).getByRole("button", { name: menu }).click();

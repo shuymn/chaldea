@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import type { Daemon } from "./daemon";
 
@@ -8,6 +8,11 @@ export async function box(locator: Locator) {
     throw new Error("element is not rendered");
   }
   return bounds;
+}
+
+export async function capture(page: Page, name: string): Promise<void> {
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: test.info().outputPath(name), animations: "disabled" });
 }
 
 export const composer = (page: Page) => page.locator(".composer");
