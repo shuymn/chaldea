@@ -1,5 +1,6 @@
 import { extractBits, readInteger, writeInteger } from "./abi";
 import type { GhosttyVt } from "./ghostty-vt";
+import { linkPlainUrls, safeLink } from "./links";
 
 export type Rgb = readonly [red: number, green: number, blue: number];
 export type Underline = "none" | "single" | "double" | "curly" | "dotted" | "dashed";
@@ -16,7 +17,13 @@ export type CellStyle = {
   strikethrough: boolean;
   overline: boolean;
 };
-export type Run = { text: string; cells: number; fixed: boolean; style: CellStyle | null };
+export type Run = {
+  text: string;
+  cells: number;
+  fixed: boolean;
+  style: CellStyle | null;
+  href: string | null;
+};
 export type Row = { id: string; wrapped: boolean; runs: readonly Run[] };
 export type CursorShape = "bar" | "block" | "underline";
 export type Cursor = { x: number; y: number; cells: number; text: string; shape: CursorShape };
@@ -27,7 +34,7 @@ export type Frame = {
   background: string;
 };
 
-type Cell = { text: string; cells: number; fixed: boolean; style: CellStyle | null };
+type Cell = Run;
 type Colors = { foreground: Rgb; background: Rgb; palette: readonly Rgb[] };
 
 const underlines = ["none", "single", "double", "curly", "dotted", "dashed"] as const;
@@ -35,18 +42,18 @@ const decoder = new TextDecoder();
 const colorCss = ([red, green, blue]: Rgb) => `rgb(${red} ${green} ${blue})`;
 
 function mergesWithNeighbours(codepoint: number): boolean {
-  return codepoint < 0x500 || (codepoint >= 0x2500 && codepoint <= 0x259f);
+  return codepoint >= 0x20 && codepoint <= 0x7e;
 }
 
-function isBlank({ text, style }: Cell): boolean {
-  return style === null && text === " ";
+function isBlank({ text, style, href }: Cell): boolean {
+  return style === null && href === null && text === " ";
 }
 
 function mergeCells(cells: readonly Cell[]): Run[] {
   const runs: Run[] = [];
   let styleKey = "";
   for (const cell of cells) {
-    const key = JSON.stringify(cell.style);
+    const key = JSON.stringify([cell.style, cell.href]);
     const last = runs.at(-1);
     if (last && !last.fixed && !cell.fixed && key === styleKey) {
       last.text += cell.text;
@@ -95,6 +102,7 @@ export class FrameReader {
       blue: content("BG_COLOR_RGB", "b"),
       styleId: abi.bits("GhosttyCell", "style_id"),
       wide: abi.bits("GhosttyCell", "wide"),
+      hyperlink: abi.bits("GhosttyCell", "hyperlink"),
     };
     this.#tags = {
       grapheme: abi.value("GhosttyCellContentTag", "CODEPOINT_GRAPHEME"),
@@ -173,13 +181,21 @@ export class FrameReader {
     writeInteger(view, this.#slot, vt.abi.sizeOf("pointer"), this.#rowIterator);
     const iterator = vt.abi.value("GhosttyRenderStateData", "ROW_ITERATOR");
     vt.check("ghostty_render_state_get", this.#state, iterator, this.#slot);
-    const known = new Map<string, { content: string; row: Row }>();
-    const rows: Row[] = [];
+    const read: { identity: string; wrapped: boolean; cells: Cell[] }[] = [];
     while (vt.call("ghostty_render_state_row_iterator_next", this.#rowIterator) !== 0) {
       const identity = this.#readRowId();
-      const id = known.has(identity) ? `${identity}:${rows.length}` : identity;
       const wrapped = this.#isWrapped();
-      const runs = this.#readRuns(colors, wrapped);
+      read.push({ identity, wrapped, cells: this.#readCells(colors, read.length) });
+    }
+    linkPlainUrls(read);
+    const known = new Map<string, { content: string; row: Row }>();
+    const rows: Row[] = [];
+    for (const { identity, wrapped, cells } of read) {
+      const id = known.has(identity) ? `${identity}:${rows.length}` : identity;
+      if (!wrapped) {
+        cells.length = cells.findLastIndex((cell) => !isBlank(cell)) + 1;
+      }
+      const runs = mergeCells(cells);
       const content = JSON.stringify([wrapped, runs]);
       const previous = this.#known.get(id);
       const row = previous?.content === content ? previous.row : { id, wrapped, runs };
@@ -214,7 +230,7 @@ export class FrameReader {
     return vt.view.getUint8(this.#output) !== 0;
   }
 
-  #readRuns(colors: Colors, wrapped: boolean): Run[] {
+  #readCells(colors: Colors, y: number): Cell[] {
     const vt = this.#vt;
     this.#readRow("CELLS_RAW", this.#output);
     const pointer = vt.readField("GhosttyCellsView", "ptr", this.#output);
@@ -244,12 +260,26 @@ export class FrameReader {
         cells: width === this.#widths.wide ? 2 : 1,
         fixed: cell.fixed || width === this.#widths.wide || width === this.#widths.head,
         style: cell.background === null ? style : { ...plainStyle, background: cell.background },
+        href: extractBits(low, high, this.#bits.hyperlink) === 0 ? null : this.#readLink(x, y),
       });
     }
-    if (!wrapped) {
-      cells.length = cells.findLastIndex((cell) => !isBlank(cell)) + 1;
-    }
-    return mergeCells(cells);
+    return cells;
+  }
+
+  #readLink(x: number, y: number): string | null {
+    const vt = this.#vt;
+    const { abi } = vt;
+    const reference = this.#output + abi.sizeOf("pointer");
+    const point = reference + abi.sizeOf("GhosttyGridRef");
+    const at = point + abi.field("GhosttyPoint", "value").offset;
+    vt.writeField("GhosttyPoint", "tag", point, abi.value("GhosttyPointTag", "VIEWPORT"));
+    vt.writeField("GhosttyPointCoordinate", "x", at, x);
+    vt.writeField("GhosttyPointCoordinate", "y", at, y);
+    vt.check("ghostty_terminal_grid_ref", this.#terminal, point, reference);
+    const uri = vt.collect((buffer, capacity, written) =>
+      vt.call("ghostty_grid_ref_hyperlink_uri", reference, buffer, capacity, written),
+    );
+    return safeLink(decoder.decode(uri));
   }
 
   #readCell(x: number, low: number, high: number, { palette }: Colors) {
@@ -269,7 +299,7 @@ export class FrameReader {
     const codepoint = extractBits(low, high, bits.codepoint);
     return {
       text: codepoint === 0 ? " " : String.fromCodePoint(codepoint),
-      fixed: !mergesWithNeighbours(codepoint),
+      fixed: codepoint !== 0 && !mergesWithNeighbours(codepoint),
       background: null,
     };
   }

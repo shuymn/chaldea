@@ -19,6 +19,11 @@ async function choose(page: Page, tab: string, menu: string, item: string): Prom
   await expect(page.getByRole("menu")).toHaveCount(0);
 }
 
+const octal = (text: string) =>
+  [...Buffer.from(text)]
+    .map((byte) => (byte < 0x80 ? String.fromCodePoint(byte) : `\\${byte.toString(8)}`))
+    .join("");
+
 async function openTerminal(page: Page): Promise<void> {
   await choose(page, "Chat", "New tab", "New terminal");
   await expect(terminalInput(page)).toBeFocused();
@@ -712,6 +717,74 @@ test.describe("settings", () => {
     await expect(prompt(page)).toBeVisible();
     expect(problems.filter((problem) => !problem.includes("400"))).toEqual([]);
   });
+});
+
+test("keeps terminal columns aligned and opens links", async ({ isolatedDaemon: daemon, page }) => {
+  const problems = await observeProblems(page);
+  await page.addInitScript(() => {
+    Reflect.set(window, "open", (...opened: unknown[]) => {
+      const { dataset } = document.documentElement;
+      dataset.opened = `${dataset.opened ?? ""}${opened.join(" ")}\n`;
+    });
+  });
+  await openSession(page, daemon, "terminal work");
+  await openTerminal(page);
+  const rows = [
+    "0123456789|",
+    "╭────────╮|",
+    "\uf015 \ue0b0 \uf07b \u{f024b}   |",
+    "日本語表示|",
+    "\\033[31m│\\033[0m \uf015日é─  ▌|",
+  ].map(octal);
+  const symbols = page.waitForResponse((response) => response.url().includes("SymbolsNerdFont"));
+  await run(page, `clear; printf '${rows.join("\\n")}\\n'`);
+  expect((await symbols).status()).toBe(200);
+  await expect(page.locator(".terminal-row").filter({ hasText: /^╭─+╮\|$/ })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const measured = await page.evaluate(() => {
+    const right = [...document.querySelectorAll(".terminal-row")]
+      .filter((row) => row.textContent.endsWith("|") && !row.textContent.includes("printf"))
+      .map((row) => {
+        const last = row.lastElementChild!.lastChild as Text;
+        const range = document.createRange();
+        range.setStart(last, last.length - 1);
+        range.setEnd(last, last.length);
+        return range.getBoundingClientRect().x;
+      });
+    return { right, loaded: document.fonts.check('13px "Symbols Nerd Font Mono"', "\uf015") };
+  });
+  expect(measured.loaded).toBe(true);
+  expect(measured.right).toHaveLength(5);
+  for (const right of measured.right) {
+    expect(Math.abs(right - measured.right[0]!)).toBeLessThan(1);
+  }
+  await capture(page, "terminal-columns.png");
+
+  await run(
+    page,
+    "clear; printf 'see https://example.com/plain.\\n\\033]8;;https://example.com/hidden\\033\\\\label\\033]8;;\\033\\\\ \\033]8;;file:///etc/hosts\\033\\\\local\\033]8;;\\033\\\\\\n'",
+  );
+  const link = (href: string) => page.locator(`.terminal-run[data-link="${href}"]`).last();
+  const plain = link("https://example.com/plain");
+  const hidden = link("https://example.com/hidden");
+  await expect(plain).toHaveText("https://example.com/plain");
+  await expect(hidden).toHaveText("label");
+  await expect(page.locator('.terminal-run[data-link^="file:"]')).toHaveCount(0);
+  await plain.hover();
+  await expect(plain).toHaveCSS("text-decoration-line", "underline");
+  await expect(plain).toHaveCSS("cursor", "pointer");
+  await plain.click();
+  await expect(page.locator("html")).not.toHaveAttribute("data-opened", /./);
+  await plain.click({ modifiers: ["Meta"] });
+  await hidden.click({ modifiers: ["Control"] });
+  await hidden.click({ modifiers: ["Meta"] });
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-opened",
+    ["plain", "hidden", "hidden"]
+      .map((path) => `https://example.com/${path} _blank noopener,noreferrer\n`)
+      .join(""),
+  );
+  expect(problems).toEqual([]);
 });
 
 test("covers the workspace with one settings page", async ({ isolatedDaemon: daemon, page }) => {

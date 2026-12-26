@@ -10,6 +10,7 @@ import {
   type CSSProperties,
   type FormEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type RefObject,
   type WheelEvent,
 } from "react";
@@ -50,8 +51,8 @@ function themeColors(): TerminalColors {
   };
 }
 
-function runStyle(style: CellStyle | null, cells: number, fixed: boolean): CSSProperties {
-  const width = fixed ? { inlineSize: `calc(${cells} * var(--terminal-cell))` } : {};
+function runStyle(style: CellStyle | null, cells: number): CSSProperties {
+  const width = { inlineSize: `calc(${cells} * var(--terminal-cell))` };
   if (style === null) {
     return width;
   }
@@ -76,16 +77,14 @@ function runStyle(style: CellStyle | null, cells: number, fixed: boolean): CSSPr
   };
 }
 
-function RunView({ run: { text, cells, fixed, style } }: { run: Run }) {
-  if (style === null && !fixed) {
-    return text;
-  }
+function RunView({ run: { text, cells, style, href } }: { run: Run }) {
   return (
     <span
       className="terminal-run"
       data-blink={style?.blink || undefined}
       data-faint={style?.faint || undefined}
-      style={runStyle(style, cells, fixed)}
+      data-link={href ?? undefined}
+      style={runStyle(style, cells)}
     >
       {text}
     </span>
@@ -236,6 +235,16 @@ function CursorView({ cursor }: { cursor: Cursor }) {
   );
 }
 
+function openLink(event: MouseEvent): void {
+  const { target, metaKey, ctrlKey } = event;
+  const link = target instanceof Element && target.closest<HTMLElement>("[data-link]");
+  const selecting = window.getSelection()?.isCollapsed === false;
+  if (link && (metaKey || ctrlKey) && !selecting) {
+    event.preventDefault();
+    window.open(link.dataset.link, "_blank", "noopener,noreferrer");
+  }
+}
+
 type ScreenProps = { session: TerminalSession; label: string; visible: boolean; focused: boolean };
 
 function TerminalScreen({ session, label, visible, focused }: ScreenProps) {
@@ -288,6 +297,8 @@ function TerminalScreen({ session, label, visible, focused }: ScreenProps) {
           backgroundColor: frame.background,
         } as CSSProperties
       }
+      onClick={openLink}
+      onContextMenu={openLink}
       onCopy={copy}
       onKeyDown={onKeyDown}
       onMouseUp={refocus}

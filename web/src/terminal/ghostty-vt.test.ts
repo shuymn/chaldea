@@ -32,6 +32,8 @@ function open(cols = 20, rows = 5): GhosttyTerminal {
 const write = (terminal: GhosttyTerminal, text: string) => terminal.write(encoder.encode(text));
 const lines = ({ rows }: Frame) => rows.map(({ runs }) => runs.map(({ text }) => text).join(""));
 
+const hyperlink = (uri: string, text: string) => `\x1b]8;;${uri}\x1b\\${text}\x1b]8;;\x1b\\`;
+
 const replies = (terminal: GhosttyTerminal, text: string) =>
   write(terminal, text)
     .replies.map((reply) => decoder.decode(reply))
@@ -166,6 +168,48 @@ describe("rendering", () => {
       ["|", 1],
     ]);
     expect(terminal.frame().cursor).toMatchObject({ x: 8, y: 0 });
+    terminal.dispose();
+  });
+
+  test("gives every glyph outside of ASCII its own cells", () => {
+    const terminal = open(20, 2);
+    write(terminal, "╭──╮ab\uf015é|");
+    const [row] = terminal.frame().rows;
+    expect(row?.runs.map(({ text, cells, fixed }) => [text, cells, fixed])).toEqual([
+      ["╭", 1, true],
+      ["─", 1, true],
+      ["─", 1, true],
+      ["╮", 1, true],
+      ["ab", 2, false],
+      ["\uf015", 1, true],
+      ["é", 1, true],
+      ["|", 1, false],
+    ]);
+    terminal.dispose();
+  });
+
+  test("links hyperlinks and plain addresses", () => {
+    const terminal = open(24, 4);
+    const long = `https://example.com/${"x".repeat(200)}`;
+    write(
+      terminal,
+      `a ${hyperlink("https://example.com/a", "one")}${hyperlink(long, "two")}\r\n` +
+        `${hyperlink("javascript:alert(1)", "bad")} ${hyperlink("mailto:a@example.com", "me")}\r\n` +
+        "https://example.com/plain, wraps",
+    );
+    const links = terminal
+      .frame()
+      .rows.map(({ runs }) => runs.filter(({ href }) => href !== null))
+      .map((runs) => runs.map(({ text, href }) => [text, href]));
+    expect(links).toEqual([
+      [
+        ["one", "https://example.com/a"],
+        ["two", long],
+      ],
+      [["me", "mailto:a@example.com"]],
+      [["https://example.com/plai", "https://example.com/plain"]],
+      [["n", "https://example.com/plain"]],
+    ]);
     terminal.dispose();
   });
 

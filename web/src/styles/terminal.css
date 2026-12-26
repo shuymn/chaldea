@@ -43,6 +43,11 @@
     opacity: 0.6;
   }
 
+  &[data-link]:hover {
+    cursor: pointer;
+    text-decoration: underline;
+  }
+
   &[data-blink] {
     animation: terminal-blink 1s step-end infinite;
   }
