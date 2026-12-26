@@ -55,6 +55,42 @@ export function sectionSessions(
   return sections;
 }
 
+export type SessionMap = Readonly<Record<string, Session>>;
+
+export function descendantsOf(sessions: SessionMap, ancestorId: string | null): Session[] {
+  if (ancestorId === null) {
+    return [];
+  }
+  const children = Map.groupBy(Object.values(sessions), ({ parentId }) => parentId);
+  const visited = new Set([ancestorId]);
+  const descendants: Session[] = [];
+  const pending = [ancestorId];
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    for (const child of children.get(id) ?? []) {
+      if (!visited.has(child.id)) {
+        visited.add(child.id);
+        descendants.push(child);
+        pending.push(child.id);
+      }
+    }
+  }
+  return descendants;
+}
+
+export function lineageOf(sessions: SessionMap, sessionId: string): string[] {
+  const lineage = [sessionId];
+  let parentId = sessions[sessionId]?.parentId;
+  while (parentId && sessions[parentId] && !lineage.includes(parentId)) {
+    lineage.push(parentId);
+    parentId = sessions[parentId]?.parentId;
+  }
+  return lineage;
+}
+
+export function rootOf(sessions: SessionMap, sessionId: string): string {
+  return lineageOf(sessions, sessionId).at(-1) ?? sessionId;
+}
+
 export function isRunning({ status }: Session): boolean {
   return status === "working" || status === "approval" || status === "input";
 }

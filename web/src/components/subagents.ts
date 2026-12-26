@@ -3,18 +3,12 @@ import { useMemo } from "react";
 import { useDaemonState } from "../client/context";
 import { foldSummary, liveActivity } from "../state/format";
 import type { Session } from "../state/protocol";
-import { isRunning } from "../state/sessions";
+import { descendantsOf, isRunning, type SessionMap } from "../state/sessions";
 import type { Transcript } from "../state/transcript";
 
-export function subagentsOf(
-  sessions: Readonly<Record<string, Session>>,
-  mainId: string | null,
-): readonly Session[] {
-  return Object.values(sessions)
-    .filter(
-      ({ kind, parentId, lifecycle }) =>
-        kind === "subagent" && parentId === mainId && lifecycle !== "archived",
-    )
+export function subagentsOf(sessions: SessionMap, mainId: string | null): readonly Session[] {
+  return descendantsOf(sessions, mainId)
+    .filter(({ kind, lifecycle }) => kind === "subagent" && lifecycle !== "archived")
     .toSorted((a, b) => (a.createdAt < b.createdAt ? -1 : 1));
 }
 

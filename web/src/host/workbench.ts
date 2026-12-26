@@ -4,7 +4,7 @@ import { useDaemonState } from "../client/context";
 import type { DaemonClient } from "../client/daemon";
 import { readMessage, sessionDraftKey } from "../state/message";
 import type { State } from "../state/reducer";
-import { isUntouched } from "../state/sessions";
+import { descendantsOf, isUntouched } from "../state/sessions";
 import {
   closeTab,
   openTab,
@@ -26,22 +26,18 @@ const closingTerminals = new Set<string>();
 const discardedSessions = new Set<string>();
 
 function inventory({ sessions, terminals }: Sources, mainId: string | null): Inventory {
-  const children = Object.values(sessions).filter(
-    ({ id, parentId, lifecycle }) =>
-      mainId !== null &&
-      parentId === mainId &&
-      lifecycle !== "archived" &&
-      !discardedSessions.has(id),
+  const descendants = descendantsOf(sessions, mainId).filter(
+    ({ id, lifecycle }) => lifecycle !== "archived" && !discardedSessions.has(id),
   );
-  const family = new Set([mainId, ...children.map(({ id }) => id)]);
+  const family = new Set([mainId, ...descendants.map(({ id }) => id)]);
   return {
     mainId,
     terminalIds: Object.values(terminals)
       .filter(({ id, sessionId }) => family.has(sessionId) && !closingTerminals.has(id))
       .toSorted((a, b) => (a.createdAt < b.createdAt ? -1 : 1))
       .map(({ id }) => id),
-    sideIds: children.filter(({ kind }) => kind === "side").map(({ id }) => id),
-    sessionIds: new Set(children.map(({ id }) => id)),
+    sideIds: descendants.filter(({ kind }) => kind === "side").map(({ id }) => id),
+    sessionIds: new Set(descendants.map(({ id }) => id)),
   };
 }
 

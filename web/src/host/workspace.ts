@@ -3,7 +3,7 @@ import { createContext, use, useMemo, useSyncExternalStore } from "react";
 import { useDaemonState } from "../client/context";
 import type { DaemonClient } from "../client/daemon";
 import { historyEntry, parseRoute, writeRoute } from "../client/route";
-import type { Session } from "../state/protocol";
+import { lineageOf, rootOf, type SessionMap } from "../state/sessions";
 import type { Placement } from "../state/workbench";
 import {
   closeSlot,
@@ -24,11 +24,9 @@ import { WorkbenchController } from "./workbench";
 
 export const workspacePreference = "workspace:slots";
 
-type SessionMap = Readonly<Record<string, Session>>;
-
 function stateOf(sessions: SessionMap, sessionId: string): SessionState {
   const session = sessions[sessionId];
-  if (!session) {
+  if (!session || rootOf(sessions, sessionId) !== sessionId) {
     return "missing";
   }
   return session.lifecycle === "archived" ? "archived" : "live";
@@ -49,12 +47,14 @@ export class WorkspaceController {
     this.daemon = daemon;
     const { hash } = window.location;
     const route = parseRoute(hash);
-    const known = route === null || daemon.getState().sessions[route] !== undefined;
-    this.#route = known ? route : undefined;
-    const slot = this.#slot(known ? route : null);
+    const { sessions } = daemon.getState();
+    const known = route === null || sessions[route] !== undefined;
+    const root = known && route !== null ? rootOf(sessions, route) : null;
+    this.#route = root === route ? route : undefined;
+    const slot = this.#slot(root);
     const stored = (historyEntry().workspace ??
       daemon.getState().preferences[workspacePreference]) as WorkspaceLayout | undefined;
-    const restored = stored && reconciled(stored, daemon.getState().sessions);
+    const restored = stored && reconciled(stored, sessions);
     const kept =
       restored &&
       (hash === "" ? isSplit(restored) : slotOf(restored, slot.sessionId) !== undefined);
@@ -91,18 +91,16 @@ export class WorkspaceController {
   }
 
   showing(sessionId: string): WorkbenchController {
-    const { sessions } = this.daemon.getState();
     const layout = this.read();
-    for (let id: string | undefined = sessionId; id; id = sessions[id]?.parentId) {
-      if (slotOf(layout, id) !== undefined) {
-        return this.workbench(id);
-      }
-    }
-    return this.focused();
+    const shown = lineageOf(this.daemon.getState().sessions, sessionId).find(
+      (id) => slotOf(layout, id) !== undefined,
+    );
+    return shown === undefined ? this.focused() : this.workbench(shown);
   }
 
   readonly show = (sessionId: string | null): void => {
-    this.edit((layout) => showSession(layout, this.#slot(sessionId)), "push");
+    const slot = this.#rootSlot(sessionId);
+    this.edit((layout) => showSession(layout, slot), "push");
   };
 
   readonly newSession = (): void => {
@@ -118,7 +116,8 @@ export class WorkspaceController {
   };
 
   readonly place = (sessionId: string | null, placement: Placement): void => {
-    this.edit((layout) => placeSession(layout, this.#slot(sessionId), placement), "push");
+    const slot = this.#rootSlot(sessionId);
+    this.edit((layout) => placeSession(layout, slot, placement), "push");
   };
 
   readonly focus = (slotId: string): void => {
@@ -158,7 +157,11 @@ export class WorkspaceController {
   follow(route: string | null): void {
     if (route !== this.#route) {
       this.#route = route;
-      this.edit((layout) => showSession(layout, this.#slot(route)));
+      const slot = this.#rootSlot(route);
+      this.edit((layout) => showSession(layout, slot));
+      if (slot.sessionId !== route) {
+        this.#syncRoute("replace");
+      }
     }
   }
 
@@ -172,6 +175,17 @@ export class WorkspaceController {
     const layout = this.read();
     this.#route = focusedSession(layout);
     writeRoute(this.#route, { workspace: layout }, method);
+  }
+
+  #rootSlot(sessionId: string | null): Slot {
+    if (sessionId === null) {
+      return this.#slot(null);
+    }
+    const root = rootOf(this.daemon.getState().sessions, sessionId);
+    if (root !== sessionId) {
+      this.workbench(root).open({ kind: "chat", sessionId });
+    }
+    return this.#slot(root);
   }
 
   #slot(sessionId: string | null): Slot {

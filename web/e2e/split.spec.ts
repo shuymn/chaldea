@@ -299,6 +299,46 @@ test("discards an untouched side chat and briefs a used one", async ({
   await closed(1);
 });
 
+test("opens a linked subagent inside the slot of its main session", async ({
+  isolatedDaemon: daemon,
+  page,
+}) => {
+  const main = await openSession(page, daemon, "family");
+  const create = async (kind: string, parentId: string, title: string) => {
+    const sessionId = crypto.randomUUID();
+    await command(page, daemon, "session.create", { sessionId, kind, parentId, title });
+    return sessionId;
+  };
+  const side = await create("side", main, "aside");
+  const first = await create("subagent", side, "level one");
+  const second = await create("subagent", first, "level two");
+  await command(page, daemon, "session.prompt", { sessionId: second, text: "permit make" });
+  const approval = page.getByRole("region", { name: "Approval request" });
+  await expect(approval).toContainText("level two");
+  await approval.getByRole("button", { name: "Approve" }).click();
+  await expect(approval).toHaveCount(0);
+
+  await finished(page, "elsewhere");
+  await drop(page, row(page, "family"), await within(slot(page), 0.05, 0.5), "left");
+  await expect(slot(page)).toHaveCount(2);
+  await row(page, "elsewhere").getByRole("button", { name: "elsewhere" }).click();
+  await page.evaluate((id) => {
+    window.location.hash = `#/sessions/${id}`;
+  }, second);
+  const family = slot(page).nth(0);
+  await expect(family.locator(".band-tab[data-active]")).toHaveText("level two");
+  await expect(slot(page)).toHaveCount(2);
+  await expect(slot(page).nth(1).locator(".band-tab")).toHaveText("elsewhere");
+  expect(session(page)).toBe(main);
+
+  await page.goto("about:blank");
+  await page.goto(`${daemon.url}#/sessions/${first}`);
+  await expect(page.locator(".slot").first().locator(".band-tab[data-active]")).toHaveText(
+    "level one",
+  );
+  await expect.poll(() => session(page)).toBe(main);
+});
+
 test("answers a question after its turn has ended", async ({ isolatedDaemon: daemon, page }) => {
   await openSession(page, daemon, "ask later");
   const question = page.getByRole("region", { name: "Question" });

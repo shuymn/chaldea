@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 import { reduceAll, sequence } from "../__tests__/traces";
 import type { QueueItem, Session } from "./protocol";
-import { isUntouched } from "./sessions";
+import { descendantsOf, isUntouched, lineageOf, rootOf } from "./sessions";
 import { emptyTranscript } from "./transcript";
 
 const side: Session = {
@@ -54,4 +54,28 @@ test("only a side chat without prompts, queue, draft or work is untouched", () =
   expect(isUntouched(side, { ...nothing, transcript: prompted })).toBe(false);
   expect(isUntouched(side, { ...nothing, queue: [queued] })).toBe(false);
   expect(isUntouched(side, { ...nothing, draft: ["unsent"] })).toBe(false);
+});
+
+const tree = (parents: Record<string, string>) =>
+  Object.fromEntries(
+    Object.entries(parents).map(([id, parentId]) => [id, { ...side, id, parentId }]),
+  );
+
+test("a family reaches every generation and survives cycles", () => {
+  const sessions = tree({ main: "", side: "main", l1: "side", l2: "l1", other: "", o1: "other" });
+  const ids = (id: string | null, from = sessions) =>
+    descendantsOf(from, id)
+      .map((session) => session.id)
+      .toSorted();
+  expect(ids("main")).toEqual(["l1", "l2", "side"]);
+  expect(ids("l1")).toEqual(["l2"]);
+  expect(ids(null)).toEqual([]);
+  expect(lineageOf(sessions, "l2")).toEqual(["l2", "l1", "side", "main"]);
+  expect(rootOf(sessions, "l2")).toBe("main");
+  expect(rootOf(sessions, "main")).toBe("main");
+  expect(rootOf(tree({ orphan: "gone" }), "orphan")).toBe("orphan");
+
+  const cycle = tree({ a: "b", b: "a" });
+  expect(ids("a", cycle)).toEqual(["b"]);
+  expect(lineageOf(cycle, "a")).toEqual(["a", "b"]);
 });
