@@ -99,6 +99,7 @@ function Shelf(props: {
 }) {
   const daemon = useDaemon();
   const shelves = useShelves();
+  const selected = props.sessions.filter(({ id }) => id === props.selected);
   return (
     <Collapsible.Root
       open={shelves[props.name]}
@@ -112,6 +113,16 @@ function Shelf(props: {
         <span className="shelf-count">{props.sessions.length}</span>
         <ChevronRight size={12} className="chevron" aria-hidden />
       </Collapsible.Trigger>
+      {!shelves[props.name] && selected.length > 0 && (
+        <div className="shelf-panel">
+          <Rows
+            section={props.name}
+            sessions={selected}
+            selected={props.selected}
+            onHold={props.onHold}
+          />
+        </div>
+      )}
       <Collapsible.Panel className="shelf-panel">
         <Rows
           section={props.name}
