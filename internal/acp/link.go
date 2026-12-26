@@ -220,7 +220,7 @@ func (l *link) open(ctx context.Context, session store.Session) error {
 		return c.record(func(e *editor) error {
 			e.config.ConfigOptions, e.config.Modes, e.config.Usage = []json.RawMessage{}, nil, nil
 			e.config.project(result.projection)
-			e.announce(map[string]any{"contextReset": e.session.ACPSessionID != ""})
+			e.announce(nil)
 			e.session.ACPSessionID = result.SessionID
 			return nil
 		})

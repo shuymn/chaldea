@@ -329,15 +329,9 @@ func TestCarriedPromptSurvivesAFailedStart(t *testing.T) {
 	}
 }
 
-func TestStartingPromptIsNotRevivedAfterClearOrStop(t *testing.T) {
+func TestStartingPromptIsNotRevivedAfterStop(t *testing.T) {
 	d := startSlowDaemon(t)
 	s := d.connect(0)
-
-	cleared := d.coldSession(s)
-	d.command("session.queue.add", prompt(cleared, "after clear"))
-	d.command("session.steer", prompt(cleared, "/clear"))
-	s.untilPrompt("after clear")
-	s.until(store.TurnCompleted)
 
 	stopped := d.coldSession(s)
 	d.command("session.steer", prompt(stopped, "discarded"))
@@ -345,7 +339,7 @@ func TestStartingPromptIsNotRevivedAfterClearOrStop(t *testing.T) {
 	d.command("session.queue.add", prompt(stopped, "after stop"))
 	s.untilPrompt("after stop")
 	s.until(store.TurnCompleted)
-	if sent := d.sent(); sent[0] != "after clear" || !strings.HasSuffix(sent[len(sent)-1], "after stop") || strings.Contains(sent[len(sent)-1], "first") {
+	if sent := d.sent(); len(sent) != 1 || !strings.HasSuffix(sent[len(sent)-1], "after stop") || strings.Contains(sent[len(sent)-1], "first") {
 		t.Errorf("sent = %q", sent)
 	}
 }
@@ -493,7 +487,7 @@ func TestSwitchingTargetsHandsTheConversationOver(t *testing.T) {
 	}
 }
 
-func TestClearAndHandoffCommands(t *testing.T) {
+func TestHandoffCommands(t *testing.T) {
 	d := startDaemon(t, daemonOptions{})
 	s := d.connect(0)
 	id := d.createSession(s, object{}).ID
@@ -513,37 +507,23 @@ func TestClearAndHandoffCommands(t *testing.T) {
 		t.Errorf("stored = %+v", stored)
 	}
 
-	d.command("session.prompt", prompt(id, "/clear"))
-	cleared := s.untilMatch(func(event store.Event) bool {
-		return event.Kind == store.SessionUpdated && strings.Contains(string(event.Payload), `"contextReset":true`)
-	})
-	if session := sessionOf(t, cleared); session.ACPSessionID != "" || session.PendingHandoffFrom != "" {
-		t.Errorf("cleared = %+v", session)
-	}
-	d.command("session.prompt", prompt(id, "fresh start"))
+	d.command("session.prompt", prompt(id, "continue"))
+	s.untilPrompt("continue")
 	s.until(store.TurnCompleted)
-	if sent := d.sent(); sent[len(sent)-1] != "fresh start" {
-		t.Errorf("agent received %q", sent[len(sent)-1])
-	}
-	d.command("session.handoff", object{"sessionId": id, "text": "go"})
-	s.until(store.TurnCompleted)
-	if sent := d.sent(); strings.Contains(sent[len(sent)-1], "secret plan") || !strings.Contains(sent[len(sent)-1], "fresh start") {
-		t.Errorf("agent received %q", sent[len(sent)-1])
-	}
-
 	d.command("session.prompt", prompt(id, "wait"))
 	s.untilLive(store.AgentMessageChunk)
-	if status, _ := d.post("busy", "session.clear", object{"sessionId": id}); status != http.StatusConflict {
-		t.Errorf("clear while running = %d", status)
+	if status, _ := d.post("busy", "session.handoff", object{"sessionId": id}); status != http.StatusConflict {
+		t.Errorf("handoff while running = %d", status)
 	}
-	d.command("session.queue.add", prompt(id, "/clear"))
+	d.command("session.queue.add", prompt(id, "/handoff"))
 	d.command("session.steer", prompt(id, "steered"))
 	s.untilPrompt("steered")
-	s.untilMatch(func(event store.Event) bool { return strings.Contains(string(event.Payload), `"cleared":true`) })
-	if stored, _ := d.session(id); stored.Status != store.StatusIdle || len(d.queue(id)) != 0 || slices.Contains(d.prompts(id), "/clear") {
+	s.untilMatch(func(event store.Event) bool {
+		return event.Kind == store.SessionUpdated && sessionOf(t, event).PendingHandoffFrom != ""
+	})
+	if stored, _ := d.session(id); stored.Status != store.StatusIdle || stored.ACPSessionID != "" || len(d.queue(id)) != 0 || slices.Contains(d.prompts(id), "/handoff") {
 		t.Errorf("stored = %+v", stored)
 	}
-	d.command("session.clear", object{"sessionId": id})
 }
 
 type requestedQuestion struct {

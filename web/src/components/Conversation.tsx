@@ -220,7 +220,6 @@ const TurnView = memo(function TurnView({ turnId, place }: { turnId: string; pla
   const turn = useDaemonState((state) => state.transcripts[place.sessionId]?.turns[turnId]);
   const hidden =
     turn?.phase === "detached" &&
-    !turn.contextReset &&
     !turn.prompt &&
     turn.artifacts.length === 0 &&
     turn.plans.length === 0 &&
@@ -232,9 +231,6 @@ const TurnView = memo(function TurnView({ turnId, place }: { turnId: string; pla
     <article className="turn" data-turn={turnId}>
       {turn.handoff && (
         <HandoffDivider sessionId={place.sessionId} handoff={turn.handoff} time={turn.startedAt} />
-      )}
-      {turn.contextReset && (
-        <p className="context-reset">Context reset — started a new agent session</p>
       )}
       {turn.prompt && turn.prompt.parts.length > 0 && (
         <UserMessage

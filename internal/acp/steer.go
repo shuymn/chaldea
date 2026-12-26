@@ -57,7 +57,7 @@ func (l *link) inject(s *steer) (*call, error) {
 
 func (t *turn) accepts(prompt store.Prompt) bool {
 	command, _ := prompt.SplitCommand()
-	if !t.delivered || t.cancelled || command == clearCommand || command == handoffCommand {
+	if !t.delivered || t.cancelled || command == handoffCommand {
 		return false
 	}
 	return t.link.agent.capabilities.steering || t.link.agent.capabilities.antigravity()

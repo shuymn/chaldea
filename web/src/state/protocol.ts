@@ -203,8 +203,6 @@ type EventPayloads = {
   "session/updated": {
     session: Session;
     error?: string;
-    contextReset?: boolean;
-    cleared?: boolean;
   };
   "session/queue.updated": { items: QueueItem[]; returned?: Prompt[] };
   "acp/turn.started": { requestId: string; status?: Status };

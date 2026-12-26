@@ -11,16 +11,12 @@ import (
 	"github.com/shuymn/chaldea/internal/store"
 )
 
-const (
-	clearCommand   = "/clear"
-	handoffCommand = "/handoff"
-)
+const handoffCommand = "/handoff"
 
 type continuation struct {
 	turn    *turn
 	replace bool
 	halt    bool
-	cleared bool
 	steer   *store.QueueItem
 }
 
@@ -99,9 +95,6 @@ func (c *conversation) proceed(next continuation) {
 		c.turn.steers = append(c.turn.steers, &steer{item: *next.steer})
 		c.resumeSteers()
 	}
-	if next.cleared {
-		c.undelivered = store.Prompt{}
-	}
 	if t := next.turn; t != nil {
 		t.ctx, t.stop = context.WithCancel(c.manager.ctx)
 		c.turn = t
@@ -124,10 +117,7 @@ func (c *conversation) prompt(ctx context.Context, requestID string, prompt stor
 func (c *conversation) dispatch(e *editor, requestID string, prompt store.Prompt) (next continuation, err error) {
 	command, rest := prompt.SplitCommand()
 	status := c.statusOver(store.StatusWorking)
-	switch {
-	case command == clearCommand && rest.Validate() != nil:
-		return continuation{replace: true, cleared: true}, c.clear(e)
-	case command == handoffCommand:
+	if command == handoffCommand {
 		if err := c.requestHandoff(e); err != nil {
 			return next, err
 		}
@@ -205,16 +195,6 @@ func (c *conversation) forgetAgentSession(e *editor) error {
 	return c.dismissRequests(e)
 }
 
-func (c *conversation) clear(e *editor) error {
-	e.awaitBriefing(briefingSource{})
-	e.touch()
-	if err := c.forgetAgentSession(e); err != nil {
-		return err
-	}
-	e.announce(map[string]any{"contextReset": true, "cleared": true})
-	return e.publish()
-}
-
 func (c *conversation) requestHandoff(e *editor) error {
 	if e.session.PendingHandoffFrom == "" {
 		preview, err := e.tx.HandoffPreview(e.session, store.HandoffBytes)
@@ -266,7 +246,7 @@ func (c *conversation) drain(e *editor) (next continuation, err error) {
 		if err != nil {
 			return next, err
 		}
-		next.turn, next.replace, next.cleared = followed.turn, next.replace || followed.replace, next.cleared || followed.cleared
+		next.turn, next.replace = followed.turn, next.replace || followed.replace
 	}
 	return next, e.tx.ReplaceQueue(c.id, queue)
 }

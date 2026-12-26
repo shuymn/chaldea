@@ -417,8 +417,10 @@ func TestAnAsyncAnswerJoinsTheRunningTurn(t *testing.T) {
 
 func TestAsyncQuestionsEndWithTheirSession(t *testing.T) {
 	for name, end := range map[string]func(*fixture) error{
-		"stop":   func(f *fixture) error { return f.Cancel(f.t.Context(), "end", f.id) },
-		"clear":  func(f *fixture) error { return f.Clear(f.t.Context(), "end", f.id) },
+		"stop": func(f *fixture) error { return f.Cancel(f.t.Context(), "end", f.id) },
+		"handoff": func(f *fixture) error {
+			return f.HandOff(f.t.Context(), "end", f.id, store.Prompt{})
+		},
 		"settle": func(f *fixture) error { return f.SetLifecycle(f.t.Context(), "end", f.id, store.LifecycleSettled) },
 		"lost":   func(f *fixture) error { f.conversation(f.id).connected().stop(); return nil },
 	} {

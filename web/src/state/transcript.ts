@@ -61,7 +61,6 @@ export type Turn = {
   prompt: Prompt | null;
   handoff: Handoff | null;
   artifacts: readonly Artifact[];
-  contextReset: boolean;
   segments: TurnSegment[];
   plans: readonly Plan[];
   plan: PlanEntry[];
@@ -137,8 +136,8 @@ function changeTurn(
   transcript: Transcript,
   event: Update,
   change: (turn: Turn) => Turn,
-  id = turnKey(transcript, event),
 ): Transcript {
+  const id = turnKey(transcript, event);
   const existing = transcript.turns[id];
   const turn = existing ?? {
     id,
@@ -148,7 +147,6 @@ function changeTurn(
     prompt: null,
     handoff: null,
     artifacts: [],
-    contextReset: false,
     segments: [],
     plans: [],
     plan: [],
@@ -515,18 +513,6 @@ function appendNotice(transcript: Transcript, event: EventOf<"acp/notice">): Tra
   };
 }
 
-function markContextReset(transcript: Transcript, event: EventOf<"session/updated">): Transcript {
-  const last = transcript.turns[transcript.order.at(-1) ?? ""];
-  const starting = last?.phase === "running" && last.segments.length === 0;
-  const id = !event.payload.cleared && starting ? last.id : `reset:${markOf(event)}`;
-  return changeTurn(
-    { ...transcript, permissions: [], questions: [] },
-    event,
-    (turn) => ({ ...turn, contextReset: true }),
-    id,
-  );
-}
-
 function resolveQuestion(
   transcript: Transcript,
   event: EventOf<"acp/question.resolved">,
@@ -551,8 +537,6 @@ function resolveQuestion(
 
 export function reduceTranscript(transcript: Transcript, event: Update): Transcript {
   switch (event.kind) {
-    case "session/updated":
-      return event.payload.contextReset ? markContextReset(transcript, event) : transcript;
     case "acp/turn.started":
       return changeTurn(transcript, event, (turn) => turn);
     case "acp/user.message":

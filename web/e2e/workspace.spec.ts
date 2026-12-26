@@ -428,15 +428,10 @@ test("stops a running turn and reports a failed one", async ({ daemon, page }) =
   await prompt(page).press("Enter");
   await expect(page.getByRole("alert")).toContainText("agent exited");
   await expect(row(page, "wait")).toContainText("Failed");
-  await expect(page.locator(".context-reset")).toHaveCount(0);
 
   await prompt(page).fill("recovered");
   await prompt(page).press("Enter");
   await expect(page.getByRole("log")).toContainText("echo: recovered");
-  const reset = page.locator(".turn").last().locator(".context-reset");
-  await expect(reset).toHaveText("Context reset — started a new agent session");
-  await expect(reset).toHaveCSS("font-size", "12px");
-  await expect(page.locator(".context-reset")).toHaveCount(1);
 });
 
 test("keeps Enter with the input method while composing", async ({ daemon, page }) => {

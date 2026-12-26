@@ -238,11 +238,6 @@ func TestHandoffPreviewSummarizesHandoffEvents(t *testing.T) {
 	if recent := preview("session-1", 430); recent.Turns != 1 || !recent.Truncated || strings.Contains(recent.Summary, "first question") {
 		t.Errorf("recent = %+v", recent)
 	}
-
-	record(t, s, NewEvent{Kind: SessionUpdated, Payload: map[string]bool{"contextReset": true, "cleared": true}})
-	if cleared := preview("session-1", HandoffBytes); cleared.Summary != "" {
-		t.Errorf("cleared = %+v", cleared)
-	}
 }
 
 func TestSearchEventsStaysInTheSession(t *testing.T) {

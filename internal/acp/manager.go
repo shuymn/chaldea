@@ -495,10 +495,6 @@ func (m *Manager) Prompt(ctx context.Context, requestID, sessionID string, promp
 	})
 }
 
-func (m *Manager) Clear(ctx context.Context, requestID, sessionID string) error {
-	return m.Prompt(ctx, requestID, sessionID, store.TextPrompt(clearCommand))
-}
-
 func (m *Manager) HandOff(ctx context.Context, requestID, sessionID string, prompt store.Prompt) error {
 	command := store.PromptPart{Text: handoffCommand + " "}
 	return m.Prompt(ctx, requestID, sessionID, store.NewPrompt(slices.Concat([]store.PromptPart{command}, prompt.Parts)...))

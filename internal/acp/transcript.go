@@ -62,15 +62,6 @@ func transcriptBlock(kind store.Kind, raw json.RawMessage) (string, error) {
 		}) string {
 			return "Failed: " + payload.Error
 		})
-	case store.SessionUpdated:
-		return described(raw, func(payload struct {
-			ContextReset bool `json:"contextReset"`
-		}) string {
-			if payload.ContextReset {
-				return "Context reset"
-			}
-			return ""
-		})
 	default:
 		return "", nil
 	}

@@ -74,10 +74,6 @@ func (d *Dispatcher) dispatch(ctx context.Context, command Command) error {
 		return decoded(command, func(p promptPayload) error {
 			return d.Manager.Prompt(ctx, command.RequestID, p.SessionID, p.Prompt)
 		})
-	case "session.clear":
-		return decoded(command, func(p sessionPayload) error {
-			return d.Manager.Clear(ctx, command.RequestID, p.SessionID)
-		})
 	case "session.handoff":
 		return decoded(command, func(p promptPayload) error {
 			return d.Manager.HandOff(ctx, command.RequestID, p.SessionID, p.Prompt)

@@ -60,10 +60,8 @@ func handoffPreview(ctx context.Context, db querier, session Session, maxBytes i
 			payload_json ->> '$.fromTarget', payload_json ->> '$.toTarget',
 			CASE WHEN kind = ?2 THEN payload_json END
 		FROM events
-		WHERE session_id = ?1 AND in_handoff = 1 AND seq > coalesce((
-			SELECT max(seq) FROM events WHERE session_id = ?1 AND kind = ?3 AND payload_json ->> '$.cleared' = 1
-		), 0)
-		ORDER BY seq DESC`, session.ID, UserMessage, SessionUpdated)
+		WHERE session_id = ?1 AND in_handoff = 1
+		ORDER BY seq DESC`, session.ID, UserMessage)
 	if err != nil {
 		return preview, err
 	}

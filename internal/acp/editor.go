@@ -27,30 +27,17 @@ func edit(tx *store.Tx, sessionID string, change func(*editor) error) error {
 	if err := change(e); err != nil {
 		return err
 	}
-	if err := e.encodeConfig(); err != nil {
+	if e.session.Config, err = json.Marshal(e.config); err != nil {
 		return err
 	}
 	if err := tx.SaveSession(e.session); err != nil {
 		return err
 	}
-	return e.publish()
-}
-
-func (e *editor) encodeConfig() (err error) {
-	e.session.Config, err = json.Marshal(e.config)
-	return err
-}
-
-func (e *editor) publish() error {
 	if e.announced == nil {
 		return nil
 	}
-	if err := e.encodeConfig(); err != nil {
-		return err
-	}
-	payload := e.announced
-	payload["session"], e.announced = e.session, nil
-	return e.append(store.SessionUpdated, "", "", payload)
+	e.announced["session"] = e.session
+	return e.append(store.SessionUpdated, "", "", e.announced)
 }
 
 func (e *editor) writable() error {

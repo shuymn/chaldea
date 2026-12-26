@@ -155,44 +155,6 @@ test("watches and stops a subagent that its parent runs", async ({
   expect(problems).toEqual([]);
 });
 
-test.describe("context reset", () => {
-  test.use({ agentEnvironment: { FAKE_AGENT_ANTIGRAVITY: "1" } });
-
-  test("follows the turn that was cleared", async ({ isolatedDaemon: daemon, page }) => {
-    const sessionId = await openSession(page, daemon, "wait");
-    await expect(page.locator(".fold")).toContainText("Watching the build");
-    for (const text of ["check the logs", "check the tests"]) {
-      await prompt(page).fill(text);
-      await prompt(page).press("Enter");
-      await expect(page.locator(".user-bubble").last()).toHaveText(text);
-    }
-    await expect(page.locator(".turn")).toHaveCount(1);
-    await expect(page.locator(".queue-row")).toHaveCount(0);
-    await command(page, daemon, "session.cancel", { sessionId });
-    await expect(composer(page).getByRole("button", { name: "Send" })).toBeVisible();
-    await prompt(page).fill("/clear");
-    await prompt(page).press("Enter");
-
-    const reset = page.locator(".context-reset");
-    const turns = page.locator(".turn");
-    const settled = async () => {
-      await expect(turns).toHaveCount(2);
-      await expect(turns.first().locator(".user-bubble")).toHaveCount(3);
-      await expect(turns.first().locator(".context-reset")).toHaveCount(0);
-      await expect(turns.last()).toHaveText("Context reset — started a new agent session");
-    };
-    await settled();
-    await page.reload();
-    await settled();
-    await prompt(page).fill("start over");
-    await prompt(page).press("Enter");
-    await expect(turns).toHaveCount(3);
-    await expect(turns.last()).toContainText("echo: start over");
-    await expect(turns.nth(1)).toHaveText("Context reset — started a new agent session");
-    await expect(reset).toHaveCount(1);
-  });
-});
-
 test("collects side chats in one tab, settles them and reopens closed ones", async ({
   isolatedDaemon: daemon,
   page,
