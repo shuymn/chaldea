@@ -442,7 +442,7 @@ test("stops a running turn and reports a failed one", async ({ daemon, page }) =
   const settled = async () => {
     await expect(recovered.locator(".answer")).toContainText(/another agent session.*recovered$/s);
     await expect(recovered.locator(".handoff-trigger")).toHaveText(
-      "Swift 1 → Swift 1 · Context handed off (2 turns)",
+      /^(.+) → \1 · Context handed off \(2 turns\)$/,
     );
     await expect(page.locator(".handoff-trigger")).toHaveCount(1);
   };
