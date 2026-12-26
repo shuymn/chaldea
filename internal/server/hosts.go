@@ -5,12 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
-	"slices"
 	"strings"
 	"unicode"
 
-	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/config"
 	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/store"
@@ -39,7 +38,20 @@ func validateHost(host store.Host) error {
 			return err
 		}
 	}
-	_, err := acp.ParseDefaults(host.DefaultConfig)
+	return nil
+}
+
+func (d *Dispatcher) mergeDefaults(host *store.Host, saved store.Host) error {
+	changed, err := d.Manager.HostDefaults(*host)
+	if err != nil {
+		return err
+	}
+	merged, err := d.Manager.HostDefaults(saved)
+	if err != nil {
+		return err
+	}
+	maps.Copy(merged.Targets, changed.Targets)
+	host.DefaultConfig, err = json.Marshal(merged)
 	return err
 }
 
@@ -70,7 +82,7 @@ func (d *Dispatcher) saveHost(ctx context.Context, requestID, id string, changes
 			return err
 		}
 		host := previous
-		host.DefaultConfig = slices.Clone(previous.DefaultConfig)
+		host.DefaultConfig = json.RawMessage(`{}`)
 		if err := json.Unmarshal(changes, &host); err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidCommand, err)
 		}
@@ -78,7 +90,7 @@ func (d *Dispatcher) saveHost(ctx context.Context, requestID, id string, changes
 		if id == store.LocalHost.ID {
 			host.Name = store.LocalHost.Name
 		}
-		if err := validateHost(host); err != nil {
+		if err := errors.Join(validateHost(host), d.mergeDefaults(&host, previous)); err != nil {
 			return fmt.Errorf("%w: %w", ErrInvalidCommand, err)
 		}
 		if host, err = tx.SaveHost(host); err != nil {

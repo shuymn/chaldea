@@ -122,6 +122,11 @@ func (s *Stream) pump(ctx context.Context, socket *websocket.Conn, c *client, si
 	if err != nil {
 		return err
 	}
+	for i := range snapshot.Hosts {
+		if err := s.Manager.NormalizeDefaults(&snapshot.Hosts[i]); err != nil {
+			return err
+		}
+	}
 	bootstrap := bootstrapFrame{
 		Type:          "bootstrap",
 		Snapshot:      snapshot,

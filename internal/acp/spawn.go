@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
 
 	"github.com/shuymn/chaldea/internal/store"
 )
@@ -19,6 +21,8 @@ var ErrTurnStopped = errors.New("the calling turn was stopped")
 type SpawnRequest struct {
 	Prompt string
 	Target string
+	Model  string
+	Effort string
 	Title  string
 	Wait   bool
 }
@@ -51,13 +55,10 @@ func (m *Manager) Spawn(ctx context.Context, parentID string, request SpawnReque
 		Host: parent.Host, Target: cmp.Or(request.Target, parent.Target),
 		Cwd: parent.Cwd, Branch: parent.Branch, AdditionalDirectories: parent.AdditionalDirectories,
 	}
-	if child.Target == parent.Target {
-		var cfg SessionConfig
-		if err := json.Unmarshal(parent.Config, &cfg); err != nil {
-			return Subagent{}, err
-		}
-		child.ConfigOptions, child.ModeID = cfg.inherited()
-	} else if err := m.ApplyHostDefaults(ctx, &child); err != nil {
+	if enabled := m.EnabledTargets(child.Host); !slices.Contains(enabled, child.Target) {
+		return Subagent{}, fmt.Errorf("%w: target %q is not enabled on this host; enabled targets: %s", ErrInvalid, child.Target, strings.Join(enabled, ", "))
+	}
+	if err := m.configureChild(ctx, parent, &child, request); err != nil {
 		return Subagent{}, err
 	}
 	if err := m.Create(context.WithoutCancel(ctx), rand.Text(), child); err != nil {
@@ -83,6 +84,88 @@ func (m *Manager) Spawn(ctx context.Context, parentID string, request SpawnReque
 		return Subagent{}, context.Cause(m.ctx)
 	}
 	return c.outcome(ctx, t)
+}
+
+func (m *Manager) configureChild(ctx context.Context, parent store.Session, child *NewSession, request SpawnRequest) error {
+	var cfg SessionConfig
+	if err := json.Unmarshal(parent.Config, &cfg); err != nil {
+		return err
+	}
+	if child.Target == parent.Target {
+		child.ConfigOptions, child.ModeID = cfg.inherited()
+	} else {
+		if err := m.ApplyHostDefaults(ctx, child); err != nil {
+			return err
+		}
+		if err := m.confine(ctx, cfg.mode(), child); err != nil {
+			return err
+		}
+	}
+	if model := strings.TrimSpace(request.Model); model != "" {
+		offered, err := m.Probe(ctx, child.Host, child.Target, nil)
+		if err != nil {
+			return err
+		}
+		for _, option := range offered.options() {
+			if option.isEffort() {
+				delete(child.ConfigOptions, option.ID)
+			}
+		}
+		if err := child.selectOffered(offered, "model", model, configOption.isModel, mentions); err != nil {
+			return err
+		}
+	}
+	effort := strings.TrimSpace(request.Effort)
+	if effort == "" {
+		return nil
+	}
+	offered, err := m.Probe(ctx, child.Host, child.Target, child.ConfigOptions)
+	if err != nil {
+		return err
+	}
+	return child.selectOffered(offered, "effort", effort, configOption.isEffort)
+}
+
+func (s *NewSession) selectOffered(offered TargetInfo, setting, wanted string, is func(configOption) bool, looser ...func(choice, string) bool) error {
+	options := offered.options()
+	index := slices.IndexFunc(options, is)
+	if index < 0 {
+		return fmt.Errorf("%w: %s offers no %s to choose", ErrInvalid, s.Target, setting)
+	}
+	choices := options[index].choices()
+	for _, matches := range append([]func(choice, string) bool{hasValue, isNamed}, looser...) {
+		matching := slices.DeleteFunc(slices.Clone(choices), func(c choice) bool { return !matches(c, wanted) })
+		switch len(matching) {
+		case 0:
+			continue
+		case 1:
+			return s.selectOption(options[index].ID, *matching[0].Value)
+		default:
+			return fmt.Errorf("%w: %s %q matches several choices: %s", ErrInvalid, setting, wanted, listed(matching))
+		}
+	}
+	return fmt.Errorf("%w: %s %q is not offered; available: %s", ErrInvalid, setting, wanted, listed(choices))
+}
+
+func hasValue(c choice, wanted string) bool { return *c.Value == wanted }
+
+func isNamed(c choice, wanted string) bool {
+	return strings.EqualFold(*c.Value, wanted) || strings.EqualFold(c.Name, wanted)
+}
+
+func mentions(c choice, wanted string) bool {
+	value, name := strings.ToLower(*c.Value), strings.ToLower(c.Name)
+	return !slices.ContainsFunc(strings.Fields(strings.ToLower(wanted)), func(word string) bool {
+		return !strings.Contains(value, word) && !strings.Contains(name, word)
+	})
+}
+
+func listed(choices []choice) string {
+	names := make([]string, len(choices))
+	for i, c := range choices {
+		names[i] = c.String()
+	}
+	return strings.Join(names, ", ")
 }
 
 func (c *conversation) outcome(ctx context.Context, t *turn) (Subagent, error) {

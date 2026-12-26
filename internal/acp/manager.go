@@ -210,6 +210,27 @@ func (m *Manager) DefaultTarget(host store.Host) string {
 	return enabled[0].target
 }
 
+func (m *Manager) EnabledTargets(host string) []string {
+	names := []string{}
+	for _, key := range m.enabledTargets(host) {
+		names = append(names, key.target)
+	}
+	return names
+}
+
+func (m *Manager) HostDefaults(host store.Host) (HostDefaults, error) {
+	return ParseDefaults(host.DefaultConfig, cmp.Or(host.DefaultTarget, m.DefaultTarget(host)))
+}
+
+func (m *Manager) NormalizeDefaults(host *store.Host) error {
+	defaults, err := m.HostDefaults(*host)
+	if err != nil {
+		return err
+	}
+	host.DefaultConfig, err = json.Marshal(defaults)
+	return err
+}
+
 func (m *Manager) ApplyHostDefaults(ctx context.Context, request *NewSession) error {
 	host, err := m.Store.Host(ctx, request.Host)
 	if err != nil {
@@ -218,12 +239,12 @@ func (m *Manager) ApplyHostDefaults(ctx context.Context, request *NewSession) er
 	if request.Target == "" {
 		request.Target = m.DefaultTarget(host)
 	}
-	configured := request.ConfigOptions != nil || request.ModeID != ""
-	if configured || host.DefaultTarget != "" && host.DefaultTarget != request.Target {
+	if request.ConfigOptions != nil || request.ModeID != "" {
 		return nil
 	}
-	defaults, err := ParseDefaults(host.DefaultConfig)
-	request.ConfigOptions, request.ModeID = defaults.ConfigOptions, defaults.ModeID
+	defaults, err := m.HostDefaults(host)
+	chosen := defaults.ForTarget(request.Target)
+	request.ConfigOptions, request.ModeID = chosen.ConfigOptions, chosen.ModeID
 	return err
 }
 

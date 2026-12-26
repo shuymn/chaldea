@@ -870,6 +870,7 @@ func TestHostsAreAnnouncedAndConstrained(t *testing.T) {
 		{"id": "", "defaultConfig": nil},
 		{"id": "", "defaultConfig": object{"modeId": 1}},
 		{"id": "", "defaultConfig": object{"configOptions": object{"model": 1}}},
+		{"id": "", "defaultConfig": object{"targets": object{"example": object{"configOptions": object{"model": 1}}}}},
 	} {
 		if status, _ := d.post("invalid", "host.save", invalid); status != http.StatusBadRequest {
 			t.Errorf("%v = %d", invalid, status)
@@ -917,7 +918,7 @@ func TestHostSettingsAreSymmetric(t *testing.T) {
 		d.command("host.save", object{"id": host, "defaultTarget": "example", "defaultConfig": object{"configOptions": object{"model": "large"}, "modeId": "code"}})
 		s.until(store.HostUpdated)
 		saved := field[store.Host](t, s.until(store.HostUpdated))
-		if saved.ID != host || saved.ScratchDir != scratch || saved.DefaultTarget != "example" || string(saved.DefaultConfig) != `{"configOptions":{"model":"large"},"modeId":"code"}` || saved.Local != (host == "") {
+		if saved.ID != host || saved.ScratchDir != scratch || saved.DefaultTarget != "example" || string(saved.DefaultConfig) != `{"targets":{"example":{"configOptions":{"model":"large"},"modeId":"code"}}}` || saved.Local != (host == "") {
 			t.Errorf("saved = %+v", saved)
 		}
 		if listed := repositories(host); !strings.Contains(listed, "acme/own") {
@@ -1510,7 +1511,22 @@ func TestSessionsStartWithTheirHostDefaults(t *testing.T) {
 	if child, cfg := create(object{"kind": "side", "parentId": parent.ID}); child.Target != "beta" || len(cfg.Selections) != 0 {
 		t.Errorf("child = %+v, %+v", child, cfg)
 	}
-	d.command("host.save", object{"id": "devbox", "defaultTarget": "alpha"})
+	d.command("host.save", object{"id": "devbox", "defaultTarget": "beta"})
+	if session, cfg := create(object{"host": "devbox", "target": "gamma"}); string(cfg.Selections["model"]) != `"large"` || cfg.SelectedModeID != "code" {
+		t.Errorf("another default target moved the defaults of %q: %+v", session.Target, cfg)
+	}
+	for target, defaults := range map[string]object{"beta": {"configOptions": object{"model": "small"}}, "gamma": {"modeId": "ask"}} {
+		d.command("host.save", object{"id": "devbox", "defaultConfig": object{"targets": object{target: defaults}}})
+	}
+	for target, want := range map[string]string{"beta": `"small" `, "gamma": " ask"} {
+		if _, cfg := create(object{"host": "devbox", "target": target}); string(cfg.Selections["model"])+" "+cfg.SelectedModeID != want {
+			t.Errorf("%s = %+v", target, cfg)
+		}
+	}
+	d.command("host.save", object{"id": "devbox", "defaultTarget": "alpha", "defaultConfig": object{"targets": object{"beta": object{}}}})
+	if hosts := d.connect(0).bootstrap.Hosts; string(hosts[1].DefaultConfig) != `{"targets":{"beta":{},"gamma":{"modeId":"ask"}}}` {
+		t.Errorf("defaults = %s", hosts[1].DefaultConfig)
+	}
 	if session, cfg := create(object{"host": "devbox"}); session.Target != "beta" || len(cfg.Selections) != 0 {
 		t.Errorf("a disabled default started %q with %+v", session.Target, cfg)
 	}

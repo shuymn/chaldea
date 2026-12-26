@@ -52,6 +52,33 @@ type configOption struct {
 
 type choice struct {
 	Value *string `json:"value"`
+	Name  string  `json:"name"`
+}
+
+func (c choice) String() string {
+	if c.Name == "" || c.Name == *c.Value {
+		return *c.Value
+	}
+	return fmt.Sprintf("%s (%s)", *c.Value, c.Name)
+}
+
+func (o configOption) choices() []choice {
+	var entries []struct {
+		choice
+		Group []choice `json:"options"`
+	}
+	if json.Unmarshal(o.Choices, &entries) != nil {
+		return nil
+	}
+	var offered []choice
+	for _, entry := range entries {
+		for _, c := range append(entry.Group, entry.choice) {
+			if c.Value != nil {
+				offered = append(offered, c)
+			}
+		}
+	}
+	return offered
 }
 
 func (o configOption) offers(value json.RawMessage) bool {
@@ -59,21 +86,7 @@ func (o configOption) offers(value json.RawMessage) bool {
 	if _, boolean := wanted.(bool); boolean || o.Type == "boolean" {
 		return boolean && o.Type == "boolean"
 	}
-	var entries []struct {
-		choice
-		Group []choice `json:"options"`
-	}
-	if json.Unmarshal(o.Choices, &entries) != nil {
-		return false
-	}
-	for _, entry := range entries {
-		for _, offered := range append(entry.Group, entry.choice) {
-			if offered.Value != nil && *offered.Value == wanted {
-				return true
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(o.choices(), func(c choice) bool { return *c.Value == wanted })
 }
 
 type selection struct {
@@ -116,17 +129,41 @@ func validateSelections(selections map[string]json.RawMessage) error {
 }
 
 type Defaults struct {
-	ConfigOptions map[string]json.RawMessage `json:"configOptions"`
-	ModeID        string                     `json:"modeId"`
+	ConfigOptions map[string]json.RawMessage `json:"configOptions,omitempty"`
+	ModeID        string                     `json:"modeId,omitempty"`
 }
 
-func ParseDefaults(raw json.RawMessage) (Defaults, error) {
-	var defaults *Defaults
-	if json.Unmarshal(raw, &defaults) != nil || defaults == nil {
-		return Defaults{}, fmt.Errorf("%w: the default configuration must be an object with configOptions and modeId", ErrInvalid)
-	}
-	return *defaults, validateSelections(defaults.ConfigOptions)
+type HostDefaults struct {
+	Targets map[string]Defaults `json:"targets"`
 }
+
+func ParseDefaults(raw json.RawMessage, target string) (HostDefaults, error) {
+	var stored *struct {
+		HostDefaults
+		Defaults
+	}
+	if json.Unmarshal(raw, &stored) != nil || stored == nil {
+		return HostDefaults{}, fmt.Errorf("%w: the default configuration must be an object with targets", ErrInvalid)
+	}
+	if err := validateSelections(stored.ConfigOptions); err != nil {
+		return HostDefaults{}, err
+	}
+	defaults := stored.HostDefaults
+	if defaults.Targets == nil {
+		defaults.Targets = map[string]Defaults{}
+		if target != "" && (len(stored.ConfigOptions) > 0 || stored.ModeID != "") {
+			defaults.Targets[target] = stored.Defaults
+		}
+	}
+	for _, d := range defaults.Targets {
+		if err := validateSelections(d.ConfigOptions); err != nil {
+			return HostDefaults{}, err
+		}
+	}
+	return defaults, nil
+}
+
+func (d HostDefaults) ForTarget(target string) Defaults { return d.Targets[target] }
 
 func (c *SessionConfig) options() []configOption {
 	return projection{ConfigOptions: c.ConfigOptions}.options()
@@ -155,6 +192,10 @@ func (c *SessionConfig) project(update projection) {
 func (o configOption) isModel() bool { return o.Category == "model" || o.ID == "model" }
 
 func (o configOption) isMode() bool { return o.Category == "mode" || o.ID == "mode" }
+
+func (o configOption) isEffort() bool {
+	return o.Category == "thought_level" || slices.Contains([]string{"thought_level", "effort", "reasoning_effort"}, o.ID)
+}
 
 func (o configOption) rank() int {
 	switch {
@@ -209,6 +250,16 @@ func (c *SessionConfig) inherited() (selections map[string]json.RawMessage, mode
 	return selections, c.Modes.CurrentModeID
 }
 
+func (c *SessionConfig) mode() string {
+	selections, modeID := c.inherited()
+	for _, option := range c.options() {
+		if modeID == "" && option.isMode() {
+			modeID = stringOf(selections[option.ID])
+		}
+	}
+	return modeID
+}
+
 func (c *SessionConfig) model() string {
 	for _, option := range c.options() {
 		if !option.isModel() {
@@ -232,17 +283,21 @@ func (c *SessionConfig) offersMode(id string) bool {
 	if c.Modes == nil {
 		return false
 	}
+	return slices.Contains(c.Modes.ids(), id)
+}
+
+func (m *Modes) ids() []string {
 	var modes []struct {
 		ID string `json:"id"`
 	}
-	if json.Unmarshal(c.Modes.AvailableModes, &modes) != nil {
-		return false
+	if json.Unmarshal(m.AvailableModes, &modes) != nil {
+		return nil
 	}
-	return slices.ContainsFunc(modes, func(mode struct {
-		ID string `json:"id"`
-	}) bool {
-		return mode.ID == id
-	})
+	ids := make([]string, len(modes))
+	for i, mode := range modes {
+		ids[i] = mode.ID
+	}
+	return ids
 }
 
 func (c *SessionConfig) adopt(ids ...string) {
