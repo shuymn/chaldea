@@ -2,15 +2,19 @@ import { createContext, use, useMemo } from "react";
 
 import { useDaemonState } from "../client/context";
 import type { DaemonClient } from "../client/daemon";
+import { readMessage, sessionDraftKey } from "../state/message";
 import type { State } from "../state/reducer";
+import { isUntouched } from "../state/sessions";
 import {
   closeTab,
   openTab,
   openTabs,
+  placeTab,
   reconcile,
   tabId,
   type Destination,
   type Inventory,
+  type Placement,
   type Tab,
   type Workbench,
 } from "../state/workbench";
@@ -19,10 +23,15 @@ import { paneRenderer } from "./panes";
 type Sources = Pick<State, "sessions" | "terminals">;
 
 const closingTerminals = new Set<string>();
+const discardedSessions = new Set<string>();
 
 function inventory({ sessions, terminals }: Sources, mainId: string | null): Inventory {
   const children = Object.values(sessions).filter(
-    ({ parentId, lifecycle }) => mainId !== null && parentId === mainId && lifecycle !== "archived",
+    ({ id, parentId, lifecycle }) =>
+      mainId !== null &&
+      parentId === mainId &&
+      lifecycle !== "archived" &&
+      !discardedSessions.has(id),
   );
   const family = new Set([mainId, ...children.map(({ id }) => id)]);
   return {
@@ -74,6 +83,10 @@ export class WorkbenchController {
     if (!tab || !this.isClosable(tab)) {
       return;
     }
+    if (tab.kind === "chat" && tab.sessionId !== null && (await this.#isUntouched(tab.sessionId))) {
+      await this.#discard(tab, tab.sessionId);
+      return;
+    }
     const { closing, close } = paneRenderer(tab.kind);
     if (tab.kind === "terminal") {
       closingTerminals.add(tab.terminalId);
@@ -85,6 +98,29 @@ export class WorkbenchController {
     }
   };
 
+  async #isUntouched(sessionId: string): Promise<boolean> {
+    if (this.daemon.getState().sessions[sessionId]?.kind !== "side") {
+      return false;
+    }
+    await this.daemon.ensureTranscript(sessionId);
+    const { sessions, transcripts, queues, drafts } = this.daemon.getState();
+    return isUntouched(sessions[sessionId], {
+      transcript: transcripts[sessionId],
+      queue: queues[sessionId],
+      draft: readMessage(drafts[sessionDraftKey(sessionId)]),
+    });
+  }
+
+  async #discard(tab: Tab, sessionId: string): Promise<void> {
+    discardedSessions.add(sessionId);
+    this.edit((workbench) => closeTab(workbench, tabId(tab), false));
+    const archived = { sessionId, lifecycle: "archived" };
+    if (!(await this.daemon.attempt("session.lifecycle.set", archived))) {
+      discardedSessions.delete(sessionId);
+      this.open(tab);
+    }
+  }
+
   readonly closeActiveTab = (): void => {
     const { panes, focusedPaneId } = this.read();
     const active = panes[focusedPaneId]?.activeTab;
@@ -93,32 +129,40 @@ export class WorkbenchController {
     }
   };
 
-  isClosable(tab: Tab): boolean {
-    return (
-      paneRenderer(tab.kind).closing !== "never" &&
-      !(tab.kind === "chat" && tab.sessionId === this.mainId)
-    );
+  isRoot(tab: Tab): boolean {
+    return tab.kind === "chat" && tab.sessionId === this.mainId;
   }
 
-  readonly newTerminal = async (): Promise<void> => {
+  showsRoot(): boolean {
+    const { panes, focusedPaneId } = this.read();
+    return panes[focusedPaneId]?.activeTab === tabId({ kind: "chat", sessionId: this.mainId });
+  }
+
+  isClosable(tab: Tab): boolean {
+    return paneRenderer(tab.kind).closing !== "never" && !this.isRoot(tab);
+  }
+
+  readonly place = (tab: Tab, placement: Placement): void => {
+    this.edit((workbench) => placeTab(workbench, tab, placement));
+  };
+
+  readonly newTerminal = async (placement = this.#focusedPane()): Promise<void> => {
     const { mainId } = this;
     if (mainId === null) {
       return;
     }
-    const paneId = this.read().focusedPaneId;
-    await this.#openCreated(paneId, async () => {
+    await this.#openCreated(placement, async () => {
       const terminal = await this.daemon.createTerminal(mainId);
       return { kind: "terminal", terminalId: terminal.id };
     });
   };
 
-  readonly newSideChat = async (): Promise<void> => {
+  readonly newSideChat = async (placement = this.#focusedPane()): Promise<void> => {
     const main = this.daemon.getState().sessions[this.mainId ?? ""];
     if (!main) {
       return;
     }
-    const paneId = this.read().focusedPaneId;
-    await this.#openCreated(paneId, async () => {
+    await this.#openCreated(placement, async () => {
       const side = await this.daemon.createSession({
         kind: "side",
         parentId: main.id,
@@ -128,26 +172,36 @@ export class WorkbenchController {
     });
   };
 
-  async #openCreated(paneId: string, create: () => Promise<Tab>): Promise<void> {
+  #focusedPane(): Placement {
+    return { id: this.read().focusedPaneId, zone: "center" };
+  }
+
+  async #openCreated(placement: Placement, create: () => Promise<Tab>): Promise<void> {
     try {
-      const tab = await create();
-      this.open(tab, this.read().panes[paneId] ? { paneId } : undefined);
+      this.place(await create(), placement);
     } catch (error) {
       this.daemon.report(error);
     }
   }
 }
 
-export function useWorkbench(controller: WorkbenchController): Workbench {
-  const { mainId } = controller;
-  const stored = useDaemonState((state) => state.preferences[preferenceKey(mainId)]) as
-    | Workbench
-    | undefined;
+export type OpenWorkbench = { controller: WorkbenchController; workbench: Workbench };
+
+export function useWorkbenches(controllers: readonly WorkbenchController[]): OpenWorkbench[] {
+  const preferences = useDaemonState((state) => state.preferences);
   const sessions = useDaemonState((state) => state.sessions);
   const terminals = useDaemonState((state) => state.terminals);
   return useMemo(
-    () => reconcile(stored, inventory({ sessions, terminals }, mainId)),
-    [stored, sessions, terminals, mainId],
+    () =>
+      controllers.map((controller) => {
+        const { mainId } = controller;
+        const stored = preferences[preferenceKey(mainId)] as Workbench | undefined;
+        return {
+          controller,
+          workbench: reconcile(stored, inventory({ sessions, terminals }, mainId)),
+        };
+      }),
+    [controllers, preferences, sessions, terminals],
   );
 }
 

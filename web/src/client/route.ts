@@ -23,14 +23,29 @@ export function parseRoute(hash: string): string | null {
 
 const listeners = new Set<() => void>();
 
-export function openSession(sessionId: string | null): void {
+export type HistoryEntry = { workspace?: unknown };
+
+export function historyEntry(): HistoryEntry {
+  const { state } = window.history as { state: unknown };
+  return typeof state === "object" && state !== null ? state : {};
+}
+
+export function writeRoute(
+  sessionId: string | null,
+  entry: HistoryEntry,
+  method: "push" | "replace",
+): void {
   const next = sessionHash(sessionId);
-  if (window.location.hash === next) {
-    return;
+  const moved = window.location.hash !== next;
+  if (method === "push" && moved) {
+    window.history.pushState(entry, "", next);
+  } else {
+    window.history.replaceState(entry, "", next);
   }
-  window.history.pushState(null, "", next);
-  for (const listener of listeners) {
-    listener();
+  if (moved) {
+    for (const listener of listeners) {
+      listener();
+    }
   }
 }
 

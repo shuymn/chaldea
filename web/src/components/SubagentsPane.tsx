@@ -5,12 +5,14 @@ import type { MouseEvent } from "react";
 import { useNow } from "../client/clock";
 import { useDaemon, useDaemonState } from "../client/context";
 import type { PaneProps } from "../host/panes";
+import { useDrag } from "../host/drag";
 import { useWorkbenchController } from "../host/workbench";
 import { formatElapsed } from "../state/format";
 import type { Session } from "../state/protocol";
 import { isProminent, sessionTitle } from "../state/sessions";
 import { openTab, updateTab, type TabOf } from "../state/workbench";
 import { Conversation } from "./Conversation";
+import { subagentDrag } from "./drag-items";
 import { HarnessGlyph } from "./HarnessGlyph";
 import { ScrollPane } from "./ScrollPane";
 import { RowStatus } from "./SessionRow";
@@ -38,12 +40,15 @@ function SubagentRow({ session }: { session: Session }) {
   const summary = useDaemonState((state) =>
     subagentSummary(session, state.transcripts[session.id]),
   );
+  const controller = useWorkbenchController();
+  const drag = useDrag().source(() => subagentDrag(controller, session, title));
   const open = (event: MouseEvent) => (event.metaKey ? popOut(session.id) : show(session.id));
   return (
     <div
       className="session-row"
       data-session={session.id}
       data-prominent={isProminent(session) || undefined}
+      {...drag}
     >
       <button type="button" className="row-open" aria-label={title} onClick={open} />
       <div className="row-heading">
@@ -57,6 +62,7 @@ function SubagentRow({ session }: { session: Session }) {
       <button
         type="button"
         className="row-action"
+        data-drag-exempt
         aria-label={`Open ${title} in a tab`}
         onClick={() => popOut(session.id)}
       >

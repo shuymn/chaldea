@@ -500,7 +500,7 @@ test("the scratch directory follows the local host", () => {
   const remote = applyEvent(
     moved,
     hostUpdated(2, { local: false, id: "devbox", scratchDir: "/x" }),
-    none,
+    saved,
   );
   expect(remote.scratchDir).toBe("/srv/work");
   expect(applyEvent(remote, hostUpdated(3, {}), saved).scratchDir).toBe("/data/scratch");

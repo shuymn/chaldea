@@ -1,5 +1,6 @@
 import { summaryOf } from "./prompt";
-import type { Session } from "./protocol";
+import type { Message } from "./message";
+import type { QueueItem, Session } from "./protocol";
 import type { Transcript } from "./transcript";
 
 export type SessionFilter = {
@@ -87,4 +88,25 @@ export function sessionTitle(session: Session, transcript: Transcript | undefine
   const first = transcript?.order[0];
   const prompt = first === undefined ? undefined : transcript?.turns[first]?.prompt;
   return (prompt && summaryOf(prompt).split("\n")[0]) || "Untitled session";
+}
+
+type Traces = {
+  transcript: Transcript | undefined;
+  queue: readonly QueueItem[] | undefined;
+  draft: Message;
+};
+
+export function isUntouched(
+  session: Session | undefined,
+  { transcript, queue = [], draft }: Traces,
+): boolean {
+  return (
+    session?.kind === "side" &&
+    session.status === "idle" &&
+    queue.length === 0 &&
+    draft.length === 0 &&
+    transcript?.loaded === true &&
+    !transcript.hasEarlier &&
+    transcript.order.every((id) => transcript.turns[id]?.phase === "detached")
+  );
 }

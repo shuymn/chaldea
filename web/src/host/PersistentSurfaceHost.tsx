@@ -1,21 +1,28 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 
-import { focusPane, isVisible, openTabs, paneOf, tabId, type Workbench } from "../state/workbench";
+import { focusPane, isVisible, openTabs, paneOf, tabId } from "../state/workbench";
 import { paneRenderer } from "./panes";
 import type { SlotRegistry } from "./slots";
-import type { WorkbenchController } from "./workbench";
+import type { OpenWorkbench } from "./workbench";
 
 type PersistentSurfaceHostProps = {
-  workbench: Workbench;
-  controller: WorkbenchController;
+  open: readonly (OpenWorkbench & { id: string; focused: boolean })[];
   slots: SlotRegistry;
+  onFocus: (slotId: string) => void;
 };
 
 export function PersistentSurfaceHost(props: PersistentSurfaceHostProps) {
-  const { workbench, controller, slots } = props;
+  const { open, slots, onFocus } = props;
   const host = useRef<HTMLDivElement>(null);
-  const surfaces = openTabs(workbench)
-    .map((tab) => ({ id: tabId(tab), tab, Surface: paneRenderer(tab.kind).Surface }))
+  const surfaces = open
+    .flatMap((slot) =>
+      openTabs(slot.workbench).map((tab) => ({
+        id: tabId(tab),
+        tab,
+        slot,
+        Surface: paneRenderer(tab.kind).Surface,
+      })),
+    )
     .filter(({ Surface }) => Surface !== undefined)
     .toSorted((a, b) => (a.id < b.id ? -1 : 1));
 
@@ -50,8 +57,15 @@ export function PersistentSurfaceHost(props: PersistentSurfaceHostProps) {
     return () => observer.disconnect();
   });
 
-  const focusSurface = (id: string) =>
-    controller.edit((current) => focusPane(current, paneOf(current, id) ?? current.focusedPaneId));
+  const focusSurface = (id: string) => {
+    const slot = surfaces.find((surface) => surface.id === id)?.slot;
+    if (slot) {
+      onFocus(slot.id);
+      slot.controller.edit((current) =>
+        focusPane(current, paneOf(current, id) ?? current.focusedPaneId),
+      );
+    }
+  };
 
   useEffect(() => {
     const focusFrame = () => {
@@ -67,9 +81,9 @@ export function PersistentSurfaceHost(props: PersistentSurfaceHostProps) {
 
   return (
     <div className="surface-host" ref={host}>
-      {surfaces.map(({ id, tab, Surface }) => {
+      {surfaces.map(({ id, tab, slot: { workbench, focused: slotFocused }, Surface }) => {
         const visible = isVisible(workbench, id);
-        const focused = visible && paneOf(workbench, id) === workbench.focusedPaneId;
+        const focused = slotFocused && visible && paneOf(workbench, id) === workbench.focusedPaneId;
         return (
           <div
             key={id}

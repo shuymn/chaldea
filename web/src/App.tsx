@@ -1,57 +1,73 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useState } from "react";
 
 import { Citations } from "./cite/citations";
 import { CitationsContext } from "./cite/context";
 import { useDaemon, useDaemonState } from "./client/context";
-import { openSession, useRoute } from "./client/route";
+import { useRoute } from "./client/route";
 import { CitationLayer } from "./components/CitationLayer";
 import { useSidebarCollapsed } from "./components/preferences";
 import { Sidebar, toggleSidebar } from "./components/Sidebar";
-import { Workbench } from "./components/Workbench";
+import { Workspace } from "./components/Workspace";
 import { onMenuCommand } from "./host/bridge";
-import { WorkbenchContext, WorkbenchController } from "./host/workbench";
+import { DragContext, DragCoordinator } from "./host/drag";
+import { useWorkspace, WorkspaceContext, WorkspaceController } from "./host/workspace";
+import { focusedSession } from "./state/workspace";
 
-function Shell({ sessionId }: { sessionId: string | null }) {
+function useRouteSync(workspace: WorkspaceController, focused: string | null): void {
+  const route = useRoute();
+  const known = useDaemonState((state) => route === null || state.sessions[route] !== undefined);
+  useEffect(() => {
+    if (known) {
+      workspace.follow(route);
+    }
+  }, [workspace, route, known]);
+  useEffect(() => {
+    if (known) {
+      workspace.reveal(focused);
+    }
+  }, [workspace, focused, known]);
+}
+
+function Shell() {
   const daemon = useDaemon();
   const collapsed = useSidebarCollapsed();
-  const controller = useMemo(() => new WorkbenchController(daemon, sessionId), [daemon, sessionId]);
-  const citations = useMemo(() => new Citations(controller), [controller]);
+  const [workspace] = useState(() => new WorkspaceController(daemon));
+  const [citations] = useState(() => new Citations(workspace));
+  const [drag] = useState(() => new DragCoordinator());
+  const layout = useWorkspace(workspace);
+  const selected = focusedSession(layout);
+  const openSettings = () => workspace.focused().openSettings();
+  useRouteSync(workspace, selected);
   useEffect(() => {
     const commands = {
       "toggle-sidebar": () => toggleSidebar(daemon),
-      "new-terminal": () => void controller.newTerminal(),
-      "open-settings": controller.openSettings,
-      "close-tab": controller.closeActiveTab,
+      "new-terminal": () => void workspace.focused().newTerminal(),
+      "open-settings": () => workspace.focused().openSettings(),
+      "close-tab": workspace.closeActiveTab,
     };
     return onMenuCommand((command) => commands[command]());
-  }, [daemon, controller]);
+  }, [daemon, workspace]);
   return (
-    <WorkbenchContext value={controller}>
+    <WorkspaceContext value={workspace}>
       <CitationsContext value={citations}>
-        {" "}
-        <div className="shell">
-          <Sidebar
-            selected={sessionId}
-            collapsed={collapsed}
-            onNewSession={() => {
-              new WorkbenchController(daemon, null).open({ kind: "chat", sessionId: null });
-              openSession(null);
-            }}
-            onOpenSettings={controller.openSettings}
-          />
-          <Workbench controller={controller} sidebarCollapsed={collapsed} />
-        </div>
+        <DragContext value={drag}>
+          <div className="shell">
+            <Sidebar
+              selected={selected}
+              collapsed={collapsed}
+              onNewSession={workspace.newSession}
+              onOpenSettings={openSettings}
+            />
+            <Workspace workspace={workspace} layout={layout} sidebarCollapsed={collapsed} />
+          </div>
+        </DragContext>
         <CitationLayer />
       </CitationsContext>
-    </WorkbenchContext>
+    </WorkspaceContext>
   );
 }
 
 export function App() {
   const bootstrapped = useDaemonState((state) => state.bootstrapped);
-  const route = useRoute();
-  const sessionId = useDaemonState((state) =>
-    route !== null && state.sessions[route] ? route : null,
-  );
-  return bootstrapped ? <Shell sessionId={sessionId} /> : <div className="shell" aria-busy />;
+  return bootstrapped ? <Shell /> : <div className="shell" aria-busy />;
 }

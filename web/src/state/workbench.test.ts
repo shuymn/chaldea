@@ -2,16 +2,15 @@ import { describe, expect, test } from "vitest";
 
 import {
   activateTab,
-  clampRatio,
   closePane,
   closeTab,
   initialWorkbench,
   isVisible,
   openTab,
   openTabs,
-  paneIds,
+  placeTab,
+  takesTab,
   paneOf,
-  placements,
   reconcile,
   resizeSplit,
   splitPane,
@@ -19,10 +18,10 @@ import {
   toggleMaximized,
   updateTab,
   type Inventory,
-  type Split,
   type Tab,
   type Workbench,
 } from "./workbench";
+import { clampRatio, leafIds, placements, type Split } from "./splits";
 
 const main = "main";
 const primary = `chat:${main}`;
@@ -38,7 +37,7 @@ const inventory = (changes: Partial<Inventory> = {}): Inventory => ({
 const open = (...tabs: Tab[]) =>
   tabs.reduce((workbench, tab) => openTab(workbench, tab), initialWorkbench(main));
 const layout = ({ panes, splits }: Workbench) =>
-  paneIds(splits).map((id) => panes[id]?.tabs.map(tabId));
+  leafIds(splits).map((id) => panes[id]?.tabs.map(tabId));
 const split = ({ splits }: Workbench) => splits as Split;
 
 describe("tabs", () => {
@@ -90,24 +89,24 @@ test("leaves the layout alone when the active tab is activated again", () => {
 
 describe("splits", () => {
   test("moves the active tab into the new pane", () => {
-    const workbench = splitPane(open(terminal("1"), canvas), "1", "row", primary);
+    const workbench = splitPane(open(terminal("1"), canvas), "1", "right", primary);
     expect(layout(workbench)).toEqual([[primary, "terminal:1"], ["canvas:a"]]);
-    expect(workbench.focusedPaneId).toBe(paneIds(workbench.splits)[1]);
+    expect(workbench.focusedPaneId).toBe(leafIds(workbench.splits)[1]);
   });
 
   test("keeps the primary chat in place and opens an empty pane", () => {
-    const workbench = splitPane(activateTab(open(canvas), primary), "1", "column", primary);
+    const workbench = splitPane(activateTab(open(canvas), primary), "1", "bottom", primary);
     expect(layout(workbench)).toEqual([[primary, "canvas:a"], []]);
     expect(split(workbench).axis).toBe("column");
   });
 
   test("nests, uses fresh ids, and merges back without losing tabs", () => {
-    let workbench = splitPane(open(terminal("1"), terminal("2"), canvas), "1", "row", primary);
-    workbench = splitPane(workbench, "1", "column", primary);
+    let workbench = splitPane(open(terminal("1"), terminal("2"), canvas), "1", "right", primary);
+    workbench = splitPane(workbench, "1", "bottom", primary);
     expect(layout(workbench)).toEqual([[primary, "terminal:1"], ["terminal:2"], ["canvas:a"]]);
-    const identifiers = [split(workbench).id, ...paneIds(workbench.splits)];
+    const identifiers = [split(workbench).id, ...leafIds(workbench.splits)];
     expect(new Set(identifiers).size).toBe(identifiers.length);
-    for (const paneId of paneIds(workbench.splits).slice(1)) {
+    for (const paneId of leafIds(workbench.splits).slice(1)) {
       workbench = closePane(workbench, paneId);
     }
     expect(layout(workbench)).toEqual([[primary, "terminal:1", "terminal:2", "canvas:a"]]);
@@ -123,8 +122,8 @@ describe("splits", () => {
   });
 
   test("places panes by ratio and marks only one top-left pane", () => {
-    let workbench = splitPane(open(terminal("1"), canvas), "1", "row", primary);
-    workbench = splitPane(workbench, "1", "column", primary);
+    let workbench = splitPane(open(terminal("1"), canvas), "1", "right", primary);
+    workbench = splitPane(workbench, "1", "bottom", primary);
     workbench = resizeSplit(workbench, split(workbench).id, 0.25);
     const { panes, splits } = placements(workbench.splits);
     expect(panes.map(({ rect }) => rect)).toEqual([
@@ -144,6 +143,48 @@ describe("splits", () => {
     expect(clampRatio(outer, 1200, 0.99)).toBeCloseTo(0.6);
     expect(clampRatio(outer, 1200, 0.4)).toBe(0.4);
     expect(clampRatio(outer, 300, 0.9)).toBe(0.5);
+  });
+});
+
+describe("placing tabs", () => {
+  const beside = openTab(open(terminal("1")), canvas, { beside: "1" });
+  const canvasPane = paneOf(beside, "canvas:a") ?? "";
+
+  test.each([
+    { zone: "left", order: [["terminal:1"], [primary], ["canvas:a"]] },
+    { zone: "right", order: [[primary], ["terminal:1"], ["canvas:a"]] },
+    { zone: "top", order: [["terminal:1"], [primary], ["canvas:a"]] },
+    { zone: "bottom", order: [[primary], ["terminal:1"], ["canvas:a"]] },
+  ] as const)("splits its own pane at the $zone", ({ zone, order }) => {
+    const placed = placeTab(beside, terminal("1"), { id: "1", zone });
+    expect(layout(placed)).toEqual(order);
+    expect(placed.focusedPaneId).toBe(paneOf(placed, "terminal:1"));
+  });
+
+  test("moves into another pane and collapses the emptied one", () => {
+    const moved = placeTab(beside, canvas, { id: "1", zone: "center" });
+    expect(layout(moved)).toEqual([[primary, "terminal:1", "canvas:a"]]);
+    expect(isVisible(moved, "canvas:a")).toBe(true);
+    const below = placeTab(beside, canvas, { id: "1", zone: "bottom" });
+    expect(layout(below)).toEqual([[primary, "terminal:1"], ["canvas:a"]]);
+    expect(below.splits).toMatchObject({ axis: "column" });
+  });
+
+  test("opens a new or closed tab where it is dropped", () => {
+    const closed = closeTab(beside, "canvas:a", true);
+    const reopened = placeTab(closed, canvas, { id: "1", zone: "left" });
+    expect(layout(reopened)).toEqual([["canvas:a"], [primary, "terminal:1"]]);
+    expect(reopened.closedTabs).toEqual([]);
+  });
+
+  test("ignores drops that change nothing and panes that are gone", () => {
+    expect(takesTab(beside, canvas, { id: canvasPane, zone: "center" })).toBe(false);
+    expect(takesTab(beside, canvas, { id: canvasPane, zone: "left" })).toBe(false);
+    expect(takesTab(beside, terminal("1"), { id: "1", zone: "left" })).toBe(true);
+    expect(layout(placeTab(beside, terminal("2"), { id: "9", zone: "left" }))).toEqual([
+      [primary, "terminal:1"],
+      ["canvas:a", "terminal:2"],
+    ]);
   });
 });
 

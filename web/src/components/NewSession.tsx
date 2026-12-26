@@ -3,8 +3,8 @@ import { Folder, FolderPlus, Plus, Server, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
-import { openSession, parseRoute } from "../client/route";
 import { useQuery } from "../client/useQuery";
+import { useWorkspaceController } from "../host/workspace";
 import { useEnabledTargets } from "../client/useTargetProjection";
 import { firstEnabled } from "../state/agent-config";
 import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
@@ -184,6 +184,7 @@ function ScopeBar(props: {
 
 export function NewSession({ focused }: { focused: boolean }) {
   const daemon = useDaemon();
+  const workspace = useWorkspaceController();
   const stored = useDaemonState((state) => state.drafts[draftKey]) as Partial<Draft> | undefined;
   const hosts = useDaemonState((state) => state.hosts);
   const defaultHost = useDefaultHost();
@@ -222,9 +223,7 @@ export function NewSession({ focused }: { focused: boolean }) {
       });
       daemon.savePreference(lastAgentsPreference, { ...lastAgents, [host]: agent });
       daemon.saveDraft(draftKey, null);
-      if (parseRoute(window.location.hash) === null) {
-        openSession(session.id);
-      }
+      workspace.created(session.id);
       const prompt = { sessionId: session.id, ...promptOf(message) };
       if (!(await daemon.attempt("session.prompt", prompt))) {
         daemon.saveDraft(sessionDraftKey(session.id), message);

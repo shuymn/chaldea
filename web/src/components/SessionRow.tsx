@@ -4,8 +4,10 @@ import { useEffect, useRef, useState } from "react";
 
 import { useNow } from "../client/clock";
 import { useDaemon, useDaemonState } from "../client/context";
-import { openSession, sessionLink } from "../client/route";
+import { sessionLink } from "../client/route";
 import { hostBridge } from "../host/bridge";
+import { useDrag } from "../host/drag";
+import { useWorkspaceController } from "../host/workspace";
 import { useImeGuard } from "../input/useImeGuard";
 import { formatElapsed } from "../state/format";
 import type { Session } from "../state/protocol";
@@ -16,6 +18,7 @@ import {
   sessionTitle,
   type SectionName,
 } from "../state/sessions";
+import { sessionDrag } from "./drag-items";
 import { HarnessGlyph } from "./HarnessGlyph";
 import { ScrollPane } from "./ScrollPane";
 
@@ -46,6 +49,7 @@ function RowAction({ session }: { session: Session }) {
       <button
         type="button"
         className="row-action"
+        data-drag-exempt
         aria-label={session.lifecycle === "settled" ? "Unsettle" : "Restore"}
         onClick={() => setLifecycle("active")}
       >
@@ -60,6 +64,7 @@ function RowAction({ session }: { session: Session }) {
     <button
       type="button"
       className="row-action"
+      data-drag-exempt
       aria-label="Settle"
       onClick={() => setLifecycle("settled")}
     >
@@ -111,6 +116,8 @@ export function SessionRow({
   onHold?: (id: string, section: SectionName, held: boolean) => void;
 }) {
   const daemon = useDaemon();
+  const workspace = useWorkspaceController();
+  const coordinator = useDrag();
   const title = useDaemonState((state) => sessionTitle(session, state.transcripts[session.id]));
   const location = useDaemonState((state) =>
     sessionLocation(
@@ -153,6 +160,8 @@ export function SessionRow({
       .copyText(sessionLink(session.id))
       .catch((error: unknown) => daemon.report(error));
 
+  const drag = coordinator.source(() => sessionDrag(workspace, session, title));
+
   return (
     <ContextMenu.Root
       onOpenChange={(open) => {
@@ -165,6 +174,7 @@ export function SessionRow({
         data-session={session.id}
         data-selected={selected || undefined}
         data-prominent={isProminent(session) || undefined}
+        {...drag}
       >
         {!renaming && (
           <button
@@ -172,7 +182,7 @@ export function SessionRow({
             className="row-open"
             aria-current={selected ? "page" : undefined}
             aria-label={title}
-            onClick={() => openSession(session.id)}
+            onClick={() => workspace.show(session.id)}
           />
         )}
         <div className="row-heading">

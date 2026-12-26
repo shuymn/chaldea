@@ -67,7 +67,7 @@ function Segment(props: { turn: Turn; segment: TurnSegment; place: Place }) {
   const last = segment === turn.segments.at(-1);
   switch (segment.type) {
     case "activity": {
-      if (turn.phase === "detached") {
+      if (turn.phase === "detached" || (segment.steps.length === 0 && !(running && last))) {
         return null;
       }
       const activities = turn.segments.filter(({ type }) => type === "activity");
@@ -125,7 +125,8 @@ function AssistantMessage({ turn, place }: { turn: Turn; place: Place }) {
   const text = answer?.text ?? "";
   const status = running
     ? segments.at(-1)?.type !== "activity"
-    : phase !== "detached" && segments.every(({ type }) => type !== "activity");
+    : phase !== "detached" &&
+      segments.every((segment) => segment.type !== "activity" || segment.steps.length === 0);
   return (
     <div className="assistant-message">
       {segments.map((segment) => (
@@ -342,7 +343,7 @@ function ReadOnlyFooter({ session }: { session: Session }) {
   const daemon = useDaemon();
   const { id: sessionId, canCancel, config } = session;
   return (
-    <footer className="read-only" aria-label="Subagent">
+    <div className="read-only" role="group" aria-label="Subagent">
       <span className="read-only-status">{statusLabel(session)}</span>
       <ContextRing usage={config.usage} />
       <AgentSummary session={session} />
@@ -356,7 +357,7 @@ function ReadOnlyFooter({ session }: { session: Session }) {
           Stop
         </button>
       )}
-    </footer>
+    </div>
   );
 }
 

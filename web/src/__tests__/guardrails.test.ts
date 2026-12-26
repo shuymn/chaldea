@@ -57,6 +57,21 @@ describe("repository", () => {
       owners: ["src/input/ime.ts"],
     },
     {
+      responsibility: "browser history",
+      reference: /\bhistory\.(?:push|replace)State\b/,
+      owners: ["src/client/route.ts"],
+    },
+    {
+      responsibility: "the session slots",
+      reference: /\bworkspace:slots\b/,
+      owners: ["src/host/workspace.ts"],
+    },
+    {
+      responsibility: "pointer captures",
+      reference: /\bsetPointerCapture\b/,
+      owners: ["src/components/QueueStack.tsx", "src/components/Splitter.tsx", "src/host/drag.ts"],
+    },
+    {
       responsibility: "custom highlight registry",
       reference: /\bCSS\.highlights\b/,
       owners: ["src/cite/highlight.ts"],

@@ -1,6 +1,6 @@
 import type { RefObject } from "react";
 
-import type { WorkbenchController } from "../host/workbench";
+import type { WorkspaceController } from "../host/workspace";
 import {
   chipsOf,
   quoteChip,
@@ -57,7 +57,7 @@ export function quoteAnchor({ root }: CiteSource, quote: Quote) {
 
 export class Citations {
   #state: CitationState = { picked: null, editing: null, revision: 0 };
-  readonly #controller: WorkbenchController;
+  readonly #workspace: WorkspaceController;
   readonly #listeners = new Set<() => void>();
   readonly #sources = new Set<CiteSource>();
   readonly #composers = new Map<string, Composer>();
@@ -67,8 +67,8 @@ export class Citations {
   #pulse: Quote | null = null;
   #pulseTimer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(controller: WorkbenchController) {
-    this.#controller = controller;
+  constructor(workspace: WorkspaceController) {
+    this.#workspace = workspace;
   }
 
   readonly getState = (): CitationState => this.#state;
@@ -209,9 +209,11 @@ export class Citations {
     const { kind, title, sourceId: artifactId } = quote;
     if (kind === "markdown" || kind === "widget") {
       const tab = artifactTab(sessionId, { artifactId, kind, title });
-      this.#controller.edit((workbench) =>
-        focusPane(openBeside(workbench, sessionId, tab), workbench.focusedPaneId),
-      );
+      this.#workspace
+        .showing(sessionId)
+        .edit((workbench) =>
+          focusPane(openBeside(workbench, sessionId, tab), workbench.focusedPaneId),
+        );
     }
     this.#awaited = quote;
     requestAnimationFrame(this.#scroll);
@@ -319,12 +321,12 @@ export class Citations {
   }
 
   #read(sessionId: string): Message {
-    return readMessage(this.#controller.daemon.getState().drafts[sessionDraftKey(sessionId)]);
+    return readMessage(this.#workspace.daemon.getState().drafts[sessionDraftKey(sessionId)]);
   }
 
   #revise(sessionId: string, change: (message: Message) => Message): void {
     const message = change(this.#read(sessionId));
-    this.#controller.daemon.saveDraft(
+    this.#workspace.daemon.saveDraft(
       sessionDraftKey(sessionId),
       message.length === 0 ? null : message,
     );
