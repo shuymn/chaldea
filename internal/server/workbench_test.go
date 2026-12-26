@@ -1450,3 +1450,26 @@ func TestRemoteTerminal(t *testing.T) {
 		t.Errorf("shell call = %+v", shell)
 	}
 }
+
+func TestCleanExitClosesTheTerminal(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
+	d := startDaemon(t, daemonOptions{})
+	s := d.connect(0)
+	session := d.createSession(s, object{}).ID
+	d.command("terminal.create", object{"sessionId": session})
+	opened := s.terminal(store.TerminalCreated)
+	client := d.attach(opened.ID)
+	client.send(websocket.MessageBinary, "exit 0\n")
+	client.until(exitFrame)
+	closed := field[struct {
+		TerminalID string `json:"terminalId"`
+		SessionID  string `json:"sessionId"`
+		ExitCode   *int   `json:"exitCode"`
+	}](t, s.until(store.TerminalClosed))
+	if closed.TerminalID != opened.ID || closed.SessionID != session || closed.ExitCode == nil || *closed.ExitCode != 0 {
+		t.Errorf("closed = %+v", closed)
+	}
+	if slices.Contains(kinds(s.events), store.TerminalUpdated) || len(d.dispatcher.Terminals.List()) != 0 {
+		t.Errorf("events = %v, terminals = %+v", kinds(s.events), d.dispatcher.Terminals.List())
+	}
+}

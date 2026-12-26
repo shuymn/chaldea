@@ -82,9 +82,17 @@ func (d *Dispatcher) createTerminal(ctx context.Context, requestID string, p ter
 func (t *Terminals) exited(info pty.Info) {
 	t.announcing.Lock()
 	defer t.announcing.Unlock()
-	if err := t.store.Update(context.Background(), func(tx *store.Tx) error {
+	announce := func(tx *store.Tx) error {
 		return tx.Append(store.NewEvent{Kind: store.TerminalUpdated, Payload: map[string]any{"terminal": info}})
-	}); err != nil {
+	}
+	if info.ExitCode != nil && *info.ExitCode == 0 {
+		closed := t.Registry.Close(info.ID)
+		if len(closed) == 0 {
+			return
+		}
+		announce = func(tx *store.Tx) error { return announceClosed(tx, closed) }
+	}
+	if err := t.store.Update(context.Background(), announce); err != nil {
 		slog.Error("terminal exit could not be recorded", "terminal", info.ID, "error", err)
 	}
 }
