@@ -5,8 +5,7 @@ import { sideChatSummary, unsettled, useSideChats } from "./children";
 import { RailList } from "./RailList";
 
 export function SideChatsPane(props: PaneProps<TabOf<"side-chats">>) {
-  const controller = useWorkbenchController();
-  const sideChats = useSideChats(controller.mainId);
+  const sideChats = useSideChats(useWorkbenchController().mainId);
   const active = unsettled(sideChats);
   return (
     <RailList
@@ -16,18 +15,7 @@ export function SideChatsPane(props: PaneProps<TabOf<"side-chats">>) {
       active={{
         label: "Active side chats",
         sessions: active,
-        empty: (
-          <>
-            <p className="menu-empty">No active side chats</p>
-            <button
-              type="button"
-              className="ghost-trigger rail-create"
-              onClick={() => void controller.newSideChat()}
-            >
-              New side chat
-            </button>
-          </>
-        ),
+        empty: <p className="menu-empty">No active side chats</p>,
       }}
       shelf={{
         title: "Settled",

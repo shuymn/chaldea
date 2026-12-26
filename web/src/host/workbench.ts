@@ -13,6 +13,8 @@ import {
   placeTab,
   reconcile,
   tabId,
+  updateTab,
+  type ChildKind,
   type Destination,
   type Inventory,
   type Placement,
@@ -20,6 +22,10 @@ import {
   type Workbench,
 } from "../state/workbench";
 import { paneRenderer } from "./panes";
+
+function shownSession(tab: Tab): string | null {
+  return tab.kind === "chat" ? tab.sessionId : tab.kind === "side-chats" ? tab.openSessionId : null;
+}
 
 type Sources = Pick<State, "sessions" | "terminals">;
 
@@ -78,12 +84,18 @@ export class WorkbenchController {
   };
 
   readonly close = async (id: string): Promise<void> => {
-    const tab = openTabs(this.read()).find((candidate) => tabId(candidate) === id);
+    const tabs = openTabs(this.read());
+    const tab = tabs.find((candidate) => tabId(candidate) === id);
     if (!tab || !this.isClosable(tab)) {
       return;
     }
-    if (tab.kind === "chat" && tab.sessionId !== null && (await this.#isUntouched(tab.sessionId))) {
-      await this.#discard(tab, tab.sessionId);
+    const shown = shownSession(tab);
+    const shownOnce = tabs.filter((other) => shownSession(other) === shown).length === 1;
+    if (shown !== null && shownOnce && (await this.#isUntouched(shown))) {
+      this.edit((workbench) => closeTab(workbench, id, false));
+      if (!(await this.#discard(shown))) {
+        this.open(tab);
+      }
       return;
     }
     const { close } = paneRenderer(tab.kind);
@@ -111,14 +123,14 @@ export class WorkbenchController {
     });
   }
 
-  async #discard(tab: Tab, sessionId: string): Promise<void> {
+  async #discard(sessionId: string): Promise<boolean> {
     discardedSessions.add(sessionId);
-    this.edit((workbench) => closeTab(workbench, tabId(tab), false));
     const archived = { sessionId, lifecycle: "archived" };
-    if (!(await this.daemon.attempt("session.lifecycle.set", archived))) {
+    const discarded = await this.daemon.attempt("session.lifecycle.set", archived);
+    if (!discarded) {
       discardedSessions.delete(sessionId);
-      this.open(tab);
     }
+    return discarded;
   }
 
   readonly closeActiveTab = (): void => {
@@ -166,11 +178,28 @@ export class WorkbenchController {
       const side = await this.daemon.createSession({
         kind: "side",
         parentId: main.id,
-        target: main.target,
       });
-      return { kind: "chat", sessionId: side.id };
+      return { kind: "side-chats", openSessionId: side.id };
     });
   };
+
+  readonly showChild = async (kind: ChildKind, sessionId: string | null): Promise<void> => {
+    await this.#leaving(() =>
+      this.edit((workbench) => updateTab(workbench, { kind, openSessionId: sessionId })),
+    );
+  };
+
+  async #leaving(move: () => void): Promise<void> {
+    const shown = () => new Set(openTabs(this.read()).map(shownSession));
+    const left = shown();
+    move();
+    const remaining = shown();
+    for (const sessionId of left) {
+      if (sessionId !== null && !remaining.has(sessionId) && (await this.#isUntouched(sessionId))) {
+        await this.#discard(sessionId);
+      }
+    }
+  }
 
   #focusedPane(): Placement {
     return { id: this.read().focusedPaneId, zone: "center" };
@@ -178,7 +207,8 @@ export class WorkbenchController {
 
   async #openCreated(placement: Placement, create: () => Promise<Tab>): Promise<void> {
     try {
-      this.place(await create(), placement);
+      const tab = await create();
+      await this.#leaving(() => this.place(tab, placement));
     } catch (error) {
       this.daemon.report(error);
     }

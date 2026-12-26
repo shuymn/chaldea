@@ -221,13 +221,6 @@
   }
 }
 
-.rail-create {
-  align-self: flex-start;
-  block-size: var(--size-small);
-  padding-inline: var(--space-8);
-  color: var(--text-secondary);
-}
-
 .subagent-elapsed {
   flex: none;
   margin-inline-start: auto;

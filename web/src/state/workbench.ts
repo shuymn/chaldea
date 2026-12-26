@@ -2,11 +2,11 @@ import type { Artifact } from "./protocol";
 import { insertLeaf, leafIds, removeLeaf, withRatio, type Side, type SplitNode } from "./splits";
 
 type ArtifactSource = { sessionId: string; artifactId: string; title: string };
+export type ChildKind = "subagents" | "side-chats";
 export type Tab =
   | { kind: "chat"; sessionId: string | null }
   | { kind: "terminal"; terminalId: string }
-  | { kind: "subagents"; openSessionId: string | null }
-  | { kind: "side-chats"; openSessionId: string | null }
+  | { kind: ChildKind; openSessionId: string | null }
   | ({ kind: "canvas" } & ArtifactSource)
   | ({ kind: "markdown" } & ArtifactSource);
 export type TabKind = Tab["kind"];

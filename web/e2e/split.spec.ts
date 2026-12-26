@@ -195,7 +195,10 @@ test("drags tabs, new tabs and subagents into panes", async ({ isolatedDaemon: d
   await dragTo(page, item("New side chat"), await within(paneWith(page, "sh ·"), 0.5, 0.5));
   await expect(preview(page)).toHaveAttribute("data-zone", "center");
   await page.mouse.up();
-  await expect(paneWith(page, "Side chat").locator(".band-tab")).toHaveText([/^sh ·/, "Side chat"]);
+  await expect(paneWith(page, "Side chat").locator(".band-tab")).toHaveText([
+    /^sh ·/,
+    "Side chats · 1",
+  ]);
 
   const side = page.locator(".band-tab", { hasText: "Side chat" });
   await drop(page, side, await within(chatPane(page), 0.95, 0.5), "right");
@@ -275,7 +278,30 @@ test("discards an untouched side chat and briefs a used one", async ({
   await expect(page.locator(".handoff-armed")).toHaveText(
     "Branches from the main chat on your first message",
   );
-  await page.getByRole("button", { name: "Close Side chat" }).click();
+  const sideChats = page.locator('.band-tab[data-tab="side-chats"]');
+  const back = page.locator(".subagent-back");
+  const header = page.locator(".subagent-header");
+  await expect(header).toHaveText("Side chats/Side chat");
+  await expect(prompt(page)).toBeFocused();
+  await back.click();
+  await expect(sideChats).toHaveText("Side chats");
+  await expect(page.getByText("No active side chats")).toBeVisible();
+  await expect(page.locator(".rail-list button")).toHaveCount(0);
+
+  await add("New side chat");
+  await expect(header).toHaveText("Side chats/Side chat");
+  await page.getByRole("button", { name: /^Close Side chats/ }).click();
+  await expect(page.locator(".band-tab")).toHaveText(["Chat"]);
+  await add("Side chats");
+  await expect(page.getByText("No active side chats")).toBeVisible();
+
+  await add("New side chat");
+  await header.getByRole("button", { name: "Open in a tab" }).click();
+  await expect(page.locator(".band-tab")).toHaveText(["Chat", "Side chats · 1", "Side chat"]);
+  await expect(header).toHaveCount(0);
+  await page.getByRole("button", { name: "Close Side chat", exact: true }).click();
+  await expect(page.locator(".band-tab")).toHaveText(["Chat", "Side chats"]);
+  await page.getByRole("button", { name: "Close Side chats" }).click();
   await expect(page.locator(".band-tab")).toHaveText(["Chat"]);
   const closed = async (count: number) => {
     await page.getByRole("button", { name: "New tab" }).click();
@@ -296,6 +322,11 @@ test("discards an untouched side chat and briefs a used one", async ({
   await expect(page.locator(".answer")).toContainText("remember the walrus");
   await expect(page.locator(".answer")).toContainText("history_search");
   await expect(page.locator(".handoff-trigger")).toHaveText("Context from the main chat (1 turn)");
+  await expect(header).toHaveText("Side chats/what animal?");
+  await back.click();
+  await expect(page.locator(".rail-list .row-title")).toHaveText("what animal?");
+  await page.locator(".rail-list .row-open").click();
+  await header.getByRole("button", { name: "Open in a tab" }).click();
   await page.getByRole("button", { name: "Close what animal?" }).click();
   await closed(1);
 });

@@ -7,13 +7,12 @@ import type { PaneProps } from "../host/panes";
 import { useWorkbenchController } from "../host/workbench";
 import type { Session } from "../state/protocol";
 import type { Transcript } from "../state/transcript";
-import { openTab, updateTab, type TabOf } from "../state/workbench";
+import { openTab, updateTab, type ChildKind, type TabOf } from "../state/workbench";
 import { Conversation } from "./Conversation";
 import { childDrag } from "./drag-items";
 import { ScrollPane } from "./ScrollPane";
 import { LifecycleAction, SessionItem } from "./SessionRow";
 
-type RailKind = "subagents" | "side-chats";
 type Rail = {
   title: string;
   active: { label: string; sessions: readonly Session[]; empty: ReactNode };
@@ -21,12 +20,11 @@ type Rail = {
   managed?: boolean;
   summarize: (session: Session, transcript: Transcript | undefined) => string;
 };
-type RailListProps = PaneProps<TabOf<RailKind>> & Rail;
+type RailListProps = PaneProps<TabOf<ChildKind>> & Rail;
 
-function useRailNavigation(kind: RailKind) {
+function useRailNavigation(kind: ChildKind) {
   const controller = useWorkbenchController();
-  const show = (openSessionId: string | null) =>
-    controller.edit((workbench) => updateTab(workbench, { kind, openSessionId }));
+  const show = (sessionId: string | null) => void controller.showChild(kind, sessionId);
   const popOut = (sessionId: string) =>
     controller.edit((workbench) =>
       openTab(updateTab(workbench, { kind, openSessionId: null }), { kind: "chat", sessionId }),
@@ -34,7 +32,7 @@ function useRailNavigation(kind: RailKind) {
   return { show, popOut };
 }
 
-type RailRowProps = Pick<Rail, "managed" | "summarize"> & { kind: RailKind; session: Session };
+type RailRowProps = Pick<Rail, "managed" | "summarize"> & { kind: ChildKind; session: Session };
 
 function RailRow({ kind, session, managed = false, summarize }: RailRowProps) {
   const { show, popOut } = useRailNavigation(kind);

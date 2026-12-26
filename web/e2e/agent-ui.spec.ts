@@ -181,14 +181,18 @@ test("collects side chats in one tab, settles them and reopens closed ones", asy
   const tab = page.locator('.band-tab[data-tab="side-chats"]');
   await expect(tab).toHaveText("Side chats");
   await expect(page.getByText("No active side chats")).toBeVisible();
-  await page.getByRole("button", { name: "New side chat" }).click();
-  await expect(page.locator(".band-tab[data-active]")).toHaveText("Side chat");
+  await expect(page.locator(".rail-list").getByRole("button")).toHaveCount(0);
+  await menu("New side chat");
+  const header = page.locator(".subagent-header");
+  await expect(header).toHaveText("Side chats/Side chat");
   await expect(prompt(page)).toBeFocused();
   await prompt(page).fill("compare caches");
   await prompt(page).press("Enter");
   await expect(page.locator(".answer")).toContainText("compare caches");
-  await expect(page.locator(".band-tab[data-active]")).toHaveText("compare caches");
+  await expect(header).toHaveText("Side chats/compare caches");
   await expect(tab).toHaveText("Side chats · 1");
+  await header.getByRole("button", { name: "Open in a tab" }).click();
+  await expect(page.locator(".band-tab[data-active]")).toHaveText("compare caches");
 
   const second = crypto.randomUUID();
   await command(page, daemon, "session.create", {
@@ -215,7 +219,6 @@ test("collects side chats in one tab, settles them and reopens closed ones", asy
   await capture(page, "side-chats.png");
 
   await row("compare caches").getByRole("button", { name: "compare caches" }).click();
-  const header = page.locator(".subagent-header");
   await expect(header).toHaveText("Side chats/compare caches");
   await expect(composer(page)).toHaveCount(1);
   await capture(page, "side-chat-drilled.png");
