@@ -294,6 +294,14 @@ function SessionComposer({ session, focused }: { session: Session; focused: bool
   const draft = useDaemonState((state) => state.drafts[draftKey]);
   const message = useMemo(() => readMessage(draft), [draft]);
   const running = isRunning(session);
+  const branches = useDaemonState((state) => {
+    const origin = state.sessions[session.pendingHandoffSession];
+    return (
+      origin?.host === session.host &&
+      origin.target === session.target &&
+      origin.acpSessionId !== ""
+    );
+  });
 
   useEffect(() => citations.registerComposer(sessionId, composer), [citations, sessionId]);
   const editQuote = useCallback(
@@ -316,11 +324,13 @@ function SessionComposer({ session, focused }: { session: Session; focused: bool
 
   return (
     <>
-      {session.pendingHandoffFrom !== "" && (
+      {session.pendingHandoffFrom !== "" && !running && (
         <p className="handoff-armed">
           {session.pendingHandoffSession === ""
             ? `Switching from ${session.pendingHandoffFrom} — context will hand off on your next message`
-            : "Context from the main chat goes with your first message"}
+            : branches
+              ? "Branches from the main chat on your first message"
+              : "Context from the main chat goes with your first message"}
         </p>
       )}
       <QueueStack sessionId={sessionId} />

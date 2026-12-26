@@ -1,11 +1,10 @@
-import { Collapsible } from "@base-ui/react/collapsible";
-import { ArrowRight, ChevronRight } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 
 import { useDaemonState } from "../client/context";
 import { modelName } from "../state/agent-config";
-import { formatClock } from "../state/format";
 import type { Handoff } from "../state/protocol";
 import { targetInfo } from "../state/reducer";
+import { ContextDivider } from "./ContextDivider";
 import { HarnessGlyph } from "./HarnessGlyph";
 
 function useModelName(sessionId: string, target: string, model: string): string {
@@ -18,27 +17,30 @@ function useModelName(sessionId: string, target: string, model: string): string 
 type HandoffDividerProps = { sessionId: string; handoff: Handoff; time: string };
 
 export function HandoffDivider({ sessionId, handoff, time }: HandoffDividerProps) {
-  const { fromSession, fromTarget, fromModel, toTarget, toModel, turns, summary } = handoff;
+  const { fromSession, fromTarget, fromModel, toTarget, toModel, turns, summary, forked } = handoff;
   const from = useModelName(sessionId, fromTarget, fromModel);
   const to = useModelName(sessionId, toTarget, toModel);
+  if (forked || summary === "") {
+    return (
+      <ContextDivider time={time}>
+        <HarnessGlyph target={toTarget} />
+        <span className="truncate">
+          {fromSession ? "Forked from the main chat" : `${from || fromTarget} → ${to || toTarget}`}
+        </span>
+      </ContextDivider>
+    );
+  }
   return (
-    <Collapsible.Root className="handoff">
-      <div className="handoff-row">
-        <Collapsible.Trigger className="handoff-trigger">
-          <HarnessGlyph target={fromTarget} />
-          <ArrowRight size={12} aria-hidden />
-          <HarnessGlyph target={toTarget} />
-          <span className="truncate">
-            {fromSession
-              ? "Context from the main chat"
-              : `${from || fromTarget} → ${to || toTarget} · Context handed off`}{" "}
-            ({turns} {turns === 1 ? "turn" : "turns"})
-          </span>
-          <ChevronRight size={12} className="chevron" aria-hidden />
-        </Collapsible.Trigger>
-        <time dateTime={time}>{formatClock(time)}</time>
-      </div>
-      <Collapsible.Panel className="handoff-summary">{summary}</Collapsible.Panel>
-    </Collapsible.Root>
+    <ContextDivider time={time} detail={summary}>
+      <HarnessGlyph target={fromTarget} />
+      <ArrowRight size={12} aria-hidden />
+      <HarnessGlyph target={toTarget} />
+      <span className="truncate">
+        {fromSession
+          ? "Context from the main chat"
+          : `${from || fromTarget} → ${to || toTarget} · Context handed off`}{" "}
+        ({turns} {turns === 1 ? "turn" : "turns"})
+      </span>
+    </ContextDivider>
   );
 }

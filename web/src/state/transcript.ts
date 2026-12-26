@@ -34,6 +34,7 @@ export type PromptSegment = { type: "prompt"; id: string; prompt: Prompt; create
 export type CompactionSegment = {
   type: "compaction";
   id: string;
+  createdAt: string;
   status: string;
   summary: string;
   error: string;
@@ -433,7 +434,7 @@ export function planProgress({ entries }: Pick<Plan, "entries">): string {
 export function compactionLabel({ status }: Pick<CompactionSegment, "status">): string {
   switch (status) {
     case "completed":
-      return "Compacted context";
+      return "Context compacted";
     case "cancelled":
       return "Context compaction cancelled";
     case "failed":
@@ -455,6 +456,7 @@ function updateCompaction(turn: Turn, event: EventOf<"acp/compaction.updated">):
   const previous = known ?? {
     type: "compaction",
     id,
+    createdAt: event.createdAt,
     status: "in_progress",
     summary: "",
     error: "",

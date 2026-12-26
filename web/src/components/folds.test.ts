@@ -43,6 +43,7 @@ describe("compactions", () => {
   const segment: CompactionSegment = {
     type: "compaction",
     id: "c",
+    createdAt: "2026-01-01T00:00:00Z",
     status: "in_progress",
     summary: "",
     error: "",
@@ -53,10 +54,10 @@ describe("compactions", () => {
   test.each([
     { changes: {}, label: "Compacting context…", expandable: false },
     { changes: { summary: "partial" }, label: "Compacting context…", expandable: false },
-    { changes: { status: "completed" }, label: "Compacted context", expandable: false },
+    { changes: { status: "completed" }, label: "Context compacted", expandable: false },
     {
       changes: { status: "completed", summary: "Kept the plan" },
-      label: "Compacted context",
+      label: "Context compacted",
       expandable: true,
     },
     { changes: { status: "cancelled" }, label: "Context compaction cancelled", expandable: false },
@@ -69,5 +70,7 @@ describe("compactions", () => {
     const markup = render(changes);
     expect(markup).toContain(label);
     expect(markup.includes("aria-expanded")).toBe(expandable);
+    expect(markup).toContain('class="handoff-label');
+    expect(markup.includes("<time")).toBe(changes.status !== undefined);
   });
 });

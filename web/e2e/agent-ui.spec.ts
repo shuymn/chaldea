@@ -100,7 +100,7 @@ test("follows plans and a compaction through a turn", async ({ isolatedDaemon: d
   await capture(page, "plan.png");
 
   await command(page, daemon, "session.cancel", { sessionId });
-  const compaction = page.getByRole("button", { name: "Compacted context" });
+  const compaction = page.getByRole("button", { name: "Context compacted" });
   await compaction.click();
   await expect(page.getByText("Kept the parser notes")).toBeVisible();
   await expect(plans).toHaveCount(1);
@@ -295,4 +295,43 @@ test("drags a side chat out of its list and a view out of the menus", async ({
   await expect(page.locator(".pane")).toHaveCount(3);
   await expect(page.locator(".pane").first().locator(".band-tab")).toHaveText(["aside"]);
   await expect(list).toBeVisible();
+});
+
+test.describe("forking", () => {
+  test.use({ agentEnvironment: { FAKE_AGENT_FORK: "1" } });
+
+  test("forks a side chat from its main chat", async ({ isolatedDaemon: daemon, page }) => {
+    const main = await openSession(page, daemon, "main work");
+    await expect(page.locator(".answer")).toContainText("echo: main work");
+    await command(page, daemon, "session.config.set", {
+      sessionId: main,
+      configId: "model",
+      value: "deep",
+    });
+    await command(page, daemon, "session.config.set", { sessionId: main, modeId: "edit" });
+    const trigger = page.getByRole("button", { name: "Agent configuration" });
+    await expect(trigger).toHaveText("Deep 2Medium");
+    await page.getByRole("button", { name: "New tab" }).click();
+    await page.getByRole("menuitem", { name: "New side chat" }).click();
+    await expect(page.locator(".handoff-armed")).toHaveText(
+      "Branches from the main chat on your first message",
+    );
+    await expect(trigger).toHaveText("Deep 2Medium");
+    await prompt(page).fill("what now?");
+    await prompt(page).press("Enter");
+    await expect(page.locator(".answer")).toHaveText("echo: what now?");
+    const divider = page.locator(".handoff-row");
+    const settled = async () => {
+      await expect(divider).toHaveText(/^Forked from the main chat\d\d:\d\d$/);
+      await expect(divider.getByRole("button")).toHaveCount(0);
+      await expect(page.locator(".handoff-armed")).toHaveCount(0);
+    };
+    await settled();
+    await trigger.click();
+    await expect(page.getByRole("button", { name: "Permission" })).toHaveText("Auto-accept edits");
+    await page.keyboard.press("Escape");
+    await capture(page, "forked.png");
+    await page.reload();
+    await settled();
+  });
 });

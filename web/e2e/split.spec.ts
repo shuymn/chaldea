@@ -273,7 +273,7 @@ test("discards an untouched side chat and briefs a used one", async ({
   };
   await add("New side chat");
   await expect(page.locator(".handoff-armed")).toHaveText(
-    "Context from the main chat goes with your first message",
+    "Branches from the main chat on your first message",
   );
   await page.getByRole("button", { name: "Close Side chat" }).click();
   await expect(page.locator(".band-tab")).toHaveText(["Chat"]);

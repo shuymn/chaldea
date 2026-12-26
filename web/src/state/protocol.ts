@@ -76,6 +76,7 @@ export type Handoff = {
   toModel: string;
   turns: number;
   summary: string;
+  forked?: boolean;
 };
 export type QuestionOption = { id: string; label: string; description?: string };
 export type Question = {

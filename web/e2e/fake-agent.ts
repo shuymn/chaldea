@@ -363,10 +363,13 @@ async function handle({ id, method, params = {}, result }: Message): Promise<voi
         protocolVersion: 1,
         agentCapabilities: {
           loadSession: false,
-          sessionCapabilities: { additionalDirectories: {} },
-          ...(process.env.FAKE_AGENT_ANTIGRAVITY ? { _meta: { antigravity: {} } } : {}),
+          sessionCapabilities: {
+            additionalDirectories: {},
+            ...(process.env.FAKE_AGENT_FORK ? { fork: {} } : {}),
+          },
         },
       });
+    case "session/fork":
     case "session/new":
       return respond({ sessionId, configOptions: configOptions(), modes: modes() });
     case "session/set_config_option":

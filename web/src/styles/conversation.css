@@ -79,7 +79,7 @@
   gap: var(--space-12);
 
   &::before,
-  .handoff-trigger::after {
+  .handoff-label::after {
     flex: 1;
     block-size: 1px;
     background: var(--border-secondary);
@@ -91,21 +91,21 @@
   }
 }
 
-.handoff-trigger {
+.handoff-label {
   display: flex;
   flex: 1;
   align-items: center;
   gap: var(--space-6);
   min-inline-size: 0;
 
-  &:hover {
-    color: var(--text-primary);
-  }
-
   &::after {
     min-inline-size: 24px;
     margin-inline-start: var(--space-6);
   }
+}
+
+.handoff-trigger:hover {
+  color: var(--text-primary);
 }
 
 .handoff-summary {
@@ -388,6 +388,15 @@
   &[data-category="thought"] {
     color: var(--text-secondary);
     font-family: var(--font-ui);
+  }
+
+  &[data-category="other"] {
+    color: var(--text-primary);
+    font: 500 var(--type-primary) / 1.43 var(--font-ui);
+  }
+
+  &[data-failed] {
+    color: var(--text-negative);
   }
 }
 
