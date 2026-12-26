@@ -175,7 +175,7 @@ func (r request) accept(answer *outcome) error {
 func (r request) transcribed(answer outcome) store.Prompt {
 	var blocks []string
 	for _, f := range r.form {
-		if text := f.describe(answer.Answers[f.ID]); text != "" {
+		if text := strings.Join(f.describe(answer.Answers[f.ID]), "\n"); text != "" {
 			question := strings.ReplaceAll(strings.TrimSpace(f.Text), "\n", "\n> ")
 			blocks = append(blocks, "> "+question+"\n\n"+text)
 		}
@@ -191,6 +191,23 @@ func (r request) recorded(answer outcome) outcome {
 		}
 	}
 	return answer
+}
+
+func (r request) summary(answer outcome) string {
+	var parts []string
+	for _, f := range r.form {
+		part, text := oneLine(f.Text), oneLine(strings.Join(f.describe(answer.Answers[f.ID]), ", "))
+		if answer.Outcome == answered {
+			if text == "" {
+				continue
+			}
+			if !f.Secret {
+				part += " — " + text
+			}
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, " · ")
 }
 
 func requestIdentity(isQuestion bool) (key string, resolved store.Kind) {
@@ -317,7 +334,11 @@ func (c *conversation) respond(ctx context.Context, requestID, id string, questi
 			return err
 		}
 		e.session.Status = c.status(id)
-		if err := e.resolve(question, id, r.turnID, map[string]any{"outcome": r.recorded(answer)}); err != nil {
+		details := map[string]any{"outcome": r.recorded(answer)}
+		if question {
+			details["summary"] = r.summary(answer)
+		}
+		if err := e.resolve(question, id, r.turnID, details); err != nil {
 			return err
 		}
 		if !r.async || c.turn != nil || answer.Outcome != answered || e.session.ReadOnly {

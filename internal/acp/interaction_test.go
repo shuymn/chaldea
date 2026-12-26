@@ -124,7 +124,11 @@ func TestSecretAnswersAreNotRecorded(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if resolved := f.until(store.QuestionResolved); strings.Contains(string(resolved.Payload), "generic-secret") || !strings.Contains(string(resolved.Payload), "canary") {
+	if options := asked.Questions[0].Options; len(options) != 1 || options[0].ID != "staging" {
+		t.Errorf("options = %+v", options)
+	}
+	resolved := f.until(store.QuestionResolved)
+	if strings.Contains(string(resolved.Payload), "generic-secret") || summaryOf(t, resolved) != "Where? — canary · Token?" {
 		t.Errorf("resolved = %s", resolved.Payload)
 	}
 	if got := f.reply(); got != `{"action":"accept","content":{"target":"None of the above","target_note":"canary","token":"generic-secret"}}` {
@@ -132,11 +136,45 @@ func TestSecretAnswersAreNotRecorded(t *testing.T) {
 	}
 }
 
+func summaryOf(t *testing.T, resolved store.Event) string {
+	t.Helper()
+	var payload struct {
+		Summary string `json:"summary"`
+	}
+	decode(t, resolved, &payload)
+	return payload.Summary
+}
+
+func TestSkippedQuestionsAreSummarized(t *testing.T) {
+	f := openSession(t, time.Hour)
+	f.prompt("prompt", "form")
+	if err := f.Answer(t.Context(), "skip", f.id, f.asked(), "decline", nil); err != nil {
+		t.Fatal(err)
+	}
+	if summary := summaryOf(t, f.until(store.QuestionResolved)); summary != "Where? · Token?" {
+		t.Errorf("summary = %q", summary)
+	}
+}
+
+func TestOnlyASyntheticOptionIsHidden(t *testing.T) {
+	const none = `"oneOf":[{"const":"A","title":"A"},{"const":"None of the above","title":"None of the above"}]`
+	for schema, want := range map[string]int{
+		`{"db":{"type":"string","_meta":{"codex":{}},` + none + `},"db_other":{"type":"string"}}`: 1,
+		`{"db":{"type":"string",` + none + `},"db_note":{"type":"string"}}`:                       1,
+		`{"db":{"type":"string",` + none + `},"db_other":{"type":"string"}}`:                      2,
+		`{"db":{"type":"string","_meta":{"codex":{}},` + none + `}}`:                              2,
+	} {
+		if options := form(t, schema, `[]`).form[0].Options; len(options) != want {
+			t.Errorf("%s = %+v", schema, options)
+		}
+	}
+}
+
 func TestWithdrawnQuestionsAreResolved(t *testing.T) {
 	f := openSession(t, time.Hour)
 	f.prompt("prompt", "withdrawn")
 	f.until(store.QuestionRequested)
-	if resolved := f.until(store.QuestionResolved); !strings.Contains(string(resolved.Payload), `"status":"working"`) || !strings.Contains(string(resolved.Payload), `"cancelled"`) {
+	if resolved := f.until(store.QuestionResolved); !strings.Contains(string(resolved.Payload), `"status":"working"`) || !strings.Contains(string(resolved.Payload), `"cancelled"`) || summaryOf(t, resolved) != "" {
 		t.Errorf("resolved = %s", resolved.Payload)
 	}
 	if got := f.reply(); got != `{"action":"cancel"}` {

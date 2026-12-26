@@ -587,7 +587,7 @@ func TestQuestions(t *testing.T) {
 	}
 	d.concurrently(20, "answer", "question.respond", answer(object{"question_0": object{"selectedIds": []string{"sqlite"}, "customText": "WAL"}}))
 	resolved := s.until(store.QuestionResolved)
-	if want := `{"outcome":{"outcome":"answered","answers":{"question_0":{"selectedIds":["sqlite"],"customText":"WAL"}}},"questionId":"` + asked.QuestionID + `","status":"working"}`; string(resolved.Payload) != want {
+	if want := `{"outcome":{"outcome":"answered","answers":{"question_0":{"selectedIds":["sqlite"],"customText":"WAL"}}},"questionId":"` + asked.QuestionID + `","status":"working","summary":"Which database? — SQLite, WAL"}`; string(resolved.Payload) != want {
 		t.Errorf("resolved = %s", resolved.Payload)
 	}
 	if reply := field[store.TextPayload](t, s.until(store.AgentMessage)); reply.Content.Text != `{"action":"accept","content":{"question_0":"sqlite","question_0_custom":"WAL"}}` {

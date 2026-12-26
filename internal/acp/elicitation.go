@@ -52,7 +52,8 @@ type Answer struct {
 
 type field struct {
 	Question
-	companion string
+	companion     string
+	syntheticNone bool
 }
 
 type enumOption struct {
@@ -230,6 +231,11 @@ func (p namedProperty) field(companion string) (field, error) {
 	default:
 		err = fmt.Errorf("unsupported type %q", p.Type)
 	}
+	noted := companion != "" && (p.Meta.Codex != nil || numberedNote.MatchString(companion))
+	if noted && f.offers(noneOfTheAbove) {
+		f.syntheticNone = true
+		f.Options = slices.DeleteFunc(f.Options, func(option QuestionOption) bool { return option.ID == noneOfTheAbove })
+	}
 	return f, err
 }
 
@@ -237,7 +243,7 @@ func (f field) offers(id string) bool {
 	return slices.ContainsFunc(f.Options, func(option QuestionOption) bool { return option.ID == id })
 }
 
-func (f field) describe(answer Answer) string {
+func (f field) describe(answer Answer) []string {
 	var parts []string
 	for _, option := range f.Options {
 		if slices.Contains(answer.SelectedIDs, option.ID) {
@@ -247,7 +253,7 @@ func (f field) describe(answer Answer) string {
 	if custom := strings.TrimSpace(answer.CustomText); custom != "" {
 		parts = append(parts, custom)
 	}
-	return strings.Join(parts, "\n")
+	return parts
 }
 
 func (f field) write(answer Answer, content map[string]any) error {
@@ -291,7 +297,7 @@ func (f field) write(answer Answer, content map[string]any) error {
 			content[f.ID] = answer.SelectedIDs
 		} else if len(answer.SelectedIDs) > 0 {
 			content[f.ID] = answer.SelectedIDs[0]
-		} else if numberedNote.MatchString(f.companion) && f.offers(noneOfTheAbove) {
+		} else if f.syntheticNone {
 			content[f.ID] = noneOfTheAbove
 		}
 		if custom != "" {
