@@ -31,7 +31,8 @@ type DispatcherOptions struct {
 type Dispatcher struct {
 	DispatcherOptions
 
-	creating sync.Mutex
+	creating    sync.Mutex
+	registering sync.Mutex
 
 	mu      sync.Mutex
 	ctx     context.Context

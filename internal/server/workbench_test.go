@@ -791,13 +791,40 @@ func TestArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := s.result(d.command("artifact.read", object{"sessionId": id, "artifactId": markdown.ID}))
-	if want := fmt.Sprintf(`{"artifactId":%q,"kind":"markdown","title":"notes.md","path":%q,"content":"# Notes"}`, markdown.ID, notes); string(read.Data) != want {
+	if want := fmt.Sprintf(`{"artifactId":%q,"kind":"markdown","title":"notes.md","path":%q,"revision":1,"content":"# Notes"}`, markdown.ID, notes); string(read.Data) != want {
 		t.Errorf("read = %s %s, want %s", read.Data, read.Error, want)
 	}
 	if status, _ := d.ask("artifact.read", object{"sessionId": "other", "artifactId": markdown.ID}); status != http.StatusNotFound {
 		t.Errorf("artifact of another session = %d", status)
 	}
+
+	d.command("artifact.register", object{"sessionId": id, "kind": "widget", "title": "Latency Widget", "content": "<script>2</script>"})
+	if updated := field[store.Artifact](t, s.until(store.ArtifactRegistered)); updated.ID != widget.ID || updated.Revision != 2 || updated.Path != widget.Path {
+		t.Errorf("updated = %+v, want another revision of %+v", updated, widget)
+	}
+	if served, _ := os.ReadFile(widget.Path); string(served) != "<script>2</script>" {
+		t.Errorf("snapshot = %q", served)
+	}
+	if err := os.WriteFile(notes, []byte("# Revised"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.command("artifact.register", object{"sessionId": id, "kind": "markdown", "title": "Renamed", "path": notes})
+	if updated := field[store.Artifact](t, s.until(store.ArtifactRegistered)); updated.ID != markdown.ID || updated.Title != "Renamed" {
+		t.Errorf("updated = %+v, want another revision of %+v", updated, markdown)
+	}
+	if status, body := d.ask("artifact.read", object{"sessionId": id, "artifactId": markdown.ID}); status != http.StatusOK || !strings.Contains(body, "# Revised") || !strings.Contains(body, `"title":"Renamed"`) {
+		t.Errorf("read = %d %s", status, body)
+	}
+	other := filepath.Join(session.Cwd, "other.md")
+	if err := os.WriteFile(other, []byte("# Other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.command("artifact.register", object{"sessionId": id, "kind": "markdown", "title": "Renamed", "path": other})
+	if separate := field[store.Artifact](t, s.until(store.ArtifactRegistered)); separate.ID == markdown.ID || separate.Revision != 1 {
+		t.Errorf("another file replaced %+v with %+v", markdown, separate)
+	}
 	for _, invalid := range []object{
+		{"kind": "widget", "title": "Latency Widget", "content": "rejected", "turnId": "missing"},
 		{"kind": "image", "title": "x", "content": "x"},
 		{"kind": "widget", "content": "x"},
 		{"kind": "widget", "title": "x"},
@@ -812,6 +839,9 @@ func TestArtifacts(t *testing.T) {
 	}
 	if files, err := os.ReadDir(filepath.Join(dataDir, "widgets")); err != nil || len(files) != 1 {
 		t.Errorf("rejected artifacts left %v, %v", files, err)
+	}
+	if served, _ := os.ReadFile(widget.Path); string(served) != "<script>2</script>" {
+		t.Errorf("a rejected revision left %q", served)
 	}
 }
 

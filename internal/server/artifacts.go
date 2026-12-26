@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -53,12 +55,11 @@ func (d *Dispatcher) snapshotArtifact(ctx context.Context, requestID string, p a
 	if err != nil {
 		return store.Artifact{}, err
 	}
-	artifact := store.Artifact{ID: rand.Text(), Kind: p.Kind, Title: strings.TrimSpace(p.Title), Path: p.Path}
+	artifact := store.Artifact{Kind: p.Kind, Title: strings.TrimSpace(p.Title), Path: p.Path}
 	if artifact.Title == "" {
 		return store.Artifact{}, fmt.Errorf("%w: title is required", ErrInvalidCommand)
 	}
-	snapshot, err := d.snapshotPath(artifact)
-	if err != nil {
+	if _, err := d.snapshotPath(artifact); err != nil {
 		return store.Artifact{}, err
 	}
 	if p.Path != "" && !filepath.IsAbs(p.Path) {
@@ -68,18 +69,68 @@ func (d *Dispatcher) snapshotArtifact(ctx context.Context, requestID string, p a
 	if err != nil {
 		return store.Artifact{}, err
 	}
-	artifact.Path = cmp.Or(artifact.Path, snapshot)
-	if err := os.MkdirAll(filepath.Dir(snapshot), 0o700); err != nil {
+
+	d.registering.Lock()
+	defer d.registering.Unlock()
+	if artifact.ID, artifact.Revision, err = d.artifactIdentity(ctx, session.ID, artifact); err != nil {
 		return store.Artifact{}, err
 	}
-	if err := os.WriteFile(snapshot, content, 0o600); err != nil {
+	snapshot, err := d.snapshotPath(artifact)
+	if err != nil {
+		return store.Artifact{}, err
+	}
+	artifact.Path = cmp.Or(artifact.Path, snapshot)
+	undo, err := overwrite(snapshot, content)
+	if err != nil {
 		return store.Artifact{}, err
 	}
 	applied, err := d.Manager.RegisterArtifact(ctx, requestID, p.SessionID, p.TurnID, artifact)
 	if err != nil || !applied {
-		return store.Artifact{}, errors.Join(err, os.Remove(snapshot))
+		return store.Artifact{}, errors.Join(err, undo())
 	}
 	return artifact, nil
+}
+
+func (d *Dispatcher) artifactIdentity(ctx context.Context, sessionID string, artifact store.Artifact) (id string, revision int, err error) {
+	registered, err := d.Store.Artifacts(ctx, sessionID)
+	if err != nil {
+		return "", 0, err
+	}
+	samePath := func(existing store.Artifact) bool { return artifact.Path != "" && existing.Path == artifact.Path }
+	sameTitle := func(existing store.Artifact) bool {
+		snapshot, err := d.snapshotPath(existing)
+		return err == nil && existing.Title == artifact.Title && (artifact.Path == "" || existing.Path == snapshot)
+	}
+	for _, matches := range []func(store.Artifact) bool{samePath, sameTitle} {
+		if index := slices.IndexFunc(registered, func(existing store.Artifact) bool {
+			return existing.Kind == artifact.Kind && matches(existing)
+		}); index >= 0 {
+			return registered[index].ID, registered[index].Revision + 1, nil
+		}
+	}
+	return rand.Text(), 1, nil
+}
+
+func overwrite(path string, content []byte) (undo func() error, err error) {
+	undo = func() error { return os.Remove(path) }
+	previous, err := os.ReadFile(path)
+	if err == nil {
+		undo = func() error { return replaceFile(path, previous) }
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	return undo, replaceFile(path, content)
+}
+
+func replaceFile(path string, content []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	pending := path + ".pending"
+	if err := os.WriteFile(pending, content, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(pending, path)
 }
 
 func (d *Dispatcher) artifactContent(ctx context.Context, session store.Session, path string, inline *string) ([]byte, error) {
