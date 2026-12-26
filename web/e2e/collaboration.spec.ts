@@ -129,10 +129,11 @@ test("cites chat text and widget text without losing either", async ({
   await composeThenEnter(comment(page), "確認");
   await expect(citation(page)).toBeVisible();
   await expect(comment(page)).toHaveValue("確認");
-  await expect(chips(page)).toHaveText(["確認"]);
+  await expect(chips(page)).toHaveText(["resize path"]);
   await page.waitForTimeout(50);
   await page.keyboard.press("Enter");
   await expect(citation(page)).toHaveCount(0);
+  await expect(chips(page)).toHaveText(["確認"]);
   await expect(prompt(page)).toBeFocused();
 
   await selectText(page, body, "from 42 ms to 9 ms", frame);
@@ -141,7 +142,7 @@ test("cites chat text and widget text without losing either", async ({
     "Latency Widget · from 42 ms to 9 ms",
   );
   await comment(page).pressSequentially("Which percentile window?");
-  await expect(chips(page)).toHaveText(["確認", "Which percentile window?"]);
+  await expect(chips(page)).toHaveText(["確認", "from 42 ms to 9 ms"]);
   const popover = await box(citation(page));
   const lead = await box(body.locator("#lead"));
   expect(popover.y).toBeGreaterThan(lead.y);
@@ -149,9 +150,9 @@ test("cites chat text and widget text without losing either", async ({
   expect(popover.x).toBeGreaterThan(lead.x);
   expect(popover.x + popover.width).toBeLessThanOrEqual(1440);
   await capture(page, "cite-popover.png");
-  await page.keyboard.press("Escape");
+  await page.keyboard.press("Enter");
   await expect(citation(page)).toHaveCount(0);
-  await expect(chips(page)).toHaveCount(2);
+  await expect(chips(page)).toHaveText(["確認", "Which percentile window?"]);
   for (const chip of await chips(page).all()) {
     expect((await box(chip)).height).toBe(24);
     await expect(chip).toHaveCSS("background-color", "rgb(30, 49, 59)");
@@ -170,8 +171,20 @@ test("cites chat text and widget text without losing either", async ({
 
   await chips(page).first().click();
   await expect(comment(page)).toHaveValue("確認");
+  await expect(chips(page).first()).toHaveText("resize path");
+  for (const leave of [
+    () => page.locator(".band-rest").first().click(),
+    () => page.keyboard.press("Escape"),
+  ]) {
+    await comment(page).fill("Discarded");
+    await leave();
+    await expect(citation(page)).toHaveCount(0);
+    await expect(chips(page)).toHaveText(["確認", "Which percentile window?"]);
+    await chips(page).first().click();
+    await expect(comment(page)).toHaveValue("確認");
+  }
   await comment(page).fill("Keep this wording");
-  await page.locator(".band-rest").first().click();
+  await citation(page).getByRole("button", { name: "Save citation" }).click();
   await expect(citation(page)).toHaveCount(0);
   await expect(chips(page)).toHaveText(["Keep this wording", "Which percentile window?"]);
 
@@ -231,7 +244,7 @@ test("cites chat text and widget text without losing either", async ({
   await selectText(page, body, "Trailing size wins", frame);
   await cite(page);
   await comment(page).fill("Show this on the chart");
-  await expect(chips(page)).toHaveText(["Name the function here", "Show this on the chart"]);
+  await expect(chips(page)).toHaveText(["Name the function here", "Trailing size wins"]);
   await capture(page, "cite-widget.png");
   await citation(page).getByRole("button", { name: "Remove citation" }).click();
   await expect(chips(page)).toHaveText(["Name the function here"]);

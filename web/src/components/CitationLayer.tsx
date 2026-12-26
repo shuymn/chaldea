@@ -1,6 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
 import { CornerDownLeft, Quote as QuoteMark, Trash2 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { quoteAnchor, type Editing } from "../cite/citations";
 import { useCitations } from "../cite/context";
@@ -50,9 +50,16 @@ function CitePopover({ chip, source }: { chip: QuoteChip; source: Editing["sourc
   const citations = useCitations();
   const input = useRef<HTMLTextAreaElement>(null);
   const { quote } = chip;
+  const [comment, setComment] = useState(quote.comment);
+  const save = () => {
+    citations.comment(comment);
+    citations.close(true);
+  };
   const ime = useImeGuard((event) => {
-    const confirmed = event.key === "Enter" && !event.shiftKey && event.target === input.current;
-    if (confirmed || event.key === "Escape") {
+    if (event.key === "Enter" && !event.shiftKey && event.target === input.current) {
+      event.preventDefault();
+      save();
+    } else if (event.key === "Escape") {
       event.preventDefault();
       citations.close(true);
     }
@@ -96,19 +103,21 @@ function CitePopover({ chip, source }: { chip: QuoteChip; source: Editing["sourc
             </header>
             <div className="cite-body">
               <textarea
+                autoComplete="off"
+                data-1p-ignore
                 ref={input}
                 className="cite-comment"
                 aria-label="Comment"
                 placeholder="Add a comment…"
                 rows={1}
-                value={quote.comment}
-                onChange={(event) => citations.comment(event.target.value)}
+                value={comment}
+                onChange={(event) => setComment(event.target.value)}
               />
               <button
                 type="button"
                 className="icon-button cite-save"
                 aria-label="Save citation"
-                onClick={() => citations.close(true)}
+                onClick={save}
               >
                 <CornerDownLeft size={14} aria-hidden />
               </button>
