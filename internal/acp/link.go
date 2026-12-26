@@ -35,12 +35,11 @@ type link struct {
 	acpSessionID string
 	restoring    bool
 
-	remote        bool
-	token         string
-	port          int
-	configVersion int
-	ownCalls      map[string]bool
-	planCalls     map[string]bool
+	remote    bool
+	token     string
+	port      int
+	ownCalls  map[string]bool
+	planCalls map[string]bool
 
 	childMu  sync.Mutex
 	children map[string]*conversation
@@ -288,7 +287,7 @@ func (c *conversation) enterMode(modeID string) error {
 func (l *link) synchronize(ctx context.Context) (*selection, error) {
 	attempted := map[string]bool{}
 	for {
-		version, cfg, err := l.settings(ctx)
+		_, cfg, err := l.conversation.settings(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -299,7 +298,7 @@ func (l *link) synchronize(ctx context.Context) (*selection, error) {
 		attempted[wanted.configID] = true
 		method, params := wanted.request(l.acpSessionID)
 		if err := l.agent.call(ctx, method, params, func(raw json.RawMessage) error {
-			return l.selected(wanted, version, raw)
+			return l.selected(wanted, raw)
 		}); refused(err) {
 			return &wanted, err
 		} else if err != nil {
@@ -308,21 +307,12 @@ func (l *link) synchronize(ctx context.Context) (*selection, error) {
 	}
 }
 
-func (l *link) settings(ctx context.Context) (version int, cfg SessionConfig, err error) {
-	c := l.conversation
-	c.mu.Lock()
-	version = l.configVersion
-	c.mu.Unlock()
-	_, cfg, err = c.settings(ctx)
-	return version, cfg, err
-}
-
 func refused(err error) bool {
 	var answered *rpcError
 	return errors.As(err, &answered) || errors.Is(err, errUnreadableSetting)
 }
 
-func (l *link) selected(s selection, version int, raw json.RawMessage) error {
+func (l *link) selected(s selection, raw json.RawMessage) error {
 	c := l.conversation
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -335,9 +325,6 @@ func (l *link) selected(s selection, version int, raw json.RawMessage) error {
 	var result projection
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return fmt.Errorf("%w: %w", errUnreadableSetting, err)
-	}
-	if version != l.configVersion {
-		result.ConfigOptions = nil
 	}
 	return c.reproject(projection{ConfigOptions: result.ConfigOptions}, s.configID)
 }
@@ -461,9 +448,6 @@ func (l *link) update(c *conversation, raw json.RawMessage) error {
 		}
 		return l.transcribe(c, store.NoticeReceived, raw)
 	case "config_option_update":
-		if root {
-			l.configVersion++
-		}
 		return c.reproject(projection{ConfigOptions: update.ConfigOptions})
 	case "current_mode_update":
 		return c.enterMode(update.CurrentModeID)

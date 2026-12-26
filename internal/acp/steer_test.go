@@ -3,6 +3,7 @@ package acp
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -234,24 +235,31 @@ func TestSelectionsAreAppliedInDependencyOrder(t *testing.T) {
 	}
 }
 
-func TestAnOlderSettingResponseDoesNotReplaceANewerUpdate(t *testing.T) {
+func TestASettingResponseOutranksAnEarlierUpdate(t *testing.T) {
 	f := openSession(t, time.Hour)
 	c := f.conversation(f.id)
-	l := c.connected()
-	options := func(effort string) string {
-		return `[{"id":"effort","currentValue":"` + effort + `","options":[{"value":"medium"},{"value":"high"}]}]`
+	options := func(model string, fast bool) string {
+		return fmt.Sprintf(`[{"id":"model","type":"select","currentValue":%q,"options":[{"value":"small"},{"value":"large"}]},{"id":"fast_mode","type":"boolean","currentValue":%t}]`, model, fast)
 	}
-	version, _, err := l.settings(t.Context())
+	chosen := selection{configID: "model", value: text(t, "large")}
+	c.mu.Lock()
+	c.choosing++
+	err := c.record(func(e *editor) error {
+		e.config.Selections["model"] = chosen.value
+		return nil
+	})
+	c.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.update(`{"sessionUpdate":"config_option_update","configOptions":` + options("high") + `}`)
-	chosen := selection{configID: "effort", value: text(t, "medium")}
-	if err := l.selected(chosen, version, json.RawMessage(`{"configOptions":`+options("medium")+`}`)); err != nil {
+	f.update(`{"sessionUpdate":"config_option_update","configOptions":` + options("small", true) + `}`)
+	if err := c.connected().selected(chosen, json.RawMessage(`{"configOptions":`+options("large", true)+`}`)); err != nil {
 		t.Fatal(err)
 	}
-	if values := f.values(); values["effort"] != "high" {
-		t.Errorf("values = %v", values)
+	c.chosen()
+	cfg := f.session().current()
+	if scalar(cfg.Selections["model"]) != "large" || f.values()["model"] != "large" {
+		t.Errorf("selections = %s, values = %v", cfg.Selections, f.values())
 	}
 }
 
