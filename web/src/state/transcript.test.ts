@@ -231,6 +231,28 @@ test("a question leaves a trace where it was resolved", () => {
   expect(questionTrace("cancelled")).toEqual(["message"]);
 });
 
+test("a handoff belongs to its turn wherever it is recorded", () => {
+  const handoff = { fromTarget: "a", toTarget: "a", turns: 1, summary: "Earlier" };
+  for (const parts of [
+    ["acp/handoff", "acp/user.message"],
+    ["acp/user.message", "acp/handoff"],
+  ] as const) {
+    const transcript = reduceAll(
+      sequence([
+        ["acp/turn.started", {}],
+        ...parts.map((kind): [typeof kind, unknown] => [
+          kind,
+          kind === "acp/handoff" ? handoff : message("hi"),
+        ]),
+        ["acp/agent.message", chunk("hello")],
+      ]),
+    );
+    expect(transcript.order).toEqual(["t1"]);
+    expect(turnOf(transcript)).toMatchObject({ handoff, prompt: message("hi") });
+    expect(turnOf(transcript).segments.map(({ type }) => type)).toEqual(["message"]);
+  }
+});
+
 const live = (kind: LiveFrame["kind"], offset: number, payload: unknown) =>
   ({
     type: "live",

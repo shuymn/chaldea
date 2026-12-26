@@ -39,14 +39,14 @@ func (s *Store) HandoffPreview(ctx context.Context, sessionID string, maxBytes i
 	if err != nil {
 		return HandoffPreview{}, err
 	}
-	return handoffPreview(ctx, s.reader, session, maxBytes)
+	return handoffPreview(ctx, s.reader, session, "", maxBytes)
 }
 
-func (t *Tx) HandoffPreview(session Session, maxBytes int) (HandoffPreview, error) {
-	return handoffPreview(t.ctx, t.tx, session, maxBytes)
+func (t *Tx) HandoffPreview(session Session, exceptTurnID string, maxBytes int) (HandoffPreview, error) {
+	return handoffPreview(t.ctx, t.tx, session, exceptTurnID, maxBytes)
 }
 
-func handoffPreview(ctx context.Context, db querier, session Session, maxBytes int) (HandoffPreview, error) {
+func handoffPreview(ctx context.Context, db querier, session Session, exceptTurnID string, maxBytes int) (HandoffPreview, error) {
 	preview := HandoffPreview{SessionID: session.ID}
 	introduction := handoffIntroduction(session)
 	remaining := maxBytes - len(introduction)
@@ -62,8 +62,8 @@ func handoffPreview(ctx context.Context, db querier, session Session, maxBytes i
 			CASE WHEN payload_json ->> '$.forked' THEN payload_json ->> '$.fromSession' END,
 			CASE WHEN kind = ?2 THEN payload_json END
 		FROM events
-		WHERE session_id = ?1 AND in_handoff = 1
-		ORDER BY seq DESC`, session.ID, UserMessage)
+		WHERE session_id = ?1 AND in_handoff = 1 AND (?3 = '' OR turn_id <> ?3)
+		ORDER BY seq DESC`, session.ID, UserMessage, exceptTurnID)
 	if err != nil {
 		return preview, err
 	}

@@ -159,7 +159,7 @@ func (c *conversation) handOff(e *editor, t *turn) error {
 			return err
 		}
 	}
-	preview, err := e.tx.HandoffPreview(origin, store.HandoffBytes)
+	preview, err := e.tx.HandoffPreview(origin, t.id, store.HandoffBytes)
 	if err != nil {
 		return err
 	}
@@ -184,9 +184,9 @@ func (c *conversation) handoffFrom(e *editor, source briefingSource) store.Hando
 	}
 }
 
-func (c *conversation) briefFromOrigin(t *turn) error {
+func (c *conversation) briefPending(t *turn) error {
 	return c.record(func(e *editor) error {
-		if e.session.PendingHandoffSession == "" {
+		if e.session.PendingHandoffFrom == "" {
 			return nil
 		}
 		return c.handOff(e, t)
@@ -210,7 +210,7 @@ func (c *conversation) forgetAgentSession(e *editor) error {
 
 func (c *conversation) requestHandoff(e *editor) error {
 	if e.session.PendingHandoffFrom == "" {
-		preview, err := e.tx.HandoffPreview(e.session, store.HandoffBytes)
+		preview, err := e.tx.HandoffPreview(e.session, "", store.HandoffBytes)
 		if err != nil {
 			return err
 		}

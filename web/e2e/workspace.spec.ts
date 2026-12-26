@@ -438,7 +438,17 @@ test("stops a running turn and reports a failed one", async ({ daemon, page }) =
 
   await prompt(page).fill("recovered");
   await prompt(page).press("Enter");
-  await expect(page.getByRole("log")).toContainText("echo: recovered");
+  const recovered = page.locator(".turn").last();
+  const settled = async () => {
+    await expect(recovered.locator(".answer")).toContainText(/another agent session.*recovered$/s);
+    await expect(recovered.locator(".handoff-trigger")).toHaveText(
+      "Swift 1 → Swift 1 · Context handed off (2 turns)",
+    );
+    await expect(page.locator(".handoff-trigger")).toHaveCount(1);
+  };
+  await settled();
+  await page.reload();
+  await settled();
 });
 
 test("keeps Enter with the input method while composing", async ({ daemon, page }) => {

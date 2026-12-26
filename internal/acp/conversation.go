@@ -105,7 +105,7 @@ func (c *conversation) exchange(t *turn) error {
 		c.mu.Unlock()
 		return context.Canceled
 	}
-	if err := c.briefFromOrigin(t); err != nil {
+	if err := c.briefPending(t); err != nil {
 		c.mu.Unlock()
 		return err
 	}

@@ -18,7 +18,7 @@ import (
 const (
 	enabledEnv = "CHALDEA_FAKE_ACP"
 	journalEnv = "CHALDEA_FAKE_ACP_JOURNAL"
-	loadEnv    = "CHALDEA_FAKE_ACP_LOAD"
+	LoadEnv    = "CHALDEA_FAKE_ACP_LOAD"
 	paddingLen = 8 << 10
 
 	tracePrefix = "trace "
@@ -66,7 +66,7 @@ func Target(t testing.TB, journal string, load Load) config.Target {
 		t.Fatal(err)
 	}
 	return config.Target{Command: executable, Env: map[string]string{
-		enabledEnv: "1", journalEnv: journal, loadEnv: string(load),
+		enabledEnv: "1", journalEnv: journal, LoadEnv: string(load),
 	}}
 }
 
@@ -238,7 +238,7 @@ func (a *agent) handle(m Message) error {
 }
 
 func (a *agent) load(m Message) error {
-	switch Load(os.Getenv(loadEnv)) {
+	switch Load(os.Getenv(LoadEnv)) {
 	case LoadFails:
 		return a.reject(m, "session is gone")
 	case LoadCrashes:

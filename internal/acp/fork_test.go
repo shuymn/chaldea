@@ -158,3 +158,58 @@ func TestSideChatsAreBriefedWhenTheyCannotFork(t *testing.T) {
 		})
 	}
 }
+
+func TestALostAgentSessionIsBriefedAgain(t *testing.T) {
+	for _, load := range []acptest.Load{acptest.LoadUnsupported, acptest.LoadFails, acptest.LoadCrashes} {
+		t.Run("load "+string(load), func(t *testing.T) {
+			env := []string{acptest.LoadEnv, string(load)}
+			first := openSession(t, time.Hour, env...)
+			f := first.reopened(env...)
+			if handoffs := f.converse(f.id, "remember the walrus"); len(handoffs) != 0 {
+				t.Errorf("an empty session was handed off: %+v", handoffs)
+			}
+			f = f.reopened(env...)
+			f.recovers("what animal?", "remember the walrus")
+			f.conversation(f.id).connected().stop()
+			f.eventually("losing the agent", func() bool { return f.conversation(f.id).connected() == nil })
+			f.recovers("and now?", "what animal?")
+			if handoffs := f.converse(f.id, "again"); len(handoffs) != 0 || f.lastSent("session/prompt").Prompt[0].Text != "again" {
+				t.Errorf("the briefing was repeated: %+v", handoffs)
+			}
+		})
+	}
+	env := []string{acptest.ProfileEnv, acptest.Claude}
+	first := openSession(t, time.Hour, env...)
+	first.converse(first.id, "remember the walrus")
+	f := first.reopened(env...)
+	if handoffs := f.converse(f.id, "what animal?"); len(handoffs) != 0 || f.lastSent("session/prompt").Prompt[0].Text != "what animal?" {
+		t.Errorf("a resumed session was handed off: %+v", handoffs)
+	}
+}
+
+func (f *fixture) recovers(text, remembered string) {
+	f.t.Helper()
+	opened := f.received("session/new")
+	handoffs := f.converse(f.id, text)
+	if len(handoffs) != 1 || handoffs[0].Forked || handoffs[0].FromSession != "" || handoffs[0].FromTarget != "example" || handoffs[0].ToTarget != "example" ||
+		handoffs[0].FromModel != "small" || !strings.Contains(handoffs[0].Summary, remembered) || strings.Contains(handoffs[0].Summary, text) {
+		f.t.Errorf("handoffs = %+v", handoffs)
+		return
+	}
+	if sent := f.lastSent("session/prompt").Prompt[0].Text; !strings.HasPrefix(sent, handoffs[0].Summary) || !strings.HasSuffix(sent, "\n\n"+text) || strings.Count(sent, text) != 1 {
+		f.t.Errorf("sent = %q", sent)
+	}
+	if f.received("session/new") != opened+1 {
+		f.t.Errorf("opened %d sessions", f.received("session/new")-opened)
+	}
+	if stored, err := f.Store.Session(f.t.Context(), f.id); err != nil || stored.PendingHandoffFrom != "" || stored.ACPSessionID == "" {
+		f.t.Errorf("session = %+v, %v", stored, err)
+	}
+	transcript, err := f.Transcript(f.t.Context(), f.id, 0, 1)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if recorded, err := transcript.Text(); err != nil || !strings.HasPrefix(recorded, "User:\n"+text+"\n\nHanded off from example to example") {
+		f.t.Errorf("transcript = %q, %v", recorded, err)
+	}
+}

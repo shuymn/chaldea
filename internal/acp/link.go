@@ -240,6 +240,9 @@ func (l *link) open(ctx context.Context, session store.Session, originID string)
 			}
 		}
 		return c.record(func(e *editor) error {
+			if !forked && e.session.ACPSessionID != "" && e.session.PendingHandoffFrom == "" {
+				e.awaitBriefing(briefingSource{target: e.session.Target, model: c.manager.modelOf(e.session, e.config)})
+			}
 			if !forked {
 				e.config.ConfigOptions, e.config.Modes = []json.RawMessage{}, nil
 			}

@@ -22,7 +22,7 @@ type toolServer struct {
 }
 
 func initialized() object {
-	capabilities := object{"loadSession": os.Getenv(loadEnv) != string(LoadUnsupported)}
+	capabilities := object{"loadSession": os.Getenv(LoadEnv) != string(LoadUnsupported)}
 	sessions := object{"additionalDirectories": object{}}
 	result := object{"protocolVersion": 1, "agentCapabilities": capabilities}
 	if os.Getenv(MinimalEnv) != "" {
