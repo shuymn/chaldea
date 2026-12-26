@@ -135,6 +135,16 @@ const askPermission = (title: string) =>
     toolCall: { toolCallId: "gate-1", title, kind: "execute" },
     options: [
       { optionId: "allow", name: "Allow", kind: "allow_once" },
+      ...(title.startsWith("curl")
+        ? [
+            {
+              optionId: "always",
+              name: "Always",
+              kind: "allow_always",
+              _meta: { "agy.security.warning": "Later requests to any address run unasked." },
+            },
+          ]
+        : []),
       { optionId: "deny", name: "Deny", kind: "reject_once" },
     ],
   });
@@ -159,6 +169,86 @@ const askQuestion = () =>
       },
     },
   });
+
+const askForm = () =>
+  request("elicitation/create", {
+    mode: "form",
+    message: "Release details",
+    requestedSchema: {
+      type: "object",
+      required: ["channel", "notes"],
+      properties: {
+        channel: {
+          type: "string",
+          title: "Channel",
+          description: "Which channel?",
+          oneOf: [
+            { const: "stable", title: "Stable" },
+            { const: "beta", title: "Beta" },
+          ],
+        },
+        notes: { type: "string", title: "Notes", description: "What changed?" },
+      },
+    },
+  });
+
+const planEntries = (done: number) =>
+  ["Read the parser", "Fix the parser", "Run the tests"].map((content, index) => ({
+    content,
+    priority: "medium",
+    status: index < done ? "completed" : index === done ? "in_progress" : "pending",
+  }));
+
+const untilCancelled = () =>
+  new Promise<void>((resolve) => {
+    cancel = resolve;
+  });
+
+async function plan(): Promise<string> {
+  const compaction = (fields: object) =>
+    update("compaction_update", { compactionId: "compaction-1", ...fields });
+  update("plan", { entries: planEntries(1) });
+  update("plan_update", {
+    plan: { type: "markdown", planId: "design", content: "## Rollout\n\nShip behind a flag." },
+  });
+  compaction({ status: "in_progress" });
+  await untilCancelled();
+  compaction({ status: "completed", summary: [{ type: "text", text: "Kept the parser notes" }] });
+  update("plan", { entries: planEntries(3) });
+  update("plan_removed", { planId: "design" });
+  return "end_turn";
+}
+
+const childId = `${sessionId}-child`;
+
+async function native(): Promise<string> {
+  const child = (sessionUpdate: string, fields: object) =>
+    send({
+      method: "session/update",
+      params: { sessionId: childId, update: { sessionUpdate, ...fields } },
+    });
+  const state = (current: object) =>
+    update("subagent_update", {
+      sessionId: childId,
+      title: "Counter",
+      capabilities: { cancel: {} },
+      state: current,
+    });
+  state({ state: "running" });
+  child("config_option_update", { configOptions: configOptions() });
+  child("usage_update", { used: 50_000, size: 200_000 });
+  child("tool_call", { toolCallId: "list-1", title: "ls", kind: "execute", status: "pending" });
+  await request("session/request_permission", {
+    sessionId: childId,
+    toolCall: { toolCallId: "list-1", title: "ls" },
+    options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+  });
+  child("agent_message_chunk", { content: { type: "text", text: "Counting" } });
+  await untilCancelled();
+  state({ state: "idle", stopReason: "cancelled" });
+  update("agent_message_chunk", { content: { type: "text", text: "the child stopped" } });
+  return "end_turn";
+}
 
 async function replay(name: string): Promise<void> {
   const path = resolvePath(import.meta.dirname, `../../testdata/acp-traces/${name}.ndjson`);
@@ -208,6 +298,17 @@ async function prompt(text: string): Promise<string> {
     const result = await askQuestion();
     update("agent_message_chunk", { content: { type: "text", text: JSON.stringify(result) } });
     return "end_turn";
+  }
+  if (text === "form") {
+    const result = await askForm();
+    update("agent_message_chunk", { content: { type: "text", text: JSON.stringify(result) } });
+    return "end_turn";
+  }
+  if (text === "plan") {
+    return plan();
+  }
+  if (text === "native") {
+    return native();
   }
   const trace = traces[text];
   if (trace) {

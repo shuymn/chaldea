@@ -372,12 +372,21 @@ test("keeps live surfaces through every layout change", async ({
   await expect(terminal(page)).toContainText("kept-6");
   await survives();
 
+  await command(page, daemon, "artifact.register", {
+    sessionId,
+    kind: "widget",
+    title: "Latency Widget",
+    content: widget.replace(">0<", ">7<"),
+  });
+  await expect(frame.locator("#count")).toHaveText("7");
+  await expect(page.locator("iframe")).toHaveCount(1);
+
   await page.getByRole("button", { name: "Close Latency Widget" }).click();
   await expect(page.locator("iframe")).toHaveCount(0);
   await page.getByRole("button", { name: "New tab" }).click();
   await expect(page.getByRole("menu")).toContainText("Closed tabs");
   await page.getByRole("menuitem", { name: "Latency Widget" }).click();
-  await expect(frame.locator("#count")).toHaveText("0");
+  await expect(frame.locator("#count")).toHaveText("7");
   expect(problems).toEqual([]);
 });
 
@@ -465,8 +474,17 @@ test("renders a registered document beside the conversation", async ({
   const document = page.getByRole("article", { name: "resize.md" });
   await expect(document.getByRole("heading", { name: "Resize" })).toBeVisible();
   await expect(document).toContainText("First and last only.");
+  await command(page, daemon, "artifact.register", {
+    sessionId,
+    kind: "markdown",
+    title: "resize.md",
+    content: "# Resize\n\nEvery size, coalesced.",
+  });
+  await expect(document).toContainText("Every size, coalesced.");
+  await expect(page.locator('.band-tab[data-tab^="markdown:"]')).toHaveCount(1);
+  await expect(page.locator(".file-card")).toHaveCount(1);
   await page.reload();
-  await expect(document).toContainText("First and last only.");
+  await expect(document).toContainText("Every size, coalesced.");
 });
 
 test.describe("settings", () => {
