@@ -204,7 +204,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, command Command) error {
 
 func decoded[P any](command Command, handle func(P) error) error {
 	var payload P
-	if len(command.Payload) == 0 {
+	if len(command.Payload) == 0 || string(command.Payload) == "null" {
 		return fmt.Errorf("%w: payload is required", ErrInvalidCommand)
 	}
 	if err := json.Unmarshal(command.Payload, &payload); err != nil {
@@ -265,7 +265,7 @@ func (d *Dispatcher) create(ctx context.Context, requestID string, p createPaylo
 		ConfigOptions:         p.ConfigOptions,
 		ModeID:                p.ModeID,
 	}
-	inherited := false
+	inherited, follows := false, false
 	if p.Host != nil {
 		request.Host = *p.Host
 	}
@@ -274,9 +274,12 @@ func (d *Dispatcher) create(ctx context.Context, requestID string, p createPaylo
 		if err != nil {
 			return fmt.Errorf("parent: %w", err)
 		}
-		request.Target = cmp.Or(request.Target, parent.Target)
 		if p.Host == nil {
 			request.Host = parent.Host
+		}
+		if request.Host == parent.Host && request.Target == "" {
+			follows = true
+			request.Target = parent.Target
 		}
 		if request.Host == parent.Host && p.Repository == "" && p.Worktree == "" && !p.NewWorktree {
 			inherited = true
@@ -284,6 +287,11 @@ func (d *Dispatcher) create(ctx context.Context, requestID string, p createPaylo
 			if request.AdditionalDirectories == nil {
 				request.AdditionalDirectories = parent.AdditionalDirectories
 			}
+		}
+	}
+	if !follows {
+		if err := d.applyHostDefaults(ctx, &request); err != nil {
+			return err
 		}
 	}
 	if err := d.Manager.Validate(ctx, request); err != nil {
@@ -303,6 +311,23 @@ func (d *Dispatcher) create(ctx context.Context, requestID string, p createPaylo
 		request.Cwd, request.Branch = location.Cwd, location.Branch
 	}
 	return d.Manager.Create(ctx, requestID, request)
+}
+
+func (d *Dispatcher) applyHostDefaults(ctx context.Context, request *acp.NewSession) error {
+	host, err := d.Store.Host(ctx, request.Host)
+	if err != nil {
+		return err
+	}
+	if request.Target == "" {
+		request.Target = d.Manager.DefaultTarget(host)
+	}
+	configured := request.ConfigOptions != nil || request.ModeID != ""
+	if configured || host.DefaultTarget != "" && host.DefaultTarget != request.Target {
+		return nil
+	}
+	defaults, err := acp.ParseDefaults(host.DefaultConfig)
+	request.ConfigOptions, request.ModeID = defaults.ConfigOptions, defaults.ModeID
+	return err
 }
 
 type draftPayload struct {

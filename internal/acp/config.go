@@ -115,6 +115,19 @@ func validateSelections(selections map[string]json.RawMessage) error {
 	return nil
 }
 
+type Defaults struct {
+	ConfigOptions map[string]json.RawMessage `json:"configOptions"`
+	ModeID        string                     `json:"modeId"`
+}
+
+func ParseDefaults(raw json.RawMessage) (Defaults, error) {
+	var defaults *Defaults
+	if json.Unmarshal(raw, &defaults) != nil || defaults == nil {
+		return Defaults{}, fmt.Errorf("%w: the default configuration must be an object with configOptions and modeId", ErrInvalid)
+	}
+	return *defaults, validateSelections(defaults.ConfigOptions)
+}
+
 func (c *SessionConfig) options() []configOption {
 	return projection{ConfigOptions: c.ConfigOptions}.options()
 }

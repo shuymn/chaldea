@@ -596,7 +596,7 @@ func TestQuestions(t *testing.T) {
 	s.until(store.TurnCompleted)
 
 	for action, want := range map[string]string{"decline": `{"action":"decline"}`, "cancel": `{"action":"cancel"}`} {
-		d.command("session.prompt", prompt(id, "question"))
+		d.command("session.prompt", prompt(id, "form"))
 		asked := field[requestedQuestion](t, s.until(store.QuestionRequested))
 		if action == "cancel" {
 			d.command("session.cancel", object{"sessionId": id})
@@ -868,6 +868,8 @@ func TestHostsAreAnnouncedAndConstrained(t *testing.T) {
 		{"id": "", "worktreeCommand": []string{"git", "worktree"}},
 		{"id": "", "repositoryCommand": []string{""}},
 		{"id": "", "defaultConfig": nil},
+		{"id": "", "defaultConfig": object{"modeId": 1}},
+		{"id": "", "defaultConfig": object{"configOptions": object{"model": 1}}},
 	} {
 		if status, _ := d.post("invalid", "host.save", invalid); status != http.StatusBadRequest {
 			t.Errorf("%v = %d", invalid, status)
@@ -912,10 +914,10 @@ func TestHostSettingsAreSymmetric(t *testing.T) {
 		}
 		scratch := filepath.Join(t.TempDir(), "scratch")
 		d.command("host.save", object{"id": host, "scratchDir": scratch, "repositoryCommand": []string{"echo", "/workspace/acme/own"}})
-		d.command("host.save", object{"id": host, "defaultTarget": "example", "defaultConfig": object{"model": "large"}})
+		d.command("host.save", object{"id": host, "defaultTarget": "example", "defaultConfig": object{"configOptions": object{"model": "large"}, "modeId": "code"}})
 		s.until(store.HostUpdated)
 		saved := field[store.Host](t, s.until(store.HostUpdated))
-		if saved.ID != host || saved.ScratchDir != scratch || saved.DefaultTarget != "example" || string(saved.DefaultConfig) != `{"model":"large"}` || saved.Local != (host == "") {
+		if saved.ID != host || saved.ScratchDir != scratch || saved.DefaultTarget != "example" || string(saved.DefaultConfig) != `{"configOptions":{"model":"large"},"modeId":"code"}` || saved.Local != (host == "") {
 			t.Errorf("saved = %+v", saved)
 		}
 		if listed := repositories(host); !strings.Contains(listed, "acme/own") {
@@ -1471,5 +1473,45 @@ func TestCleanExitClosesTheTerminal(t *testing.T) {
 	}
 	if slices.Contains(kinds(s.events), store.TerminalUpdated) || len(d.dispatcher.Terminals.List()) != 0 {
 		t.Errorf("events = %v, terminals = %+v", kinds(s.events), d.dispatcher.Terminals.List())
+	}
+}
+
+func TestSessionsStartWithTheirHostDefaults(t *testing.T) {
+	ssh := sshtest.Install(t)
+	target := acptest.Target(t, "", acptest.LoadUnsupported)
+	local := target
+	local.Hosts = []string{"local"}
+	d := startDaemon(t, daemonOptions{ssh: ssh.Binary, targets: map[string]config.Target{"alpha": local, "beta": target, "gamma": target}})
+	s := d.connect(0)
+	d.command("host.save", object{"id": "devbox", "name": "Devbox", "address": sshtest.Address, "defaultTarget": "gamma", "defaultConfig": object{"configOptions": object{"model": "large"}, "modeId": "code"}})
+	create := func(payload object) (store.Session, acp.SessionConfig) {
+		t.Helper()
+		d.command("session.create", payload)
+		return d.session(s.created().ID)
+	}
+	for name, tt := range map[string]struct {
+		payload object
+		target  string
+		model   string
+		mode    string
+	}{
+		"first enabled": {object{}, "alpha", "", ""},
+		"defaults":      {object{"host": "devbox"}, "gamma", `"large"`, "code"},
+		"other target":  {object{"host": "devbox", "target": "beta"}, "beta", "", ""},
+		"own options":   {object{"host": "devbox", "configOptions": object{"model": "small"}}, "gamma", `"small"`, ""},
+		"no options":    {object{"host": "devbox", "configOptions": object{}}, "gamma", "", ""},
+	} {
+		session, cfg := create(tt.payload)
+		if session.Target != tt.target || string(cfg.Selections["model"]) != tt.model || cfg.SelectedModeID != tt.mode {
+			t.Errorf("%s: target = %q, config = %+v", name, session.Target, cfg)
+		}
+	}
+	parent, _ := create(object{"host": "devbox", "target": "beta"})
+	if child, cfg := create(object{"kind": "side", "parentId": parent.ID}); child.Target != "beta" || len(cfg.Selections) != 0 {
+		t.Errorf("child = %+v, %+v", child, cfg)
+	}
+	d.command("host.save", object{"id": "devbox", "defaultTarget": "alpha"})
+	if session, cfg := create(object{"host": "devbox"}); session.Target != "beta" || len(cfg.Selections) != 0 {
+		t.Errorf("a disabled default started %q with %+v", session.Target, cfg)
 	}
 }

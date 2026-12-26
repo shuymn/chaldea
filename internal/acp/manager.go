@@ -189,18 +189,29 @@ func (m *Manager) target(host, name string) (config.Target, error) {
 	return target, nil
 }
 
-func (m *Manager) localTargets() []targetKey {
+func (m *Manager) enabledTargets(host string) []targetKey {
 	var keys []targetKey
 	for _, name := range slices.Sorted(maps.Keys(m.Options.Targets)) {
-		if _, enabled := m.Options.Targets[name].ForHost(store.LocalHost.ID); enabled {
-			keys = append(keys, targetKey{target: name})
+		if _, enabled := m.Options.Targets[name].ForHost(host); enabled {
+			keys = append(keys, targetKey{host: host, target: name})
 		}
 	}
 	return keys
 }
 
+func (m *Manager) DefaultTarget(host store.Host) string {
+	enabled := m.enabledTargets(host.ID)
+	if slices.Contains(enabled, targetKey{host: host.ID, target: host.DefaultTarget}) {
+		return host.DefaultTarget
+	}
+	if len(enabled) == 0 {
+		return ""
+	}
+	return enabled[0].target
+}
+
 func (m *Manager) Warm() {
-	for _, key := range m.localTargets() {
+	for _, key := range m.enabledTargets(store.LocalHost.ID) {
 		if _, hydrated := m.cached(key, baselineKey); hydrated {
 			continue
 		}
@@ -220,7 +231,7 @@ func (m *Manager) Targets() []TargetInfo {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	targets := []TargetInfo{}
-	for _, key := range m.localTargets() {
+	for _, key := range m.enabledTargets(store.LocalHost.ID) {
 		targets = append(targets, newTargetInfo(key, m.projections[key][baselineKey]))
 	}
 	return targets

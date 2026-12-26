@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/config"
 	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/store"
@@ -38,11 +39,8 @@ func validateHost(host store.Host) error {
 			return err
 		}
 	}
-	var defaults map[string]any
-	if json.Unmarshal(host.DefaultConfig, &defaults) != nil || defaults == nil {
-		return errors.New("the default configuration must be an object")
-	}
-	return nil
+	_, err := acp.ParseDefaults(host.DefaultConfig)
+	return err
 }
 
 func validateRemote(host store.Host) error {
