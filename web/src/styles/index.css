@@ -5,6 +5,7 @@
 @import "@earendil-works/design-tokens/pi.css";
 @import "@earendil-works/elanor-react/elanor.min.css";
 @import "@earendil-works/elanor-markdown/markdown.css";
+@import "./fonts.css";
 @import "./tokens.css";
 @import "./controls.css";
 @import "./shell.css";
