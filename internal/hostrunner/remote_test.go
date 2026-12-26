@@ -149,6 +149,36 @@ func TestRemoteAgentReceivesItsEnvironment(t *testing.T) {
 	}
 }
 
+func TestOnlyConversationAgentsForwardTheTools(t *testing.T) {
+	ssh := sshtest.Install(t)
+	runner := remoteRunner(t, ssh, store.Host{}, Commands{})
+	forwarded := append(slices.Clone(batchOptions), "-o", "LogLevel=INFO", "-o", "ExitOnForwardFailure=no", "-R", "127.0.0.1:0:127.0.0.1:4242")
+	for i, tt := range []struct {
+		process Process
+		options []string
+	}{
+		{Process{SessionID: "session-1", MCPPort: 4242}, forwarded},
+		{Process{MCPPort: 4242}, batchOptions},
+		{Process{SessionID: "session-1"}, batchOptions},
+	} {
+		tt.process.Cwd, tt.process.Target = ssh.Home, config.Target{Command: "true"}
+		cmd, err := runner.Agent(tt.process)
+		if err != nil {
+			t.Fatal(err)
+		}
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if call := ssh.Calls()[i]; !slices.Equal(call.Options, tt.options) {
+			t.Errorf("options = %q", call.Options)
+		}
+		if announced := strings.Contains(string(output), fmt.Sprintf("Allocated port %d for remote forward", ssh.RemotePort)); announced != (i == 0) {
+			t.Errorf("output = %s", output)
+		}
+	}
+}
+
 func TestLocalAgentEnvironment(t *testing.T) {
 	t.Setenv(config.DeviceTokenVariable, "generic-device-token")
 	t.Setenv(config.SessionVariable, "inherited")

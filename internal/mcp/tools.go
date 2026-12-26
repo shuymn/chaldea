@@ -1,0 +1,207 @@
+package mcp
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/shuymn/chaldea/internal/acp"
+	"github.com/shuymn/chaldea/internal/store"
+)
+
+const (
+	defaultMatches = 20
+	maxMatches     = 100
+	defaultTurns   = 10
+	maxTurns       = 50
+)
+
+type Backend struct {
+	Store            *store.Store
+	Manager          *acp.Manager
+	RegisterArtifact func(ctx context.Context, sessionID string, artifact store.Artifact, content *string) (store.Artifact, error)
+}
+
+type object = map[string]any
+
+type tool struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	InputSchema object `json:"inputSchema"`
+	Meta        object `json:"_meta"`
+}
+
+func newTool(name, description string, properties object, required ...string) tool {
+	return tool{
+		Name: name, Description: description,
+		InputSchema: object{"type": "object", "properties": properties, "required": append([]string{}, required...)},
+		Meta:        object{"antigravity/alwaysLoad": true},
+	}
+}
+
+func property(kind, description string) object {
+	return object{"type": kind, "description": description}
+}
+
+var tools = []tool{
+	newTool("history_search", "Search the recorded history of this session, of another session, or of all sessions.", object{
+		"query":       property("string", "Words that must all occur"),
+		"sessionId":   property("string", "Session to search (this session by default)"),
+		"allSessions": property("boolean", "List every session that contains the words"),
+		"limit":       property("integer", fmt.Sprintf("Maximum number of results (%d by default)", defaultMatches)),
+	}, "query"),
+	newTool("history_read", "Read recent turns of this session or of another session verbatim, oldest first.", object{
+		"sessionId": property("string", "Session to read (this session by default)"),
+		"turns":     property("integer", fmt.Sprintf("Number of turns (%d by default)", defaultTurns)),
+		"beforeSeq": property("integer", "Read the turns before this position, as returned by an earlier call"),
+	}),
+	newTool("subagent_spawn", "Start a subagent session in this workspace and return its answer.", object{
+		"prompt": property("string", "Task for the subagent"),
+		"target": property("string", "Agent target (the target of this session by default)"),
+		"title":  property("string", "Session title"),
+		"wait":   property("boolean", "Wait for the answer (true by default)"),
+	}, "prompt"),
+	newTool("artifact_upsert", "Show an HTML widget or a Markdown document to the operator.", object{
+		"kind":    object{"type": "string", "enum": []store.ArtifactKind{store.ArtifactWidget, store.ArtifactMarkdown}},
+		"title":   property("string", "Artifact title"),
+		"content": property("string", "Complete content"),
+		"path":    property("string", "File to read instead of content"),
+	}, "kind", "title"),
+}
+
+type toolResult struct {
+	Content []store.TextContent `json:"content"`
+	IsError bool                `json:"isError,omitempty"`
+}
+
+func (b Backend) call(ctx context.Context, sessionID string, raw json.RawMessage) (any, error) {
+	var params struct {
+		Name      string          `json:"name"`
+		Arguments json.RawMessage `json:"arguments"`
+	}
+	if err := json.Unmarshal(raw, &params); err != nil {
+		return nil, err
+	}
+	if len(params.Arguments) == 0 {
+		params.Arguments = json.RawMessage(`{}`)
+	}
+	run := map[string]func(context.Context, string, json.RawMessage) (any, error){
+		"history_search":  with(b.search),
+		"history_read":    with(b.read),
+		"subagent_spawn":  with(b.spawn),
+		"artifact_upsert": with(b.register),
+	}[params.Name]
+	if run == nil {
+		return nil, &rpcError{codeInvalidParams, "unknown tool: " + params.Name}
+	}
+	result, err := run(ctx, sessionID, params.Arguments)
+	if err != nil {
+		return toolResult{Content: []store.TextContent{{Type: "text", Text: err.Error()}}, IsError: true}, nil
+	}
+	encoded, err := json.Marshal(result)
+	return toolResult{Content: []store.TextContent{{Type: "text", Text: string(encoded)}}}, err
+}
+
+func with[A any](run func(context.Context, string, A) (any, error)) func(context.Context, string, json.RawMessage) (any, error) {
+	return func(ctx context.Context, sessionID string, raw json.RawMessage) (any, error) {
+		var arguments A
+		if err := json.Unmarshal(raw, &arguments); err != nil {
+			return nil, err
+		}
+		return run(ctx, sessionID, arguments)
+	}
+}
+
+func bounded(requested, fallback, limit int) int {
+	if requested <= 0 {
+		return fallback
+	}
+	return min(requested, limit)
+}
+
+type searchArguments struct {
+	Query       string `json:"query"`
+	SessionID   string `json:"sessionId"`
+	AllSessions bool   `json:"allSessions"`
+	Limit       int    `json:"limit"`
+}
+
+type foundSession struct {
+	SessionID string `json:"sessionId"`
+	Title     string `json:"title"`
+	Target    string `json:"target"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
+func (b Backend) search(ctx context.Context, sessionID string, a searchArguments) (any, error) {
+	limit := bounded(a.Limit, defaultMatches, maxMatches)
+	if !a.AllSessions {
+		searched := cmp.Or(a.SessionID, sessionID)
+		if _, err := b.Store.Session(ctx, searched); err != nil {
+			return nil, err
+		}
+		matches, err := b.Store.SearchEvents(ctx, searched, a.Query, limit)
+		return object{"sessionId": searched, "matches": matches}, err
+	}
+	ids, err := b.Store.Search(ctx, a.Query)
+	if err != nil {
+		return nil, err
+	}
+	found := []foundSession{}
+	for _, id := range ids[:min(limit, len(ids))] {
+		session, err := b.Store.Session(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, foundSession{session.ID, session.Title, session.Target, session.UpdatedAt})
+	}
+	return object{"sessions": found}, nil
+}
+
+type readArguments struct {
+	SessionID string `json:"sessionId"`
+	Turns     int    `json:"turns"`
+	BeforeSeq int64  `json:"beforeSeq"`
+}
+
+func (b Backend) read(ctx context.Context, sessionID string, a readArguments) (any, error) {
+	transcript, err := b.Manager.Transcript(ctx, cmp.Or(a.SessionID, sessionID), a.BeforeSeq, bounded(a.Turns, defaultTurns, maxTurns))
+	if err != nil {
+		return nil, err
+	}
+	text, err := transcript.Text()
+	return object{
+		"sessionId": transcript.SessionID, "transcript": text,
+		"hasEarlier": transcript.HasEarlier, "beforeSeq": transcript.BeforeSeq,
+	}, err
+}
+
+type spawnArguments struct {
+	Prompt string `json:"prompt"`
+	Target string `json:"target"`
+	Title  string `json:"title"`
+	Wait   *bool  `json:"wait"`
+}
+
+func (b Backend) spawn(ctx context.Context, sessionID string, a spawnArguments) (any, error) {
+	return b.Manager.Spawn(ctx, sessionID, acp.SpawnRequest{
+		Prompt: a.Prompt, Target: a.Target, Title: a.Title, Wait: a.Wait == nil || *a.Wait,
+	})
+}
+
+type artifactArguments struct {
+	Kind    store.ArtifactKind `json:"kind"`
+	Title   string             `json:"title"`
+	Content *string            `json:"content"`
+	Path    string             `json:"path"`
+}
+
+func (b Backend) register(ctx context.Context, sessionID string, a artifactArguments) (any, error) {
+	if !slices.Contains([]store.ArtifactKind{store.ArtifactWidget, store.ArtifactMarkdown}, a.Kind) {
+		return nil, errors.New("kind must be widget or markdown")
+	}
+	return b.RegisterArtifact(ctx, sessionID, store.Artifact{Kind: a.Kind, Title: a.Title, Path: a.Path}, a.Content)
+}

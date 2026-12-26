@@ -21,6 +21,7 @@ import (
 	"github.com/shuymn/chaldea/internal/cli"
 	"github.com/shuymn/chaldea/internal/config"
 	"github.com/shuymn/chaldea/internal/hostrunner"
+	"github.com/shuymn/chaldea/internal/mcp"
 	"github.com/shuymn/chaldea/internal/server"
 	"github.com/shuymn/chaldea/internal/store"
 	"github.com/shuymn/chaldea/web"
@@ -141,8 +142,13 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 	runner := hostrunner.New(hostrunner.Options{
 		DataDir: opts.dataDir, Socket: socketPath, Commands: server.PreferredCommands(st), Hosts: st.Host,
 	})
+	gateway, err := mcp.Listen()
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, gateway.Close()) }()
 	manager, err := acp.NewManager(ctx, acp.Options{
-		Store: st, Targets: cfg.Targets, MCPServers: cfg.MCPServers, Runner: runner,
+		Store: st, Targets: cfg.Targets, MCPServers: cfg.MCPServers, Runner: runner, Tools: gateway,
 		PublishLive: hub.PublishLive,
 	})
 	if err != nil {
@@ -189,7 +195,10 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 	defer httpServer.Close()
 	defer socketServer.Close()
 
-	served := make(chan error, 2)
+	served := make(chan error, 3)
+	go func() {
+		served <- gateway.Serve(mcp.Backend{Store: st, Manager: manager, RegisterArtifact: dispatcher.RegisterArtifact})
+	}()
 	go func() { served <- httpServer.Serve(listener) }()
 	go func() { served <- socketServer.Serve(socket) }()
 	if _, err := fmt.Fprintf(stdout, "http://%s:%d%s\n", host, address.Port, capability.Path()); err != nil {

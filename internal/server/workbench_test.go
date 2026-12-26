@@ -972,6 +972,86 @@ func TestRemoteSessions(t *testing.T) {
 	}
 }
 
+func TestToolsReachLocalAndRemoteAgents(t *testing.T) {
+	ssh := sshtest.Install(t)
+	d := startDaemon(t, daemonOptions{ssh: ssh.Binary})
+	s := d.connect(0)
+	d.command("host.save", object{"id": "devbox", "name": "Devbox", "address": sshtest.Address})
+	for _, host := range []string{"", "devbox"} {
+		session := d.createSession(s, object{"host": host})
+		if err := os.WriteFile(filepath.Join(session.Cwd, "notes.md"), []byte("# Notes on "+host), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		d.command("session.prompt", prompt(session.ID, `tool artifact_upsert {"kind":"markdown","title":"Notes","path":"notes.md"}`))
+		registered := s.until(store.ArtifactRegistered)
+		s.until(store.TurnCompleted)
+		artifact := field[store.Artifact](t, registered)
+		if status, body := d.ask("artifact.read", object{"sessionId": session.ID, "artifactId": artifact.ID}); registered.SessionID != session.ID || status != http.StatusOK || !strings.Contains(body, "# Notes on "+host) {
+			t.Errorf("host %q registered %+v: %d %s", host, artifact, status, body)
+		}
+		d.command("session.prompt", prompt(session.ID, `tool subagent_spawn {"prompt":"hello"}`))
+		child := s.created()
+		if child.Host != host || child.ParentID != session.ID || child.Cwd != session.Cwd {
+			t.Errorf("child = %+v", child)
+		}
+		s.untilMatch(func(event store.Event) bool {
+			return event.SessionID == session.ID && event.Kind == store.TurnCompleted
+		})
+		if replies := d.history(session.ID, store.AgentMessage); !strings.Contains(string(replies[len(replies)-1].Payload), "echo: hello") {
+			t.Errorf("reply = %s", replies[len(replies)-1].Payload)
+		}
+		d.command("session.prompt", prompt(session.ID, "own tool"))
+		s.untilMatch(func(event store.Event) bool {
+			return event.SessionID == session.ID && event.Kind == store.TurnCompleted
+		})
+		if replies := d.history(session.ID, store.AgentMessage); !strings.Contains(string(replies[len(replies)-1].Payload), `\"optionId\":\"session\"`) || len(d.history(session.ID, store.PermissionRequested)) != 0 {
+			t.Errorf("own tool = %s", replies[len(replies)-1].Payload)
+		}
+	}
+	var urls []string
+	for _, m := range acptest.Journal(t, d.journal) {
+		if m.Method != "session/new" {
+			continue
+		}
+		var params struct {
+			MCPServers []struct {
+				Type    string              `json:"type"`
+				Name    string              `json:"name"`
+				URL     string              `json:"url"`
+				Headers []map[string]string `json:"headers"`
+			} `json:"mcpServers"`
+		}
+		if err := json.Unmarshal(m.Params, &params); err != nil {
+			t.Fatal(err)
+		}
+		server := params.MCPServers[len(params.MCPServers)-1]
+		if server.Name != "chaldea" || server.Type != "http" || len(server.Headers) != 1 || !strings.HasPrefix(server.Headers[0]["value"], "Bearer ") {
+			t.Errorf("server = %+v", server)
+		}
+		urls = append(urls, server.URL)
+	}
+	remote := fmt.Sprintf("http://127.0.0.1:%d/mcp", ssh.RemotePort)
+	if len(urls) != 4 || urls[0] == remote || urls[0] != urls[1] || urls[2] != remote || urls[3] != remote {
+		t.Errorf("urls = %q", urls)
+	}
+}
+
+func TestRefusedForwardingLeavesTheSessionUsable(t *testing.T) {
+	ssh := sshtest.Install(t)
+	ssh.RefuseForwarding()
+	d := startDaemon(t, daemonOptions{ssh: ssh.Binary})
+	s := d.connect(0)
+	d.command("host.save", object{"id": "devbox", "name": "Devbox", "address": sshtest.Address})
+	id := d.createSession(s, object{"host": "devbox"}).ID
+	d.command("session.prompt", prompt(id, "hello"))
+	s.until(store.TurnCompleted)
+	for _, m := range acptest.Journal(t, d.journal) {
+		if m.Method == "session/new" && strings.Contains(string(m.Params), "Bearer") {
+			t.Errorf("session/new = %s", m.Params)
+		}
+	}
+}
+
 func TestChildSessionsInheritTheWorkspace(t *testing.T) {
 	d := startDaemon(t, daemonOptions{})
 	s := d.connect(0)

@@ -80,14 +80,15 @@ func sources(t *testing.T) []source {
 }
 
 func TestPackagesDependInOneDirection(t *testing.T) {
-	outer := []string{"internal/acp", "internal/server", "internal/hostrunner", "internal/cli", "web"}
+	outer := []string{"internal/acp", "internal/server", "internal/hostrunner", "internal/cli", "internal/mcp", "web"}
 	forbidden := map[string][]string{
 		"internal/pty":        outer,
 		"internal/store":      outer,
 		"internal/auth":       outer,
 		"internal/config":     outer,
-		"internal/hostrunner": {"internal/acp", "internal/server", "internal/pty", "internal/cli", "web"},
-		"internal/acp":        {"internal/server", "internal/pty", "internal/cli", "web"},
+		"internal/hostrunner": {"internal/acp", "internal/server", "internal/pty", "internal/cli", "internal/mcp", "web"},
+		"internal/acp":        {"internal/server", "internal/pty", "internal/cli", "internal/mcp", "web"},
+		"internal/mcp":        {"internal/server", "internal/hostrunner", "internal/pty", "internal/cli", "web"},
 	}
 	checked := map[string]bool{}
 	for _, s := range sources(t) {
@@ -126,9 +127,31 @@ func TestResponsibilitiesStayWithTheirOwners(t *testing.T) {
 				t.Errorf("%s touches interface state with %s", s.path, name)
 			case owner == "unix" && name == "Flock" && !s.in("internal/cli"):
 				t.Errorf("%s locks a file", s.path)
+			case owner == "subtle" && name == "ConstantTimeCompare" && !s.in("internal/auth", "internal/mcp"):
+				t.Errorf("%s compares credentials", s.path)
 			case s.in("internal/pty") && slices.Contains([]string{"IoctlGetTermios", "IoctlSetTermios", "TIOCFLUSH", "TCFLSH"}, name):
 				t.Errorf("%s emulates the line discipline with %s", s.path, name)
 			}
+		})
+	}
+}
+
+func TestAgentDataIsReachedOnlyThroughTheProtocol(t *testing.T) {
+	for _, s := range sources(t) {
+		if s.test() {
+			continue
+		}
+		ast.Inspect(s.file, func(node ast.Node) bool {
+			literal, ok := node.(*ast.BasicLit)
+			if !ok || literal.Kind != token.STRING {
+				return true
+			}
+			for _, directory := range []string{".gemini", ".claude", ".codex"} {
+				if strings.Contains(literal.Value, directory) {
+					t.Errorf("%s names the agent directory %s", s.path, directory)
+				}
+			}
+			return true
 		})
 	}
 }

@@ -1,0 +1,350 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shuymn/chaldea/internal/acp"
+	"github.com/shuymn/chaldea/internal/acp/acptest"
+	"github.com/shuymn/chaldea/internal/config"
+	"github.com/shuymn/chaldea/internal/hostrunner"
+	"github.com/shuymn/chaldea/internal/store"
+)
+
+const waitTimeout = 30 * time.Second
+
+func TestMain(m *testing.M) { acptest.Main(m) }
+
+type fixture struct {
+	*Gateway
+	t       *testing.T
+	store   *store.Store
+	manager *acp.Manager
+	token   string
+}
+
+func open(t *testing.T) *fixture {
+	t.Helper()
+	dataDir := t.TempDir()
+	st, err := store.Open(t.Context(), dataDir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway, err := Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager, err := acp.NewManager(t.Context(), acp.Options{
+		Store: st, Runner: hostrunner.New(hostrunner.Options{DataDir: dataDir}), Tools: gateway,
+		Targets: map[string]config.Target{
+			"example": acptest.Target(t, filepath.Join(dataDir, "journal"), acptest.LoadUnsupported),
+			"remote":  {Command: "agent", Hosts: []string{"devbox"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := make(chan error, 1)
+	go func() {
+		served <- gateway.Serve(Backend{Store: st, Manager: manager, RegisterArtifact: func(_ context.Context, sessionID string, artifact store.Artifact, content *string) (store.Artifact, error) {
+			if content == nil {
+				return store.Artifact{}, errors.New("path or content is required")
+			}
+			artifact.ID = sessionID + "/" + *content
+			return artifact, nil
+		}})
+	}()
+	t.Cleanup(func() {
+		manager.Close()
+		if err := errors.Join(gateway.Close(), <-served, st.Close()); err != nil {
+			t.Error(err)
+		}
+	})
+	f := &fixture{Gateway: gateway, t: t, store: st, manager: manager}
+	if err := manager.Create(t.Context(), "create", acp.NewSession{ID: "main-1", Kind: store.KindMain, Title: "Main", Target: "example", Cwd: dataDir, Branch: "topic"}); err != nil {
+		t.Fatal(err)
+	}
+	f.token = gateway.Register("main-1")
+	return f
+}
+
+func (f *fixture) send(ctx context.Context, method, token, accept, body string) (*http.Response, error) {
+	request, err := http.NewRequestWithContext(ctx, method, fmt.Sprintf("http://127.0.0.1:%d/mcp", f.Port()), strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	request.Header.Set("Accept", accept)
+	return http.DefaultClient.Do(request)
+}
+
+func (f *fixture) post(body string) (int, string) {
+	f.t.Helper()
+	response, err := f.send(f.t.Context(), http.MethodPost, f.token, "application/json", body)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer response.Body.Close()
+	content, err := io.ReadAll(response.Body)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return response.StatusCode, strings.TrimSpace(string(content))
+}
+
+func call(name, arguments string) string {
+	return `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"` + name + `","arguments":` + arguments + `}}`
+}
+
+type called struct {
+	Result struct {
+		Content []store.TextContent `json:"content"`
+		IsError bool                `json:"isError"`
+	} `json:"result"`
+}
+
+func (f *fixture) call(name, arguments string, result any) (failure string) {
+	f.t.Helper()
+	status, body := f.post(call(name, arguments))
+	var answer called
+	if err := json.Unmarshal([]byte(body), &answer); err != nil || status != http.StatusOK || len(answer.Result.Content) != 1 {
+		f.t.Fatalf("%s = %d %s", name, status, body)
+	}
+	text := answer.Result.Content[0].Text
+	if answer.Result.IsError {
+		return text
+	}
+	if err := json.Unmarshal([]byte(text), result); err != nil {
+		f.t.Fatal(err)
+	}
+	return ""
+}
+
+func (f *fixture) eventually(what string, done func() bool) {
+	f.t.Helper()
+	for deadline := time.Now().Add(waitTimeout); !done(); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			f.t.Fatalf("%s did not happen", what)
+		}
+	}
+}
+
+func (f *fixture) child(title string) (found store.Session) {
+	f.t.Helper()
+	f.eventually("starting "+title, func() bool {
+		sessions, err := f.store.Sessions(f.t.Context())
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		for _, session := range sessions {
+			if session.Title == title && session.Status == store.StatusWorking {
+				found = session
+			}
+		}
+		return found.ID != ""
+	})
+	return found
+}
+
+func TestOnlyRegisteredCallersAreServed(t *testing.T) {
+	f := open(t)
+	const ping = `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+	revoked := f.Register("main-1")
+	f.Revoke(revoked)
+	for name, tt := range map[string]struct {
+		method, token string
+		status        int
+	}{
+		"registered": {http.MethodPost, f.token, 200},
+		"missing":    {http.MethodPost, "", 401},
+		"unknown":    {http.MethodPost, f.token + "x", 401},
+		"revoked":    {http.MethodPost, revoked, 401},
+		"get":        {http.MethodGet, f.token, 405},
+		"delete":     {http.MethodDelete, f.token, 405},
+	} {
+		response, err := f.send(t.Context(), tt.method, tt.token, "", ping)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		if response.StatusCode != tt.status {
+			t.Errorf("%s = %d", name, response.StatusCode)
+		}
+	}
+	if address := f.listener.Addr().String(); !strings.HasPrefix(address, "127.0.0.1:") {
+		t.Errorf("the gateway listens on %s", address)
+	}
+}
+
+func TestProtocolMessages(t *testing.T) {
+	f := open(t)
+	for _, tt := range []struct {
+		body   string
+		status int
+		want   string
+	}{
+		{`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`, 200, `"protocolVersion":"2025-06-18"`},
+		{`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2099-01-01"}}`, 200, `"protocolVersion":"2025-03-26"`},
+		{`{"jsonrpc":"2.0","id":"a","method":"initialize"}`, 200, `{"jsonrpc":"2.0","id":"a","result":{"capabilities":{"tools":{}},"protocolVersion":"2025-03-26","serverInfo":{"name":"chaldea","version":"` + config.Version + `"}}}`},
+		{`{"jsonrpc":"2.0","id":1,"method":"ping"}`, 200, `{"jsonrpc":"2.0","id":1,"result":{}}`},
+		{`{"jsonrpc":"2.0","method":"notifications/initialized"}`, 202, ""},
+		{`{"jsonrpc":"2.0","id":1,"method":"resources/list"}`, 200, `"code":-32601`},
+		{call("question", `{}`), 200, `"code":-32602`},
+		{`[]`, 400, `"code":-32600`},
+		{`{`, 400, `"code":-32700`},
+	} {
+		if status, body := f.post(tt.body); status != tt.status || !strings.Contains(body, tt.want) {
+			t.Errorf("%s = %d %s", tt.body, status, body)
+		}
+	}
+	_, body := f.post(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	var listed struct {
+		Result struct {
+			Tools []struct {
+				Name string          `json:"name"`
+				Meta map[string]bool `json:"_meta"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(body), &listed); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, tool := range listed.Result.Tools {
+		names = append(names, tool.Name)
+		if !tool.Meta["antigravity/alwaysLoad"] {
+			t.Errorf("%s is not always loaded", tool.Name)
+		}
+	}
+	if want := []string{"history_search", "history_read", "subagent_spawn", "artifact_upsert"}; !slices.Equal(names, want) {
+		t.Errorf("tools = %q", names)
+	}
+}
+
+func TestToolsServeTheCallingSession(t *testing.T) {
+	f := open(t)
+	var spawned acp.Subagent
+	if failure := f.call("subagent_spawn", `{"prompt":"remember the walrus","title":"Child"}`, &spawned); failure != "" || spawned.Reply != "echo: remember the walrus" || spawned.Status != store.StatusIdle {
+		t.Fatalf("spawned = %+v, %s", spawned, failure)
+	}
+	child, err := f.store.Session(t.Context(), spawned.SessionID)
+	if err != nil || child.ParentID != "main-1" || child.Kind != store.KindSubagent || child.Branch != "topic" || child.Target != "example" || child.Title != "Child" {
+		t.Errorf("child = %+v, %v", child, err)
+	}
+
+	var found struct {
+		Matches  []store.EventMatch `json:"matches"`
+		Sessions []foundSession     `json:"sessions"`
+	}
+	if f.call("history_search", `{"query":"walrus"}`, &found); len(found.Matches) != 0 {
+		t.Errorf("another session was searched: %+v", found)
+	}
+	if f.call("history_search", `{"query":"walrus","sessionId":"`+child.ID+`","limit":1}`, &found); len(found.Matches) != 1 {
+		t.Errorf("found = %+v", found)
+	}
+	if f.call("history_search", `{"query":"walrus","allSessions":true}`, &found); len(found.Sessions) != 1 || found.Sessions[0].SessionID != child.ID {
+		t.Errorf("found = %+v", found)
+	}
+	var read struct {
+		Transcript string `json:"transcript"`
+		HasEarlier bool   `json:"hasEarlier"`
+	}
+	if f.call("history_read", `{"sessionId":"`+child.ID+`"}`, &read); read.Transcript != "User:\nremember the walrus\n\nAssistant:\necho: remember the walrus" || read.HasEarlier {
+		t.Errorf("read = %+v", read)
+	}
+	if f.call("history_read", `{}`, &read); read.Transcript != "" {
+		t.Errorf("read = %+v", read)
+	}
+	var artifact store.Artifact
+	if f.call("artifact_upsert", `{"kind":"markdown","title":"Notes","content":"text"}`, &artifact); artifact.ID != "main-1/text" {
+		t.Errorf("artifact = %+v", artifact)
+	}
+	for name, arguments := range map[string]string{
+		"history_read":    `{"sessionId":"missing"}`,
+		"history_search":  `{"query":1}`,
+		"subagent_spawn":  `{"prompt":"x","target":"remote"}`,
+		"artifact_upsert": `{"kind":"image","title":"x","content":"x"}`,
+	} {
+		if failure := f.call(name, arguments, nil); failure == "" {
+			t.Errorf("%s %s succeeded", name, arguments)
+		}
+	}
+	if f.call("subagent_spawn", `{"prompt":"wait","wait":false}`, &spawned); spawned.Status != store.StatusWorking || spawned.SessionID == "" {
+		t.Errorf("spawned = %+v", spawned)
+	}
+}
+
+func TestStoppingATurnAbortsItsCalls(t *testing.T) {
+	f := open(t)
+	f.abortedBy(t, "turn", func(context.CancelFunc) { f.AbortTurn(f.token) })
+	f.abortedBy(t, "connection", func(cancel context.CancelFunc) { cancel() })
+	f.abortedBy(t, "link", func(context.CancelFunc) { f.Revoke(f.token) })
+	if status, _ := f.post(`{"jsonrpc":"2.0","id":1,"method":"ping"}`); status != http.StatusUnauthorized {
+		t.Errorf("a revoked token = %d", status)
+	}
+}
+
+func (f *fixture) abortedBy(t *testing.T, name string, stop func(context.CancelFunc)) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	type reply struct {
+		body string
+		err  error
+	}
+	replies := make(chan reply, 1)
+	go func() {
+		response, err := f.send(ctx, http.MethodPost, f.token, "application/json", call("subagent_spawn", `{"prompt":"wait","title":"`+name+`"}`))
+		if err != nil {
+			replies <- reply{err: err}
+			return
+		}
+		defer response.Body.Close()
+		content, err := io.ReadAll(response.Body)
+		replies <- reply{string(content), err}
+	}()
+	child := f.child(name)
+	stop(cancel)
+	select {
+	case got := <-replies:
+		if (got.err != nil) != (name == "connection") || got.err == nil && (!strings.Contains(got.body, `"isError":true`) || !strings.Contains(got.body, child.ID)) {
+			t.Errorf("%s = %+v", name, got)
+		}
+	case <-time.After(waitTimeout):
+		t.Fatalf("%s left the call blocked", name)
+	}
+}
+
+func TestLongCallsKeepTheirConnectionAlive(t *testing.T) {
+	f := open(t)
+	f.keepAlive = time.Millisecond
+	response, err := f.send(t.Context(), http.MethodPost, f.token, "application/json, text/event-stream", call("subagent_spawn", `{"prompt":"hello"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	content, err := io.ReadAll(response.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(content)
+	_, message, _ := strings.Cut(body, "data: ")
+	var answer called
+	if err := json.Unmarshal([]byte(message), &answer); err != nil || !strings.Contains(answer.Result.Content[0].Text, "echo: hello") {
+		t.Errorf("body = %s, %v", body, err)
+	}
+	if response.Header.Get("Content-Type") != "text/event-stream" || strings.Count(body, ": working") < 2 {
+		t.Errorf("%s: %s", response.Header.Get("Content-Type"), body)
+	}
+}

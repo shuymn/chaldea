@@ -35,24 +35,54 @@ CGO_ENABLED=0 go build ./cmd/chaldea
 }
 ```
 
-`mcp.json` は、すべてのセッションに渡す MCP サーバを ACP の `mcpServers` と同じ形式の配列で定義します。HTTP と SSE の MCP サーバは、対応を宣言したエージェントにだけ渡します。
+`hosts` を指定すると、そのホストだけでターゲットを使えます。省略するとすべてのホストで使えます。`hostOverrides` では、ホストごとに `command`、`args`、`env` を上書きできます。`env` は元の値に追加します。ホストは SSH ホストの ID で指定し、デーモンが動くホストは `local` で指定します。
 
-リポジトリの列挙と worktree の作成に使うコマンドは、設定タブの General か、`preferences.save` で次のキーに文字列の配列を保存すると変更できます。`{branch}`、`{path}`、`{repository}` は実行時に置き換えます。
+```json
+{
+  "example": {
+    "command": "example-agent",
+    "args": ["acp"],
+    "hosts": ["local", "devbox"],
+    "hostOverrides": { "devbox": { "command": "/opt/example/bin/example-agent" } }
+  }
+}
+```
 
-| キー | デフォルト |
-| --- | --- |
-| `repositoryCommand` | `["ghq", "list", "--full-path"]` |
-| `worktreeCommand` | `["git", "worktree", "add", "-b", "{branch}", "{path}"]` |
+`mcp.json` は、すべてのセッションに渡す MCP サーバを ACP の `mcpServers` と同じ形式の配列で定義します。HTTP と SSE の MCP サーバは、対応を宣言したエージェントにだけ渡します。サーバ名 `chaldea` は組み込みの MCP サーバが使うため、指定できません。
 
-`worktreeCommand` は対象リポジトリで実行し、`{branch}` を必ず含めます。
+### ホスト
+
+デーモンが動くホスト（`id` は空文字列）と SSH ホストは、同じ項目を設定できます。`host.save` は、指定した項目だけを変更します。
+
+| 項目 | 用途 | デフォルト |
+| --- | --- | --- |
+| `scratchDir` | リポジトリを選ばないセッションの作業ディレクトリ | デーモンのホストは `<データディレクトリ>/scratch`、SSH ホストは `~/.chaldea/scratch` |
+| `repositoryCommand` | リポジトリの列挙 | `["ghq", "list", "--full-path"]` |
+| `worktreeCommand` | worktree の作成 | `["git", "worktree", "add", "-b", "{branch}", "{path}"]` |
+| `defaultTarget`、`defaultConfig` | 新しいセッションの初期値として UI に渡す値 | なし |
+
+`worktreeCommand` は対象リポジトリで実行し、`{branch}` を必ず含めます。`{branch}`、`{path}`、`{repository}` は実行時に置き換えます。設定タブの General か `preferences.save` で保存した `repositoryCommand` と `worktreeCommand` は、コマンドを設定していないすべてのホストに適用します。
 
 ### SSH ホスト
 
 設定タブの Hosts か `host.save` で SSH の接続先を登録すると、リモートのリポジトリでセッションとターミナルを使えます。接続には `/usr/bin/ssh` を使い、鍵、`ProxyJump`、`ControlMaster` などの設定は `~/.ssh/config` に従います。エージェントの起動とリポジトリの列挙は `BatchMode=yes` で実行するため、パスワードやパスフレーズの入力が必要な接続先は使えません。
 
-- リモートの作業ディレクトリは、`scratchDir` を省略すると `~/.chaldea/scratch`、新しい worktree は `~/.chaldea/worktrees` です。
+- 新しい worktree は、リモートの `~/.chaldea/worktrees` に作成します。
 - `targets.json` の `command` と `repositoryCommand` などのコマンドは、リモートの非ログインシェルの `PATH` で解決します。
 - `targets.json` の `env` は `ssh` のコマンドラインで渡すため、実行中は両方のホストのプロセス一覧に表示されます。
+
+### エージェント向けの MCP ツール
+
+デーモンは、HTTP の MCP に対応したエージェントに組み込みの MCP サーバ `chaldea` を渡します。
+
+| ツール | 用途 |
+| --- | --- |
+| `history_search` | 会話の履歴を検索する |
+| `history_read` | 会話の履歴をターン単位で読む |
+| `subagent_spawn` | 同じ作業ディレクトリでサブエージェントを起動し、回答を受け取る |
+| `artifact_upsert` | ウィジェットまたは Markdown の成果物を登録する |
+
+MCP サーバはループバックだけで待ち受け、エージェントの起動ごとに発行するトークンで認証します。このサーバのツールの実行は確認なしで許可します。SSH ホストには `ssh -R` でポートを転送するため、リモートに `chaldea` をインストールする必要はありません。`sshd` がポート転送を拒否した場合は警告をログに出力し、`chaldea` を渡さずにセッションを開始します。
 
 ### コマンドライン
 
@@ -66,11 +96,11 @@ chaldea search "resize" --session <session-id>
 chaldea help
 ```
 
-ソケットは `--socket`、`CHALDEA_SOCKET`、データディレクトリの順に探します。`--json` を付けると JSON を出力します。デーモンと同じホストで動くエージェントとターミナルには、`CHALDEA_SOCKET` と `CHALDEA_SESSION_ID` を設定します。
+ソケットは `--socket`、`CHALDEA_SOCKET`、データディレクトリの順に探します。`--json` を付けると JSON を出力します。デーモンと同じホストで動くエージェントとターミナルには、`CHALDEA_SOCKET` と `CHALDEA_SESSION_ID` を設定し、実行中の `chaldea` へのシンボリックリンクを置いた `<データディレクトリ>/bin` を `PATH` の先頭に追加します。
 
 ### データ
 
-会話、下書き、送信待ちのキュー、SSH ホスト、UI 設定、エージェントが提示する設定項目のキャッシュはデータディレクトリの `chaldea.db` に保存します。ストリーミング中の回答は、メッセージの区切りかターンの終了時にまとめて保存します。そのため、デーモンが異常終了すると、まだ区切りに達していない部分は失われます。キャッシュは起動のたびにエージェントへ問い合わせて更新します。登録したウィジェットは `widgets`、Markdown の成果物は `artifacts` に複製して保存します。ターミナルは直近 256 KiB の出力とともにデーモンのメモリに保持し、デーモンの終了時に子プロセスごと終了します。1 つのデータディレクトリを複数のデーモンで同時に使うことはできません。
+会話、下書き、送信待ちのキュー、ホストの設定、UI 設定、エージェントが提示する設定項目のキャッシュはデータディレクトリの `chaldea.db` に保存します。ストリーミング中の回答は、メッセージの区切りかターンの終了時にまとめて保存します。そのため、デーモンが異常終了すると、まだ区切りに達していない部分は失われます。キャッシュは、エージェントのセッションを開始したときに更新します。登録したウィジェットは `widgets`、Markdown の成果物は `artifacts` に複製して保存します。ターミナルは直近 256 KiB の出力とともにデーモンのメモリに保持し、デーモンの終了時に子プロセスごと終了します。1 つのデータディレクトリを複数のデーモンで同時に使うことはできません。
 
 ### 検証
 

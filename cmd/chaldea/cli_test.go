@@ -265,3 +265,26 @@ func TestSimultaneousDaemonsShareNoDataDirectory(t *testing.T) {
 	}
 	startDaemon(t, dataDir).cli("sessions")
 }
+
+func TestShutdownEndsBlockedToolCalls(t *testing.T) {
+	d := startDaemon(t, t.TempDir())
+	if status := d.post("session.create", map[string]string{"sessionId": "main-1", "target": "example"}); status != http.StatusAccepted {
+		t.Fatalf("create = %d", status)
+	}
+	d.cli("send", "main-1", `tool subagent_spawn {"prompt":"wait","title":"Blocked child"}`)
+	for deadline, working := time.Now().Add(waitTimeout), false; !working; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no subagent is working: %s", d.cli("transcript", "main-1"))
+		}
+		var sessions []store.Session
+		d.decode(&sessions, "sessions")
+		for _, session := range sessions {
+			working = working || session.Title == "Blocked child" && session.Status == store.StatusWorking
+		}
+	}
+	started := time.Now()
+	d.stop()
+	if elapsed := time.Since(started); elapsed > shutdownTimeout {
+		t.Errorf("shutdown took %s", elapsed)
+	}
+}

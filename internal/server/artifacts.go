@@ -38,37 +38,48 @@ func (d *Dispatcher) registerArtifact(ctx context.Context, requestID string, p a
 	if applied, err := d.Store.Applied(ctx, requestID); err != nil || applied {
 		return err
 	}
+	_, err := d.snapshotArtifact(ctx, requestID, p)
+	return err
+}
+
+func (d *Dispatcher) RegisterArtifact(ctx context.Context, sessionID string, artifact store.Artifact, content *string) (store.Artifact, error) {
+	return d.snapshotArtifact(ctx, rand.Text(), artifactPayload{
+		SessionID: sessionID, Kind: artifact.Kind, Title: artifact.Title, Path: artifact.Path, Content: content,
+	})
+}
+
+func (d *Dispatcher) snapshotArtifact(ctx context.Context, requestID string, p artifactPayload) (store.Artifact, error) {
 	session, err := d.Store.Session(ctx, p.SessionID)
 	if err != nil {
-		return err
+		return store.Artifact{}, err
 	}
 	artifact := store.Artifact{ID: rand.Text(), Kind: p.Kind, Title: strings.TrimSpace(p.Title), Path: p.Path}
 	if artifact.Title == "" {
-		return fmt.Errorf("%w: title is required", ErrInvalidCommand)
+		return store.Artifact{}, fmt.Errorf("%w: title is required", ErrInvalidCommand)
 	}
 	snapshot, err := d.snapshotPath(artifact)
 	if err != nil {
-		return err
+		return store.Artifact{}, err
 	}
 	if p.Path != "" && !filepath.IsAbs(p.Path) {
 		artifact.Path = filepath.Join(session.Cwd, p.Path)
 	}
 	content, err := d.artifactContent(ctx, session, artifact.Path, p.Content)
 	if err != nil {
-		return err
+		return store.Artifact{}, err
 	}
 	artifact.Path = cmp.Or(artifact.Path, snapshot)
 	if err := os.MkdirAll(filepath.Dir(snapshot), 0o700); err != nil {
-		return err
+		return store.Artifact{}, err
 	}
 	if err := os.WriteFile(snapshot, content, 0o600); err != nil {
-		return err
+		return store.Artifact{}, err
 	}
 	applied, err := d.Manager.RegisterArtifact(ctx, requestID, p.SessionID, p.TurnID, artifact)
 	if err != nil || !applied {
-		return errors.Join(err, os.Remove(snapshot))
+		return store.Artifact{}, errors.Join(err, os.Remove(snapshot))
 	}
-	return nil
+	return artifact, nil
 }
 
 func (d *Dispatcher) artifactContent(ctx context.Context, session store.Session, path string, inline *string) ([]byte, error) {

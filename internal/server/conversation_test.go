@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"github.com/shuymn/chaldea/internal/acp/acptest"
 	"github.com/shuymn/chaldea/internal/config"
 	"github.com/shuymn/chaldea/internal/hostrunner"
+	"github.com/shuymn/chaldea/internal/mcp"
 	"github.com/shuymn/chaldea/internal/pty"
 	"github.com/shuymn/chaldea/internal/store"
 )
@@ -68,7 +70,12 @@ func startDaemon(t *testing.T, options daemonOptions) *daemon {
 		options.targets = map[string]config.Target{"example": acptest.Target(t, d.journal, options.load)}
 	}
 	runner := hostrunner.New(hostrunner.Options{DataDir: options.dataDir, SSHBinary: options.ssh, Commands: PreferredCommands(st), Hosts: st.Host})
+	gateway, err := mcp.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
 	manager, err := acp.NewManager(t.Context(), acp.Options{
+		Tools:      gateway,
 		Store:      st,
 		Targets:    options.targets,
 		MCPServers: []json.RawMessage{json.RawMessage(`{"name":"docs","command":"docs-server","args":[],"env":[]}`)},
@@ -84,6 +91,10 @@ func startDaemon(t *testing.T, options daemonOptions) *daemon {
 		Store: st, Manager: manager, Runner: runner, Hub: d.hub, Terminals: terminals,
 		Pairing: Pairing{ListenURL: "http://127.0.0.1:0", DeviceTokenConfigured: true, HostName: "workstation"},
 	})
+	served := make(chan error, 1)
+	go func() {
+		served <- gateway.Serve(mcp.Backend{Store: st, Manager: manager, RegisterArtifact: d.dispatcher.RegisterArtifact})
+	}()
 	httpServer := httptest.NewServer(New(Options{
 		Assets:   fstest.MapFS{},
 		Widgets:  FileWidgets{Root: os.DirFS(filepath.Join(options.dataDir, "widgets"))},
@@ -104,6 +115,9 @@ func startDaemon(t *testing.T, options daemonOptions) *daemon {
 		terminals.Shutdown()
 		httpServer.Close()
 		manager.Close()
+		if err := errors.Join(gateway.Close(), <-served); err != nil {
+			t.Error(err)
+		}
 		if err := st.Close(); err != nil {
 			t.Error(err)
 		}
@@ -409,7 +423,7 @@ func TestConversationStreamsAndResumes(t *testing.T) {
 		AdditionalDirectories []string          `json:"additionalDirectories"`
 		MCPServers            []json.RawMessage `json:"mcpServers"`
 	}
-	if err := json.Unmarshal(opened.Params, &params); err != nil || params.Cwd != session.Cwd || len(params.AdditionalDirectories) != 1 || len(params.MCPServers) != 1 {
+	if err := json.Unmarshal(opened.Params, &params); err != nil || params.Cwd != session.Cwd || len(params.AdditionalDirectories) != 1 || len(params.MCPServers) != 2 {
 		t.Errorf("session/new = %s, %v", opened.Params, err)
 	}
 
