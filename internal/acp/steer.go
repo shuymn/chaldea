@@ -1,6 +1,7 @@
 package acp
 
 import (
+	"cmp"
 	"encoding/json"
 	"log/slog"
 	"slices"
@@ -62,8 +63,15 @@ func (t *turn) accepts(prompt store.Prompt) bool {
 	return t.link.agent.capabilities.steering || t.link.agent.capabilities.antigravity()
 }
 
-func (t *turn) steering(itemID string) bool {
-	return t != nil && slices.ContainsFunc(t.steers, func(s *steer) bool { return s.item.ID == itemID })
+func (t *turn) steerOf(itemID string) *steer {
+	if t == nil {
+		return nil
+	}
+	index := slices.IndexFunc(t.steers, func(s *steer) bool { return s.item.ID == itemID })
+	if index < 0 {
+		return nil
+	}
+	return t.steers[index]
 }
 
 func (t *turn) delivering() []*steer {
@@ -146,6 +154,13 @@ func (c *conversation) sendSteer(t *turn, s *steer) (await func()) {
 		}
 	}
 	r, err := t.link.prompt(s.item.Prompt.AgentText())
+	if err == nil {
+		c.mu.Lock()
+		if landErr := c.landSteers(s); landErr != nil {
+			slog.Error("a delivered message could not be recorded", "session", c.id, "error", landErr)
+		}
+		c.mu.Unlock()
+	}
 	return func() {
 		if err == nil {
 			err = r.wait(c.manager.ctx)
@@ -165,6 +180,8 @@ func (c *conversation) steered(t *turn, s *steer, err error, stopReason string) 
 	} else if index := slices.Index(t.steers, s); index >= 0 {
 		t.steers = slices.Delete(t.steers, index, index+1)
 		t.steered++
+	} else {
+		t.err = cmp.Or(t.err, err)
 	}
 	c.settle(t)
 }

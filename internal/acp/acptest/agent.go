@@ -320,6 +320,8 @@ func (a *agent) prompt(m Message) error {
 		if err = a.requestPermission(); err == nil {
 			stopReason, err = a.steerable(text)
 		}
+	case text == "slow tool":
+		stopReason, err = a.runSlowTool()
 	case text == "native":
 		stopReason, err = a.runNative()
 	case strings.HasPrefix(text, toolPrefix):

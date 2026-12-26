@@ -140,7 +140,6 @@ func (a *agent) steerable(text string) (stopReason string, err error) {
 				return "", err
 			}
 			for _, step := range []func() error{
-				func() error { return a.say(" the step ends") },
 				func() error { return a.update("usage_update", object{"used": 1, "size": 0}) },
 				func() error { return a.say("after " + params.Prompt[0].Text) },
 				func() error { return a.respond(m, object{"stopReason": "end_turn"}) },
@@ -150,6 +149,35 @@ func (a *agent) steerable(text string) (stopReason string, err error) {
 				}
 			}
 			return "end_turn", nil
+		default:
+			if err := a.handle(m); err != nil {
+				return "", err
+			}
+		}
+	}
+}
+
+func (a *agent) runSlowTool() (stopReason string, err error) {
+	content := []object{{"type": "content", "content": object{"type": "text", "text": "running"}}}
+	if err := a.update("tool_call", object{"toolCallId": "slow-1", "title": "make", "kind": "execute", "status": "in_progress", "content": content}); err != nil {
+		return "", err
+	}
+	var steered []Message
+	for {
+		m, err := a.read()
+		if err != nil {
+			return "", err
+		}
+		switch m.Method {
+		case "session/prompt":
+			steered = append(steered, m)
+		case "session/cancel":
+			for _, prompt := range steered {
+				if err := a.respond(prompt, object{"stopReason": "cancelled"}); err != nil {
+					return "", err
+				}
+			}
+			return "cancelled", nil
 		default:
 			if err := a.handle(m); err != nil {
 				return "", err

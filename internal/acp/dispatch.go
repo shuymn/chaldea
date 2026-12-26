@@ -297,8 +297,10 @@ func (c *conversation) steer(ctx context.Context, requestID, itemID string, prom
 			if err != nil {
 				return continuation{}, err
 			}
-			if c.turn.steering(itemID) {
+			if s := c.turn.steerOf(itemID); s != nil && s.sent {
 				return continuation{}, fmt.Errorf("%w: queue item %q is already being delivered", ErrInvalid, itemID)
+			} else if s != nil {
+				return continuation{}, nil
 			}
 			item = queue[index]
 			queue = slices.Delete(queue, index, index+1)

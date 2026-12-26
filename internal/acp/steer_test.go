@@ -79,7 +79,7 @@ func TestSteeringJoinsTheRunningTurn(t *testing.T) {
 	}{
 		{acptest.Claude, "steerable", 1, []string{"turn", "user: steerable", "agent: before", "user: join", "agent:  after join"}, 0},
 		{acptest.Codex, "steerable once idle", 2, []string{"turn", "user: steerable once idle", "agent: before after join", "turn", "user: join", "agent: echo: join"}, 0},
-		{acptest.Antigravity, "steerable", 1, []string{"turn", "user: steerable", "agent: before the step ends", "user: join", "agent: after join"}, 0},
+		{acptest.Antigravity, "steerable", 1, []string{"turn", "user: steerable", "agent: before", "user: join", "agent: after join"}, 0},
 		{"", "steerable", 2, []string{"turn", "user: steerable", "agent: before", "turn", "user: join", "agent: echo: join"}, 1},
 	} {
 		t.Run(tt.profile, func(t *testing.T) {
@@ -120,6 +120,56 @@ func TestSteeringWaitsForAnOpenRequest(t *testing.T) {
 	joined, kept := slices.Index(said, "user: join"), slices.Index(said, "user: kept")
 	if joined < 0 || kept < joined || f.queued() != 0 || f.received("session/cancel") != 0 {
 		t.Errorf("said %q with %d waiting", said, f.queued())
+	}
+}
+
+func TestADeliveredMessageLeavesTheQueueDuringASlowTool(t *testing.T) {
+	f := openSession(t, time.Hour, acptest.ProfileEnv, acptest.Antigravity)
+	f.prompt("prompt", "slow tool")
+	f.until(store.ToolCall)
+	f.steer("steer", "join")
+	var prompt store.Prompt
+	decode(t, f.until(store.UserMessage), &prompt)
+	if prompt.Summary() != "join" || f.queued() != 0 || f.status() != store.StatusWorking {
+		t.Errorf("recorded %q with %d waiting while %s", prompt.Summary(), f.queued(), f.status())
+	}
+	f.eventually("sending the message", func() bool { return f.received("session/prompt") == 2 })
+	if err := f.Cancel(t.Context(), "cancel", f.id); err != nil {
+		t.Fatal(err)
+	}
+	f.untilCancelled()
+}
+
+func TestAWaitingMessageCanBeSteeredAgainOrWithdrawn(t *testing.T) {
+	f := openSession(t, time.Hour, acptest.ProfileEnv, acptest.Antigravity)
+	f.prompt("prompt", "guarded")
+	var requested struct {
+		PermissionID string `json:"permissionId"`
+	}
+	decode(t, f.until(store.PermissionRequested), &requested)
+	f.steer("first", "withdrawn")
+	f.steer("second", "join")
+	snapshot, err := f.Store.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting := snapshot.Queues[f.id]
+	for _, item := range waiting {
+		if err := f.Steer(t.Context(), "again "+item.ID, f.id, item.ID, store.Prompt{}); err != nil {
+			t.Errorf("steering a waiting message again: %v", err)
+		}
+	}
+	if err := f.RemoveQueued(t.Context(), "remove", f.id, waiting[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if f.queued() != 1 || f.received("session/prompt") != 1 {
+		t.Errorf("%d waiting after %d prompts", f.queued(), f.received("session/prompt"))
+	}
+	if err := f.Respond(t.Context(), "respond", f.id, requested.PermissionID, "allow"); err != nil {
+		t.Fatal(err)
+	}
+	if said := f.conversationOf(1); !slices.Contains(said, "user: join") || slices.Contains(said, "user: withdrawn") {
+		t.Errorf("said %q", said)
 	}
 }
 
