@@ -1,13 +1,9 @@
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
-
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { test, type Daemon } from "./daemon";
-import { box, command, composer, openSession, paneWith, prompt } from "./page";
+import { box, capture, command, composer, openSession, paneWith, prompt } from "./page";
 import { observeProblems } from "./problems";
 
-const shots = "/tmp/chaldea-cp2-shots";
 const chips = (page: Page) => composer(page).locator(".quote-chip");
 const citation = (page: Page) => page.getByRole("dialog", { name: "Citation" });
 const comment = (page: Page) => citation(page).getByRole("textbox", { name: "Comment" });
@@ -16,12 +12,6 @@ const stop = (page: Page) => composer(page).getByRole("button", { name: "Stop" }
 const rows = (page: Page) => page.locator(".queue-row");
 const texts = (page: Page) => page.locator(".queue-text");
 const configuration = (page: Page) => page.getByRole("button", { name: "Agent configuration" });
-
-async function capture(page: Page, name: string): Promise<void> {
-  mkdirSync(shots, { recursive: true });
-  await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: join(shots, name), animations: "disabled" });
-}
 
 async function selectText(page: Page, container: Locator, text: string, frame?: Locator) {
   const { x, y, width, height } = await container.evaluate((element, wanted) => {
@@ -283,6 +273,38 @@ test("cites into the middle of a sentence", async ({ isolatedDaemon: daemon, pag
   ]);
   await expect(bubble).not.toContainText("[Quote");
   await expect(page.locator(".answer").last()).toContainText("Replace [Quote 1] with [Quote 2]");
+});
+
+test("cites at the caret even before its move is announced", async ({
+  isolatedDaemon: daemon,
+  page,
+}) => {
+  await openSession(page, daemon, "tour");
+  const answer = page.locator(".answer").first();
+  await expect(answer).toContainText("First size is sent at once.");
+  await prompt(page).pressSequentially("Replace with");
+  await page.keyboard.press("Home");
+  await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        requestAnimationFrame(() => setTimeout(resolve));
+      }),
+  );
+  await page.evaluate(() =>
+    window.addEventListener(
+      "selectionchange",
+      (event) => {
+        if (event.isTrusted && document.activeElement?.closest(".composer")) {
+          event.stopImmediatePropagation();
+        }
+      },
+      { capture: true },
+    ),
+  );
+  await page.keyboard.press("End");
+  await selectText(page, answer, "resize path");
+  await citeWithoutComment(page);
+  await expect(prompt(page)).toHaveText(/^Replace with\W+resize path\W*$/);
 });
 
 test("cites after a selection and pastes text beside a file", async ({

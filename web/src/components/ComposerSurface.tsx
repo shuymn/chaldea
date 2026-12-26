@@ -133,11 +133,23 @@ function SendButton({ busy, disabled, onSend, onDispatch }: SendButtonProps) {
   );
 }
 
+const reportSelection = () => document.dispatchEvent(new Event("selectionchange"));
+
 function useComposer(composerRef: RefObject<ComposerHandle | null> | undefined) {
   const actionsRef = useRef<ComposerActions<QuoteChip>>(null);
   const [citing, setCiting] = useState<QuoteChip | null>(null);
   const placed = useRef(false);
   const layoutWhenLeft = useRef<string>(null);
+  const focused = useRef(false);
+  useEffect(() => {
+    const leave = () => {
+      if (focused.current) {
+        reportSelection();
+      }
+    };
+    document.addEventListener("pointerdown", leave, { capture: true });
+    return () => document.removeEventListener("pointerdown", leave, { capture: true });
+  }, []);
   const layout = () => layoutOf(actionsRef.current?.getValue() ?? []);
   useImperativeHandle(composerRef, () => {
     const caretIsStale = () =>
@@ -173,11 +185,15 @@ function useComposer(composerRef: RefObject<ComposerHandle | null> | undefined) 
           },
     caret: {
       onFocus: () => {
+        focused.current = true;
         layoutWhenLeft.current = null;
       },
       onBlur: () => {
+        focused.current = false;
         layoutWhenLeft.current = layout();
       },
+      onKeyUp: reportSelection,
+      onMouseUp: reportSelection,
     },
   };
 }
