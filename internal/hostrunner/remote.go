@@ -45,6 +45,7 @@ func forwardOptions(process Process) []string {
 	}
 	return []string{
 		"-o", "LogLevel=INFO", "-o", "ExitOnForwardFailure=no",
+		"-o", "ControlMaster=no", "-o", "ControlPath=none",
 		"-R", fmt.Sprintf("127.0.0.1:0:127.0.0.1:%d", process.MCPPort),
 	}
 }

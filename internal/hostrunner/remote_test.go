@@ -152,7 +152,8 @@ func TestRemoteAgentReceivesItsEnvironment(t *testing.T) {
 func TestOnlyConversationAgentsForwardTheTools(t *testing.T) {
 	ssh := sshtest.Install(t)
 	runner := remoteRunner(t, ssh, store.Host{}, Commands{})
-	forwarded := append(slices.Clone(batchOptions), "-o", "LogLevel=INFO", "-o", "ExitOnForwardFailure=no", "-R", "127.0.0.1:0:127.0.0.1:4242")
+	forwarded := append(slices.Clone(batchOptions), "-o", "LogLevel=INFO", "-o", "ExitOnForwardFailure=no",
+		"-o", "ControlMaster=no", "-o", "ControlPath=none", "-R", "127.0.0.1:0:127.0.0.1:4242")
 	for i, tt := range []struct {
 		process Process
 		options []string
