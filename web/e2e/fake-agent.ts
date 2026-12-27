@@ -348,7 +348,7 @@ async function prompt(text: string): Promise<string> {
         type: "text",
         text:
           "Built [配布用の書庫](dist/app%20one.zip), changed [the parser](src/../src/parser.ts#L3), " +
-          "drew [the logo](logo.svg), wrote [the notes](docs/notes.md) and read " +
+          "drew [the logo](logo.svg), wrote [the notes](docs/notes.md), [the `plan`](docs/notes.md#L2-L3) and read " +
           "[the site](https://example.com) and `src/parser.ts`. [Gone](missing.txt) and [docs](docs).",
       },
     });

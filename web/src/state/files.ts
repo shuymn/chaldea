@@ -1,4 +1,5 @@
-export type FileReference = { path: string; line?: number };
+export type LineRange = { line?: number; endLine?: number };
+export type FileReference = LineRange & { path: string };
 export type FileCategory = "archive" | "image" | "text" | "code" | "file";
 
 const sentinel = "/__chaldea_file__";
@@ -17,7 +18,7 @@ const extensions: Readonly<Record<Exclude<FileCategory, "file">, ReadonlySet<str
 const categories = Object.keys(extensions) as (keyof typeof extensions)[];
 
 const scheme = /^[a-z][a-z\d+.-]*:/i;
-const lineFragment = /^L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/;
+const lineFragment = /^L(\d+)(?:C\d+)?(?:-L?(\d+)(?:C\d+)?)?$/;
 const lineSuffix = /:(\d+)(?::\d+)?$/;
 
 export const fileName = (path: string): string => path.split("/").findLast(Boolean) ?? path;
@@ -33,6 +34,17 @@ export function extensionOf(path: string): string {
 export function fileCategory(path: string): FileCategory {
   const extension = extensionOf(path);
   return categories.find((category) => extensions[category].has(extension)) ?? "file";
+}
+
+function lineRange(first: string | null | undefined, last?: string | null): LineRange {
+  const [line, endLine] = [Number(first ?? 0), Number(last ?? 0)];
+  return line === 0 ? {} : { line, ...(endLine > line && { endLine }) };
+}
+
+export function rangeSuffix({ line, endLine }: LineRange, separator = ":"): string {
+  return line === undefined
+    ? ""
+    : `${separator}${line}${endLine === undefined ? "" : `-${endLine}`}`;
 }
 
 function decoded(text: string): string {
@@ -64,14 +76,13 @@ export function fileReference(destination: string): FileReference | null {
   const hash = local.indexOf("#");
   const fragment = hash < 0 ? "" : local.slice(hash + 1);
   const [raw = ""] = local.split(/[?#]/, 1);
-  const line = lineFragment.exec(fragment)?.[1] ?? lineSuffix.exec(raw)?.[1];
+  const [, first = lineSuffix.exec(raw)?.[1], last] = lineFragment.exec(fragment) ?? [];
   const path = decoded(raw.replace(lineSuffix, ""));
-  return path === "" ? null : { path, ...(line !== undefined && { line: Number(line) }) };
+  return path === "" ? null : { path, ...lineRange(first, last) };
 }
 
-export function fileLink({ path, line }: FileReference): string {
-  const query = `path=${encodeURIComponent(path)}`;
-  return `${sentinel}?${query}${line === undefined ? "" : `&line=${line}`}`;
+export function fileLink({ path, ...range }: FileReference): string {
+  return `${sentinel}?path=${encodeURIComponent(path)}${rangeSuffix(range, "&lines=")}`;
 }
 
 export function linkedFile(href: string): FileReference | null {
@@ -79,8 +90,8 @@ export function linkedFile(href: string): FileReference | null {
     return null;
   }
   const query = new URLSearchParams(href.slice(sentinel.length));
-  const line = query.get("line");
-  return { path: query.get("path") ?? "", ...(line !== null && { line: Number(line) }) };
+  const [first, last] = (query.get("lines") ?? "").split("-");
+  return { path: query.get("path") ?? "", ...lineRange(first, last) };
 }
 
 export function resolvePath(directory: string, path: string): string {

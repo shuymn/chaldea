@@ -51,12 +51,15 @@ function quoteOf(source: CiteSource, span: Span, nodes: readonly Text[]): Quote 
   };
 }
 
-function tabShowing(workbench: Workbench, sessionId: string, quote: Quote): Tab | null {
-  const { kind, title, sourceId } = quote;
+function tabShowing(
+  workbench: Workbench,
+  { sessionId, ownerId }: { sessionId: string; ownerId: string },
+  { kind, title, sourceId }: Quote,
+): Tab | null {
   switch (kind) {
     case "markdown":
     case "widget":
-      return artifactTab(sessionId, { artifactId: sourceId, kind, title });
+      return artifactTab(ownerId, { artifactId: sourceId, kind, title });
     case "subagent": {
       const [subagentId = ""] = sourceId.split(":", 1);
       const chat: Tab = { kind: "chat", sessionId: subagentId };
@@ -236,8 +239,10 @@ export class Citations {
   }
 
   reveal(sessionId: string, quote: Quote): void {
+    const { artifacts } = this.#workspace.daemon.getState();
+    const ownerId = artifacts[quote.sourceId]?.sessionId ?? sessionId;
     this.#workspace.showing(sessionId).edit((workbench) => {
-      const tab = tabShowing(workbench, sessionId, quote);
+      const tab = tabShowing(workbench, { sessionId, ownerId }, quote);
       return tab
         ? focusPane(openBeside(workbench, sessionId, tab), workbench.focusedPaneId)
         : workbench;

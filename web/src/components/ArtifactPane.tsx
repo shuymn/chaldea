@@ -6,9 +6,13 @@ import { useDaemonState } from "../client/context";
 import { useQueryStatus } from "../client/useQuery";
 import type { PaneProps, SurfaceProps } from "../host/panes";
 import { trackWindowFocus } from "../host/window-focus";
+import { writableSessionId } from "../state/sessions";
 import type { TabOf } from "../state/workbench";
 import { AnswerMarkdown } from "./AnswerMarkdown";
 import { ScrollPane } from "./ScrollPane";
+
+const useWritableId = (sessionId: string) =>
+  useDaemonState((state) => writableSessionId(state.sessions, sessionId));
 
 const useRevision = (artifactId: string) =>
   useDaemonState((state) => state.artifacts[artifactId]?.revision);
@@ -20,7 +24,7 @@ export function CanvasSurface({ tab }: SurfaceProps<TabOf<"canvas">>) {
     sourceId,
     kind: "widget",
     title,
-    sessionId,
+    sessionId: useWritableId(sessionId),
   });
   const [body, setBody] = useState<HTMLElement | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
@@ -68,6 +72,7 @@ export function CanvasSurface({ tab }: SurfaceProps<TabOf<"canvas">>) {
 
 export function MarkdownPane({ tab }: PaneProps<TabOf<"markdown">>) {
   const { sessionId, artifactId, title } = tab;
+  const writableId = useWritableId(sessionId);
   const revision = useRevision(artifactId);
   const { data: artifact, error } = useQueryStatus(
     "artifact.read",
@@ -75,11 +80,11 @@ export function MarkdownPane({ tab }: PaneProps<TabOf<"markdown">>) {
     { revision, report: false },
   );
   const origin = useMemo(
-    () => ({ sourceId: artifactId, kind: "markdown" as const, title, sessionId }),
-    [artifactId, title, sessionId],
+    () => ({ sourceId: artifactId, kind: "markdown" as const, title, sessionId: writableId }),
+    [artifactId, title, writableId],
   );
   return (
-    <ScrollPane className="document-scroll">
+    <ScrollPane className="document-scroll" viewportClassName="file-viewport">
       <article
         className="reading-column"
         aria-label={title}

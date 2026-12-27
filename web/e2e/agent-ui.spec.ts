@@ -239,7 +239,7 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
   });
   await command(page, daemon, "session.prompt", { sessionId: "files", text: "links" });
   await page.locator(".sidebar .row-open").click();
-  await expect(page.locator(".answer code")).toHaveText("src/parser.ts");
+  await expect(page.locator(".answer p > code")).toHaveText("src/parser.ts");
   await page.locator(".fold-trigger").click();
   const thought = page.locator(".step-row");
   await expect(thought).toContainText("Choosing the files");
@@ -248,7 +248,7 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
   await expect(page.locator(".step-thought")).toContainText("**Choosing the `files`**");
 
   const link = (name: string) => page.locator(".file-link").filter({ hasText: name });
-  await expect(page.locator(".file-link")).toHaveCount(6);
+  await expect(page.locator(".file-link")).toHaveCount(7);
   const zip = link("配布用の書庫");
   const located = `${realpathSync(root)}/dist/app one.zip`;
   await expect(zip).toHaveAttribute("title", /\/dist\/app one\.zip$/);
@@ -266,14 +266,16 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
   await expect(shown.locator(".file-summary")).toContainText(
     "2.0 KB — Binary file cannot be previewed as text",
   );
-  await expect(shown.locator(".file-foot")).toContainText(/^2\.0 KB · .*\/dist\/app one\.zip$/);
+  await expect(shown.locator(".file-foot")).toContainText(/^2\.0 KB.*\/dist\/app one\.zip$/);
+  await expect(shown.locator(".file-foot")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   expect((await box(shown.locator(".file-foot"))).height).toBe(36);
   expect(downloads).toBe(0);
   expect(await box(shown.locator(".file-summary-icon"))).toMatchObject({ width: 24, height: 24 });
   await expect(shown.locator(".file-download")).toHaveCSS("border-color", "rgb(70, 70, 70)");
   await capture(page, "file-binary.png");
   const pending = page.waitForEvent("download");
-  await shown.getByRole("link", { name: "Download app one.zip" }).click();
+  await expect(shown.locator(".file-foot").getByRole("link")).toHaveCount(0);
+  await shown.getByRole("link", { name: "Download" }).click();
   const download = await pending;
   expect(download.suggestedFilename()).toBe("app one.zip");
   expect(readFileSync(await download.path()).equals(archive)).toBe(true);
@@ -298,6 +300,24 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
 
   await link("the notes").click();
   await expect(shown.getByRole("heading", { name: "Notes" })).toBeVisible();
+  const view = (name: string) => shown.getByRole("button", { name });
+  await expect(view("Rendered")).toHaveAttribute("aria-pressed", "true");
+  await view("Source").click();
+  await expect(line).toHaveCount(3);
+  await expect(shown.locator(".code-line[data-current]")).toHaveCount(0);
+  await view("Rendered").click();
+  await link("the plan").click();
+  await expect(view("Source")).toHaveAttribute("aria-pressed", "true");
+  await expect(shown.locator(".code-line[data-current]")).toHaveText([
+    "",
+    "See [the parser](../src/parser.ts:70).",
+  ]);
+  await capture(page, "file-source.png");
+  await view("Rendered").click();
+  await expect(shown.getByRole("heading", { name: "Notes" })).toBeVisible();
+  await link("the plan").click();
+  await expect(view("Source")).toHaveAttribute("aria-pressed", "true");
+  await view("Rendered").click();
   await shown.locator(".file-link").click();
   await expect(line.nth(69)).toHaveAttribute("data-current", "true");
   await expect(line.nth(69)).toBeInViewport();
@@ -323,6 +343,7 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
 
   await link("Gone").click();
   await expect(shown.getByRole("alert")).toContainText("file not found");
+  await expect(shown.getByRole("alert")).toHaveCSS("color", "rgb(232, 144, 137)");
   await expect(page.locator(".band-status")).toHaveText("");
   await expect(shown.locator(".file-foot")).toContainText("/missing.txt");
   expect(downloads).toBe(1);

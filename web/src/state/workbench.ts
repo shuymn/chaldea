@@ -1,3 +1,4 @@
+import type { FileReference } from "./files";
 import type { Artifact } from "./protocol";
 import { insertLeaf, leafIds, removeLeaf, withRatio, type Side, type SplitNode } from "./splits";
 
@@ -8,7 +9,7 @@ export type Tab =
   | { kind: "terminal"; terminalId: string }
   | { kind: "artifacts" }
   | { kind: ChildKind; openSessionId: string | null }
-  | { kind: "file"; sessionId: string; path: string; line?: number }
+  | ({ kind: "file"; sessionId: string } & FileReference)
   | ({ kind: "canvas" } & ArtifactSource)
   | ({ kind: "markdown" } & ArtifactSource);
 export type TabKind = Tab["kind"];

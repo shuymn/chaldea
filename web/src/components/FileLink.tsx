@@ -2,7 +2,7 @@ import { markdownComponents, type MarkdownLinkProps } from "@earendil-works/elan
 import { createContext, use, type KeyboardEvent, type MouseEvent } from "react";
 
 import { useDaemonState } from "../client/context";
-import { linkedFile, resolvePath, type FileReference } from "../state/files";
+import { linkedFile, rangeSuffix, resolvePath, type FileReference } from "../state/files";
 import { useOpenBeside } from "./FileCard";
 import { FileIcon } from "./FileIcon";
 
@@ -12,16 +12,16 @@ export const FileScopeContext = createContext<FileScope>({ sessionId: "" });
 
 type FileAnchorProps = Pick<MarkdownLinkProps, "children"> & { file: FileReference };
 
-function FileAnchor({ file: { path: linked, line }, children }: FileAnchorProps) {
+function FileAnchor({ file: { path: linked, ...range }, children }: FileAnchorProps) {
   const { sessionId, directory } = use(FileScopeContext);
   const cwd = useDaemonState((state) => state.sessions[sessionId]?.cwd ?? "");
   const host = useDaemonState((state) => state.sessions[sessionId]?.host ?? "");
   const openBeside = useOpenBeside(sessionId);
   const path = resolvePath(directory ?? cwd, linked);
-  const located = `${path}${line === undefined ? "" : `:${line}`}`;
+  const located = path + rangeSuffix(range);
   const open = (event: MouseEvent | KeyboardEvent) => {
     event.preventDefault();
-    openBeside({ kind: "file", sessionId, path, ...(line !== undefined && { line }) });
+    openBeside({ kind: "file", sessionId, path, ...range });
   };
   return (
     <a

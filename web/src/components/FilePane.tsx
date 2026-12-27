@@ -6,12 +6,13 @@ import { useCiteSource } from "../cite/context";
 import { useDaemon, useDaemonState } from "../client/context";
 import { useQueryStatus } from "../client/useQuery";
 import { hostBridge } from "../host/bridge";
+import { useWorkbenchController } from "../host/workbench";
 import type { PaneProps } from "../host/panes";
-import { directoryOf, extensionOf, fileName, fileUrl } from "../state/files";
+import { directoryOf, extensionOf, fileName, fileUrl, type LineRange } from "../state/files";
 import { formatSize } from "../state/format";
 import type { FileContent } from "../state/protocol";
 import { writableSessionId } from "../state/sessions";
-import type { TabOf } from "../state/workbench";
+import { updateTab, type TabOf } from "../state/workbench";
 import { highlightCode } from "../workers/highlighter";
 import { AnswerMarkdown } from "./AnswerMarkdown";
 import { FileIcon } from "./FileIcon";
@@ -49,9 +50,9 @@ function useCodeLines(text: string, path: string): readonly CodeLine[] {
     : plain;
 }
 
-type CodeViewProps = { text: string; path: string; line: number | undefined; origin: CiteOrigin };
+type CodeViewProps = { text: string; path: string; range: LineRange; origin: CiteOrigin };
 
-function CodeView({ text, path, line, origin }: CodeViewProps) {
+function CodeView({ text, path, range: { line, endLine = line }, origin }: CodeViewProps) {
   const lines = useCodeLines(text, path);
   const source = useCiteSource(origin);
   const current = useRef<HTMLDivElement>(null);
@@ -74,7 +75,13 @@ function CodeView({ text, path, line, origin }: CodeViewProps) {
           ref={index + 1 === line ? current : undefined}
           className="code-line"
           data-line={index + 1}
-          data-current={index + 1 === line || undefined}
+          data-current={
+            (line !== undefined &&
+              endLine !== undefined &&
+              index + 1 >= line &&
+              index + 1 <= endLine) ||
+            undefined
+          }
         >
           {tokens.map(({ content, color }, position) => (
             // oxlint-disable-next-line react/no-array-index-key -- Tokens have no identity beyond their position.
@@ -88,7 +95,10 @@ function CodeView({ text, path, line, origin }: CodeViewProps) {
   );
 }
 
-function FileBody({ file, tab }: { file: FileContent; tab: TabOf<"file"> }) {
+type FileView = "rendered" | "source";
+type FileBodyProps = { file: FileContent; tab: TabOf<"file">; view: FileView };
+
+function FileBody({ file, tab, view }: FileBodyProps) {
   const { sessionId } = tab;
   const { path, name, size, kind, content = "" } = file;
   const writableId = useDaemonState((state) => writableSessionId(state.sessions, sessionId));
@@ -96,7 +106,7 @@ function FileBody({ file, tab }: { file: FileContent; tab: TabOf<"file"> }) {
     () => ({ sessionId: writableId, kind: "file", title: name, sourceId: path }),
     [writableId, name, path],
   );
-  switch (kind) {
+  switch (kind === "markdown" && view === "source" ? "code" : kind) {
     case "markdown":
       return (
         <article className="reading-column" aria-label={name}>
@@ -110,7 +120,7 @@ function FileBody({ file, tab }: { file: FileContent; tab: TabOf<"file"> }) {
         </article>
       );
     case "code":
-      return <CodeView text={content} path={path} line={tab.line} origin={origin} />;
+      return <CodeView text={content} path={path} range={tab} origin={origin} />;
     case "image":
       return <img className="file-image" src={fileUrl(sessionId, path)} alt={name} />;
     case "directory":
@@ -140,22 +150,51 @@ function FileBody({ file, tab }: { file: FileContent; tab: TabOf<"file"> }) {
   }
 }
 
-type FileFootProps = { sessionId: string; path: string; file: FileContent | null };
+const views = [
+  { view: "rendered", label: "Rendered" },
+  { view: "source", label: "Source" },
+] as const;
 
-function FileFoot({ sessionId, path, file }: FileFootProps) {
+type FileFootProps = {
+  sessionId: string;
+  path: string;
+  file: FileContent | null;
+  settled: boolean;
+  view: FileView;
+  onView: (view: FileView) => void;
+};
+
+function FileFoot({ sessionId, path, file, settled, view, onView }: FileFootProps) {
   const daemon = useDaemon();
   const host = useDaemonState((state) => state.sessions[sessionId]?.host ?? "");
   const place = host === "" ? path : `${host}:${path}`;
   const readable = file !== null && file.kind !== "directory";
   return (
     <footer className="file-foot">
+      {readable && <span className="file-size">{formatSize(file.size)}</span>}
       <span className="file-place truncate" title={place}>
-        {readable ? `${formatSize(file.size)} · ${place}` : place}
+        {place}
       </span>
+      {file?.kind === "markdown" && (
+        <div className="file-views" role="group" aria-label="View">
+          {views.map((option) => (
+            <button
+              key={option.view}
+              type="button"
+              className="file-view"
+              aria-pressed={option.view === view}
+              onClick={() => onView(option.view)}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+      )}
       <button
         type="button"
         className="icon-button"
         aria-label="Copy path"
+        disabled={!settled}
         onClick={() =>
           hostBridge()
             .copyText(path)
@@ -164,7 +203,12 @@ function FileFoot({ sessionId, path, file }: FileFootProps) {
       >
         <Copy size={14} aria-hidden />
       </button>
-      {readable && (
+      {!settled && (
+        <button type="button" className="icon-button" aria-label="Download" disabled>
+          <Download size={14} aria-hidden />
+        </button>
+      )}
+      {readable && file.kind !== "binary" && (
         <a
           className="icon-button"
           href={fileUrl(sessionId, path, true)}
@@ -179,20 +223,36 @@ function FileFoot({ sessionId, path, file }: FileFootProps) {
 }
 
 export function FilePane({ tab }: PaneProps<TabOf<"file">>) {
-  const { sessionId, path } = tab;
+  const { sessionId, path, line } = tab;
+  const controller = useWorkbenchController();
   const { data: file, error } = useQueryStatus("file.read", { sessionId, path }, { report: false });
   const settled = file !== null || error !== null;
+  const [preferred, setPreferred] = useState<FileView>("rendered");
+  const view = line === undefined ? preferred : "source";
+  const show = (next: FileView) => {
+    setPreferred(next);
+    if (next === "rendered" && line !== undefined) {
+      controller.edit((workbench) => updateTab(workbench, { kind: "file", sessionId, path }));
+    }
+  };
   return (
     <div className="file-pane" aria-busy={!settled}>
       <ScrollPane axes="both" className="file-scroll" viewportClassName="file-viewport">
-        {file && <FileBody file={file} tab={tab} />}
+        {file && <FileBody file={file} tab={tab} view={view} />}
         {error !== null && file === null && (
           <p className="file-message" role="alert">
             {error}
           </p>
         )}
       </ScrollPane>
-      {settled && <FileFoot sessionId={sessionId} path={file?.path ?? path} file={file} />}
+      <FileFoot
+        sessionId={sessionId}
+        path={file?.path ?? path}
+        file={file}
+        settled={settled}
+        view={view}
+        onView={show}
+      />
     </div>
   );
 }
