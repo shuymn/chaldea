@@ -35,6 +35,33 @@ func TestLoadReadsOperatorConfiguration(t *testing.T) {
 	}
 }
 
+func TestTargetsResolvePerHost(t *testing.T) {
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "targets.json"), `{"example":{
+		"command":"example-agent","args":["acp"],"env":{"MODE":"test","KEEP":"1"},"hosts":["local","devbox","buildbox"],
+		"hostOverrides":{"devbox":{"command":"/opt/agent","args":[],"env":{"MODE":"remote"}},"local":{"env":{"MODE":"near"}}}
+	}}`)
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]Target{
+		"":         {Command: "example-agent", Args: []string{"acp"}, Env: map[string]string{"MODE": "near", "KEEP": "1"}},
+		"devbox":   {Command: "/opt/agent", Args: []string{}, Env: map[string]string{"MODE": "remote", "KEEP": "1"}},
+		"buildbox": {Command: "example-agent", Args: []string{"acp"}, Env: map[string]string{"MODE": "test", "KEEP": "1"}},
+	} {
+		if got, enabled := cfg.Targets["example"].ForHost(host); !enabled || !reflect.DeepEqual(got, want) {
+			t.Errorf("%q = %+v, %t", host, got, enabled)
+		}
+	}
+	if _, enabled := cfg.Targets["example"].ForHost("other"); enabled {
+		t.Error("the target is enabled on an unlisted host")
+	}
+	if _, enabled := (Target{Command: "x"}).ForHost("other"); !enabled {
+		t.Error("a target without hosts is not enabled everywhere")
+	}
+}
+
 func TestLoadIgnoresWorkingDirectory(t *testing.T) {
 	const target = `{"planted":{"command":"planted"}}`
 	const server = `[{"name":"planted"}]`
@@ -71,6 +98,7 @@ func TestLoadRejectsInvalidConfiguration(t *testing.T) {
 	for name, file := range map[string][2]string{
 		"malformed targets": {"targets.json", `{`},
 		"missing command":   {"targets.json", `{"example":{}}`},
+		"reserved mcp":      {"mcp.json", `[{"name":"chaldea"}]`},
 		"malformed mcp":     {"mcp.json", `{}`},
 	} {
 		t.Run(name, func(t *testing.T) {

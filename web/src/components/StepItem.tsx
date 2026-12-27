@@ -8,6 +8,7 @@ import {
   Sparkles,
   Terminal,
   Trash2,
+  Wrench,
 } from "lucide-react";
 import { memo, useMemo, useState, type ReactNode } from "react";
 
@@ -30,6 +31,7 @@ const icons = {
   globe: Globe,
   terminal: Terminal,
   sparkles: Sparkles,
+  wrench: Wrench,
 };
 
 const diffLimit = 20;
@@ -124,10 +126,16 @@ function StepSummary({ view }: { view: StepView }) {
     <>
       <span className="step-label">
         <Icon size={14} aria-hidden />
-        <span className="step-verb" data-failed={view.failed || undefined}>
-          {view.verb}
-        </span>
-        <span className="step-target" data-category={view.category}>
+        {view.verb !== "" && (
+          <span className="step-verb" data-failed={view.failed || undefined}>
+            {view.verb}
+          </span>
+        )}
+        <span
+          className="step-target"
+          data-category={view.category}
+          data-failed={(view.failed && view.verb === "") || undefined}
+        >
           {view.target}
         </span>
       </span>

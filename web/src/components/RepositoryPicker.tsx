@@ -68,6 +68,8 @@ function PickerPopup(props: { label: string; nameOf: NameOf; added?: Selection }
           <div className="picker-search">
             <Search size={14} aria-hidden />
             <Combobox.Input
+              autoComplete="off"
+              data-1p-ignore
               ref={input}
               className="picker-input"
               placeholder="Search repositories"

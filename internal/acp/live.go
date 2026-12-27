@@ -60,6 +60,31 @@ func (s *liveSegment) chunkKind() store.Kind {
 	return store.AgentMessageChunk
 }
 
+func (s *liveSegment) endsInsideCode() bool {
+	if s == nil || s.kind != store.AgentMessage || s.messageID != "" {
+		return false
+	}
+	fence := ""
+	for line := range strings.Lines(s.text.String()) {
+		content := strings.TrimLeft(line, " ")
+		if len(line)-len(content) > 3 || content == "" {
+			continue
+		}
+		run := content[:len(content)-len(strings.TrimLeft(content, content[:1]))]
+		rest := strings.TrimSpace(content[len(run):])
+		switch {
+		case len(run) < 3 || run[0] != '`' && run[0] != '~':
+		case fence == "":
+			if run[0] == '~' || !strings.Contains(rest, "`") {
+				fence = run
+			}
+		case run[0] == fence[0] && len(run) >= len(fence) && rest == "":
+			fence = ""
+		}
+	}
+	return fence != ""
+}
+
 type liveTerminal struct {
 	liveText
 	unsaved bool

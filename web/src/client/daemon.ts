@@ -1,4 +1,12 @@
-import type { DaemonEvent, LiveFrame, QueryResults, ServerFrame, Session } from "../state/protocol";
+import { sessionDraftKey } from "../state/message";
+import type {
+  DaemonEvent,
+  LiveFrame,
+  QueryResults,
+  ServerFrame,
+  Session,
+  Terminal,
+} from "../state/protocol";
 import {
   abandonTranscript,
   applyBootstrap,
@@ -8,7 +16,9 @@ import {
   applyTranscript,
   awaitTranscript,
   initialState,
-  withTarget,
+  applyTarget,
+  targetKey,
+  withProbeError,
   withValue,
   type State,
   type Unsaved,
@@ -20,6 +30,19 @@ const frameInterval = 16;
 const shortestRetry = 250;
 const longestRetry = 5000;
 const keepaliveLimit = 60_000;
+const commandPath = "./api/commands";
+const queryPath = "./api/queries";
+const hostQueries: ReadonlySet<keyof QueryResults> = new Set([
+  "target.probe",
+  "discovery.repos",
+  "discovery.worktrees",
+  "file.read",
+] as const);
+const hostQuerySlots = 3;
+export const noticeDuration = 8000;
+
+export const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : "The request failed";
 
 type Waiter<T> = { resolve: (value: T) => void; reject: (reason: Error) => void };
 
@@ -33,19 +56,52 @@ export function socketUrl(since: number, page: string): string {
   return url.href;
 }
 
-async function post(type: string, payload: unknown, requestId: string): Promise<void> {
-  const body = JSON.stringify({ requestId, type, payload });
-  const response = await fetch("./api/commands", {
+async function post(path: string, message: object): Promise<unknown> {
+  const body = JSON.stringify(message);
+  const response = await fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body,
-    keepalive: body.length * 3 < keepaliveLimit,
+    keepalive: path === commandPath && body.length * 3 < keepaliveLimit,
   });
-  if (!response.ok) {
-    const failure: unknown = await response.json().catch(() => null);
-    const detail =
-      typeof failure === "object" && failure !== null && "error" in failure ? failure.error : null;
-    throw new Error(typeof detail === "string" ? detail : `Request failed (${response.status})`);
+  const answer: unknown = await response.json().catch(() => null);
+  if (response.ok) {
+    return answer;
+  }
+  const detail =
+    typeof answer === "object" && answer !== null && "error" in answer ? answer.error : null;
+  throw new Error(typeof detail === "string" ? detail : `Request failed (${response.status})`);
+}
+
+const send = (type: string, payload: unknown, requestId: string): Promise<unknown> =>
+  post(commandPath, { requestId, type, payload });
+
+class Slots {
+  #free: number;
+  readonly #waiting: (() => void)[] = [];
+
+  constructor(size: number) {
+    this.#free = size;
+  }
+
+  async use<T>(run: () => Promise<T>): Promise<T> {
+    if (this.#free > 0) {
+      this.#free--;
+    } else {
+      await new Promise<void>((resolve) => {
+        this.#waiting.push(resolve);
+      });
+    }
+    try {
+      return await run();
+    } finally {
+      const next = this.#waiting.shift();
+      if (next) {
+        next();
+      } else {
+        this.#free++;
+      }
+    }
   }
 }
 
@@ -54,18 +110,20 @@ export class DaemonClient {
   readonly #listeners = new Set<() => void>();
   #incoming: (DaemonEvent | LiveFrame)[] = [];
   #flushTimer: ReturnType<typeof setTimeout> | undefined;
+  #noticeTimer: ReturnType<typeof setTimeout> | undefined;
   #retryDelay = shortestRetry;
-  readonly #queries = new Map<string, Waiter<unknown>>();
+  readonly #hostQueries = new Slots(hostQuerySlots);
+  readonly #inFlight = new Map<string, Promise<unknown>>();
   readonly #loading = new Map<string, Promise<void>>();
   readonly #creations = new Map<string, Waiter<Session>>();
-  readonly #drafts = new WriteBehind(
-    (key, payload) => post("draft.save", { key, payload }, crypto.randomUUID()),
-    300,
-  );
-  readonly #preferences = new WriteBehind(
-    (key, value) => post("preferences.save", { key, value }, crypto.randomUUID()),
-    0,
-  );
+  readonly #terminals = new Map<string, Waiter<Terminal>>();
+  readonly #drafts = new WriteBehind(async (key, payload) => {
+    await send("draft.save", { key, payload }, crypto.randomUUID());
+    this.#flush();
+  }, 300);
+  readonly #preferences = new WriteBehind(async (key, value) => {
+    await send("preferences.save", { key, value }, crypto.randomUUID());
+  }, 0);
   readonly #unsaved: Unsaved = { drafts: this.#drafts, preferences: this.#preferences };
 
   readonly getState = (): State => this.#state;
@@ -84,7 +142,7 @@ export class DaemonClient {
   }
 
   async command(type: string, payload: unknown): Promise<void> {
-    await post(type, payload, crypto.randomUUID());
+    await send(type, payload, crypto.randomUUID());
   }
 
   async attempt(type: string, payload: unknown): Promise<boolean> {
@@ -98,9 +156,11 @@ export class DaemonClient {
   }
 
   report(error: unknown): void {
+    clearTimeout(this.#noticeTimer);
+    this.#noticeTimer = undefined;
     this.#update({
       ...this.#state,
-      notice: error instanceof Error ? error.message : "The request failed",
+      notice: messageOf(error),
     });
   }
 
@@ -109,11 +169,29 @@ export class DaemonClient {
   }
 
   query<K extends keyof QueryResults>(type: K, payload: unknown): Promise<QueryResults[K]> {
-    return this.#request(this.#queries as Map<string, Waiter<QueryResults[K]>>, type, payload);
+    const key = JSON.stringify([type, payload]);
+    const existing = this.#inFlight.get(key) as Promise<QueryResults[K]> | undefined;
+    if (existing) {
+      return existing;
+    }
+    const ask = async () => {
+      const answer = (await post(queryPath, { type, payload })) as { data: QueryResults[K] };
+      this.#flush();
+      return answer.data;
+    };
+    const promise = (hostQueries.has(type) ? this.#hostQueries.use(ask) : ask()).finally(() =>
+      this.#inFlight.delete(key),
+    );
+    this.#inFlight.set(key, promise);
+    return promise;
   }
 
   createSession(payload: unknown): Promise<Session> {
     return this.#request(this.#creations, "session.create", payload);
+  }
+
+  createTerminal(sessionId: string): Promise<Terminal> {
+    return this.#request(this.#terminals, "terminal.create", { sessionId });
   }
 
   ensureTranscript(sessionId: string): Promise<void> {
@@ -159,25 +237,41 @@ export class DaemonClient {
     return loading;
   }
 
-  async probe(target: string): Promise<void> {
-    if (this.#state.probing.includes(target)) {
+  async probe(host: string, target: string): Promise<void> {
+    const key = targetKey(host, target);
+    if (this.#state.probing.includes(key)) {
       return;
     }
-    this.#update({ ...this.#state, probing: [...this.#state.probing, target] });
+    const retried = withProbeError(this.#state, host, target, null);
+    this.#update({ ...retried, probing: [...retried.probing, key] });
     try {
-      const info = await this.query("target.probe", { host: "", target });
-      this.#update({ ...this.#state, targets: withTarget(this.#state.targets, info) });
+      const info = await this.query("target.probe", { host, target });
+      this.#update(applyTarget(this.#state, info));
     } catch (error) {
+      this.#update(withProbeError(this.#state, host, target, messageOf(error)));
       this.report(error);
     } finally {
-      const probing = this.#state.probing.filter((id) => id !== target);
+      const probing = this.#state.probing.filter((probed) => probed !== key);
       this.#update({ ...this.#state, probing });
     }
+  }
+
+  recordTerminalActivity(terminalId: string): void {
+    const { terminalActivity } = this.#state;
+    const count = (terminalActivity[terminalId] ?? 0) + 1;
+    this.#update({
+      ...this.#state,
+      terminalActivity: { ...terminalActivity, [terminalId]: count },
+    });
   }
 
   saveDraft(key: string, payload: unknown): void {
     this.#drafts.set(key, payload);
     this.#update({ ...this.#state, drafts: withValue(this.#state.drafts, key, payload) });
+  }
+
+  settleDraft(key: string): Promise<void> {
+    return this.#drafts.settle(key);
   }
 
   savePreference(key: string, value: unknown): void {
@@ -189,7 +283,7 @@ export class DaemonClient {
     const requestId = crypto.randomUUID();
     const { promise, resolve, reject } = Promise.withResolvers<T>();
     waiters.set(requestId, { resolve, reject });
-    post(type, payload, requestId).catch((error: unknown) => {
+    send(type, payload, requestId).catch((error: unknown) => {
       waiters.delete(requestId);
       reject(error instanceof Error ? error : new Error("The request failed"));
     });
@@ -197,6 +291,13 @@ export class DaemonClient {
   }
 
   #update(state: State): void {
+    if (state.notice === null) {
+      clearTimeout(this.#noticeTimer);
+      this.#noticeTimer = undefined;
+    } else if (state.notice !== this.#state.notice || this.#noticeTimer === undefined) {
+      clearTimeout(this.#noticeTimer);
+      this.#noticeTimer = setTimeout(() => this.dismissNotice(), noticeDuration);
+    }
     if (state === this.#state) {
       return;
     }
@@ -214,10 +315,6 @@ export class DaemonClient {
     socket.addEventListener("close", () => {
       this.#flush();
       this.#update({ ...this.#state, connection: "lost" });
-      for (const { reject } of this.#queries.values()) {
-        reject(new Error("The connection was lost"));
-      }
-      this.#queries.clear();
       setTimeout(() => this.#connect(), this.#retryDelay);
       this.#retryDelay = Math.min(this.#retryDelay * 2, longestRetry);
     });
@@ -240,16 +337,6 @@ export class DaemonClient {
       case "live":
         this.#enqueue([frame]);
         return;
-      case "query.result": {
-        this.#flush();
-        const waiter = this.#queries.get(frame.requestId);
-        this.#queries.delete(frame.requestId);
-        if (frame.error) {
-          waiter?.reject(new Error(frame.error));
-        } else {
-          waiter?.resolve(frame.data);
-        }
-      }
     }
   }
 
@@ -265,8 +352,15 @@ export class DaemonClient {
     this.#incoming = [];
     let state = this.#state;
     for (const update of updates) {
+      const { drafts } = state;
       state =
         "type" in update ? applyLive(state, update) : applyEvent(state, update, this.#unsaved);
+      if (update.kind === "session/queue.updated" && state.drafts !== drafts) {
+        const key = sessionDraftKey(update.sessionId);
+        if (this.#drafts.has(key)) {
+          this.#drafts.set(key, state.drafts[key]);
+        }
+      }
     }
     this.#update(state);
     for (const update of updates) {
@@ -274,6 +368,10 @@ export class DaemonClient {
         const { requestId, session } = update.payload;
         this.#creations.get(requestId)?.resolve(session);
         this.#creations.delete(requestId);
+      } else if (update.kind === "terminal/created") {
+        const { requestId, terminal } = update.payload;
+        this.#terminals.get(requestId)?.resolve(terminal);
+        this.#terminals.delete(requestId);
       }
     }
   }

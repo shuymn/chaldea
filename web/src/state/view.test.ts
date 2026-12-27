@@ -4,15 +4,27 @@ import { parseRoute, sessionHash, sessionLink } from "../client/route";
 import { socketUrl } from "../client/daemon";
 import {
   agentColumns,
+  modelName,
   appliesSelections,
   choiceName,
   noSelections,
   offeredSelections,
   select,
 } from "./agent-config";
-import { foldSummary, formatDuration, formatElapsed } from "./format";
+import { foldSummary, formatDuration, formatElapsed, formatSize } from "./format";
 import type { Session } from "./protocol";
 import { defaultFilter, sectionSessions } from "./sessions";
+
+test.each([
+  [0, "0 B"],
+  [1023, "1023 B"],
+  [2055, "2.0 KB"],
+  [1 << 20, "1.0 MB"],
+  [300 * 1024, "300 KB"],
+  [3 * 1024 ** 5, "3072 TB"],
+])("%d bytes read %s", (bytes, text) => {
+  expect(formatSize(bytes)).toBe(text);
+});
 
 describe("fold summary", () => {
   test.each([
@@ -94,6 +106,12 @@ describe("agent columns", () => {
     expect(choiceName(columns.model)).toBe("Small");
     expect(choiceName(columns.effort)).toBe("Medium");
     expect(choiceName(columns.permission)).toBe("ask");
+  });
+
+  test("names a model by its offered choice", () => {
+    expect(modelName(projection, "small")).toBe("Small");
+    expect(modelName(projection, "retired")).toBe("retired");
+    expect(modelName(undefined, "small")).toBe("small");
   });
 
   test("selections override the agent's current values", () => {
@@ -179,6 +197,11 @@ test("held sidebar rows stay in their shelf until interaction ends", () => {
     config: { configOptions: [], modes: null, selections: null, selectedModeId: "", usage: null },
     createdAt: "2026-01-01T00:00:00Z",
     updatedAt: "2026-01-01T00:00:00Z",
+    pendingHandoffFrom: "",
+    pendingHandoffSession: "",
+    readOnly: false,
+    canCancel: false,
+    description: "",
   };
   const held = sectionSessions([base], defaultFilter, null, { id: "S1", section: "working" });
   expect(held.working.map(({ id }) => id)).toEqual(["S1"]);

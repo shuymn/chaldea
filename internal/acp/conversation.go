@@ -1,45 +1,59 @@
 package acp
 
 import (
+	"cmp"
 	"context"
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/shuymn/chaldea/internal/store"
 )
 
+var (
+	errSuperseded = errors.New("agent session was replaced")
+	errAborted    = errors.New("agent start was stopped")
+)
+
+type boot struct {
+	ctx   context.Context
+	abort context.CancelCauseFunc
+	done  chan struct{}
+	link  *link
+	err   error
+}
+
 type turn struct {
 	id        string
-	text      string
+	prompt    store.Prompt
+	handoff   *handoff
+	answers   *request
 	startedAt time.Time
 	ctx       context.Context
 	stop      context.CancelFunc
 	sent      chan struct{}
 	done      chan struct{}
 	link      *link
+	delivered bool
 	cancelled bool
 	tools     toolLog
-}
 
-type permission struct {
-	conn    *conn
-	rpcID   json.RawMessage
-	turnID  string
-	options map[string]bool
-}
+	steered    int
+	superseded bool
 
-type outcome struct {
-	Outcome  string `json:"outcome"`
-	OptionID string `json:"optionId,omitempty"`
+	active     bool
+	answered   bool
+	inflight   int
+	steers     []*steer
+	stopReason string
+	err        error
+	failed     bool
 }
-
-var cancelledOutcome = outcome{Outcome: "cancelled"}
 
 type conversation struct {
 	manager  *Manager
@@ -48,10 +62,15 @@ type conversation struct {
 
 	mu          sync.Mutex
 	link        *link
+	boot        *boot
 	choosing    int
 	turn        *turn
-	permissions map[string]permission
+	undelivered store.Prompt
+	requests    map[string]request
 	live        liveBuffer
+
+	owner    *link
+	messages map[string]bool
 }
 
 func (c *conversation) record(change func(*editor) error) error {
@@ -66,55 +85,18 @@ func (c *conversation) apply(ctx context.Context, requestID string, change func(
 	})
 }
 
-func (c *conversation) prompt(ctx context.Context, requestID, text string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.flushDetached(); err != nil {
-		return err
-	}
-	t := &turn{id: rand.Text(), text: text, startedAt: time.Now(), sent: make(chan struct{}), done: make(chan struct{})}
-	applied, err := c.apply(ctx, requestID, func(e *editor) error {
-		if c.turn != nil {
-			return ErrBusy
-		}
-		e.session.Status = store.StatusWorking
-		e.touch()
-		if e.session.Title == "" && !e.session.TitleLocked {
-			e.session.Title = firstLine(text)
-			e.announce(nil)
-		}
-		if err := e.append(store.TurnStarted, t.id, "", map[string]any{"requestId": requestID}); err != nil {
-			return err
-		}
-		return e.append(store.UserMessage, t.id, text, map[string]string{"text": text})
-	})
-	if err != nil || !applied {
-		return err
-	}
-	t.ctx, t.stop = context.WithCancel(c.manager.ctx)
-	c.turn = t
-	c.manager.spawn(func() { c.run(t) })
-	return nil
-}
-
 func (c *conversation) run(t *turn) {
-	err := c.exchange(t)
-	if err == nil {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if t.cancelled {
-		err = c.complete(t, "cancelled")
-	} else {
-		err = c.finish(t, store.TurnFailed, map[string]any{"error": err.Error()})
-	}
-	if err != nil {
-		slog.Error("turn result could not be recorded", "session", c.id, "error", err)
+	if err := c.exchange(t); err != nil {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.end(t, err)
 	}
 }
 
 func (c *conversation) exchange(t *turn) error {
+	if t.answers != nil {
+		t.answers.answer(cancelledOutcome)
+	}
 	l, err := c.connect(t.ctx)
 	if err != nil {
 		return err
@@ -124,29 +106,56 @@ func (c *conversation) exchange(t *turn) error {
 		c.mu.Unlock()
 		return context.Canceled
 	}
-	t.link = l
-	c.mu.Unlock()
-
-	params := map[string]any{
-		"sessionId": l.acpSessionID,
-		"prompt":    []map[string]string{{"type": "text", "text": t.text}},
-	}
-	pending, err := l.agent.send("session/prompt", params, func(raw json.RawMessage) error {
-		var result struct {
-			StopReason string `json:"stopReason"`
-		}
-		if err := json.Unmarshal(raw, &result); err != nil {
-			return err
-		}
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return c.complete(t, result.StopReason)
-	})
-	close(t.sent)
-	if err != nil {
+	if err := c.briefPending(t); err != nil {
+		c.mu.Unlock()
 		return err
 	}
-	return pending.wait(c.manager.ctx)
+	carried := c.undelivered
+	t.link, t.delivered, t.inflight, c.undelivered = l, true, 1, store.Prompt{}
+	c.mu.Unlock()
+
+	var reply *reply
+	l.agent.dispatching(func() { reply, err = l.prompt(t.agentText(carried.Then(t.prompt))) })
+	if err != nil {
+		c.mu.Lock()
+		t.delivered = false
+		if t.superseded || !t.cancelled {
+			c.undelivered = carried
+		}
+		c.mu.Unlock()
+	}
+	close(t.sent)
+	if err == nil {
+		err = reply.wait(c.manager.ctx)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err == nil {
+		t.stopReason = reply.stopReason
+	}
+	t.err = cmp.Or(t.err, err)
+	c.settle(t)
+	return nil
+}
+
+func (c *conversation) settle(t *turn) {
+	if t.inflight--; t.inflight == 0 {
+		c.end(t, t.err)
+	}
+}
+
+func (c *conversation) end(t *turn, err error) {
+	switch {
+	case err == nil:
+		err = c.complete(t, t.stopReason)
+	case t.cancelled:
+		err = c.complete(t, "cancelled")
+	default:
+		err = c.finish(t, store.TurnFailed, map[string]any{"error": err.Error()})
+	}
+	if err != nil {
+		slog.Error("turn result could not be recorded", "session", c.id, "error", err)
+	}
 }
 
 func (c *conversation) complete(t *turn, stopReason string) error {
@@ -158,53 +167,147 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 		return nil
 	}
 	c.turn = nil
+	t.failed = kind == store.TurnFailed
 	t.stop()
 	close(t.done)
 	payload["durationMs"] = time.Since(t.startedAt).Milliseconds()
 	payload["tools"] = t.tools.counts()
 	payload["lastToolTitle"] = t.tools.lastTitle
-	open := c.takePermissions()
+	open := maps.Clone(c.requests)
+	if kind == store.TurnCompleted && !t.cancelled {
+		maps.DeleteFunc(open, func(_ string, r request) bool { return r.async && c.attached(r.link) })
+	}
+	c.withdraw(open)
 	streamed := c.live.all(c.id, t.id)
 	c.live = liveBuffer{}
-	inactive := false
+	remaining := c.status()
+	status := remaining
+	if t.failed {
+		status = store.StatusFailed
+	}
+	if !t.delivered && (t.superseded || len(c.undelivered.Parts) > 0) {
+		c.undelivered = c.undelivered.Then(t.prompt)
+	}
+	var next continuation
 	err := c.record(func(e *editor) error {
 		if err := appendAll(e.tx, streamed); err != nil {
 			return err
 		}
-		inactive = e.session.Lifecycle != store.LifecycleActive
-		if err := e.cancelPermissions(open); err != nil {
+		if err := e.land(t.id, t.delivering()); err != nil {
 			return err
 		}
-		return e.finish(t.id, kind, payload)
+		if err := e.requeue(t, items(t.withheld())...); err != nil {
+			return err
+		}
+		if t.compactedSilently(kind) {
+			if err := e.append(store.CompactionUpdated, t.id, "", map[string]string{
+				"sessionUpdate": "compaction_update", "compactionId": "turn-" + t.id, "status": "completed",
+			}); err != nil {
+				return err
+			}
+		}
+		e.session.Status = remaining
+		if err := e.cancelRequests(open); err != nil {
+			return err
+		}
+		if t.handoff != nil && !t.delivered {
+			t.handoff.restore(e)
+		}
+		if err := e.finish(t.id, kind, status, payload); err != nil || kind != store.TurnCompleted || e.session.Lifecycle == store.LifecycleArchived {
+			return err
+		}
+		var err error
+		next, err = c.drain(e)
+		return err
 	})
-	if inactive {
-		c.manager.spawn(c.release)
+	if err != nil {
+		return err
 	}
-	return err
+	t.steers = nil
+	c.proceed(next)
+	c.vacate()
+	return nil
 }
 
-func (c *conversation) cancel(ctx context.Context, requestID string, change func(*editor)) (bool, error) {
+func (t *turn) compactedSilently(kind store.Kind) bool {
+	return kind == store.TurnCompleted && !t.cancelled && t.stopReason == endTurn && !t.answered && compacts(t.prompt)
+}
+
+func (c *conversation) vacate() {
+	if c.turn != nil || len(c.requests) > 0 {
+		return
+	}
+	session, err := c.manager.Store.Session(context.Background(), c.id)
+	if err != nil {
+		slog.Error("the session could not be read", "session", c.id, "error", err)
+		return
+	}
+	if session.Lifecycle != store.LifecycleActive {
+		c.manager.spawn(c.release)
+	}
+}
+
+func (c *conversation) cancel(ctx context.Context, requestID string, change func(*editor) error) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if err := c.landSteers(); err != nil {
+		return false, err
+	}
+	var native store.Session
 	applied, err := c.apply(ctx, requestID, func(e *editor) error {
-		change(e)
-		if len(c.permissions) == 0 {
-			return nil
+		if t := c.turn; t != nil {
+			if err := e.requeue(t, items(t.withheld())...); err != nil {
+				return err
+			}
 		}
-		e.session.Status = c.runningStatus()
-		return e.cancelPermissions(c.permissions)
+		if err := change(e); err != nil {
+			return err
+		}
+		if e.session.ReadOnly {
+			native = e.session
+		}
+		return c.dismissRequests(e)
 	})
 	if err != nil || !applied {
 		return false, err
 	}
-	c.takePermissions()
+	if native.ID != "" {
+		c.stopNative(native)
+		return true, nil
+	}
+	c.undelivered = store.Prompt{}
+	if t := c.turn; t != nil {
+		t.steers = nil
+		t.steered, t.superseded = 0, false
+		if !t.delivered {
+			c.abort(errAborted)
+		}
+	}
+	c.halt()
+	return true, nil
+}
+
+func (c *conversation) dismissRequests(e *editor) error {
+	if len(c.requests) == 0 {
+		return nil
+	}
+	e.session.Status = c.status(slices.Collect(maps.Keys(c.requests))...)
+	return e.cancelRequests(c.requests)
+}
+
+func (c *conversation) halt() {
+	c.takeRequests()
 	if t := c.turn; t != nil && !t.cancelled {
 		t.cancelled = true
 		t.stop()
+		if t.link != nil {
+			t.link.abortTools()
+			t.link.dismissChildren()
+		}
 		c.manager.spawn(func() { c.deliverCancel(t) })
 		c.manager.spawn(func() { c.enforceCancel(t) })
 	}
-	return true, nil
+	c.manager.spawn(func() { c.manager.cancelSubagents(c.id) })
 }
 
 func (c *conversation) deliverCancel(t *turn) {
@@ -213,9 +316,17 @@ func (c *conversation) deliverCancel(t *turn) {
 	case <-t.done:
 		return
 	}
-	if err := t.link.agent.notify("session/cancel", map[string]string{"sessionId": t.link.acpSessionID}); err != nil {
-		slog.Warn("cancel could not be delivered", "session", c.id, "error", err)
-	}
+	t.link.agent.dispatching(func() {
+		c.mu.Lock()
+		running := c.turn == t
+		c.mu.Unlock()
+		if !running {
+			return
+		}
+		if err := t.link.cancelSession(t.link.acpSessionID); err != nil {
+			slog.Warn("cancel could not be delivered", "session", c.id, "error", err)
+		}
+	})
 }
 
 func (c *conversation) enforceCancel(t *turn) {
@@ -233,78 +344,17 @@ func (c *conversation) enforceCancel(t *turn) {
 	}
 	c.mu.Unlock()
 	if l != nil {
-		l.agent.stop()
+		l.stop()
 	}
-}
-
-func (c *conversation) runningStatus() store.Status {
-	if c.turn == nil {
-		return store.StatusIdle
-	}
-	return store.StatusWorking
-}
-
-func (c *conversation) takePermissions() map[string]permission {
-	open := maps.Clone(c.permissions)
-	clear(c.permissions)
-	for _, p := range open {
-		c.reply(p, cancelledOutcome)
-	}
-	return open
-}
-
-func (c *conversation) reply(p permission, result outcome) {
-	c.manager.spawn(func() {
-		if err := p.conn.respond(p.rpcID, map[string]outcome{"outcome": result}); err != nil {
-			slog.Warn("permission response could not be delivered", "session", c.id, "error", err)
-		}
-	})
-}
-
-func (e *editor) cancelPermissions(open map[string]permission) error {
-	for id, p := range open {
-		if err := e.resolvePermission(id, p.turnID, cancelledOutcome); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (e *editor) resolvePermission(id, turnID string, result outcome) error {
-	return e.append(store.PermissionResolved, turnID, "", map[string]any{"permissionId": id, "outcome": result})
-}
-
-func (c *conversation) respond(ctx context.Context, requestID, permissionID, optionID string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	selected := outcome{Outcome: "selected", OptionID: optionID}
-	p, open := c.permissions[permissionID]
-	applied, err := c.apply(ctx, requestID, func(e *editor) error {
-		if !open {
-			return fmt.Errorf("%w: permission request is not open", ErrInvalid)
-		}
-		if !p.options[optionID] {
-			return fmt.Errorf("%w: unknown permission option %q", ErrInvalid, optionID)
-		}
-		if len(c.permissions) == 1 {
-			e.session.Status = c.runningStatus()
-		}
-		return e.append(store.PermissionResolved, p.turnID, "", map[string]any{
-			"permissionId": permissionID, "outcome": selected, "status": e.session.Status,
-		})
-	})
-	if err != nil || !applied {
-		return err
-	}
-	delete(c.permissions, permissionID)
-	c.reply(p, selected)
-	return nil
 }
 
 func (c *conversation) choose(ctx context.Context, requestID string, change func(*SessionConfig) error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	applied, err := c.apply(ctx, requestID, func(e *editor) error {
+		if err := e.writable(); err != nil {
+			return err
+		}
 		if err := change(&e.config); err != nil {
 			return err
 		}
@@ -350,16 +400,16 @@ func (c *conversation) projectSelections(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	p, ok := c.manager.probes[session.Target]
-	if !ok {
-		return nil
+	p, err := c.manager.probe(targetKey{session.Host, session.Target})
+	if err != nil {
+		return err
 	}
 	projected, err := p.project(ctx, cfg.Selections)
 	if err != nil {
 		return err
 	}
 	return c.record(func(e *editor) error {
-		if !maps.EqualFunc(e.config.Selections, cfg.Selections, func(a, b json.RawMessage) bool { return scalar(a) == scalar(b) }) {
+		if e.session.Target != session.Target || !maps.EqualFunc(e.config.Selections, cfg.Selections, func(a, b json.RawMessage) bool { return scalar(a) == scalar(b) }) {
 			return nil
 		}
 		e.config.project(projected)
@@ -372,15 +422,38 @@ func (c *conversation) applySelections(ctx context.Context, l *link) error {
 	for {
 		rejected, err := l.synchronize(ctx)
 		if rejected == nil {
-			return err
+			return errors.Join(err, c.pruneSelections(l))
 		}
-		if err := c.record(func(e *editor) error {
-			e.config.discard(*rejected)
-			return e.configUpdated(err)
-		}); err != nil {
+		if err := c.discard(l, *rejected, err); err != nil {
 			return err
 		}
 	}
+}
+
+func (c *conversation) pruneSelections(l *link) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.link != l {
+		return errSuperseded
+	}
+	return c.record(func(e *editor) error {
+		if !e.config.pruneUnoffered() {
+			return nil
+		}
+		return e.configUpdated(nil)
+	})
+}
+
+func (c *conversation) discard(l *link, rejected selection, reason error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.link != l {
+		return errSuperseded
+	}
+	return c.record(func(e *editor) error {
+		e.config.discard(rejected)
+		return e.configUpdated(reason)
+	})
 }
 
 func (c *conversation) chosen() {
@@ -409,15 +482,9 @@ func (c *conversation) connected() *link {
 	return c.link
 }
 
-func (c *conversation) attach(l *link) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.link = l
-}
-
 func (c *conversation) warm() {
 	_, err := c.connect(c.manager.ctx)
-	if err == nil || c.manager.ctx.Err() != nil {
+	if err == nil || errors.Is(err, errAborted) || c.manager.ctx.Err() != nil {
 		return
 	}
 	c.mu.Lock()
@@ -446,12 +513,15 @@ func (c *conversation) release() {
 	if c.turn != nil {
 		l = nil
 	} else {
+		if err := c.retract(maps.Clone(c.requests)); err != nil {
+			slog.Error("withdrawn requests could not be recorded", "session", c.id, "error", err)
+		}
 		c.link = nil
 	}
 	c.abandon()
 	c.mu.Unlock()
 	if l != nil {
-		l.agent.stop()
+		l.close()
 	}
 }
 
@@ -462,11 +532,41 @@ func (c *conversation) shutdown() {
 	l := c.link
 	c.mu.Unlock()
 	if l != nil {
-		l.agent.stop()
+		l.close()
 	}
 }
 
 func (c *conversation) connect(ctx context.Context) (*link, error) {
+	for {
+		b := c.booting()
+		select {
+		case <-b.done:
+		case <-ctx.Done():
+			return nil, context.Cause(ctx)
+		}
+		if !errors.Is(b.err, errSuperseded) {
+			return b.link, b.err
+		}
+	}
+}
+
+func (c *conversation) booting() *boot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.boot != nil {
+		return c.boot
+	}
+	b := &boot{done: make(chan struct{})}
+	b.ctx, b.abort = context.WithCancelCause(c.manager.ctx)
+	if c.manager.spawn(func() { c.start(b) }) {
+		c.boot = b
+	} else {
+		b.finish(nil, errStopped)
+	}
+	return b
+}
+
+func (c *conversation) attempt(ctx context.Context) (*link, error) {
 	ctx, cancel := context.WithTimeoutCause(ctx, startTimeout, errors.New("agent did not start in time"))
 	defer cancel()
 	if err := c.acquire(ctx); err != nil {
@@ -482,13 +582,56 @@ func (c *conversation) connect(ctx context.Context) (*link, error) {
 	c.mu.Unlock()
 	defer c.chosen()
 	l, err := c.establish(ctx)
-	if err != nil {
-		return nil, err
+	if err == nil {
+		if err = c.applySelections(ctx, l); err != nil {
+			err = fmt.Errorf("apply session settings: %w", err)
+			c.relinquish(l)
+			l.stop()
+		}
 	}
-	if err := c.applySelections(ctx, l); err != nil {
-		c.attach(nil)
-		l.agent.stop()
-		return nil, fmt.Errorf("apply session settings: %w", err)
+	return l, err
+}
+
+func (c *conversation) start(b *boot) {
+	l, err := c.attempt(b.ctx)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err != nil && b.ctx.Err() != nil {
+		l, err = nil, context.Cause(b.ctx)
 	}
-	return l, nil
+	b.finish(l, err)
+	if c.boot == b {
+		c.boot = nil
+	}
+}
+
+func (b *boot) finish(l *link, err error) {
+	b.link, b.err = l, err
+	b.abort(nil)
+	close(b.done)
+}
+
+func (c *conversation) abort(cause error) {
+	if c.boot != nil {
+		c.boot.abort(cause)
+		c.boot = nil
+	}
+}
+
+func (c *conversation) relinquish(l *link) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.link == l {
+		c.link = nil
+	}
+}
+
+func (c *conversation) detach() {
+	c.abort(errSuperseded)
+	c.takeRequests()
+	l := c.link
+	c.link = nil
+	if l != nil && !c.manager.spawn(l.close) {
+		l.stop()
+	}
 }

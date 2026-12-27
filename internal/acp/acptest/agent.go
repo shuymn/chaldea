@@ -2,6 +2,7 @@ package acptest
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -17,7 +18,7 @@ import (
 const (
 	enabledEnv = "CHALDEA_FAKE_ACP"
 	journalEnv = "CHALDEA_FAKE_ACP_JOURNAL"
-	loadEnv    = "CHALDEA_FAKE_ACP_LOAD"
+	LoadEnv    = "CHALDEA_FAKE_ACP_LOAD"
 	paddingLen = 8 << 10
 
 	tracePrefix = "trace "
@@ -25,7 +26,18 @@ const (
 	BurstChunks = 300
 	BurstDeltas = 50
 
-	MinimalEnv = "CHALDEA_FAKE_ACP_MINIMAL"
+	MinimalEnv    = "CHALDEA_FAKE_ACP_MINIMAL"
+	RefuseForkEnv = "CHALDEA_FAKE_ACP_REFUSE_FORK"
+
+	ModelEnv   = "CHALDEA_FAKE_ACP_MODEL"
+	DelayEnv   = "CHALDEA_FAKE_ACP_START_DELAY"
+	ProfileEnv = "CHALDEA_FAKE_ACP_PROFILE"
+
+	Claude      = "claude"
+	Codex       = "codex"
+	Antigravity = "antigravity"
+
+	ChildSession = "child-session-1"
 )
 
 type Load string
@@ -54,7 +66,7 @@ func Target(t testing.TB, journal string, load Load) config.Target {
 		t.Fatal(err)
 	}
 	return config.Target{Command: executable, Env: map[string]string{
-		enabledEnv: "1", journalEnv: journal, loadEnv: string(load),
+		enabledEnv: "1", journalEnv: journal, LoadEnv: string(load),
 	}}
 }
 
@@ -105,10 +117,11 @@ type agent struct {
 	effort    string
 	search    bool
 	nextID    int
+	tools     toolServer
 }
 
 func serve(in io.Reader, out io.Writer) error {
-	a := &agent{in: bufio.NewReader(in), out: out, journal: io.Discard, model: "small", effort: "medium"}
+	a := &agent{in: bufio.NewReader(in), out: out, journal: io.Discard, model: cmp.Or(os.Getenv(ModelEnv), "small"), effort: "medium"}
 	if path := os.Getenv(journalEnv); path != "" {
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -191,14 +204,25 @@ func modes() object {
 func (a *agent) handle(m Message) error {
 	switch m.Method {
 	case "initialize":
-		capabilities := object{"loadSession": os.Getenv(loadEnv) != string(LoadUnsupported)}
-		if os.Getenv(MinimalEnv) == "" {
-			capabilities["mcpCapabilities"] = object{"http": true, "sse": false}
-			capabilities["sessionCapabilities"] = object{"additionalDirectories": object{}}
+		if delay, err := time.ParseDuration(os.Getenv(DelayEnv)); err == nil {
+			time.Sleep(delay)
 		}
-		return a.respond(m, object{"protocolVersion": 1, "agentCapabilities": capabilities})
+		return a.respond(m, initialized())
+	case "session/options":
+		return a.respond(m, object{"configOptions": a.options(), "modes": modes()})
+	case "session/close", "session/delete":
+		return a.respond(m, object{})
+	case "session/resume":
+		return a.resume(m)
+	case "_session/steering":
+		return a.respond(m, object{"outcome": "promptRequired"})
+	case "session/fork":
+		return a.fork(m)
 	case "session/new":
 		a.sessionID = fmt.Sprintf("agent-session-%d", os.Getpid())
+		if err := a.connect(m); err != nil {
+			return err
+		}
 		return a.respond(m, object{"sessionId": a.sessionID, "configOptions": a.options(), "modes": modes()})
 	case "session/load":
 		return a.load(m)
@@ -214,7 +238,7 @@ func (a *agent) handle(m Message) error {
 }
 
 func (a *agent) load(m Message) error {
-	switch Load(os.Getenv(loadEnv)) {
+	switch Load(os.Getenv(LoadEnv)) {
 	case LoadFails:
 		return a.reject(m, "session is gone")
 	case LoadCrashes:
@@ -280,6 +304,36 @@ func (a *agent) prompt(m Message) error {
 		err = a.replay(strings.TrimPrefix(text, tracePrefix))
 	case text == "permission":
 		err = a.requestPermission()
+	case text == "question":
+		err = a.requestInput()
+	case text == "async question":
+		err = a.askAsync()
+	case text == "async question after a permission":
+		if err = a.requestPermission(); err == nil {
+			err = a.askAsync()
+		}
+	case text == "form":
+		err = a.requestForm()
+	case text == "withdrawn":
+		err = a.withdrawQuestion()
+	case text == "own tool":
+		err = a.requestOwnTool()
+	case strings.HasPrefix(text, "steerable"):
+		stopReason, err = a.steerable(text)
+	case text == "guarded":
+		if err = a.requestPermission(); err == nil {
+			stopReason, err = a.steerable(text)
+		}
+	case text == "slow tool":
+		stopReason, err = a.runSlowTool()
+	case strings.HasPrefix(text, "/compact"):
+		err = a.compact(strings.TrimSpace(strings.TrimPrefix(text, "/compact")))
+	case text == "hold steering":
+		err = a.holdSteering()
+	case text == "native":
+		stopReason, err = a.runNative()
+	case strings.HasPrefix(text, toolPrefix):
+		err = a.callTool(strings.TrimPrefix(text, toolPrefix))
 	case text == "wait":
 		stopReason, err = "cancelled", a.awaitCancel()
 	case text == "ignore cancel":
@@ -435,6 +489,34 @@ func (a *agent) requestPermission() error {
 		return err
 	}
 	return a.say(string(granted.Result))
+}
+
+func (a *agent) requestInput() error {
+	invalid, err := a.request("elicitation/create", object{"sessionId": a.sessionID, "mode": "url", "message": "Sign in", "url": "https://example.com"})
+	if err != nil {
+		return err
+	}
+	if invalid.Error == nil || invalid.Error.Code != -32602 {
+		return fmt.Errorf("an unsupported elicitation was not rejected")
+	}
+	answered, err := a.request("elicitation/create", a.databaseQuestion())
+	if err != nil {
+		return err
+	}
+	return a.say(string(answered.Result))
+}
+
+func (a *agent) databaseQuestion() object {
+	return object{
+		"sessionId": a.sessionID, "mode": "form", "message": "Which database?",
+		"requestedSchema": object{"type": "object", "properties": object{
+			"question_0": object{"type": "string", "title": "Storage", "oneOf": []object{
+				{"const": "sqlite", "title": "SQLite", "description": "Embedded"},
+				{"const": "postgres", "title": "PostgreSQL"},
+			}},
+			"question_0_custom": object{"type": "string", "title": "Other"},
+		}},
+	}
 }
 
 func (a *agent) awaitCancel() error {

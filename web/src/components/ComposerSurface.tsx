@@ -1,36 +1,234 @@
+import { Menu } from "@base-ui/react/menu";
 import {
   Composer,
   type ComposerActions,
-  type ComposerChip,
-  type ComposerValue,
+  type ComposerAttachDetails,
 } from "@earendil-works/elanor-react";
 import { ArrowUp, Plus, Square } from "lucide-react";
-import type { ReactNode, RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { flushSync } from "react-dom";
 
+import type { ComposerHandle } from "../cite/citations";
+import { holdsMod } from "../host/platform";
 import { useImeGuard } from "../input/useImeGuard";
+import { chipsOf, isSubmittable, layoutOf, messageText, type Message } from "../state/message";
+import type { QuoteChip } from "../state/protocol";
+import { useEnterWhileRunning, type EnterWhileRunning } from "./preferences";
+import { QuoteChipView } from "./QuoteChip";
 
-export type Message = ComposerValue<ComposerChip>;
-
-export const messageText = (value: Message): string =>
-  Composer.valueToText(value, ({ label }) => label);
+const holdDuration = 450;
+const dispatches = [
+  { dispatch: "steer", label: "Steer" },
+  { dispatch: "queue", label: "Queue" },
+] as const;
 
 type ComposerSurfaceProps = {
   variant: "draft" | "session";
   historyKey: string;
   placeholder: string;
   value: Message;
+  autoFocus?: boolean;
   busy?: boolean;
   disabled?: boolean;
-  actionsRef: RefObject<ComposerActions | null>;
+  composerRef?: RefObject<ComposerHandle | null>;
   controls: ReactNode;
   onChange: (value: Message) => void;
-  onSubmit: (text: string) => void;
+  onSubmit: (message: Message, dispatch?: EnterWhileRunning) => void;
   onStop?: () => void;
+  onEditQuote?: (chip: QuoteChip) => void;
 };
 
+type SendButtonProps = {
+  busy: boolean;
+  disabled: boolean;
+  onSend: (event: Event) => void;
+  onDispatch: (dispatch: EnterWhileRunning) => void;
+};
+
+function SendButton({ busy, disabled, onSend, onDispatch }: SendButtonProps) {
+  const button = useRef<HTMLButtonElement>(null);
+  const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const held = useRef(false);
+  const [open, setOpen] = useState(false);
+  const release = () => clearTimeout(hold.current);
+  useEffect(() => () => clearTimeout(hold.current), []);
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className="icon-button composer-button composer-action"
+        aria-label="Send"
+        disabled={disabled}
+        data-popup-open={open || undefined}
+        onPointerDown={({ button: pressed }) => {
+          held.current = false;
+          release();
+          if (busy && pressed === 0) {
+            hold.current = setTimeout(() => {
+              held.current = true;
+              setOpen(true);
+            }, holdDuration);
+          }
+        }}
+        onPointerUp={release}
+        onPointerLeave={release}
+        onPointerCancel={release}
+        onContextMenu={(event) => {
+          if (busy) {
+            event.preventDefault();
+            release();
+            setOpen(true);
+          }
+        }}
+        onClick={(event) => {
+          if (held.current) {
+            held.current = false;
+          } else {
+            onSend(event.nativeEvent);
+          }
+        }}
+      >
+        <ArrowUp size={14} aria-hidden />
+      </button>
+      <Menu.Root
+        open={open && busy}
+        onOpenChange={(next, { event }) => {
+          const onButton = event.target instanceof Node && button.current?.contains(event.target);
+          if (next || !onButton) {
+            setOpen(next);
+          }
+        }}
+      >
+        <Menu.Portal>
+          <Menu.Positioner
+            className="floating"
+            anchor={button}
+            side="top"
+            align="end"
+            sideOffset={6}
+          >
+            <Menu.Popup className="menu" aria-label="Send while running">
+              {dispatches.map(({ dispatch, label }) => (
+                <Menu.Item
+                  key={dispatch}
+                  className="menu-item"
+                  onClick={() => onDispatch(dispatch)}
+                >
+                  {label}
+                </Menu.Item>
+              ))}
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+    </>
+  );
+}
+
+const reportSelection = () => document.dispatchEvent(new Event("selectionchange"));
+
+function useComposer(composerRef: RefObject<ComposerHandle | null> | undefined) {
+  const actionsRef = useRef<ComposerActions<QuoteChip>>(null);
+  const [citing, setCiting] = useState<QuoteChip | null>(null);
+  const placed = useRef(false);
+  const layoutWhenLeft = useRef<string>(null);
+  const focused = useRef(false);
+  useEffect(() => {
+    const leave = () => {
+      if (focused.current) {
+        reportSelection();
+      }
+    };
+    document.addEventListener("pointerdown", leave, { capture: true });
+    return () => document.removeEventListener("pointerdown", leave, { capture: true });
+  }, []);
+  const layout = () => layoutOf(actionsRef.current?.getValue() ?? []);
+  useImperativeHandle(composerRef, () => {
+    const caretIsStale = () =>
+      layoutWhenLeft.current !== null && layoutWhenLeft.current !== layout();
+    const place = (actions: ComposerActions<QuoteChip>, chip: QuoteChip) => {
+      if (caretIsStale()) {
+        return actions.insert(chip, { at: "end", space: true });
+      }
+      placed.current = false;
+      flushSync(() => setCiting(chip));
+      actions.attach([new File([], "citation")]);
+      flushSync(() => setCiting(null));
+      return placed.current;
+    };
+    return {
+      focus: () => actionsRef.current?.focus({ at: caretIsStale() ? "end" : "caret" }),
+      insertChip: (chip) => {
+        const cited = actionsRef.current !== null && place(actionsRef.current, chip);
+        if (layoutWhenLeft.current !== null) {
+          layoutWhenLeft.current = layout();
+        }
+        return cited;
+      },
+    };
+  }, []);
+  return {
+    actionsRef,
+    onAttach:
+      citing === null
+        ? undefined
+        : (_files: File[], details: ComposerAttachDetails<QuoteChip>) => {
+            placed.current = details.insert(citing);
+          },
+    caret: {
+      onFocus: () => {
+        focused.current = true;
+        layoutWhenLeft.current = null;
+      },
+      onBlur: () => {
+        focused.current = false;
+        layoutWhenLeft.current = layout();
+      },
+      onKeyUp: reportSelection,
+      onMouseUp: reportSelection,
+    },
+  };
+}
+
 export function ComposerSurface(props: ComposerSurfaceProps) {
-  const { value, busy = false, disabled = false, actionsRef } = props;
-  const ime = useImeGuard();
+  const { value, autoFocus = false, busy = false, disabled = false } = props;
+  const { onEditQuote } = props;
+  const { actionsRef, onAttach, caret } = useComposer(props.composerRef);
+  const renderChip = useCallback(
+    (shown: QuoteChip) => (
+      <QuoteChipView
+        chip={chipsOf(value).find(({ id }) => id === shown.id) ?? shown}
+        onEdit={(edited) => onEditQuote?.(edited)}
+      />
+    ),
+    [value, onEditQuote],
+  );
+  const submit = (message: Message, dispatch?: EnterWhileRunning) => {
+    if (isSubmittable(message)) {
+      props.onSubmit(message, dispatch);
+    }
+  };
+  const alternate = useEnterWhileRunning() === "steer" ? "queue" : "steer";
+  const ime = useImeGuard((event) => {
+    if (busy && event.key === "Enter" && holdsMod(event)) {
+      event.preventDefault();
+      submit(actionsRef.current?.getValue() ?? value, alternate);
+    }
+  });
+  useEffect(() => {
+    if (autoFocus && !window.matchMedia?.("(pointer: coarse)").matches) {
+      actionsRef.current?.focus();
+    }
+  }, [actionsRef, autoFocus]);
   return (
     <Composer.Root
       value={value}
@@ -39,18 +237,18 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
       disabled={disabled}
       actionsRef={actionsRef}
       onValueChange={props.onChange}
-      onSubmit={(submitted) => {
-        const text = messageText(submitted);
-        if (!busy && text.trim() !== "") {
-          props.onSubmit(text);
-        }
-      }}
+      renderChip={renderChip}
+      onAttach={onAttach}
+      onSubmit={(message) => submit(message)}
     >
       <div className="composer" data-variant={props.variant}>
         <div className="composer-input">
           <Composer.Prompt
+            data-1p-ignore
             aria-label="Message"
+            data-pane-input={autoFocus || undefined}
             placeholder={props.placeholder}
+            {...caret}
             onCompositionEnd={ime.onCompositionEnd}
             onKeyDown={ime.onKeyDown}
           />
@@ -62,11 +260,11 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
             aria-label="Attach"
             disabled
           >
-            <Plus size={16} aria-hidden />
+            <Plus size={14} aria-hidden />
           </button>
           <div className="composer-cluster">
             {props.controls}
-            {busy ? (
+            {busy && !isSubmittable(value) ? (
               <button
                 type="button"
                 className="icon-button composer-button composer-action"
@@ -76,15 +274,12 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
                 <Square size={14} fill="currentColor" aria-hidden />
               </button>
             ) : (
-              <button
-                type="button"
-                className="icon-button composer-button composer-action"
-                aria-label="Send"
+              <SendButton
+                busy={busy}
                 disabled={disabled}
-                onClick={(event) => actionsRef.current?.submit(event.nativeEvent)}
-              >
-                <ArrowUp size={14} aria-hidden />
-              </button>
+                onSend={(event) => actionsRef.current?.submit(event)}
+                onDispatch={(dispatch) => submit(actionsRef.current?.getValue() ?? value, dispatch)}
+              />
             )}
           </div>
         </div>

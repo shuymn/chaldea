@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -10,10 +10,13 @@ import { test as base } from "@playwright/test";
 type Environment = Record<string, string>;
 type Repositories = { app: string; library: string; webapp: string; server: string };
 
+type ToolServer = { url: string; headers: { name: string; value: string }[] };
+
 export type Daemon = {
   readonly url: string;
   readonly origin: string;
   readonly repositories: Repositories;
+  tools(acpSessionId: string): ToolServer | undefined;
   restart(environment?: Environment): Promise<void>;
 };
 
@@ -30,7 +33,8 @@ const agent = {
   command: process.execPath,
   args: [resolve(import.meta.dirname, "fake-agent.ts")],
 };
-const targets = { "claude-fixture": agent, "custom-agent": agent };
+type Targets = Record<string, { hosts?: string[] }>;
+const everywhere: Targets = { "claude-fixture": {}, "custom-agent": {} };
 
 function createRepositories(root: string): Repositories {
   const repositories = {
@@ -99,6 +103,7 @@ async function launch(command: string[], environment: Environment): Promise<Proc
 async function withDaemon(
   binary: string,
   environment: Environment,
+  targets: Targets,
   use: (daemon: Daemon) => Promise<void>,
 ): Promise<void> {
   const workspace = mkdtempSync(join(tmpdir(), "chaldea-e2e-"));
@@ -107,9 +112,21 @@ async function withDaemon(
     mkdirSync(join(dataDir, "widgets"), { recursive: true });
     writeFileSync(join(dataDir, "widgets", "example.html"), widget);
     const repositories = createRepositories(join(workspace, "repositories"));
+    const toolsDir = join(workspace, "tools");
+    mkdirSync(toolsDir);
     const configDir = join(workspace, "config");
     mkdirSync(configDir);
-    writeFileSync(join(configDir, "targets.json"), JSON.stringify(targets));
+    writeFileSync(
+      join(configDir, "targets.json"),
+      JSON.stringify(
+        Object.fromEntries(
+          Object.entries(targets).map(([id, limits]) => [
+            id,
+            { ...agent, env: { FAKE_AGENT_TOOLS: toolsDir }, ...limits },
+          ]),
+        ),
+      ),
+    );
 
     const flags = ["--listen", "127.0.0.1:0", "--data-dir", dataDir, "--config-dir", configDir];
     const command = [binary, ...flags];
@@ -125,6 +142,12 @@ async function withDaemon(
           return new URL(running.url).origin;
         },
         repositories,
+        tools: (acpSessionId) => {
+          const path = join(toolsDir, acpSessionId);
+          const servers: ({ name: string } & ToolServer)[] =
+            acpSessionId !== "" && existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : [];
+          return servers.find(({ name }) => name === "chaldea");
+        },
         restart: async (next = {}) => {
           await running.stop();
           running = await launch(command, next);
@@ -138,7 +161,11 @@ async function withDaemon(
   }
 }
 
-type TestFixtures = { agentEnvironment: Environment; isolatedDaemon: Daemon };
+type TestFixtures = {
+  agentEnvironment: Environment;
+  targets: Targets;
+  isolatedDaemon: Daemon;
+};
 type WorkerFixtures = { binary: string; daemon: Daemon };
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
@@ -156,13 +183,14 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   ],
   daemon: [
     async ({ binary }, use) => {
-      await withDaemon(binary, {}, use);
+      await withDaemon(binary, {}, everywhere, use);
     },
     { scope: "worker" },
   ],
   agentEnvironment: [{}, { option: true }],
-  isolatedDaemon: async ({ binary, agentEnvironment }, use) => {
-    await withDaemon(binary, agentEnvironment, use);
+  targets: [everywhere, { option: true }],
+  isolatedDaemon: async ({ binary, agentEnvironment, targets }, use) => {
+    await withDaemon(binary, agentEnvironment, targets, use);
   },
 });
 

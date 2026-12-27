@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,13 +19,19 @@ const (
 	worktreeCommandPreference   = "worktreeCommand"
 )
 
-type Dispatcher struct {
-	store   *store.Store
-	manager *acp.Manager
-	runner  *hostrunner.Local
-	hub     *Hub
+type DispatcherOptions struct {
+	Store     *store.Store
+	Manager   *acp.Manager
+	Runner    *hostrunner.Runner
+	Terminals *Terminals
+	Pairing   Pairing
+}
 
-	creating sync.Mutex
+type Dispatcher struct {
+	DispatcherOptions
+
+	creating    sync.Mutex
+	registering sync.Mutex
 
 	mu      sync.Mutex
 	ctx     context.Context
@@ -32,8 +39,8 @@ type Dispatcher struct {
 	queries sync.WaitGroup
 }
 
-func NewDispatcher(st *store.Store, manager *acp.Manager, runner *hostrunner.Local, hub *Hub) *Dispatcher {
-	d := &Dispatcher{store: st, manager: manager, runner: runner, hub: hub}
+func NewDispatcher(options DispatcherOptions) *Dispatcher {
+	d := &Dispatcher{DispatcherOptions: options}
 	d.ctx, d.cancel = context.WithCancel(context.Background())
 	return d
 }
@@ -46,8 +53,11 @@ func (d *Dispatcher) Close() {
 }
 
 func (d *Dispatcher) Submit(ctx context.Context, command Command) error {
-	err := d.dispatch(context.WithoutCancel(ctx), command)
-	for _, invalid := range []error{acp.ErrInvalid, hostrunner.ErrInvalidWorkspace} {
+	return classified(d.dispatch(context.WithoutCancel(ctx), command))
+}
+
+func classified(err error) error {
+	for _, invalid := range []error{acp.ErrInvalid, hostrunner.ErrInvalidWorkspace, store.ErrHostNotFound} {
 		if errors.Is(err, invalid) {
 			return errors.Join(ErrInvalidCommand, err)
 		}
@@ -60,15 +70,48 @@ func (d *Dispatcher) dispatch(ctx context.Context, command Command) error {
 	case "session.create":
 		return decoded(command, func(p createPayload) error { return d.create(ctx, command.RequestID, p) })
 	case "session.prompt":
+		return decoded(command, func(p promptPayload) error {
+			return d.Manager.Prompt(ctx, command.RequestID, p.SessionID, p.Prompt)
+		})
+	case "session.handoff":
+		return decoded(command, func(p promptPayload) error {
+			return d.Manager.HandOff(ctx, command.RequestID, p.SessionID, p.Prompt)
+		})
+	case "session.target.set":
 		return decoded(command, func(p struct {
-			SessionID string `json:"sessionId"`
-			Text      string `json:"text"`
+			SessionID     string                     `json:"sessionId"`
+			Target        string                     `json:"target"`
+			ConfigOptions map[string]json.RawMessage `json:"configOptions"`
+			ModeID        string                     `json:"modeId"`
 		}) error {
-			return d.manager.Prompt(ctx, command.RequestID, p.SessionID, p.Text)
+			return d.Manager.SetTarget(ctx, command.RequestID, p.SessionID, p.Target, p.ConfigOptions, p.ModeID)
+		})
+	case "session.queue.add":
+		return decoded(command, func(p promptPayload) error {
+			return d.Manager.Enqueue(ctx, command.RequestID, p.SessionID, p.Prompt)
+		})
+	case "session.queue.update":
+		return decoded(command, func(p promptPayload) error {
+			return d.Manager.UpdateQueued(ctx, command.RequestID, p.SessionID, p.ItemID, p.Prompt)
+		})
+	case "session.queue.reorder":
+		return decoded(command, func(p struct {
+			SessionID string   `json:"sessionId"`
+			ItemIDs   []string `json:"itemIds"`
+		}) error {
+			return d.Manager.ReorderQueue(ctx, command.RequestID, p.SessionID, p.ItemIDs)
+		})
+	case "session.queue.remove":
+		return decoded(command, func(p promptPayload) error {
+			return d.Manager.RemoveQueued(ctx, command.RequestID, p.SessionID, p.ItemID)
+		})
+	case "session.steer":
+		return decoded(command, func(p promptPayload) error {
+			return d.Manager.Steer(ctx, command.RequestID, p.SessionID, p.ItemID, p.Prompt)
 		})
 	case "session.cancel":
 		return decoded(command, func(p sessionPayload) error {
-			return d.manager.Cancel(ctx, command.RequestID, p.SessionID)
+			return d.Manager.Cancel(ctx, command.RequestID, p.SessionID)
 		})
 	case "session.config.set":
 		return decoded(command, func(p struct {
@@ -81,37 +124,30 @@ func (d *Dispatcher) dispatch(ctx context.Context, command Command) error {
 				return fmt.Errorf("%w: exactly one of configId and modeId is required", ErrInvalidCommand)
 			}
 			if p.ModeID != "" {
-				return d.manager.SetMode(ctx, command.RequestID, p.SessionID, p.ModeID)
+				return d.Manager.SetMode(ctx, command.RequestID, p.SessionID, p.ModeID)
 			}
-			return d.manager.SetConfigOption(ctx, command.RequestID, p.SessionID, p.ConfigID, p.Value)
+			return d.Manager.SetConfigOption(ctx, command.RequestID, p.SessionID, p.ConfigID, p.Value)
 		})
 	case "session.lifecycle.set":
 		return decoded(command, func(p struct {
 			SessionID string          `json:"sessionId"`
 			Lifecycle store.Lifecycle `json:"lifecycle"`
 		}) error {
-			return d.manager.SetLifecycle(ctx, command.RequestID, p.SessionID, p.Lifecycle)
+			if err := d.Manager.SetLifecycle(ctx, command.RequestID, p.SessionID, p.Lifecycle); err != nil || p.Lifecycle != store.LifecycleArchived {
+				return err
+			}
+			return d.Terminals.CloseSession(ctx, p.SessionID)
 		})
 	case "session.rename":
 		return decoded(command, func(p struct {
 			SessionID string `json:"sessionId"`
 			Title     string `json:"title"`
 		}) error {
-			return d.manager.Rename(ctx, command.RequestID, p.SessionID, p.Title)
+			return d.Manager.Rename(ctx, command.RequestID, p.SessionID, p.Title)
 		})
 	case "session.read":
 		return decoded(command, func(p sessionPayload) error {
-			return d.manager.MarkRead(ctx, command.RequestID, p.SessionID)
-		})
-	case "session.transcript":
-		return decoded(command, func(p struct {
-			SessionID string `json:"sessionId"`
-			BeforeSeq int64  `json:"beforeSeq"`
-			Limit     int    `json:"limit"`
-		}) error {
-			return d.query(command, localHost.ID, func(ctx context.Context) (any, error) {
-				return d.manager.Transcript(ctx, p.SessionID, p.BeforeSeq, p.Limit)
-			})
+			return d.Manager.MarkRead(ctx, command.RequestID, p.SessionID)
 		})
 	case "permission.respond":
 		return decoded(command, func(p struct {
@@ -119,50 +155,43 @@ func (d *Dispatcher) dispatch(ctx context.Context, command Command) error {
 			PermissionID string `json:"permissionId"`
 			OptionID     string `json:"optionId"`
 		}) error {
-			return d.manager.Respond(ctx, command.RequestID, p.SessionID, p.PermissionID, p.OptionID)
+			return d.Manager.Respond(ctx, command.RequestID, p.SessionID, p.PermissionID, p.OptionID)
+		})
+	case "question.respond":
+		return decoded(command, func(p struct {
+			SessionID  string                `json:"sessionId"`
+			QuestionID string                `json:"questionId"`
+			Action     string                `json:"action"`
+			Answers    map[string]acp.Answer `json:"answers"`
+		}) error {
+			return d.Manager.Answer(ctx, command.RequestID, p.SessionID, p.QuestionID, p.Action, p.Answers)
+		})
+	case "artifact.register":
+		return decoded(command, func(p artifactPayload) error { return d.registerArtifact(ctx, command.RequestID, p) })
+	case "host.save":
+		return decoded(command, func(p struct {
+			ID string `json:"id"`
+		}) error {
+			return d.saveHost(ctx, command.RequestID, p.ID, command.Payload)
+		})
+	case "host.remove":
+		return decoded(command, func(p struct {
+			ID string `json:"id"`
+		}) error {
+			return d.removeHost(ctx, command.RequestID, p.ID)
+		})
+	case "terminal.create":
+		return decoded(command, func(p terminalPayload) error { return d.createTerminal(ctx, command.RequestID, p) })
+	case "terminal.close":
+		return decoded(command, func(p struct {
+			TerminalID string `json:"terminalId"`
+		}) error {
+			return d.Terminals.Close(ctx, command.RequestID, p.TerminalID)
 		})
 	case "draft.save":
 		return decoded(command, func(p draftPayload) error { return d.saveDraft(ctx, command.RequestID, p) })
 	case "preferences.save":
 		return decoded(command, func(p preferencePayload) error { return d.savePreference(ctx, command.RequestID, p) })
-	case "discovery.repos":
-		return decoded(command, func(p struct {
-			Host string `json:"host"`
-		}) error {
-			return d.query(command, p.Host, func(ctx context.Context) (any, error) {
-				repositories, err := d.runner.Repositories(ctx)
-				return map[string]any{"repositories": repositories}, err
-			})
-		})
-	case "discovery.worktrees":
-		return decoded(command, func(p struct {
-			Host       string `json:"host"`
-			Repository string `json:"repository"`
-		}) error {
-			return d.query(command, p.Host, func(ctx context.Context) (any, error) {
-				worktrees, err := d.runner.Worktrees(ctx, p.Repository)
-				return map[string]any{"worktrees": worktrees}, err
-			})
-		})
-	case "search.query":
-		return decoded(command, func(p struct {
-			Query string `json:"query"`
-		}) error {
-			return d.query(command, localHost.ID, func(ctx context.Context) (any, error) {
-				ids, err := d.store.Search(ctx, p.Query)
-				return map[string]any{"sessionIds": ids}, err
-			})
-		})
-	case "target.probe":
-		return decoded(command, func(p struct {
-			Host          string                     `json:"host"`
-			Target        string                     `json:"target"`
-			ConfigOptions map[string]json.RawMessage `json:"configOptions"`
-		}) error {
-			return d.query(command, p.Host, func(ctx context.Context) (any, error) {
-				return d.manager.Probe(ctx, p.Target, p.ConfigOptions)
-			})
-		})
 	default:
 		return fmt.Errorf("%w: unknown type %q", ErrInvalidCommand, command.Type)
 	}
@@ -170,7 +199,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, command Command) error {
 
 func decoded[P any](command Command, handle func(P) error) error {
 	var payload P
-	if len(command.Payload) == 0 {
+	if len(command.Payload) == 0 || string(command.Payload) == "null" {
 		return fmt.Errorf("%w: payload is required", ErrInvalidCommand)
 	}
 	if err := json.Unmarshal(command.Payload, &payload); err != nil {
@@ -183,8 +212,26 @@ type sessionPayload struct {
 	SessionID string `json:"sessionId"`
 }
 
+type promptAddress struct {
+	SessionID string `json:"sessionId"`
+	ItemID    string `json:"itemId"`
+}
+
+type promptPayload struct {
+	promptAddress
+	Prompt store.Prompt
+}
+
+func (p *promptPayload) UnmarshalJSON(raw []byte) error {
+	if err := json.Unmarshal(raw, &p.promptAddress); err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, &p.Prompt)
+}
+
 type createPayload struct {
-	Host                  string                     `json:"host"`
+	SessionID             string                     `json:"sessionId"`
+	Host                  *string                    `json:"host"`
 	Target                string                     `json:"target"`
 	Kind                  store.SessionKind          `json:"kind"`
 	ParentID              string                     `json:"parentId"`
@@ -198,44 +245,74 @@ type createPayload struct {
 }
 
 func (d *Dispatcher) create(ctx context.Context, requestID string, p createPayload) error {
-	if err := requireLocal(p.Host); err != nil {
-		return err
+	if p.Kind == store.KindSubagent {
+		return fmt.Errorf("%w: a subagent is started by its parent agent", ErrInvalidCommand)
 	}
 	d.creating.Lock()
 	defer d.creating.Unlock()
-	if applied, err := d.store.Applied(ctx, requestID); err != nil || applied {
+	if applied, err := d.Store.Applied(ctx, requestID); err != nil || applied {
 		return err
 	}
 	request := acp.NewSession{
+		ID:                    p.SessionID,
 		ParentID:              p.ParentID,
-		Kind:                  p.Kind,
+		Kind:                  cmp.Or(p.Kind, store.KindMain),
 		Title:                 p.Title,
 		Target:                p.Target,
 		AdditionalDirectories: p.AdditionalDirectories,
 		ConfigOptions:         p.ConfigOptions,
 		ModeID:                p.ModeID,
 	}
-	if request.Kind == "" {
-		request.Kind = store.KindMain
+	inherited := false
+	if p.Host != nil {
+		request.Host = *p.Host
 	}
-	if err := d.manager.Validate(ctx, request); err != nil {
+	if request.Kind != store.KindMain && request.ParentID != "" {
+		parent, err := d.Store.Session(ctx, request.ParentID)
+		if err != nil {
+			return fmt.Errorf("parent: %w", err)
+		}
+		if p.Host == nil {
+			request.Host = parent.Host
+		}
+		if request.Host == parent.Host {
+			request.Target = cmp.Or(request.Target, parent.Target)
+			if request.Target == parent.Target && request.ConfigOptions == nil && request.ModeID == "" {
+				defaults, err := acp.InheritedDefaults(parent)
+				if err != nil {
+					return err
+				}
+				request.ConfigOptions, request.ModeID = defaults.ConfigOptions, defaults.ModeID
+			}
+		}
+		if request.Host == parent.Host && p.Repository == "" && p.Worktree == "" && !p.NewWorktree {
+			inherited = true
+			request.Cwd, request.Branch = parent.Cwd, parent.Branch
+			if request.AdditionalDirectories == nil {
+				request.AdditionalDirectories = parent.AdditionalDirectories
+			}
+		}
+	}
+	if err := d.Manager.ApplyHostDefaults(ctx, &request); err != nil {
 		return err
 	}
-	location, err := d.runner.Resolve(ctx, hostrunner.Workspace{
-		Repository: p.Repository, Worktree: p.Worktree, NewWorktree: p.NewWorktree,
-	})
-	if err != nil {
+	if err := d.Manager.Validate(ctx, request); err != nil {
 		return err
 	}
-	request.Cwd, request.Branch = location.Cwd, location.Branch
-	return d.manager.Create(ctx, requestID, request)
-}
-
-func requireLocal(host string) error {
-	if host != localHost.ID {
-		return fmt.Errorf("%w: unknown host %q", ErrInvalidCommand, host)
+	if !inherited {
+		host, err := d.Runner.Host(ctx, request.Host)
+		if err != nil {
+			return err
+		}
+		location, err := host.Resolve(ctx, hostrunner.Workspace{
+			Repository: p.Repository, Worktree: p.Worktree, NewWorktree: p.NewWorktree,
+		})
+		if err != nil {
+			return err
+		}
+		request.Cwd, request.Branch = location.Cwd, location.Branch
 	}
-	return nil
+	return d.Manager.Create(ctx, requestID, request)
 }
 
 type draftPayload struct {
@@ -247,7 +324,7 @@ func (d *Dispatcher) saveDraft(ctx context.Context, requestID string, p draftPay
 	if strings.TrimSpace(p.Key) == "" {
 		return fmt.Errorf("%w: key is required", ErrInvalidCommand)
 	}
-	_, err := d.store.Apply(ctx, requestID, func(tx *store.Tx) error {
+	_, err := d.Store.Apply(ctx, requestID, func(tx *store.Tx) error {
 		save := tx.SaveDraft
 		if p.Payload == nil || string(p.Payload) == "null" {
 			p.Payload = nil
@@ -273,7 +350,7 @@ func (d *Dispatcher) savePreference(ctx context.Context, requestID string, p pre
 	if _, err := commandPreference(p.Key, p.Value); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidCommand, err)
 	}
-	_, err := d.store.Apply(ctx, requestID, func(tx *store.Tx) error {
+	_, err := d.Store.Apply(ctx, requestID, func(tx *store.Tx) error {
 		if err := tx.SavePreference(p.Key, p.Value); err != nil {
 			return err
 		}
@@ -321,33 +398,4 @@ func PreferredCommands(st *store.Store) func(context.Context) (hostrunner.Comman
 		}
 		return commands, nil
 	}
-}
-
-type queryResult struct {
-	Type      string `json:"type"`
-	RequestID string `json:"requestId"`
-	Kind      string `json:"kind"`
-	Data      any    `json:"data"`
-	Error     string `json:"error,omitempty"`
-}
-
-func (d *Dispatcher) query(command Command, host string, run func(context.Context) (any, error)) error {
-	if err := requireLocal(host); err != nil {
-		return err
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if err := d.ctx.Err(); err != nil {
-		return err
-	}
-	d.queries.Go(func() {
-		result := queryResult{Type: "query.result", RequestID: command.RequestID, Kind: command.Type}
-		if data, err := run(d.ctx); err != nil {
-			result.Error = err.Error()
-		} else {
-			result.Data = data
-		}
-		d.hub.PublishFrame(result)
-	})
-	return nil
 }

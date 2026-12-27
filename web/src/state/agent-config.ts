@@ -1,10 +1,20 @@
-import type { ConfigOption, Projection, Scalar, SelectChoice, SessionConfig } from "./protocol";
+import type {
+  ConfigOption,
+  Host,
+  Projection,
+  Scalar,
+  SelectChoice,
+  Session,
+  SessionConfig,
+} from "./protocol";
 
 export type Choice = { value: string; name: string };
 export type Setting = { source: "option"; id: string } | { source: "mode" };
 export type Column = { setting: Setting; choices: Choice[]; current: string };
 export type AgentColumns = { model?: Column; effort?: Column; permission?: Column };
 export type Selections = { configOptions: Record<string, Scalar>; modeId: string };
+
+export type AgentChoice = { target: string; selections: Selections };
 
 export const noSelections: Selections = { configOptions: {}, modeId: "" };
 
@@ -77,8 +87,17 @@ export function agentColumns(projection: Projection, requested: Selections): Age
   return columns;
 }
 
+export function modelName(projection: Projection | undefined, model: string): string {
+  const choices = projection && agentColumns(projection, noSelections).model?.choices;
+  return choices?.find(({ value }) => value === model)?.name ?? model;
+}
+
 export function choiceName(column: Column | undefined): string {
   return column?.choices.find(({ value }) => value === column.current)?.name ?? "";
+}
+
+export function agentName({ target, config }: Session): string {
+  return choiceName(agentColumns(config, sessionSelections(config)).model) || target;
 }
 
 export function select(selections: Selections, setting: Setting, value: string): Selections {
@@ -101,5 +120,40 @@ export function hasProjection(projection: Projection | undefined): projection is
   return (
     projection !== undefined &&
     ((projection.configOptions?.length ?? 0) > 0 || projection.modes !== null)
+  );
+}
+
+export function withPermission(
+  projection: Projection | undefined,
+  selections: Selections,
+  value: string | undefined,
+): Selections {
+  const permission = projection && agentColumns(projection, selections).permission;
+  return permission?.choices.some((choice) => choice.value === value) && value !== undefined
+    ? select(selections, permission.setting, value)
+    : selections;
+}
+
+export function hostSelections({ defaultConfig }: Host, target: string): Selections | undefined {
+  const saved = defaultConfig.targets?.[target];
+  return saved && { ...noSelections, ...saved };
+}
+
+export function hostAgent(host: Host): AgentChoice | undefined {
+  const { defaultTarget: target } = host;
+  return target === ""
+    ? undefined
+    : { target, selections: hostSelections(host, target) ?? noSelections };
+}
+
+export function firstEnabled(
+  enabled: readonly string[],
+  candidates: readonly (AgentChoice | null | undefined)[],
+): AgentChoice {
+  return (
+    candidates.find((candidate) => enabled.includes(candidate?.target ?? "")) ?? {
+      target: enabled[0] ?? "",
+      selections: noSelections,
+    }
   );
 }

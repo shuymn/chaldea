@@ -2,6 +2,7 @@ package acp
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 
 	"github.com/shuymn/chaldea/internal/store"
@@ -39,6 +40,13 @@ func edit(tx *store.Tx, sessionID string, change func(*editor) error) error {
 	return e.append(store.SessionUpdated, "", "", e.announced)
 }
 
+func (e *editor) writable() error {
+	if e.session.ReadOnly {
+		return fmt.Errorf("%w: the parent agent runs this subagent", ErrInvalid)
+	}
+	return nil
+}
+
 func (e *editor) append(kind store.Kind, turnID, searchText string, payload any) error {
 	return e.tx.Append(store.NewEvent{SessionID: e.session.ID, TurnID: turnID, Kind: kind, SearchText: searchText, Payload: payload})
 }
@@ -63,16 +71,9 @@ func (e *editor) configUpdated(failure error) error {
 	return e.append(store.ConfigUpdated, "", "", payload)
 }
 
-func (e *editor) finish(turnID string, kind store.Kind, payload map[string]any) error {
-	text, err := e.tx.TurnText(e.session.ID, turnID)
-	if err != nil {
-		return err
-	}
-	e.session.Status = store.StatusIdle
-	if kind == store.TurnFailed {
-		e.session.Status = store.StatusFailed
-	}
+func (e *editor) finish(turnID string, kind store.Kind, status store.Status, payload map[string]any) error {
+	e.session.Status, payload["status"] = status, status
 	e.session.Unread = true
 	e.touch()
-	return e.append(kind, turnID, text, payload)
+	return e.append(kind, turnID, "", payload)
 }

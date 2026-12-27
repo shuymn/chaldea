@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -46,17 +47,20 @@ func TestBootstrapCarriesOnlyTheRequestedTranscript(t *testing.T) {
 		t.Errorf("event = %s", page.Events[0].Payload)
 	}
 
-	requestID := d.command("session.transcript", map[string]any{"sessionId": "background-7", "limit": 1})
-	answer := s.read()
-	if answer.Type != "query.result" || answer.RequestID != requestID || len(s.events)+len(s.live) != 0 {
-		t.Fatalf("first frame after bootstrap = %+v", answer)
-	}
+	answer := d.query("session.transcript", map[string]any{"sessionId": "background-7", "limit": 1})
 	var transcript acp.Transcript
 	if err := json.Unmarshal(answer.Data, &transcript); err != nil || transcript.SessionID != "background-7" || len(transcript.Events) != 1 {
 		t.Errorf("transcript = %+v, %v", transcript, err)
 	}
-	if missing := s.result(d.command("session.transcript", map[string]string{"sessionId": "missing"})); missing.Error == "" {
+	if missing := d.query("session.transcript", map[string]string{"sessionId": "missing"}); missing.Error == "" {
 		t.Errorf("missing = %+v", missing)
+	}
+	if status, _ := d.post("query", "session.transcript", map[string]string{"sessionId": "selected"}); status != http.StatusBadRequest {
+		t.Errorf("a query sent as a command = %d", status)
+	}
+	d.command("preferences.save", map[string]any{"key": "seen", "value": true})
+	if first := s.read(); first.Type != "events" || len(first.Events) != 1 || first.Events[0].Kind != store.PreferencesUpdated {
+		t.Errorf("the first frame after the queries = %+v", first)
 	}
 	if unknown := d.open(0, "missing").bootstrap; unknown.InitialTranscript != nil {
 		t.Errorf("initial transcript = %+v", unknown.InitialTranscript)

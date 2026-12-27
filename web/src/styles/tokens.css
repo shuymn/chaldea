@@ -27,13 +27,32 @@
   --text-negative: #e89089;
   --tint-positive: rgb(117 190 149 / 0.1);
   --tint-negative: rgb(232 144 137 / 0.1);
+  --terminal-ansi-0: #2e2e2e;
+  --terminal-ansi-1: #e89089;
+  --terminal-ansi-2: #75be95;
+  --terminal-ansi-3: #d6a22f;
+  --terminal-ansi-4: #78b5d4;
+  --terminal-ansi-5: #c49ad8;
+  --terminal-ansi-6: #6fc3c3;
+  --terminal-ansi-7: #c6c6c6;
+  --terminal-ansi-8: #919191;
+  --terminal-ansi-9: #f0aaa4;
+  --terminal-ansi-10: #93d0ad;
+  --terminal-ansi-11: #e6bd5c;
+  --terminal-ansi-12: #adccdd;
+  --terminal-ansi-13: #d6b5e4;
+  --terminal-ansi-14: #93d5d5;
+  --terminal-ansi-15: #f6f6f6;
   --shadow-popup: 2px 4px 16px rgb(0 0 0 / 0.5);
 
   --font-ui:
     "Atkinson Hyperlegible Next Variable", "Hiragino Sans", -apple-system, BlinkMacSystemFont,
     sans-serif;
   --font-mono:
-    "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, "Hiragino Sans", monospace;
+    "JetBrains Mono Variable", "Symbols Nerd Font Mono", "UDEV Gothic NF", "UDEV Gothic 35NF",
+    "UDEV Gothic NFLG", "UDEV Gothic 35NFLG", "JetBrainsMono Nerd Font Mono",
+    "JetBrainsMono Nerd Font", "HackGen Console NF", "PlemolJP Console NF", "MesloLGS NF",
+    ui-monospace, SFMono-Regular, Menlo, "Hiragino Sans", monospace;
   --type-primary: 14px;
   --type-secondary: 14px;
   --type-code: 13px;

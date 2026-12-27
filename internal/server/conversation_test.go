@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,8 @@ import (
 	"github.com/shuymn/chaldea/internal/acp/acptest"
 	"github.com/shuymn/chaldea/internal/config"
 	"github.com/shuymn/chaldea/internal/hostrunner"
+	"github.com/shuymn/chaldea/internal/mcp"
+	"github.com/shuymn/chaldea/internal/pty"
 	"github.com/shuymn/chaldea/internal/store"
 )
 
@@ -36,13 +39,16 @@ type daemon struct {
 	store   *store.Store
 	hub     *Hub
 	stop    func()
-	next    int
+
+	dispatcher *Dispatcher
+	next       int
 }
 
 type daemonOptions struct {
 	dataDir     string
 	load        acptest.Load
 	eventBuffer int
+	ssh         string
 	targets     map[string]config.Target
 }
 
@@ -63,23 +69,40 @@ func startDaemon(t *testing.T, options daemonOptions) *daemon {
 	if options.targets == nil {
 		options.targets = map[string]config.Target{"example": acptest.Target(t, d.journal, options.load)}
 	}
-	runner := hostrunner.NewLocal(options.dataDir, PreferredCommands(st))
+	runner := hostrunner.New(hostrunner.Options{DataDir: options.dataDir, SSHBinary: options.ssh, Commands: PreferredCommands(st), Hosts: st.Host})
+	gateway, err := mcp.Listen()
+	if err != nil {
+		t.Fatal(err)
+	}
 	manager, err := acp.NewManager(t.Context(), acp.Options{
+		Tools:      gateway,
 		Store:      st,
 		Targets:    options.targets,
 		MCPServers: []json.RawMessage{json.RawMessage(`{"name":"docs","command":"docs-server","args":[],"env":[]}`)},
-		ScratchDir: runner.ScratchDir(),
+		Runner:     runner,
 
 		PublishLive: d.hub.PublishLive,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	dispatcher := NewDispatcher(st, manager, runner, d.hub)
+	terminals := NewTerminals(st)
+	d.dispatcher = NewDispatcher(DispatcherOptions{
+		Store: st, Manager: manager, Runner: runner, Terminals: terminals,
+		Pairing: Pairing{ListenURL: "http://127.0.0.1:0", DeviceTokenConfigured: true, HostName: "workstation"},
+	})
+	served := make(chan error, 1)
+	go func() {
+		served <- gateway.Serve(mcp.Backend{Store: st, Manager: manager, RegisterArtifact: d.dispatcher.RegisterArtifact})
+	}()
 	httpServer := httptest.NewServer(New(Options{
 		Assets:   fstest.MapFS{},
-		Commands: dispatcher,
-		Events:   &Stream{Hub: d.hub, Store: st, Manager: manager, ScratchDir: runner.ScratchDir(), heartbeat: 20 * time.Millisecond},
+		Widgets:  FileWidgets{Root: os.DirFS(filepath.Join(options.dataDir, "widgets"))},
+		Commands: d.dispatcher,
+		Queries:  d.dispatcher,
+		Files:    d.dispatcher,
+		PTY:      TerminalStream{Terminals: terminals},
+		Events:   &Stream{Hub: d.hub, Store: st, Manager: manager, Terminals: terminals, ScratchDir: runner.ScratchDir, DefaultScratchDir: runner.DefaultScratchDir(), heartbeat: 20 * time.Millisecond},
 	}))
 	d.url = httpServer.URL
 	stopped := false
@@ -89,9 +112,13 @@ func startDaemon(t *testing.T, options daemonOptions) *daemon {
 		}
 		stopped = true
 		d.hub.Close()
+		d.dispatcher.Close()
+		terminals.Shutdown()
 		httpServer.Close()
-		dispatcher.Close()
 		manager.Close()
+		if err := errors.Join(gateway.Close(), <-served); err != nil {
+			t.Error(err)
+		}
 		if err := st.Close(); err != nil {
 			t.Error(err)
 		}
@@ -131,21 +158,22 @@ func (d *daemon) command(kind string, payload any) string {
 type frame struct {
 	Type string `json:"type"`
 
-	Seq         int64                      `json:"seq"`
-	Targets     []acp.TargetInfo           `json:"targets"`
-	Hosts       []Host                     `json:"hosts"`
-	ScratchDir  string                     `json:"scratchDir"`
-	Sessions    []store.Session            `json:"sessions"`
-	Drafts      map[string]json.RawMessage `json:"drafts"`
-	Preferences map[string]json.RawMessage `json:"preferences"`
+	Seq     int64            `json:"seq"`
+	Targets []acp.TargetInfo `json:"targets"`
+
+	TargetCatalog []acp.CatalogTarget `json:"targetCatalog"`
+
+	Hosts       []store.Host                 `json:"hosts"`
+	Terminals   []pty.Info                   `json:"terminals"`
+	Queues      map[string][]store.QueueItem `json:"queues"`
+	ScratchDir  string                       `json:"scratchDir"`
+	Sessions    []store.Session              `json:"sessions"`
+	Drafts      map[string]json.RawMessage   `json:"drafts"`
+	Preferences map[string]json.RawMessage   `json:"preferences"`
 
 	InitialTranscript *acp.Transcript `json:"initialTranscript"`
 	Events            []store.Event   `json:"events"`
 	acp.LiveFrame
-
-	RequestID string          `json:"requestId"`
-	Data      json.RawMessage `json:"data"`
-	Error     string          `json:"error"`
 }
 
 type stream struct {
@@ -232,15 +260,6 @@ func (s *stream) untilMatch(match func(store.Event) bool) store.Event {
 			}
 		}
 		s.read()
-	}
-}
-
-func (s *stream) result(requestID string) frame {
-	s.t.Helper()
-	for {
-		if f := s.read(); f.Type == "query.result" && f.RequestID == requestID {
-			return f
-		}
 	}
 }
 
@@ -392,7 +411,7 @@ func TestConversationStreamsAndResumes(t *testing.T) {
 		AdditionalDirectories []string          `json:"additionalDirectories"`
 		MCPServers            []json.RawMessage `json:"mcpServers"`
 	}
-	if err := json.Unmarshal(opened.Params, &params); err != nil || params.Cwd != session.Cwd || len(params.AdditionalDirectories) != 1 || len(params.MCPServers) != 1 {
+	if err := json.Unmarshal(opened.Params, &params); err != nil || params.Cwd != session.Cwd || len(params.AdditionalDirectories) != 1 || len(params.MCPServers) != 2 {
 		t.Errorf("session/new = %s, %v", opened.Params, err)
 	}
 
@@ -412,8 +431,8 @@ func TestConversationStreamsAndResumes(t *testing.T) {
 	resumed.until(store.TurnCompleted)
 
 	for _, query := range []string{"ストリーミング描画", "描画", "echo: again"} {
-		found := resumed.result(d.command("search.query", map[string]string{"query": query}))
-		if string(found.Data) != fmt.Sprintf(`{"sessionIds":[%q]}`, session.ID) || found.LiveFrame.Kind != "search.query" {
+		found := d.query("search.query", map[string]string{"query": query})
+		if string(found.Data) != fmt.Sprintf(`{"sessionIds":[%q]}`, session.ID) {
 			t.Errorf("search %q = %+v", query, found)
 		}
 	}
@@ -638,7 +657,7 @@ func TestUncleanExitIsRecovered(t *testing.T) {
 	if got, want := kinds(recovered), []store.Kind{store.PermissionResolved, store.TurnFailed}; !slices.Equal(got, want) {
 		t.Fatalf("recovered = %v, want %v", got, want)
 	}
-	if resolved := recovered[0]; resolved.TurnID != "turn-1" || string(resolved.Payload) != `{"outcome":{"outcome":"cancelled"},"permissionId":"open"}` {
+	if resolved := recovered[0]; resolved.TurnID != "turn-1" || string(resolved.Payload) != `{"outcome":{"outcome":"cancelled"},"permissionId":"open","status":"idle"}` {
 		t.Errorf("resolved = %+v", resolved)
 	}
 }
@@ -860,26 +879,26 @@ func TestSettingsAndQueries(t *testing.T) {
 		t.Errorf("bootstrap = %+v", b)
 	}
 
-	repositories := s.result(d.command("discovery.repos", map[string]string{}))
+	repositories := d.query("discovery.repos", map[string]string{})
 	if string(repositories.Data) != `{"repositories":[{"path":"/workspace/example/demo-app","name":"example/demo-app"}]}` {
 		t.Errorf("repositories = %+v", repositories)
 	}
-	if failed := s.result(d.command("discovery.worktrees", map[string]string{"repository": "demo-app"})); failed.Error == "" {
+	if failed := d.query("discovery.worktrees", map[string]string{"repository": "demo-app"}); failed.Error == "" {
 		t.Errorf("worktrees = %+v", failed)
 	}
-	probed := s.result(d.command("target.probe", map[string]string{"target": "example"}))
+	probed := d.query("target.probe", map[string]string{"target": "example"})
 	var target acp.TargetInfo
 	if err := json.Unmarshal(probed.Data, &target); err != nil || target.ID != "example" || len(target.ConfigOptions) != 3 || target.Modes == nil {
 		t.Errorf("probe = %+v, %v", probed, err)
 	}
-	configured := s.result(d.command("target.probe", map[string]any{"target": "example", "configOptions": map[string]string{"model": "large"}}))
+	configured := d.query("target.probe", map[string]any{"target": "example", "configOptions": map[string]string{"model": "large"}})
 	if err := json.Unmarshal(configured.Data, &target); err != nil || strings.Contains(string(target.ConfigOptions[1]), "persistent") {
 		t.Errorf("configured probe = %+v, %v", configured, err)
 	}
-	if invalid := s.result(d.command("target.probe", map[string]any{"target": "example", "configOptions": map[string]int{"model": 1}})); invalid.Error == "" {
+	if invalid := d.query("target.probe", map[string]any{"target": "example", "configOptions": map[string]int{"model": 1}}); invalid.Error == "" {
 		t.Errorf("invalid probe = %+v", invalid)
 	}
-	if announced := s.events[len(s.events)-1]; announced.Seq != 5 || announced.Kind != store.TargetUpdated || announced.SessionID != "" {
+	if announced := s.until(store.TargetUpdated); announced.Seq != 5 || announced.Kind != store.TargetUpdated || announced.SessionID != "" {
 		t.Errorf("announced = %+v", announced)
 	} else if updated := field[acp.TargetInfo](t, announced); updated.ID != "example" || len(updated.ConfigOptions) != 3 || updated.Modes == nil {
 		t.Errorf("updated target = %+v", updated)

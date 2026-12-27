@@ -31,7 +31,7 @@ func (f *fixture) draft() configurable {
 		choose: func(id, value string) {
 			f.t.Helper()
 			cfg.Selections[id] = text(f.t, value)
-			info, err := f.Probe(f.t.Context(), "example", cfg.Selections)
+			info, err := f.Probe(f.t.Context(), "", "example", cfg.Selections)
 			if err != nil {
 				f.t.Fatal(err)
 			}
@@ -63,13 +63,13 @@ func (f *fixture) session() configurable {
 	}
 }
 
-func (f *fixture) reopened() *fixture {
+func (f *fixture) reopened(env ...string) *fixture {
 	f.t.Helper()
 	f.Close()
 	if err := f.Store.Close(); err != nil {
 		f.t.Fatal(err)
 	}
-	next := openManager(f.t, f.dataDir)
+	next := openManager(f.t, f.dataDir, env...)
 	next.id = f.id
 	return next
 }
@@ -100,7 +100,7 @@ func TestSwitchingModelsDropsUnofferedEffortInEveryState(t *testing.T) {
 				var got string
 				for deadline := time.Now().Add(waitTimeout); ; time.Sleep(time.Millisecond) {
 					cfg := subject.current()
-					currentValues, offered := f.offered(newTargetInfo("example", projection{ConfigOptions: cfg.ConfigOptions}))
+					currentValues, offered := f.offered(newTargetInfo(example, projection{ConfigOptions: cfg.ConfigOptions}))
 					chosen := map[string]string{}
 					for id, value := range cfg.Selections {
 						chosen[id], _ = scalar(value).(string)
@@ -198,11 +198,11 @@ func TestChangedBaselineDiscardsConfiguredProjections(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, err := f.Probe(t.Context(), "example", nil)
+	old, err := f.Probe(t.Context(), "", "example", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	configured, err := f.Probe(t.Context(), "example", large)
+	configured, err := f.Probe(t.Context(), "", "example", large)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,18 +210,18 @@ func TestChangedBaselineDiscardsConfiguredProjections(t *testing.T) {
 
 	upgraded := projection{ConfigOptions: old.ConfigOptions[:2], Modes: old.Modes}
 	for range 2 {
-		if err := f.rememberBaseline("example", upgraded); err != nil {
+		if err := f.rememberBaseline(example, upgraded); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := f.rememberConfigured("example", old.projection, key, configured.projection); err != nil {
+	if err := f.rememberConfigured(example, old.projection, key, configured.projection); err != nil {
 		t.Fatal(err)
 	}
 	f.until(store.TargetUpdated)
 	if len(f.events) != 0 {
 		t.Errorf("an unchanged baseline was announced: %+v", <-f.events)
 	}
-	if _, ok := f.cached("example", key); ok {
+	if _, ok := f.cached(example, key); ok {
 		t.Error("a projection of the previous baseline is still cached")
 	}
 	rows, err := f.Store.TargetProjections(t.Context())
@@ -230,7 +230,7 @@ func TestChangedBaselineDiscardsConfiguredProjections(t *testing.T) {
 	}
 }
 
-func TestWarmAnnouncesOnlyChangedBaselines(t *testing.T) {
+func TestWarmSkipsKnownTargets(t *testing.T) {
 	first := openManager(t, t.TempDir())
 	if targets := first.Targets(); len(targets[0].ConfigOptions) != 0 {
 		t.Errorf("targets = %+v", targets)
@@ -245,8 +245,10 @@ func TestWarmAnnouncesOnlyChangedBaselines(t *testing.T) {
 
 	second := first.reopened()
 	second.Warm()
-	second.eventually("warming the target again", func() bool { return second.received("session/new") == 2 })
 	second.probe(map[string]string{"model": "large"})
+	if opened := second.received("session/new"); opened != 2 {
+		t.Errorf("warming a known target opened %d sessions", opened)
+	}
 	if len(second.events) != 0 {
 		t.Errorf("an unchanged baseline was announced: %+v", <-second.events)
 	}
@@ -256,7 +258,7 @@ func TestIdleProbeIsReapedWhileItsProjectionsStayCached(t *testing.T) {
 	f := openManager(t, t.TempDir())
 	large, high := map[string]string{"model": "large"}, map[string]string{"effort": "high"}
 	f.probe(large)
-	f.pid = f.probes["example"].agent.pid
+	f.pid = f.probes[example].agent.pid
 	f.probeIdleTTL = time.Millisecond
 	f.probe(high)
 	f.eventually("reaping the idle probe", f.exited)

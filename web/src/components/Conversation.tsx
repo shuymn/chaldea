@@ -1,47 +1,96 @@
-import type { ComposerActions } from "@earendil-works/elanor-react";
+import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
 } from "react";
 
+import type { CiteOrigin, ComposerHandle } from "../cite/citations";
+import { useCitations, useCiteSource } from "../cite/context";
+import { useNow } from "../client/clock";
 import { useDaemon, useDaemonState } from "../client/context";
-import type { Session } from "../state/protocol";
-import { isRunning } from "../state/sessions";
-import { finalText, type Turn, type TurnSegment } from "../state/transcript";
-import { AgentConfig } from "./AgentConfig";
+import { formatElapsed } from "../state/format";
+import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
+import { isCompactCommand, proseOf } from "../state/prompt";
+import type { Prompt, QuoteChip, Session } from "../state/protocol";
+import { isRunning, sessionTitle, writableSessionId } from "../state/sessions";
+import { compactionLabel, finalMessage, type Turn, type TurnSegment } from "../state/transcript";
+import { AgentConfig, AgentSummary } from "./AgentConfig";
 import { AnswerMarkdown } from "./AnswerMarkdown";
-import { ApprovalDock } from "./ApprovalDock";
-import { ComposerSurface, type Message } from "./ComposerSurface";
+import { CompactionFold } from "./CompactionFold";
+import { ComposerSurface } from "./ComposerSurface";
 import { ContextRing } from "./ContextRing";
+import { FileCard } from "./FileCard";
+import { HandoffDivider } from "./HandoffDivider";
+import { HarnessGlyph } from "./HarnessGlyph";
+import { InteractionDock } from "./InteractionDock";
 import { MessageFooter } from "./MessageFooter";
+import { MessageQuote } from "./MessageQuote";
+import { PlanView } from "./PlanView";
+import { useEnterWhileRunning, type EnterWhileRunning } from "./preferences";
+import { QueueStack } from "./QueueStack";
 import { ScrollPane } from "./ScrollPane";
 import { StepFold, StepStatus } from "./StepFold";
+import { SubagentBar } from "./SubagentBar";
+import { groupByTurn, statusLabel, useSpawned } from "./children";
 import { TurnNotice } from "./TurnNotice";
 
-type QuoteProps = { onQuote: (text: string) => void };
+type Place = {
+  sessionId: string;
+  title: string;
+  cwd: string;
+  writableId: string;
+};
 
 const noTurns: readonly string[] = [];
-const emptyMessage: Message = [];
 const pinnedDistance = 48;
+const questionOutcomes = { answered: "Answered", declined: "Skipped question" } as const;
 
-function Segment({ turn, segment, cwd }: { turn: Turn; segment: TurnSegment; cwd: string }) {
+const messageOrigin = (place: Place, turnId: string, id: string): CiteOrigin => {
+  const { sessionId, title, writableId } = place;
+  const own = writableId === sessionId;
+  return {
+    sourceId: own ? `${turnId}:${id}` : `${sessionId}:${turnId}:${id}`,
+    kind: own ? "message" : "subagent",
+    title,
+    sessionId: writableId,
+  };
+};
+
+function Answer(props: {
+  text: string;
+  writing: boolean;
+  place: Place;
+  turnId: string;
+  id: string;
+}) {
+  const { text, writing, place, turnId, id } = props;
+  const origin = useMemo(() => messageOrigin(place, turnId, id), [place, turnId, id]);
+  return (
+    <AnswerMarkdown text={text} writing={writing} origin={origin} sessionId={place.sessionId} />
+  );
+}
+
+function Segment(props: { turn: Turn; segment: TurnSegment; place: Place }) {
+  const { turn, segment, place } = props;
   const running = turn.phase === "running";
   const last = segment === turn.segments.at(-1);
   switch (segment.type) {
     case "activity": {
-      if (turn.phase === "detached") {
+      if (turn.phase === "detached" || (segment.steps.length === 0 && !(running && last))) {
         return null;
       }
       const activities = turn.segments.filter(({ type }) => type === "activity");
       return (
         <StepFold
           segment={segment}
-          cwd={cwd}
+          cwd={place.cwd}
           trailing={running && last}
           running={running}
           durationMs={activities.length === 1 && !running ? turn.result.durationMs : undefined}
@@ -50,60 +99,177 @@ function Segment({ turn, segment, cwd }: { turn: Turn; segment: TurnSegment; cwd
       );
     }
     case "message":
-      return <AnswerMarkdown text={segment.text} writing={running && last} />;
+      return (
+        <Answer
+          text={segment.text}
+          writing={running && last}
+          place={place}
+          turnId={turn.id}
+          id={segment.id}
+        />
+      );
     case "notice":
       return <TurnNotice notice={segment} />;
+    case "prompt":
+      return (
+        <UserMessage
+          prompt={segment.prompt}
+          turnId={turn.id}
+          id={segment.id}
+          time={segment.createdAt}
+          place={place}
+        />
+      );
+    case "question":
+      return (
+        <p className="question-trace truncate" title={segment.summary}>
+          ↳ {questionOutcomes[segment.outcome]} · {segment.summary}
+        </p>
+      );
+    case "compaction":
+      return (
+        <CompactionFold
+          segment={
+            running || segment.status !== "in_progress"
+              ? segment
+              : { ...segment, status: "cancelled" }
+          }
+        />
+      );
   }
 }
 
-function AssistantMessage({ turn, cwd, onQuote }: { turn: Turn; cwd: string } & QuoteProps) {
+function AssistantMessage({ turn, place }: { turn: Turn; place: Place }) {
+  const citations = useCitations();
   const { phase, segments, result } = turn;
   const running = phase === "running";
-  const text = running ? "" : finalText(turn);
+  const answer = running ? undefined : finalMessage(turn);
+  const text = answer?.text ?? "";
+  const worked = segments.some(({ type }) => type === "activity");
+  const compacting = turn.prompt !== null && isCompactCommand(turn.prompt) && segments.length === 0;
+  const compacted =
+    !running &&
+    !worked &&
+    text === "" &&
+    turn.plans.length === 0 &&
+    turn.artifacts.length === 0 &&
+    segments.some(({ type }) => type === "compaction");
   const status = running
     ? segments.at(-1)?.type !== "activity"
-    : phase !== "detached" && segments.every(({ type }) => type !== "activity");
+    : phase !== "detached" &&
+      segments.every((segment) => segment.type !== "activity" || segment.steps.length === 0);
   return (
     <div className="assistant-message">
       {segments.map((segment) => (
-        <Segment key={segment.id} turn={turn} segment={segment} cwd={cwd} />
+        <Segment key={segment.id} turn={turn} segment={segment} place={place} />
       ))}
-      {status && <StepStatus running={running} startedAt={turn.startedAt} result={result} />}
+      {turn.plans.map((plan) => (
+        <PlanView
+          sessionId={place.sessionId}
+          key={plan.id}
+          plan={plan}
+          running={running}
+          origin={messageOrigin(place, turn.id, `plan:${plan.id}`)}
+        />
+      ))}
+      {turn.artifacts.length > 0 && (
+        <div className="turn-artifacts">
+          {turn.artifacts.map((artifact) => (
+            <FileCard key={artifact.artifactId} sessionId={place.sessionId} artifact={artifact} />
+          ))}
+        </div>
+      )}
+      {status && !compacted && (
+        <StepStatus
+          running={running}
+          startedAt={turn.startedAt}
+          result={result}
+          {...(compacting && { activity: compactionLabel({ status: "in_progress" }) })}
+        />
+      )}
       {phase === "failed" && (
         <p className="turn-error" role="alert">
           {result.error ?? "The turn failed"}
         </p>
       )}
-      {!running && (phase !== "detached" || text !== "") && (
-        <MessageFooter text={text} time={turn.endedAt} onQuote={onQuote} />
+      {!running && !compacted && (phase !== "detached" || text !== "") && (
+        <MessageFooter
+          text={text}
+          time={turn.endedAt}
+          onQuote={() =>
+            answer && citations.citeWhole(messageOrigin(place, turn.id, answer.id).sourceId)
+          }
+        />
       )}
     </div>
   );
 }
 
-type TurnViewProps = { sessionId: string; turnId: string; cwd: string } & QuoteProps;
+type UserMessageProps = {
+  prompt: Prompt;
+  turnId: string;
+  id: string;
+  time: string;
+  place: Place;
+};
 
-const TurnView = memo(function TurnView(props: TurnViewProps) {
-  const turn = useDaemonState((state) => state.transcripts[props.sessionId]?.turns[props.turnId]);
+function UserMessage({ prompt, turnId, id, time, place }: UserMessageProps) {
+  const citations = useCitations();
+  const origin = messageOrigin(place, turnId, id);
+  const source = useCiteSource(origin);
+  return (
+    <div className="user-message">
+      <div className="user-bubble" {...source}>
+        {prompt.parts.map((part, index) => {
+          if ("quote" in part) {
+            // oxlint-disable-next-line react/no-array-index-key -- Sent parts never reorder and may repeat.
+            return <MessageQuote key={index} sessionId={place.sessionId} quote={part.quote} />;
+          }
+          return (
+            part.text.trim() !== "" && (
+              // oxlint-disable-next-line react/no-array-index-key -- Sent parts never reorder and may repeat.
+              <div key={index} className="user-text">
+                {part.text.trim()}
+              </div>
+            )
+          );
+        })}
+      </div>
+      <MessageFooter
+        text={proseOf(prompt)}
+        time={time}
+        onQuote={() => citations.citeWhole(origin.sourceId)}
+      />
+    </div>
+  );
+}
+
+const TurnView = memo(function TurnView({ turnId, place }: { turnId: string; place: Place }) {
+  const turn = useDaemonState((state) => state.transcripts[place.sessionId]?.turns[turnId]);
   const hidden =
     turn?.phase === "detached" &&
-    !turn.contextReset &&
+    !turn.prompt &&
+    turn.artifacts.length === 0 &&
+    turn.plans.length === 0 &&
     turn.segments.every(({ type }) => type === "activity");
   if (!turn || hidden) {
     return null;
   }
   return (
-    <article className="turn" data-turn={props.turnId}>
-      {turn.contextReset && (
-        <p className="context-reset">Context reset — started a new agent session</p>
+    <article className="turn" data-turn={turnId}>
+      {turn.handoff && (
+        <HandoffDivider sessionId={place.sessionId} handoff={turn.handoff} time={turn.startedAt} />
       )}
-      {turn.userText && (
-        <div className="user-message">
-          <div className="user-bubble">{turn.userText}</div>
-          <MessageFooter text={turn.userText} time={turn.startedAt} onQuote={props.onQuote} />
-        </div>
+      {turn.prompt && turn.prompt.parts.length > 0 && (
+        <UserMessage
+          prompt={turn.prompt}
+          turnId={turnId}
+          id="prompt"
+          time={turn.startedAt}
+          place={place}
+        />
       )}
-      <AssistantMessage turn={turn} cwd={props.cwd} onQuote={props.onQuote} />
+      <AssistantMessage turn={turn} place={place} />
     </article>
   );
 });
@@ -111,7 +277,8 @@ const TurnView = memo(function TurnView(props: TurnViewProps) {
 function useStickToEnd(
   viewport: RefObject<HTMLElement | null>,
   content: RefObject<HTMLElement | null>,
-) {
+): () => void {
+  const pin = useRef(() => {});
   useLayoutEffect(() => {
     const scroller = viewport.current;
     const column = content.current;
@@ -132,6 +299,10 @@ function useStickToEnd(
       pinned = scrollHeight - clientHeight - scrollTop < pinnedDistance || (pinned && !retreated);
       position = scrollTop;
     };
+    pin.current = () => {
+      pinned = true;
+      follow();
+    };
     const observer = new ResizeObserver(follow);
     observer.observe(column);
     observer.observe(scroller);
@@ -142,44 +313,140 @@ function useStickToEnd(
       scroller.removeEventListener("scroll", track);
     };
   }, [viewport, content]);
+  return useCallback(() => pin.current(), []);
 }
 
-function SessionComposer(props: {
-  session: Session;
-  actionsRef: RefObject<ComposerActions | null>;
-}) {
-  const { session, actionsRef } = props;
-  const daemon = useDaemon();
-  const draftKey = `session:${session.id}`;
-  const draft = useDaemonState((state) => state.drafts[draftKey]) as Message | undefined;
+const dispatchCommands = { steer: "session.steer", queue: "session.queue.add" } as const;
 
-  const save = (message: Message) =>
-    daemon.saveDraft(draftKey, message.length === 0 ? null : message);
-  const submit = async (text: string) => {
+type SessionComposerProps = { session: Session; focused: boolean; onSend: () => void };
+
+function SessionComposer({ session, focused, onSend }: SessionComposerProps) {
+  const { id: sessionId } = session;
+  const daemon = useDaemon();
+  const citations = useCitations();
+  const enterWhileRunning = useEnterWhileRunning();
+  const composer = useRef<ComposerHandle>(null);
+  const draftKey = sessionDraftKey(sessionId);
+  const draft = useDaemonState((state) => state.drafts[draftKey]);
+  const message = useMemo(() => readMessage(draft), [draft]);
+  const running = isRunning(session);
+  const branches = useDaemonState((state) => {
+    const origin = state.sessions[session.pendingHandoffSession];
+    return (
+      origin?.host === session.host &&
+      origin.target === session.target &&
+      origin.acpSessionId !== ""
+    );
+  });
+
+  useEffect(() => citations.registerComposer(sessionId, composer), [citations, sessionId]);
+  const editQuote = useCallback(
+    (chip: QuoteChip) => citations.edit(sessionId, chip),
+    [citations, sessionId],
+  );
+
+  const save = (next: Message) => daemon.saveDraft(draftKey, next.length === 0 ? null : next);
+  const submit = async (submitted: Message, dispatch: EnterWhileRunning = enterWhileRunning) => {
     save([]);
-    if (!(await daemon.attempt("session.prompt", { sessionId: session.id, text }))) {
-      save([text]);
+    onSend();
+    const command = running ? dispatchCommands[dispatch] : "session.prompt";
+    if (!(await daemon.attempt(command, { sessionId, ...promptOf(submitted) }))) {
+      save(submitted);
     }
+  };
+  const stop = async () => {
+    await daemon.settleDraft(draftKey);
+    await daemon.attempt("session.cancel", { sessionId });
   };
 
   return (
-    <ComposerSurface
-      variant="session"
-      historyKey={draftKey}
-      placeholder={`Message ${session.target}…`}
-      value={draft ?? emptyMessage}
-      busy={isRunning(session)}
-      actionsRef={actionsRef}
-      onChange={save}
-      onSubmit={(text) => void submit(text)}
-      onStop={() => void daemon.attempt("session.cancel", { sessionId: session.id })}
-      controls={
+    <>
+      {session.pendingHandoffFrom !== "" && !running && (
+        <p className="handoff-armed">
+          {session.pendingHandoffSession === ""
+            ? `Switching from ${session.pendingHandoffFrom} — context will hand off on your next message`
+            : branches
+              ? "Branches from the main chat on your first message"
+              : "Context from the main chat goes with your first message"}
+        </p>
+      )}
+      <QueueStack sessionId={sessionId} />
+      <ComposerSurface
+        variant="session"
+        autoFocus={focused}
+        historyKey={draftKey}
+        placeholder={`Message ${session.target}…`}
+        value={message}
+        busy={running}
+        composerRef={composer}
+        onChange={save}
+        onSubmit={(submitted, dispatch) => void submit(submitted, dispatch)}
+        onStop={() => void stop()}
+        onEditQuote={editQuote}
+        controls={
+          <>
+            <ContextRing usage={session.config.usage} />
+            <AgentConfig side="top" scope={{ kind: "session", session }} />
+          </>
+        }
+      />
+    </>
+  );
+}
+
+export type ConversationOrigin = { title: string; onReturn: () => void; onPopOut: () => void };
+
+function ChildHeader({ session, origin }: { session: Session; origin?: ConversationOrigin }) {
+  const daemon = useDaemon();
+  const now = useNow(30_000);
+  const { id: sessionId, readOnly, canCancel, config } = session;
+  const title = useDaemonState((state) => sessionTitle(session, state.transcripts[sessionId]));
+  return (
+    <header className="subagent-header">
+      {origin && (
         <>
-          <ContextRing usage={session.config.usage} />
-          <AgentConfig side="top" scope={{ kind: "session", session }} />
+          <button type="button" className="subagent-back" onClick={origin.onReturn}>
+            <ArrowLeft size={14} aria-hidden />
+            {origin.title}
+          </button>
+          <span aria-hidden>/</span>
+          <HarnessGlyph target={session.target} />
+          <span className="subagent-title truncate">{title}</span>
         </>
-      }
-    />
+      )}
+      <div className="subagent-status">
+        {readOnly && (
+          <>
+            <ContextRing usage={config.usage} />
+            <AgentSummary session={session} />
+            <span className="subagent-state">{statusLabel(session)}</span>
+          </>
+        )}
+        {session.kind === "subagent" && (
+          <span className="subagent-elapsed">{formatElapsed(session.createdAt, now)}</span>
+        )}
+        {readOnly && isRunning(session) && canCancel && (
+          <button
+            type="button"
+            className="button"
+            data-variant="tertiary"
+            onClick={() => void daemon.attempt("session.cancel", { sessionId })}
+          >
+            Stop
+          </button>
+        )}
+        {origin && (
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Open in a tab"
+            onClick={origin.onPopOut}
+          >
+            <ArrowUpRight size={14} aria-hidden />
+          </button>
+        )}
+      </div>
+    </header>
   );
 }
 
@@ -220,16 +487,45 @@ function EarlierTurns({ sessionId }: { sessionId: string }) {
   );
 }
 
-export function Conversation({ session }: { session: Session }) {
+function SubagentBars(props: { mainId: string; subagents: readonly Session[] | undefined }) {
+  return (
+    props.subagents !== undefined && (
+      <div className="subagent-bars">
+        {props.subagents.map((subagent) => (
+          <SubagentBar key={subagent.id} mainId={props.mainId} subagent={subagent} />
+        ))}
+      </div>
+    )
+  );
+}
+
+type ConversationProps = { session: Session; focused: boolean; origin?: ConversationOrigin };
+
+export function Conversation({ session, focused, origin }: ConversationProps) {
   const daemon = useDaemon();
   const order = useDaemonState((state) => state.transcripts[session.id]?.order ?? noTurns);
   const loaded = useDaemonState((state) => state.transcripts[session.id]?.loaded ?? false);
   const hasEarlier = useDaemonState((state) => state.transcripts[session.id]?.hasEarlier ?? false);
   const connected = useDaemonState((state) => state.connection === "open");
+  const subagents = useSpawned(session.id);
+  const turns = useDaemonState((state) =>
+    subagents.length > 0 ? state.transcripts[session.id]?.turns : undefined,
+  );
+  const spawned = useMemo(
+    () => groupByTurn(subagents, order, turns ?? {}),
+    [subagents, order, turns],
+  );
+  const title = useDaemonState((state) =>
+    session.kind === "main" ? "Chat" : sessionTitle(session, state.transcripts[session.id]),
+  );
+  const writableId = useDaemonState((state) => writableSessionId(state.sessions, session.id));
+  const place = useMemo(
+    () => ({ sessionId: session.id, title, cwd: session.cwd, writableId }),
+    [session.id, title, session.cwd, writableId],
+  );
   const viewport = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
-  const composer = useRef<ComposerActions>(null);
-  useStickToEnd(viewport, column);
+  const pinToEnd = useStickToEnd(viewport, column);
   useStableReading(viewport, order[0]);
 
   useEffect(() => {
@@ -238,13 +534,6 @@ export function Conversation({ session }: { session: Session }) {
     }
   }, [daemon, connected, loaded, session.id]);
 
-  const quote = useCallback((text: string) => {
-    const quoted = text.replace(/^/gm, "> ");
-    composer.current?.insert(`${quoted}\n\n`, { at: "end", startLine: true });
-    composer.current?.focus();
-  }, []);
-
-  useEffect(() => composer.current?.focus(), []);
   useEffect(() => {
     if (session.unread) {
       void daemon.attempt("session.read", { sessionId: session.id });
@@ -253,6 +542,9 @@ export function Conversation({ session }: { session: Session }) {
 
   return (
     <div className="conversation">
+      {(origin || session.readOnly) && (
+        <ChildHeader session={session} {...(origin && { origin })} />
+      )}
       <ScrollPane
         className="conversation-scroll"
         viewportClassName="conversation-viewport"
@@ -267,19 +559,19 @@ export function Conversation({ session }: { session: Session }) {
         >
           {hasEarlier && <EarlierTurns sessionId={session.id} />}
           {order.map((turnId) => (
-            <TurnView
-              key={turnId}
-              sessionId={session.id}
-              turnId={turnId}
-              cwd={session.cwd}
-              onQuote={quote}
-            />
+            <Fragment key={turnId}>
+              <TurnView turnId={turnId} place={place} />
+              <SubagentBars mainId={session.id} subagents={spawned.get(turnId)} />
+            </Fragment>
           ))}
+          {!hasEarlier && <SubagentBars mainId={session.id} subagents={spawned.get(undefined)} />}
         </div>
       </ScrollPane>
       <div className="composer-dock">
-        <ApprovalDock session={session} />
-        <SessionComposer session={session} actionsRef={composer} />
+        <InteractionDock session={session} />
+        {!session.readOnly && (
+          <SessionComposer session={session} focused={focused} onSend={pinToEnd} />
+        )}
       </div>
     </div>
   );

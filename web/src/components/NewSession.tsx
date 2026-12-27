@@ -1,36 +1,45 @@
 import { Tooltip } from "@base-ui/react/tooltip";
-import type { ComposerActions } from "@earendil-works/elanor-react";
 import { Folder, FolderPlus, Plus, Server, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
-import { openSession, parseRoute } from "../client/route";
 import { useQuery } from "../client/useQuery";
-import { noSelections, type Selections } from "../state/agent-config";
+import { useWorkspaceController } from "../host/workspace";
+import { useEnabledTargets } from "../client/useTargetProjection";
+import { firstEnabled } from "../state/agent-config";
+import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
 import type { Repository } from "../state/protocol";
 import { baseName } from "../state/sessions";
 import { AgentConfig } from "./AgentConfig";
-import { ComposerSurface, type Message } from "./ComposerSurface";
+import { TooltipPopup } from "./TooltipPopup";
+import { ComposerSurface } from "./ComposerSurface";
+import { GhostSelect } from "./GhostSelect";
+import {
+  lastAgentsPreference,
+  useDefaultAgent,
+  useDefaultHost,
+  useHostSelections,
+  usePreference,
+  type AgentChoices,
+} from "./preferences";
 import { RepositoryPicker, repositoryNames } from "./RepositoryPicker";
 import { ScrollPane } from "./ScrollPane";
 import { WorktreePicker } from "./WorktreePicker";
 
-type AgentChoice = { target: string; selections: Selections };
 type Draft = {
   message: Message;
+  host: string | null;
   repository: string;
   worktree: string;
   newWorktree: boolean;
   additionalDirectories: string[];
-  agent: AgentChoice | null;
+  agents: AgentChoices;
 };
 
 const draftKey = "draft:new";
-const agentPreference = "newSessionAgent";
-const host = "";
 const noWorktree = { worktree: "", newWorktree: false };
 const noProject = { ...noWorktree, repository: "", additionalDirectories: [] };
-const emptyDraft: Draft = { ...noProject, message: [], agent: null };
+const emptyDraft: Draft = { ...noProject, message: [], host: null, agents: {} };
 const noRepositories: Repository[] = [];
 
 function ProjectChip(props: {
@@ -69,16 +78,6 @@ function ProjectChip(props: {
   );
 }
 
-function TooltipPopup({ children }: { children: ReactNode }) {
-  return (
-    <Tooltip.Portal>
-      <Tooltip.Positioner className="floating" side="top" sideOffset={8}>
-        <Tooltip.Popup className="tooltip">{children}</Tooltip.Popup>
-      </Tooltip.Positioner>
-    </Tooltip.Portal>
-  );
-}
-
 function AdditionalDirectories(props: {
   repositories: readonly Repository[];
   value: string[];
@@ -111,8 +110,13 @@ function AdditionalDirectories(props: {
   );
 }
 
-function ScopeBar({ draft, change }: { draft: Draft; change: (changes: Partial<Draft>) => void }) {
-  const hostName = useDaemonState((state) => state.hosts.find(({ id }) => id === host)?.name);
+function ScopeBar(props: {
+  host: string;
+  draft: Draft;
+  change: (changes: Partial<Draft>) => void;
+}) {
+  const { host, draft, change } = props;
+  const hosts = useDaemonState((state) => state.hosts);
   const repositories = useQuery("discovery.repos", { host })?.repositories ?? noRepositories;
   const worktrees =
     useQuery(
@@ -128,10 +132,15 @@ function ScopeBar({ draft, change }: { draft: Draft; change: (changes: Partial<D
 
   return (
     <div className="scope-bar">
-      <span className="scope-host">
-        <Server size={14} aria-hidden />
-        {hostName}
-      </span>
+      {(hosts.length > 1 || host !== "") && (
+        <GhostSelect
+          label="Host"
+          chip={<Server size={14} aria-hidden />}
+          choices={hosts.map(({ id, name }) => ({ value: id, name }))}
+          value={host}
+          onChange={(id) => change({ ...noProject, host: id })}
+        />
+      )}
       {draft.repository === "" ? (
         <RepositoryPicker
           label="Project"
@@ -165,26 +174,29 @@ function ScopeBar({ draft, change }: { draft: Draft; change: (changes: Partial<D
   );
 }
 
-export function NewSession() {
+export function NewSession({ focused }: { focused: boolean }) {
   const daemon = useDaemon();
+  const workspace = useWorkspaceController();
   const stored = useDaemonState((state) => state.drafts[draftKey]) as Partial<Draft> | undefined;
-  const remembered = useDaemonState((state) => state.preferences[agentPreference]) as
-    | AgentChoice
-    | undefined;
-  const targets = useDaemonState((state) => state.targets);
+  const hosts = useDaemonState((state) => state.hosts);
+  const defaultHost = useDefaultHost();
   const [submitting, setSubmitting] = useState(false);
-  const composer = useRef<ComposerActions>(null);
 
-  const restored: Draft = { ...emptyDraft, ...stored };
+  const restored: Draft = {
+    ...emptyDraft,
+    ...stored,
+    message: readMessage(stored?.message),
+  };
   const draft = restored.repository === "" ? { ...restored, ...noProject } : restored;
-  const agent = [draft.agent, remembered].find((choice) =>
-    targets.some(({ id }) => id === choice?.target),
-  ) ?? { target: targets[0]?.id ?? "", selections: noSelections };
-  useEffect(() => composer.current?.focus(), []);
+  const host = hosts.find(({ id }) => id === draft.host)?.id ?? defaultHost;
+  const defaultAgent = useDefaultAgent(host);
+  const agent = firstEnabled(useEnabledTargets(host), [draft.agents[host], defaultAgent]);
+  const defaultsOf = useHostSelections(host);
+  const lastAgents = usePreference<AgentChoices>(lastAgentsPreference);
 
   const change = (changes: Partial<Draft>) => daemon.saveDraft(draftKey, { ...draft, ...changes });
 
-  const submit = async (text: string) => {
+  const submit = async (message: Message) => {
     if (agent.target === "") {
       daemon.report(new Error("No agent is configured"));
       return;
@@ -202,13 +214,12 @@ export function NewSession() {
         configOptions: agent.selections.configOptions,
         modeId: agent.selections.modeId,
       });
-      daemon.savePreference(agentPreference, agent);
+      daemon.savePreference(lastAgentsPreference, { ...lastAgents, [host]: agent });
       daemon.saveDraft(draftKey, null);
-      if (parseRoute(window.location.hash) === null) {
-        openSession(session.id);
-      }
-      if (!(await daemon.attempt("session.prompt", { sessionId: session.id, text }))) {
-        daemon.saveDraft(`session:${session.id}`, [text]);
+      workspace.created(session.id);
+      const prompt = { sessionId: session.id, ...promptOf(message) };
+      if (!(await daemon.attempt("session.prompt", prompt))) {
+        daemon.saveDraft(sessionDraftKey(session.id), message);
       }
     } catch (error) {
       daemon.report(error);
@@ -220,20 +231,26 @@ export function NewSession() {
   return (
     <ScrollPane className="hero-scroll" viewportClassName="hero">
       <div className="hero-column">
-        <ScopeBar draft={draft} change={change} />
+        <ScopeBar host={host} draft={draft} change={change} />
         <ComposerSurface
           variant="draft"
+          autoFocus={focused}
           historyKey={draftKey}
           placeholder="Ask anything…"
           value={draft.message}
           disabled={submitting}
-          actionsRef={composer}
           onChange={(message) => change({ message })}
-          onSubmit={(text) => void submit(text)}
+          onSubmit={(message) => void submit(message)}
           controls={
             <AgentConfig
               side="bottom"
-              scope={{ kind: "draft", ...agent, onChange: (next) => change({ agent: next }) }}
+              scope={{
+                kind: "draft",
+                host,
+                ...agent,
+                defaultsOf,
+                onChange: (next) => change({ agents: { ...draft.agents, [host]: next } }),
+              }}
             />
           }
         />

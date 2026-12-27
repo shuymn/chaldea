@@ -5,6 +5,7 @@ const forbiddenPackages = /["'](?:xterm|@xterm|@wterm\/dom)(?:\/[^"']*)?["']/g;
 const forbiddenRadius = /(?<![\d.])(?:6|999|9999)px\b/;
 const rawScroll = /^overflow(?:-(?:x|y|block|inline))?\s*:[^;]*\b(?:auto|scroll)\b/i;
 const blockingStatus = /\.(?:row-status|approval-header|question-header)(?![\w-])/;
+const textInput = /<(?:input|textarea|Combobox\.Input)(?=[\s/>])/g;
 const allowedIconSizes = new Set(["12", "14", "16"]);
 
 export function cssViolations({ path, text }: Source): string[] {
@@ -95,7 +96,17 @@ export function scriptViolations({ text }: Source): string[] {
     ...(text.match(storageGlobals) ?? []),
     ...(text.match(forbiddenPackages) ?? []),
     ...iconSizeViolations(text),
+    ...autofillViolations(text),
   ];
+}
+
+function autofillViolations(text: string): string[] {
+  return [...text.matchAll(textInput)]
+    .filter((match) => {
+      const attributes = openingTag(text.slice(match.index + match[0].length));
+      return !/\sautoComplete="off"/.test(attributes) || !/\sdata-1p-ignore\b/.test(attributes);
+    })
+    .map(([tag]) => `${tag} invites autofill`);
 }
 
 function iconSizeViolations(text: string): string[] {

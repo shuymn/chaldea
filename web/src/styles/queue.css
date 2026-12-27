@@ -1,0 +1,118 @@
+.queue {
+  border: 1px solid var(--border-secondary);
+  border-block-end: 0;
+  border-radius: var(--radius-small) var(--radius-small) 0 0;
+  background: var(--bg-surface);
+
+  & + .composer {
+    border-start-start-radius: 0;
+    border-start-end-radius: 0;
+  }
+}
+
+.queue-scroll {
+  max-block-size: 160px;
+}
+
+.queue-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.queue-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  block-size: var(--size-medium);
+  padding-inline: var(--space-4);
+
+  &[data-dragged] {
+    z-index: 1;
+    background: var(--fill-secondary-hover);
+    pointer-events: none;
+  }
+
+  &[data-drop]::after {
+    position: absolute;
+    inset-inline: 0;
+    block-size: 2px;
+    background: var(--fill-selected);
+    content: "";
+  }
+
+  &[data-drop="before"]::after {
+    inset-block-start: -1px;
+  }
+
+  &[data-drop="after"]::after {
+    inset-block-end: -1px;
+  }
+}
+
+.queue-grip {
+  display: grid;
+  flex: none;
+  place-items: center;
+  block-size: var(--size-small);
+  inline-size: var(--size-inline);
+  color: var(--text-secondary);
+  touch-action: none;
+  user-select: none;
+
+  &:hover {
+    background: var(--ghost-hover);
+  }
+
+  &:enabled {
+    cursor: grab;
+  }
+
+  .queue-row[data-dragged] & {
+    cursor: grabbing;
+  }
+}
+
+.queue-editor {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.queue-editor .quote-summary {
+  flex: 0 1 auto;
+}
+
+.queue-text,
+.queue-editor,
+.queue-input {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.queue-input {
+  outline: 0;
+}
+
+.queue-quotes {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
+}
+
+.queue-steer {
+  flex: none;
+  block-size: var(--size-small);
+  padding-inline: var(--space-8);
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
+
+  &:hover {
+    background: var(--ghost-hover);
+    color: var(--text-primary);
+  }
+}

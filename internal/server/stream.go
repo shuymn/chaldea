@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -12,6 +11,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/shuymn/chaldea/internal/acp"
+	"github.com/shuymn/chaldea/internal/pty"
 	"github.com/shuymn/chaldea/internal/store"
 )
 
@@ -22,29 +22,26 @@ const (
 	heartbeatTimeout  = 30 * time.Second
 )
 
-var errOverrun = errors.New("client fell too far behind")
-
-type Host struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
-
-var localHost = Host{ID: "", Name: "Local"}
-
 type Stream struct {
 	Hub        *Hub
 	Store      *store.Store
 	Manager    *acp.Manager
-	ScratchDir string
+	Terminals  *Terminals
+	ScratchDir func(context.Context) (string, error)
+
+	DefaultScratchDir string
 
 	heartbeat time.Duration
 }
 
 type bootstrapFrame struct {
-	Type       string           `json:"type"`
-	Targets    []acp.TargetInfo `json:"targets"`
-	Hosts      []Host           `json:"hosts"`
-	ScratchDir string           `json:"scratchDir"`
+	Type          string              `json:"type"`
+	Targets       []acp.TargetInfo    `json:"targets"`
+	TargetCatalog []acp.CatalogTarget `json:"targetCatalog"`
+	Terminals     []pty.Info          `json:"terminals"`
+	ScratchDir    string              `json:"scratchDir"`
+
+	DefaultScratchDir string `json:"defaultScratchDir"`
 	store.Snapshot
 	InitialTranscript *acp.Transcript `json:"initialTranscript,omitempty"`
 }
@@ -67,15 +64,12 @@ func (s *Stream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer socket.CloseNow()
 	ctx, cancel := context.WithCancel(socket.CloseRead(r.Context()))
 	defer cancel()
-	go s.beat(ctx, cancel, socket)
+	go beat(ctx, cancel, socket, s.heartbeat)
 
 	c := s.Hub.join(since > 0)
 	defer s.Hub.leave(c)
-	switch err := s.pump(ctx, socket, c, since, r.URL.Query().Get("session")); {
-	case err == nil:
+	if s.pump(ctx, socket, c, since, r.URL.Query().Get("session")) == nil {
 		socket.Close(websocket.StatusGoingAway, "daemon stopped")
-	case errors.Is(err, errOverrun):
-		socket.Close(websocket.StatusTryAgainLater, err.Error())
 	}
 }
 
@@ -87,8 +81,7 @@ func parseSince(raw string) (int64, error) {
 	return int64(since), err
 }
 
-func (s *Stream) beat(ctx context.Context, disconnect context.CancelFunc, socket *websocket.Conn) {
-	interval := s.heartbeat
+func beat(ctx context.Context, disconnect context.CancelFunc, socket *websocket.Conn, interval time.Duration) {
 	if interval == 0 {
 		interval = heartbeatInterval
 	}
@@ -119,12 +112,24 @@ func (s *Stream) pump(ctx context.Context, socket *websocket.Conn, c *client, si
 	if since == 0 || since > snapshot.Seq {
 		last = snapshot.Seq
 	}
+	scratchDir, err := s.ScratchDir(ctx)
+	if err != nil {
+		return err
+	}
+	for i := range snapshot.Hosts {
+		if err := s.Manager.NormalizeDefaults(&snapshot.Hosts[i]); err != nil {
+			return err
+		}
+	}
 	bootstrap := bootstrapFrame{
-		Type:       "bootstrap",
-		Snapshot:   snapshot,
-		Targets:    s.Manager.Targets(),
-		Hosts:      []Host{localHost},
-		ScratchDir: s.ScratchDir,
+		Type:          "bootstrap",
+		Snapshot:      snapshot,
+		Targets:       s.Manager.Targets(),
+		TargetCatalog: s.Manager.TargetCatalog(),
+		Terminals:     s.Terminals.List(),
+		ScratchDir:    scratchDir,
+
+		DefaultScratchDir: s.DefaultScratchDir,
 	}
 	if slices.ContainsFunc(snapshot.Sessions, func(session store.Session) bool { return session.ID == sessionID }) {
 		transcript, err := s.Manager.Transcript(ctx, sessionID, 0, 0)
@@ -162,9 +167,6 @@ func (s *Stream) pump(ctx context.Context, socket *websocket.Conn, c *client, si
 				return err
 			}
 		}
-		if pending.overrun {
-			return errOverrun
-		}
 	}
 }
 
@@ -196,7 +198,11 @@ func send(ctx context.Context, socket *websocket.Conn, frame any) error {
 	if err != nil {
 		return err
 	}
+	return write(ctx, socket, websocket.MessageText, encoded)
+}
+
+func write(ctx context.Context, socket *websocket.Conn, kind websocket.MessageType, content []byte) error {
 	ctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()
-	return socket.Write(ctx, websocket.MessageText, encoded)
+	return socket.Write(ctx, kind, content)
 }

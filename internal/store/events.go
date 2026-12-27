@@ -20,6 +20,7 @@ const (
 	ToolCall            Kind = "acp/tool.call"
 	ToolUpdate          Kind = "acp/tool.update"
 	PlanUpdated         Kind = "acp/plan.updated"
+	CompactionUpdated   Kind = "acp/compaction.updated"
 	NoticeReceived      Kind = "acp/notice"
 	PermissionRequested Kind = "acp/permission.requested"
 	PermissionResolved  Kind = "acp/permission.resolved"
@@ -27,7 +28,16 @@ const (
 	UsageUpdated        Kind = "acp/usage.updated"
 	TurnCompleted       Kind = "acp/turn.completed"
 	TurnFailed          Kind = "acp/turn.failed"
-	ArtifactCreated     Kind = "artifact/created"
+	HandoffRecorded     Kind = "acp/handoff"
+	QuestionRequested   Kind = "acp/question.requested"
+	QuestionResolved    Kind = "acp/question.resolved"
+	QueueUpdated        Kind = "session/queue.updated"
+	ArtifactRegistered  Kind = "artifact/registered"
+	TerminalCreated     Kind = "terminal/created"
+	TerminalUpdated     Kind = "terminal/updated"
+	TerminalClosed      Kind = "terminal/closed"
+	HostUpdated         Kind = "host/updated"
+	HostRemoved         Kind = "host/removed"
 	DraftUpdated        Kind = "draft/updated"
 	PreferencesUpdated  Kind = "ui/preferences.updated"
 	TargetUpdated       Kind = "target/updated"
@@ -35,7 +45,7 @@ const (
 
 func (k Kind) InHandoff() bool {
 	switch k {
-	case UserMessage, AgentMessage, AgentMessageChunk, ToolCall, ArtifactCreated:
+	case UserMessage, AgentMessage, AgentMessageChunk, ToolCall, HandoffRecorded, ArtifactRegistered:
 		return true
 	default:
 		return false
@@ -59,6 +69,7 @@ type NewEvent struct {
 	Kind       Kind
 	SearchText string
 	Payload    any
+	Outcome    bool
 }
 
 func (t *Tx) Append(event NewEvent) error {
@@ -70,7 +81,7 @@ func (t *Tx) Append(event NewEvent) error {
 		SessionID:  event.SessionID,
 		TurnID:     event.TurnID,
 		Kind:       event.Kind,
-		InHandoff:  event.Kind.InHandoff(),
+		InHandoff:  event.Kind.InHandoff() || event.Outcome,
 		SearchText: event.SearchText,
 		Payload:    payload,
 		CreatedAt:  t.now,
@@ -87,12 +98,12 @@ func (t *Tx) Append(event NewEvent) error {
 	return nil
 }
 
-func (t *Tx) TurnText(sessionID, turnID string) (string, error) {
+func (s *Store) LastMessage(ctx context.Context, sessionID, turnID string) (string, error) {
 	var text string
-	err := t.tx.QueryRowContext(t.ctx, `
-		SELECT coalesce(group_concat(payload_json ->> '$.content.text', '' ORDER BY seq), '')
-		FROM events WHERE session_id = ? AND turn_id = ? AND kind = ?`,
-		sessionID, turnID, AgentMessageChunk).Scan(&text)
+	err := s.reader.QueryRowContext(ctx, `
+		SELECT coalesce((SELECT payload_json ->> '$.content.text' FROM events
+			WHERE session_id = ? AND turn_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1), '')`,
+		sessionID, turnID, AgentMessage).Scan(&text)
 	return text, err
 }
 
@@ -104,28 +115,53 @@ func (t *Tx) LatestTurn(sessionID string) (string, error) {
 	return turnID, err
 }
 
-type UnresolvedPermission struct {
-	ID     string
-	TurnID string
+func (t *Tx) UnfinishedTurn(sessionID string) (string, error) {
+	turnID, err := t.LatestTurn(sessionID)
+	if err != nil {
+		return "", err
+	}
+	var finished bool
+	err = t.tx.QueryRowContext(t.ctx,
+		`SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ? AND turn_id = ? AND kind IN (?, ?))`,
+		sessionID, turnID, TurnCompleted, TurnFailed).Scan(&finished)
+	if finished {
+		turnID = ""
+	}
+	return turnID, err
 }
 
-func (t *Tx) UnresolvedPermissions(sessionID string) ([]UnresolvedPermission, error) {
+func (t *Tx) HasTurn(sessionID, turnID string) (bool, error) {
+	var exists bool
+	err := t.tx.QueryRowContext(t.ctx,
+		`SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ? AND turn_id = ? AND kind = ?)`,
+		sessionID, turnID, TurnStarted).Scan(&exists)
+	return exists, err
+}
+
+type UnresolvedRequest struct {
+	ID         string
+	TurnID     string
+	IsQuestion bool
+}
+
+func (t *Tx) UnresolvedRequests(sessionID string) ([]UnresolvedRequest, error) {
 	rows, err := t.tx.QueryContext(t.ctx, `
-		SELECT payload_json ->> '$.permissionId', turn_id FROM events
-		WHERE session_id = ?1 AND kind = ?2 AND payload_json ->> '$.permissionId' NOT IN (
-			SELECT payload_json ->> '$.permissionId' FROM events WHERE session_id = ?1 AND kind = ?3
-		) ORDER BY seq`, sessionID, PermissionRequested, PermissionResolved)
+		SELECT coalesce(payload_json ->> '$.permissionId', payload_json ->> '$.questionId') AS id, turn_id, kind = ?3 FROM events
+		WHERE session_id = ?1 AND kind IN (?2, ?3) AND id NOT IN (
+			SELECT coalesce(payload_json ->> '$.permissionId', payload_json ->> '$.questionId') FROM events
+			WHERE session_id = ?1 AND kind IN (?4, ?5)
+		) ORDER BY seq`, sessionID, PermissionRequested, QuestionRequested, PermissionResolved, QuestionResolved)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var unresolved []UnresolvedPermission
+	var unresolved []UnresolvedRequest
 	for rows.Next() {
-		var p UnresolvedPermission
-		if err := rows.Scan(&p.ID, &p.TurnID); err != nil {
+		var r UnresolvedRequest
+		if err := rows.Scan(&r.ID, &r.TurnID, &r.IsQuestion); err != nil {
 			return nil, err
 		}
-		unresolved = append(unresolved, p)
+		unresolved = append(unresolved, r)
 	}
 	return unresolved, rows.Err()
 }

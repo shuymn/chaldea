@@ -1,7 +1,15 @@
 import { describe, expect, test } from "vitest";
 
-import type { BootstrapFrame, DaemonEvent, LiveFrame, Session, TranscriptPage } from "./protocol";
-import { finalText } from "./transcript";
+import type {
+  BootstrapFrame,
+  DaemonEvent,
+  Host,
+  LiveFrame,
+  Session,
+  Terminal,
+  TranscriptPage,
+} from "./protocol";
+import { finalMessage } from "./transcript";
 import {
   applyBootstrap,
   applyEarlier,
@@ -9,6 +17,7 @@ import {
   applyLive,
   applyTranscript,
   awaitTranscript,
+  enabledTargets,
   initialState,
   type State,
 } from "./reducer";
@@ -33,7 +42,26 @@ const session: Session = {
   config: { configOptions: [], modes: null, selections: {}, selectedModeId: "", usage: null },
   createdAt: "2026-01-01T00:00:00Z",
   updatedAt: "2026-01-01T00:00:00Z",
+  pendingHandoffFrom: "",
+  pendingHandoffSession: "",
+  readOnly: false,
+  canCancel: false,
+  description: "",
 };
+
+const host = (id: string, name: string): Host => ({
+  id,
+  name,
+  address: id === "" ? "" : `${id}.example.test`,
+  scratchDir: "",
+  repositoryCommand: [],
+  worktreeCommand: [],
+  defaultTarget: "",
+  defaultConfig: {},
+  local: id === "",
+  createdAt: "",
+  updatedAt: "",
+});
 
 function bootstrap(changes: Partial<BootstrapFrame> = {}): BootstrapFrame {
   return {
@@ -43,8 +71,13 @@ function bootstrap(changes: Partial<BootstrapFrame> = {}): BootstrapFrame {
     drafts: {},
     preferences: {},
     targets: [],
-    hosts: [{ id: "", name: "Local" }],
+    targetCatalog: [],
+    hosts: [host("", "Local")],
+    terminals: [],
+    artifacts: [],
+    queues: {},
     scratchDir: "/data/scratch",
+    defaultScratchDir: "/data/scratch",
     ...changes,
   };
 }
@@ -92,8 +125,9 @@ const chunk = (text: string): [DaemonEvent["kind"], unknown] => [
   { content: { type: "text", text } },
 ];
 
-const target = (id: string, currentModeId: string) => ({
+const target = (id: string, currentModeId: string, hostId = "") => ({
   id,
+  host: hostId,
   configOptions: [],
   modes: { currentModeId, availableModes: [] },
 });
@@ -111,6 +145,85 @@ test("an updated target replaces its predecessor in order", () => {
   expect(changed.targets).toEqual([target("a", "new"), target("b", "new"), target("c", "old")]);
 });
 
+describe("workbench slices", () => {
+  const terminal: Terminal = {
+    id: "p1",
+    sessionId: "s1",
+    title: "zsh · demo-app",
+    cols: 80,
+    rows: 24,
+    running: true,
+    exitCode: null,
+    createdAt: "",
+  };
+  const item = {
+    id: "q1",
+    sessionId: "s1",
+    position: 0,
+    prompt: { parts: [{ text: "next" }] },
+    createdAt: "",
+  };
+  const opened = applyBootstrap(
+    initialState,
+    bootstrap({ terminals: [terminal], queues: { s1: [item] }, initialTranscript: page() }),
+    saved,
+  );
+
+  test("hosts stay ordered and keep their own targets", () => {
+    const state = apply(
+      opened,
+      events(
+        1,
+        ["host/updated", host("z", "Beta")],
+        ["host/updated", host("a", "Zeta")],
+        ["target/updated", target("example", "remote", "z")],
+        ["host/updated", host("a", "Alpha")],
+      ),
+    );
+    expect(state.hosts.map(({ name }) => name)).toEqual(["Local", "Alpha", "Beta"]);
+    expect(state.targets).toEqual([]);
+    expect(state.hostTargets).toEqual({ z: [target("example", "remote", "z")] });
+    const removed = apply(state, events(5, ["host/removed", { id: "z" }]));
+    expect(removed.hosts.map(({ id }) => id)).toEqual(["", "a"]);
+    expect(removed.hostTargets).toEqual({});
+  });
+
+  test("terminals follow their lifecycle", () => {
+    expect(opened.terminals).toEqual({ p1: terminal });
+    const exited = { ...terminal, running: false, exitCode: 3 };
+    const closed = ["terminal/closed", { terminalId: "p1", sessionId: "s1" }] as const;
+    const state = apply(opened, events(1, ["terminal/updated", { terminal: exited }]));
+    expect(state.terminals).toEqual({ p1: exited });
+    const late = apply(state, events(2, [...closed], ["terminal/updated", { terminal: exited }]));
+    expect(late.terminals).toEqual({});
+    const added = events(4, ["terminal/created", { requestId: "r1", terminal }]);
+    expect(apply(late, added).terminals).toEqual({ p1: terminal });
+  });
+
+  test("queues are replaced and leave when drained", () => {
+    expect(opened.queues).toEqual({ s1: [item] });
+    const changed = { ...item, text: "changed" };
+    const state = apply(opened, events(1, ["session/queue.updated", { items: [changed] }]));
+    expect(state.queues).toEqual({ s1: [changed] });
+    expect(state.sessions.s1).toEqual(session);
+    const drained = apply(state, events(2, ["session/queue.updated", { items: [] }]));
+    expect(drained.queues).toEqual({});
+  });
+
+  test("questions wait for input until they are resolved", () => {
+    const question = { questionId: "q", message: "Which?", questions: [] };
+    const state = apply(opened, events(1, ["acp/question.requested", question]));
+    expect(state.sessions.s1).toMatchObject({ status: "input", unread: true });
+    expect(state.transcripts.s1?.questions).toMatchObject([{ questionId: "q", turnId: "t1" }]);
+    const resolved = apply(
+      state,
+      events(2, ["acp/question.resolved", { questionId: "q", outcome: { outcome: "answered" } }]),
+    );
+    expect(resolved.sessions.s1?.status).toBe("working");
+    expect(resolved.transcripts.s1?.questions).toEqual([]);
+  });
+});
+
 describe("bootstrap boundary", () => {
   test("events missed while disconnected extend the transcript without reverting metadata", () => {
     const opened = applyBootstrap(initialState, bootstrap({ initialTranscript: page() }), saved);
@@ -120,7 +233,7 @@ describe("bootstrap boundary", () => {
     ]);
     expect(state.sessions.s1).toEqual(session);
     expect(state.transcripts.s1?.turns.t1).toMatchObject({
-      userText: "hi",
+      prompt: { parts: [{ text: "hi" }] },
       segments: [{ type: "message", text: "yo" }],
     });
     expect(state.lastSeq).toBe(5);
@@ -153,6 +266,33 @@ describe("bootstrap boundary", () => {
     expect(apply(state, events(2, chunk("once")))).toBe(state);
   });
 
+  test.each([
+    { status: "input", expected: "input" },
+    { status: undefined, expected: "working" },
+  ])("a started turn announces $expected", ({ status, expected }) => {
+    const started = apply(applyBootstrap(initialState, bootstrap(), saved), [
+      ...events(1, ["acp/turn.started", { requestId: "r", status }]),
+    ]);
+    expect(started.sessions.s1?.status).toBe(expected);
+  });
+
+  test("a returned queue goes before the current draft once", () => {
+    const returned = events(5, [
+      "session/queue.updated",
+      { items: [], returned: [{ parts: [{ text: "one" }] }, { parts: [{ text: "two" }] }] },
+    ])[0]!;
+    const typing = applyBootstrap(
+      initialState,
+      bootstrap({ seq: 4, drafts: { "session:s1": ["typing"] } }),
+      saved,
+    );
+    const next = applyEvent(typing, returned, saved);
+    expect(next.drafts).toEqual({ "session:s1": ["one\n\ntwo\n\ntyping"] });
+    expect(applyEvent(next, returned, saved)).toBe(next);
+    const cold = applyBootstrap(initialState, bootstrap({ seq: 5 }), saved);
+    expect(applyEvent({ ...cold, lastSeq: 4 }, returned, saved).drafts).toEqual({});
+  });
+
   test("reconnecting keeps the transcript and unsaved drafts", () => {
     const state = apply(
       applyBootstrap(initialState, bootstrap({ initialTranscript: page() }), saved),
@@ -162,7 +302,7 @@ describe("bootstrap boundary", () => {
     const unsaved = { drafts: new Set(["a"]), preferences: new Set<string>() };
     const next = applyBootstrap(typing, bootstrap({ seq: 9, drafts: { b: "remote" } }), unsaved);
     expect(next.drafts).toEqual({ a: "local", b: "remote" });
-    expect(finalText(next.transcripts.s1!.turns.t1!)).toBe("kept");
+    expect(finalMessage(next.transcripts.s1!.turns.t1!)?.text).toBe("kept");
     expect(next.lastSeq).toBe(2);
   });
 
@@ -200,7 +340,7 @@ describe("transcript", () => {
       },
       { type: "message", text: "Done" },
     ]);
-    expect(finalText(turn)).toBe("Done");
+    expect(finalMessage(turn)?.text).toBe("Done");
   });
 
   test("ignores chunks without text", () => {
@@ -215,20 +355,6 @@ describe("transcript", () => {
       ),
     );
     expect(state.transcripts).toBe(started.transcripts);
-  });
-
-  test("marks the turn that started a new agent session", () => {
-    const first = apply(base, events(1, ["acp/turn.started", {}], ["acp/turn.completed", {}]));
-    const second = apply(first, [
-      { ...events(3, ["acp/turn.started", {}])[0]!, turnId: "t2" },
-    ] as DaemonEvent[]);
-    const updated = (seq: number, contextReset: boolean) =>
-      events(seq, ["session/updated", { session, contextReset }]).map(
-        (event) => ({ ...event, turnId: "" }) as DaemonEvent,
-      );
-    expect(apply(second, updated(4, false)).transcripts).toBe(second.transcripts);
-    const { turns } = apply(second, updated(4, true)).transcripts.s1!;
-    expect([turns.t1?.contextReset, turns.t2?.contextReset]).toEqual([false, true]);
   });
 
   test("streaming into one turn leaves earlier turns and the order untouched", () => {
@@ -331,4 +457,58 @@ describe("on-demand transcripts", () => {
     expect(extended.transcripts.s1?.turns.t3).toBe(state.transcripts.s1?.turns.t3);
     expect(applyEarlier(extended, 5, earlier)).toBe(extended);
   });
+});
+
+test("targets are offered on the hosts that enable them", () => {
+  const targetCatalog = [
+    { id: "everywhere", hosts: [] },
+    { id: "here", hosts: [""] },
+    { id: "there", hosts: ["devbox"] },
+  ];
+  const state = applyBootstrap(initialState, bootstrap({ targetCatalog }), saved);
+  expect(enabledTargets(state, "")).toEqual(["everywhere", "here"]);
+  expect(enabledTargets(state, "devbox")).toEqual(["everywhere", "there"]);
+});
+
+const hostUpdated = (seq: number, changes: Partial<Host>): DaemonEvent => ({
+  seq,
+  sessionId: "",
+  turnId: "",
+  kind: "host/updated",
+  inHandoff: false,
+  payload: { ...host("", ""), ...changes },
+  createdAt: "2026-01-01T00:00:00Z",
+});
+
+test("the scratch directory follows the local host", () => {
+  const state = { ...initialState, scratchDir: "/old", defaultScratchDir: "/data/scratch" };
+  const moved = applyEvent(state, hostUpdated(1, { scratchDir: "/srv/work" }), saved);
+  expect(moved.scratchDir).toBe("/srv/work");
+  const remote = applyEvent(
+    moved,
+    hostUpdated(2, { local: false, id: "devbox", scratchDir: "/x" }),
+    saved,
+  );
+  expect(remote.scratchDir).toBe("/srv/work");
+  expect(applyEvent(remote, hostUpdated(3, {}), saved).scratchDir).toBe("/data/scratch");
+});
+
+test("a finished turn keeps the session waiting for an open question", () => {
+  const base: State = { ...initialState, sessions: { s1: session } };
+  const finish = (payload: object) =>
+    applyEvent(
+      base,
+      {
+        seq: 1,
+        sessionId: "s1",
+        turnId: "t1",
+        kind: "acp/turn.completed",
+        inHandoff: false,
+        payload,
+        createdAt: "2026-01-01T00:00:01Z",
+      },
+      saved,
+    ).sessions.s1?.status;
+  expect(finish({ status: "input" })).toBe("input");
+  expect(finish({})).toBe("idle");
 });

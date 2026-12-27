@@ -94,12 +94,7 @@ func CoalesceEvents(events []Event) []Event {
 				run = &textRun{last: event, messageID: messageID, startedAt: event.CreatedAt}
 				run.text.WriteString(text)
 			}
-		case SessionCreated:
-		case SessionUpdated:
-			if resetsContext(event.Payload) {
-				settle()
-				coalesced = append(coalesced, event)
-			}
+		case SessionCreated, SessionUpdated, QueueUpdated:
 		default:
 			settle()
 			coalesced = append(coalesced, event)
@@ -157,11 +152,4 @@ func chunkText(payload json.RawMessage) (messageID, text string, ok bool) {
 	}
 	err := json.Unmarshal(payload, &chunk)
 	return chunk.MessageID, chunk.Content.Text, err == nil && chunk.Content.Text != ""
-}
-
-func resetsContext(payload json.RawMessage) bool {
-	var update struct {
-		ContextReset bool `json:"contextReset"`
-	}
-	return json.Unmarshal(payload, &update) == nil && update.ContextReset
 }

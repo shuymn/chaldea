@@ -45,7 +45,7 @@ func TestTranscriptCoalescesLegacyChunks(t *testing.T) {
 	record(t, s,
 		NewEvent{Kind: SessionCreated},
 		NewEvent{TurnID: "a", Kind: TurnStarted},
-		NewEvent{Kind: SessionUpdated, Payload: map[string]bool{"contextReset": false}},
+		NewEvent{Kind: SessionUpdated},
 		chunk(AgentThoughtChunk, "a", "", " \n"),
 		chunk(AgentThoughtChunk, "a", "r1", "plan"),
 		chunk(AgentThoughtChunk, "a", "r1", " it"),
@@ -58,7 +58,7 @@ func TestTranscriptCoalescesLegacyChunks(t *testing.T) {
 		NewEvent{TurnID: "a", Kind: ToolCall, Payload: map[string]string{"toolCallId": "t"}},
 		chunk(AgentMessageChunk, "a", "m2", "third"),
 		chunk(AgentMessageChunk, "b", "m2", "other turn"),
-		NewEvent{Kind: SessionUpdated, Payload: map[string]bool{"contextReset": true}},
+		NewEvent{Kind: SessionUpdated},
 		chunk(AgentThoughtChunk, "b", "", "  "),
 	)
 	page := s.transcript(t, 0, 0)
@@ -90,7 +90,6 @@ func TestTranscriptCoalescesLegacyChunks(t *testing.T) {
 		{ToolCall, 13, "", ""},
 		{AgentMessage, 14, "m2", "third"},
 		{AgentMessage, 15, "m2", "other turn"},
-		{SessionUpdated, 16, "", ""},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("events = %+v, want %+v", got, want)

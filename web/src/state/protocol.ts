@@ -16,7 +16,8 @@ export type Mode = { id: string; name?: string };
 export type Modes = { currentModeId: string; availableModes: Mode[] | null };
 export type Usage = { used: number; size: number };
 export type Projection = { configOptions: ConfigOption[] | null; modes: Modes | null };
-export type TargetInfo = Projection & { id: string };
+export type TargetInfo = Projection & { id: string; host: string };
+export type CatalogTarget = { id: string; hosts: string[] };
 export type SessionConfig = Projection & {
   selections: Record<string, Scalar> | null;
   selectedModeId: string;
@@ -39,6 +40,92 @@ export type Session = {
   lifecycle: Lifecycle;
   unread: boolean;
   config: SessionConfig;
+  createdAt: string;
+  updatedAt: string;
+  pendingHandoffFrom: string;
+  pendingHandoffSession: string;
+  readOnly: boolean;
+  canCancel: boolean;
+  description: string;
+};
+
+export type Quote = {
+  sourceId: string;
+  kind: string;
+  title: string;
+  startOffset: number;
+  endOffset: number;
+  excerpt: string;
+  comment: string;
+};
+export type QuoteChip = { id: string; label: string; quote: Quote };
+export type PromptPart = { text: string } | { quote: Quote };
+export type Prompt = { parts: PromptPart[] };
+export type QueueItem = {
+  id: string;
+  sessionId: string;
+  position: number;
+  prompt: Prompt;
+  createdAt: string;
+};
+export type Handoff = {
+  fromSession?: string;
+  fromTarget: string;
+  fromModel: string;
+  toTarget: string;
+  toModel: string;
+  turns: number;
+  summary: string;
+  forked?: boolean;
+};
+export type QuestionOption = { id: string; label: string; description?: string };
+export type Question = {
+  id: string;
+  header: string;
+  question: string;
+  type: "string" | "array" | "boolean" | "number" | "integer";
+  options: QuestionOption[];
+  multiSelect: boolean;
+  allowCustom: boolean;
+  secret: boolean;
+  required: boolean;
+};
+export type Questionnaire = { questionId: string; message: string; questions: Question[] };
+export type QuestionAnswer = { selectedIds?: string[]; customText?: string };
+export type QuestionAnswers = Record<string, QuestionAnswer>;
+export type QuestionOutcome = {
+  outcome: "answered" | "declined" | "cancelled";
+  answers?: QuestionAnswers;
+};
+export type Artifact = {
+  artifactId: string;
+  sessionId: string;
+  kind: "widget" | "markdown";
+  title: string;
+  path: string;
+  revision?: number;
+};
+export type Terminal = {
+  id: string;
+  sessionId: string;
+  title: string;
+  cols: number;
+  rows: number;
+  running: boolean;
+  exitCode: number | null;
+  createdAt: string;
+};
+export type HostSelections = { configOptions?: Record<string, Scalar>; modeId?: string };
+export type Host = {
+  id: string;
+  name: string;
+  address: string;
+  scratchDir: string;
+  repositoryCommand: string[];
+  worktreeCommand: string[];
+  defaultTarget: string;
+  defaultConfig: { targets?: Record<string, HostSelections> };
+  local: boolean;
   createdAt: string;
   updatedAt: string;
 };
@@ -66,8 +153,31 @@ export type ToolPayload = {
   content?: ToolContent[] | null;
   _meta?: Record<string, unknown> | null;
 };
-export type PermissionOption = { optionId: string; name: string; kind?: string | null };
+export type PermissionOption = {
+  optionId: string;
+  name: string;
+  kind?: string | null;
+  _meta?: Record<string, unknown> | null;
+};
 export type PlanEntry = { content: string; status: string; priority?: string };
+export type PlanContent =
+  | { type: "items"; planId: string; entries: PlanEntry[] }
+  | { type: "markdown"; planId: string; content: string; path?: string | null };
+export type PlanUpdate = {
+  sessionUpdate?: "plan" | "plan_update" | "plan_removed";
+  entries?: PlanEntry[] | null;
+  plan?: PlanContent;
+  planId?: string;
+};
+type ContentBlock = { type: string; text?: string };
+export type CompactionUpdate = {
+  sessionUpdate: "compaction_update" | "compaction_summary_chunk";
+  compactionId: string;
+  status?: string;
+  summary?: ContentBlock[] | null;
+  error?: string | null;
+  content?: ContentBlock;
+};
 export type ToolCounts = {
   read: number;
   search?: number;
@@ -76,6 +186,7 @@ export type ToolCounts = {
   other: number;
 };
 export type TurnResult = {
+  status?: Session["status"];
   durationMs?: number;
   tools?: ToolCounts;
   lastToolTitle?: string;
@@ -91,16 +202,22 @@ type TextPayload = {
 
 type EventPayloads = {
   "session/created": { requestId: string; session: Session };
-  "session/updated": { session: Session; error?: string; contextReset?: boolean };
-  "acp/turn.started": { requestId: string };
-  "acp/user.message": { text: string };
+  "session/updated": {
+    session: Session;
+    error?: string;
+  };
+  "session/queue.updated": { items: QueueItem[]; returned?: Prompt[] };
+  "acp/turn.started": { requestId: string; status?: Status };
+  "acp/user.message": Prompt;
+  "acp/handoff": Handoff;
   "acp/agent.message": TextPayload;
   "acp/agent.thought": TextPayload;
   "acp/agent.message.chunk": TextPayload;
   "acp/agent.thought.chunk": TextPayload;
   "acp/tool.call": ToolPayload;
   "acp/tool.update": ToolPayload;
-  "acp/plan.updated": { entries?: PlanEntry[] | null };
+  "acp/plan.updated": PlanUpdate;
+  "acp/compaction.updated": CompactionUpdate;
   "acp/notice": {
     severity?: "info" | "warning" | "error";
     title: string;
@@ -112,14 +229,26 @@ type EventPayloads = {
     options: PermissionOption[];
   };
   "acp/permission.resolved": { permissionId: string; status?: Status };
+  "acp/question.requested": Questionnaire;
+  "acp/question.resolved": {
+    questionId: string;
+    outcome: QuestionOutcome;
+    summary?: string;
+    status?: Status;
+  };
   "acp/config.updated": SessionConfig & { error?: string };
   "acp/usage.updated": Usage;
   "acp/turn.completed": TurnResult;
   "acp/turn.failed": TurnResult;
-  "artifact/created": unknown;
+  "artifact/registered": Artifact;
   "draft/updated": { key: string; payload: unknown };
   "ui/preferences.updated": { key: string; value: unknown };
   "target/updated": TargetInfo;
+  "host/updated": Host;
+  "host/removed": { id: string };
+  "terminal/created": { requestId: string; terminal: Terminal };
+  "terminal/updated": { terminal: Terminal };
+  "terminal/closed": { terminalId: string; sessionId: string; exitCode: number | null };
 };
 
 export type DaemonEvent = {
@@ -155,7 +284,6 @@ export type TranscriptPage = {
   beforeSeq: number;
 };
 
-export type Host = { id: string; name: string };
 export type BootstrapFrame = {
   type: "bootstrap";
   seq: number;
@@ -163,20 +291,27 @@ export type BootstrapFrame = {
   drafts: Record<string, unknown>;
   preferences: Record<string, unknown>;
   targets: TargetInfo[];
+  targetCatalog: CatalogTarget[];
   hosts: Host[];
+  terminals: Terminal[];
+  queues: Record<string, QueueItem[]>;
+  artifacts: Artifact[];
   scratchDir: string;
+  defaultScratchDir: string;
   initialTranscript?: TranscriptPage;
 };
 export type EventFrame = { type: "event"; event: DaemonEvent };
 export type EventsFrame = { type: "events"; events: DaemonEvent[] };
-export type QueryResultFrame = {
-  type: "query.result";
-  requestId: string;
-  kind: string;
-  data: unknown;
-  error?: string;
+export type ServerFrame = BootstrapFrame | EventFrame | EventsFrame | LiveFrame;
+
+export type FileContent = {
+  path: string;
+  name: string;
+  size: number;
+  kind: "markdown" | "code" | "image" | "binary" | "directory";
+  truncated?: boolean;
+  content?: string;
 };
-export type ServerFrame = BootstrapFrame | EventFrame | EventsFrame | LiveFrame | QueryResultFrame;
 
 export type Repository = { path: string; name: string };
 export type Worktree = { path: string; branch: string; isMain: boolean };
@@ -186,4 +321,17 @@ export type QueryResults = {
   "session.transcript": TranscriptPage;
   "search.query": { sessionIds: string[] };
   "target.probe": TargetInfo;
+  "session.search": {
+    matches: { seq: number; turnId: string; kind: string; excerpt: string; createdAt: string }[];
+  };
+  "session.handoff.preview": {
+    sessionId: string;
+    turns: number;
+    truncated: boolean;
+    summary: string;
+  };
+  "artifact.read": Artifact & { content: string };
+  "file.read": FileContent;
+  "terminal.list": { terminals: Terminal[] };
+  "pairing.info": { listenUrl: string; deviceTokenConfigured: boolean; hostName: string };
 };

@@ -1,4 +1,12 @@
-import type { DiffContent, ToolContent, ToolCounts, ToolLocation, ToolPayload } from "./protocol";
+import type {
+  DiffContent,
+  PermissionOption,
+  ToolContent,
+  ToolCounts,
+  ToolLocation,
+  ToolPayload,
+} from "./protocol";
+import { plainLine } from "./plain-line";
 
 export type ToolStep = {
   type: "tool";
@@ -44,9 +52,18 @@ export type StepAction =
   | "delete"
   | "move"
   | "execute"
-  | "think";
-export type StepCategory = "read" | "search" | "edit" | "execute" | "thought";
-export type StepIcon = "file" | "pencil" | "trash" | "search" | "globe" | "terminal" | "sparkles";
+  | "think"
+  | "other";
+export type StepCategory = "read" | "search" | "edit" | "execute" | "thought" | "other";
+export type StepIcon =
+  | "file"
+  | "pencil"
+  | "trash"
+  | "search"
+  | "globe"
+  | "terminal"
+  | "sparkles"
+  | "wrench";
 export type StepView = {
   category: StepCategory;
   icon: StepIcon;
@@ -131,6 +148,13 @@ const actions: Record<StepAction, ActionStyle> = {
     settled: "Thought",
     request: "Think",
   },
+  other: {
+    category: "other",
+    icon: "wrench",
+    active: "",
+    settled: "",
+    request: "Use tool",
+  },
 };
 
 const commandLimit = 96;
@@ -149,7 +173,7 @@ const outerFence = /^(`{3,})[^\n]*\n([\s\S]*?)\n?\1$/;
 const shellInvocation =
   /^(?:\/usr\/bin\/env\s+)?(?:\/bin\/)?(?:z|ba)?sh\s+-(?:l?c|cl)\s+([\s\S]+)$/;
 const leadingVerb =
-  /^(?:read(?:ing)?|search(?:ed|ing)?(?: for)?|fetch(?:ed|ing)?|edit(?:ed|ing)?|writ(?:e|ing)|wrote|delet(?:e|ed|ing)|mov(?:e|ed|ing))\s+/i;
+  /^(?:read(?:ing)?|search(?:ed|ing)?(?: for)?|(?:fetch|fetched|fetching)|edit(?:ed|ing)?|writ(?:e|ing)|wrote|delet(?:e|ed|ing)|mov(?:e|ed|ing))\s+/i;
 const heredocMarker = /\s*<<-?\s*(['"]?)\w+\1\s*$/;
 const titleRange = /\s*\((\d+)\s*-\s*(\d+)\)\s*$/;
 
@@ -266,6 +290,9 @@ function commandTarget(command: string): string {
   return !command.includes("\n") && [...line].length <= commandLimit ? line : ellipsize(line);
 }
 
+const shellCommand = ({ rawInput }: ToolStep): string =>
+  textOf(rawInput.command) || textOf(rawInput.CommandLine);
+
 function actionOf(step: ToolStep, diffs: DiffContent[]): StepAction {
   switch (step.kind) {
     case "read":
@@ -277,7 +304,7 @@ function actionOf(step: ToolStep, diffs: DiffContent[]): StepAction {
     case "edit":
       return writeTools.has(step.name) || (diffs[0] && !diffs[0].oldText) ? "write" : "edit";
     default:
-      return "execute";
+      return step.kind === "execute" || shellCommand(step) !== "" ? "execute" : "other";
   }
 }
 
@@ -299,9 +326,7 @@ function searchTarget(step: ToolStep): string {
 
 function commandOf(step: ToolStep): string {
   const title = step.title === placeholderTitle ? "" : step.title;
-  return unwrapShellCommand(
-    textOf(step.rawInput.command) || textOf(step.rawInput.CommandLine) || title,
-  );
+  return unwrapShellCommand(shellCommand(step) || title);
 }
 
 function cleanOutput(text: string): string {
@@ -459,7 +484,7 @@ function presentThought(step: ThoughtStep, active: boolean): StepView {
   return {
     ...style,
     verb: active ? thinking : settled,
-    target: clip(firstLine(step.text)),
+    target: clip(plainLine(firstLine(step.text))),
     failed: false,
     diffStat: null,
     exitCode: null,
@@ -489,11 +514,13 @@ export function presentStep(
         return searchTarget(step);
       case "edit":
         return displayPath(diffs[0]?.path ?? step.locations[0]?.path ?? strippedTitle(step), cwd);
+      case "other":
+        return clip(firstLine(step.title) || summary || step.name || "Tool");
       default:
         return command === "" ? clip(summary || "command") : commandTarget(command);
     }
   };
-  const failed = step.status === "failed";
+  const failed = step.status === "failed" || (step.exitCode !== null && step.exitCode !== 0);
   const line = target();
   const diff = describeDiffs(diffs, cwd);
   const output = diffs.length > 0 && !failed ? "" : outputOf(step);
@@ -538,4 +565,9 @@ export function countTools(steps: readonly Step[]): ToolCounts {
     }
   }
   return counts;
+}
+
+export function permissionWarnings(options: readonly PermissionOption[]): string[] {
+  const warnings = options.map(({ _meta }) => textOf(_meta?.["agy.security.warning"]));
+  return [...new Set(warnings)].filter((warning) => warning !== "");
 }

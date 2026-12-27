@@ -4,8 +4,8 @@
 
 .hero {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: center;
-  justify-content: center;
   padding-block-end: 26dvh;
 }
 
@@ -13,7 +13,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-8);
-  inline-size: 720px;
+  inline-size: min(720px, calc(100% - 32px));
+  margin-inline: auto;
 }
 
 .scope-bar {
@@ -26,21 +27,14 @@
   color: var(--text-secondary);
 }
 
-.scope-host {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: var(--space-6);
-  padding-inline: var(--space-6);
-}
-
 .scope-trigger {
   block-size: var(--size-small);
   max-inline-size: 240px;
   padding-inline: var(--space-6);
 }
 
-.chip {
+.chip,
+.host-chip {
   display: flex;
   align-items: center;
   block-size: var(--size-small);
@@ -53,9 +47,14 @@
   background: var(--bg-canvas);
   color: var(--text-primary);
 
-  &:is(:hover, :has(:focus-visible)) {
+  &:is(:hover, :has(:focus-visible), [data-popup-open]) {
     background: var(--fill-secondary-hover);
   }
+}
+
+.host-chip {
+  flex: none;
+  padding-inline: var(--space-6) var(--space-8);
 }
 
 .chip-clear {
@@ -176,7 +175,15 @@
 }
 
 .agent-model {
+  color: var(--text-primary);
   font-weight: 500;
+}
+
+.agent-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-6);
+  min-inline-size: 0;
 }
 
 .agent-effort {
@@ -192,6 +199,14 @@
   display: grid;
   grid-template-columns: 152px minmax(0, 1fr) 144px;
   min-block-size: 208px;
+}
+
+.agent-popover[data-locked] {
+  inline-size: min(408px, calc(100vw - 32px));
+
+  .agent-columns {
+    grid-template-columns: minmax(0, 1fr) 144px;
+  }
 }
 
 .agent-column {
@@ -267,12 +282,6 @@
   background: var(--bg-surface);
   color: var(--text-secondary);
   font-weight: 500;
-}
-
-.agent-permission {
-  block-size: var(--size-medium);
-  padding-inline: var(--space-8);
-  color: var(--text-primary);
 }
 
 .agent-empty {

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/shuymn/chaldea/internal/store"
 )
 
 const modeSelection = ""
@@ -44,6 +46,7 @@ func (p projection) values() map[string]json.RawMessage {
 
 type configOption struct {
 	ID           string          `json:"id"`
+	Category     string          `json:"category"`
 	Type         string          `json:"type"`
 	CurrentValue json.RawMessage `json:"currentValue"`
 	Choices      json.RawMessage `json:"options"`
@@ -51,6 +54,33 @@ type configOption struct {
 
 type choice struct {
 	Value *string `json:"value"`
+	Name  string  `json:"name"`
+}
+
+func (c choice) String() string {
+	if c.Name == "" || c.Name == *c.Value {
+		return *c.Value
+	}
+	return fmt.Sprintf("%s (%s)", *c.Value, c.Name)
+}
+
+func (o configOption) choices() []choice {
+	var entries []struct {
+		choice
+		Group []choice `json:"options"`
+	}
+	if json.Unmarshal(o.Choices, &entries) != nil {
+		return nil
+	}
+	var offered []choice
+	for _, entry := range entries {
+		for _, c := range append(entry.Group, entry.choice) {
+			if c.Value != nil {
+				offered = append(offered, c)
+			}
+		}
+	}
+	return offered
 }
 
 func (o configOption) offers(value json.RawMessage) bool {
@@ -58,21 +88,7 @@ func (o configOption) offers(value json.RawMessage) bool {
 	if _, boolean := wanted.(bool); boolean || o.Type == "boolean" {
 		return boolean && o.Type == "boolean"
 	}
-	var entries []struct {
-		choice
-		Group []choice `json:"options"`
-	}
-	if json.Unmarshal(o.Choices, &entries) != nil {
-		return false
-	}
-	for _, entry := range entries {
-		for _, offered := range append(entry.Group, entry.choice) {
-			if offered.Value != nil && *offered.Value == wanted {
-				return true
-			}
-		}
-	}
-	return false
+	return slices.ContainsFunc(o.choices(), func(c choice) bool { return *c.Value == wanted })
 }
 
 type selection struct {
@@ -114,6 +130,43 @@ func validateSelections(selections map[string]json.RawMessage) error {
 	return nil
 }
 
+type Defaults struct {
+	ConfigOptions map[string]json.RawMessage `json:"configOptions,omitempty"`
+	ModeID        string                     `json:"modeId,omitempty"`
+}
+
+type HostDefaults struct {
+	Targets map[string]Defaults `json:"targets"`
+}
+
+func ParseDefaults(raw json.RawMessage, target string) (HostDefaults, error) {
+	var stored *struct {
+		HostDefaults
+		Defaults
+	}
+	if json.Unmarshal(raw, &stored) != nil || stored == nil {
+		return HostDefaults{}, fmt.Errorf("%w: the default configuration must be an object with targets", ErrInvalid)
+	}
+	if err := validateSelections(stored.ConfigOptions); err != nil {
+		return HostDefaults{}, err
+	}
+	defaults := stored.HostDefaults
+	if defaults.Targets == nil {
+		defaults.Targets = map[string]Defaults{}
+		if target != "" && (len(stored.ConfigOptions) > 0 || stored.ModeID != "") {
+			defaults.Targets[target] = stored.Defaults
+		}
+	}
+	for _, d := range defaults.Targets {
+		if err := validateSelections(d.ConfigOptions); err != nil {
+			return HostDefaults{}, err
+		}
+	}
+	return defaults, nil
+}
+
+func (d HostDefaults) ForTarget(target string) Defaults { return d.Targets[target] }
+
 func (c *SessionConfig) options() []configOption {
 	return projection{ConfigOptions: c.ConfigOptions}.options()
 }
@@ -138,10 +191,34 @@ func (c *SessionConfig) project(update projection) {
 	}
 }
 
+func (o configOption) isModel() bool { return o.Category == "model" || o.ID == "model" }
+
+func (o configOption) isMode() bool { return o.Category == "mode" || o.ID == "mode" }
+
+func (o configOption) isEffort() bool {
+	return o.Category == "thought_level" || slices.Contains([]string{"thought_level", "effort", "reasoning_effort"}, o.ID)
+}
+
+func (o configOption) rank() int {
+	switch {
+	case o.isModel():
+		return 0
+	case o.isMode():
+		return 2
+	default:
+		return 1
+	}
+}
+
 func (c *SessionConfig) next(attempted map[string]bool) (selection, bool) {
-	for _, option := range c.options() {
+	options := c.options()
+	slices.SortStableFunc(options, func(a, b configOption) int { return a.rank() - b.rank() })
+	for _, option := range options {
 		wanted, selected := c.Selections[option.ID]
-		if selected && !attempted[option.ID] && scalar(wanted) != scalar(option.CurrentValue) {
+		if !selected || attempted[option.ID] || scalar(wanted) == scalar(option.CurrentValue) {
+			continue
+		}
+		if option.isModel() || option.offers(wanted) {
 			return selection{configID: option.ID, value: wanted}, true
 		}
 	}
@@ -149,6 +226,72 @@ func (c *SessionConfig) next(attempted map[string]bool) (selection, bool) {
 		return selection{modeID: c.SelectedModeID}, true
 	}
 	return selection{}, false
+}
+
+func (c *SessionConfig) inherited() (selections map[string]json.RawMessage, modeID string) {
+	selections = maps.Clone(c.Selections)
+	if c.SelectedModeID != "" {
+		return selections, c.SelectedModeID
+	}
+	offersMode := false
+	for _, option := range c.options() {
+		if !option.isMode() {
+			continue
+		}
+		offersMode = true
+		if _, selected := selections[option.ID]; !selected && scalar(option.CurrentValue) != nil {
+			if selections == nil {
+				selections = map[string]json.RawMessage{}
+			}
+			selections[option.ID] = option.CurrentValue
+		}
+	}
+	if offersMode || c.Modes == nil {
+		return selections, ""
+	}
+	return selections, c.Modes.CurrentModeID
+}
+
+func InheritedDefaults(parent store.Session) (Defaults, error) {
+	var cfg SessionConfig
+	if err := json.Unmarshal(parent.Config, &cfg); err != nil {
+		return Defaults{}, err
+	}
+	selections, modeID := cfg.inherited()
+	if selections == nil {
+		selections = map[string]json.RawMessage{}
+	}
+	for _, option := range cfg.options() {
+		if _, selected := selections[option.ID]; !selected && !option.isMode() && scalar(option.CurrentValue) != nil {
+			selections[option.ID] = option.CurrentValue
+		}
+	}
+	return Defaults{ConfigOptions: selections, ModeID: modeID}, nil
+}
+
+func (c *SessionConfig) mode() string {
+	selections, modeID := c.inherited()
+	for _, option := range c.options() {
+		if modeID == "" && option.isMode() {
+			modeID = stringOf(selections[option.ID])
+		}
+	}
+	return modeID
+}
+
+func (c *SessionConfig) model() string {
+	for _, option := range c.options() {
+		if !option.isModel() {
+			continue
+		}
+		if selected, ok := scalar(c.Selections[option.ID]).(string); ok {
+			return selected
+		}
+		current, _ := scalar(option.CurrentValue).(string)
+		return current
+	}
+	selected, _ := scalar(c.Selections["model"]).(string)
+	return selected
 }
 
 func (c *SessionConfig) offersOption(id string) bool {
@@ -159,17 +302,21 @@ func (c *SessionConfig) offersMode(id string) bool {
 	if c.Modes == nil {
 		return false
 	}
+	return slices.Contains(c.Modes.ids(), id)
+}
+
+func (m *Modes) ids() []string {
 	var modes []struct {
 		ID string `json:"id"`
 	}
-	if json.Unmarshal(c.Modes.AvailableModes, &modes) != nil {
-		return false
+	if json.Unmarshal(m.AvailableModes, &modes) != nil {
+		return nil
 	}
-	return slices.ContainsFunc(modes, func(mode struct {
-		ID string `json:"id"`
-	}) bool {
-		return mode.ID == id
-	})
+	ids := make([]string, len(modes))
+	for i, mode := range modes {
+		ids[i] = mode.ID
+	}
+	return ids
 }
 
 func (c *SessionConfig) adopt(ids ...string) {
@@ -183,7 +330,8 @@ func (c *SessionConfig) adopt(ids ...string) {
 	}
 }
 
-func (c *SessionConfig) pruneUnoffered() {
+func (c *SessionConfig) pruneUnoffered() (pruned bool) {
+	selections, modeID := len(c.Selections), c.SelectedModeID
 	if len(c.ConfigOptions) > 0 {
 		options := c.options()
 		maps.DeleteFunc(c.Selections, func(id string, value json.RawMessage) bool {
@@ -195,6 +343,7 @@ func (c *SessionConfig) pruneUnoffered() {
 	if c.Modes != nil && !c.offersMode(c.SelectedModeID) {
 		c.SelectedModeID = ""
 	}
+	return len(c.Selections) != selections || c.SelectedModeID != modeID
 }
 
 func (c *SessionConfig) discard(s selection) {

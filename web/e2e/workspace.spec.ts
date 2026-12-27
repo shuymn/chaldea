@@ -1,25 +1,15 @@
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
-
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "./daemon";
-import { box, composer, prompt, startSession } from "./page";
+import { box, capture, command, composer, prompt, startSession } from "./page";
 import { observeProblems } from "./problems";
 
-const shots = "/tmp/chaldea-golden-shots";
 const trigger = (page: Page) => page.getByRole("button", { name: "Agent configuration" });
 const configuration = (page: Page) => page.getByRole("dialog", { name: "Agent configuration" });
 const row = (page: Page, title: string) =>
   page.locator(".session-row", { has: page.getByRole("button", { name: title, exact: true }) });
 const column = (page: Page, name: string) => configuration(page).getByRole("radiogroup", { name });
 const option = (page: Page, name: string) => configuration(page).getByRole("radio", { name });
-
-async function capture(page: Page, name: string): Promise<void> {
-  mkdirSync(shots, { recursive: true });
-  await page.evaluate(() => document.fonts.ready);
-  await page.screenshot({ path: join(shots, name), animations: "disabled" });
-}
 
 async function horizontal(page: Page, name: string) {
   const { x, width } = await box(page.getByRole("dialog", { name }));
@@ -186,7 +176,9 @@ test("filters efforts of a session whose agent is not running", async ({
   await row(page, "survive the restart").click();
   await expect(trigger(page)).toHaveText("Swift 1Persistent");
   await trigger(page).click();
-  await expect(column(page, "Provider").getByRole("radio")).toHaveText(["claude-fixture"]);
+  const providers = column(page, "Provider").getByRole("radio");
+  await expect(providers).toHaveText(["claude-fixture", "custom-agent"]);
+  await expect(providers.filter({ hasText: "claude-fixture" })).toBeChecked();
   await option(page, "Deep 2").click();
   await expect(option(page, "Persistent")).toHaveCount(0);
   await expect(column(page, "Effort").getByRole("radio")).toHaveText(["Medium", "High"]);
@@ -355,17 +347,17 @@ test("renders a finished conversation on the reading keylines", async ({ daemon,
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByText("run-1 finished")).toHaveCount(0);
   await fold.click();
-  const command = page.getByRole("button", { name: /^Ran pnpm test divider/ });
-  await expect(command).toHaveAttribute("aria-expanded", "false");
+  const step = page.getByRole("button", { name: /^Ran pnpm test divider/ });
+  await expect(step).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByText("run-1 finished")).toHaveCount(0);
-  await command.click();
+  await step.click();
   await expect(page.getByText("run-1 finished")).toBeVisible();
   expect((await box(fold)).height).toBe(32);
   await page.getByRole("button", { name: /^Thought/ }).click();
   const thought = page.locator(".step-thought");
   await expect(thought).toHaveCSS("font-size", "14px");
   await expect(thought).toHaveCSS("font-family", /^"Atkinson Hyperlegible Next Variable"/);
-  const target = command.locator(".step-target");
+  const target = step.locator(".step-target");
   await expect(target).toHaveCSS("font-size", "13px");
   await expect(target).toHaveCSS("font-family", /^"JetBrains Mono Variable"/);
   const loadedFonts = await page.evaluate(async () => {
@@ -421,8 +413,22 @@ test("stops a running turn and reports a failed one", async ({ daemon, page }) =
   await expect(page.locator(".fold")).toContainText("Watching the build");
   await expect(page.getByRole("button", { name: "Working" })).toContainText("1");
   await expect(page.locator(".shelves")).toHaveCSS("border-top-width", "0px");
-  await page.getByRole("button", { name: "Working" }).click();
   const running = row(page, "wait");
+  const shelf = page.getByRole("button", { name: "Working" });
+  await expect(shelf).toHaveAttribute("aria-expanded", "false");
+  await expect(running).toHaveAttribute("data-selected", "true");
+  await page.getByRole("button", { name: "New session" }).click();
+  await expect(running).toHaveCount(0);
+  const search = page.getByRole("searchbox", { name: "Search sessions" });
+  await search.fill("wait");
+  await expect(shelf).toHaveAttribute("aria-expanded", "true");
+  await expect(running).toBeVisible();
+  await search.fill("");
+  await expect(shelf).toHaveAttribute("aria-expanded", "false");
+  await expect(running).toHaveCount(0);
+  await shelf.click();
+  await expect(running).toHaveCount(1);
+  await running.getByRole("button", { name: "wait" }).click();
   await running.hover();
   await expect(running).toHaveCSS("background-color", "rgba(246, 246, 246, 0.14)");
   await expect(running.getByRole("button", { name: "Stop" })).toHaveCount(0);
@@ -436,15 +442,20 @@ test("stops a running turn and reports a failed one", async ({ daemon, page }) =
   await prompt(page).press("Enter");
   await expect(page.getByRole("alert")).toContainText("agent exited");
   await expect(row(page, "wait")).toContainText("Failed");
-  await expect(page.locator(".context-reset")).toHaveCount(0);
 
   await prompt(page).fill("recovered");
   await prompt(page).press("Enter");
-  await expect(page.getByRole("log")).toContainText("echo: recovered");
-  const reset = page.locator(".turn").last().locator(".context-reset");
-  await expect(reset).toHaveText("Context reset — started a new agent session");
-  await expect(reset).toHaveCSS("font-size", "12px");
-  await expect(page.locator(".context-reset")).toHaveCount(1);
+  const recovered = page.locator(".turn").last();
+  const settled = async () => {
+    await expect(recovered.locator(".answer")).toContainText(/another agent session.*recovered$/s);
+    await expect(recovered.locator(".handoff-trigger")).toHaveText(
+      /^(.+) → \1 · Context handed off \(2 turns\)$/,
+    );
+    await expect(page.locator(".handoff-trigger")).toHaveCount(1);
+  };
+  await settled();
+  await page.reload();
+  await settled();
 });
 
 test("keeps Enter with the input method while composing", async ({ daemon, page }) => {
@@ -622,8 +633,14 @@ test("follows a growing conversation until the reader scrolls up", async ({ daem
   await viewport.hover();
   await page.mouse.wheel(0, -1000);
   await expect.poll(() => viewport.evaluate(({ scrollTop }) => scrollTop)).toBe(0);
-  await send("detached");
+  await command(page, daemon, "session.prompt", {
+    sessionId: decodeURIComponent(new URL(page.url()).hash.split("/").at(-1) ?? ""),
+    text: "detached",
+  });
+  await expect(page.getByRole("log")).toContainText("echo: detached");
   expect(await viewport.evaluate(({ scrollTop }) => scrollTop)).toBe(0);
+  await send("pinned again");
+  await expect.poll(remaining).toBeLessThanOrEqual(1);
 });
 
 test("resumes the stream from the last event after a disconnect", async ({ daemon, page }) => {

@@ -1,60 +1,84 @@
-import { useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 
+import { Citations } from "./cite/citations";
+import { CitationsContext } from "./cite/context";
 import { useDaemon, useDaemonState } from "./client/context";
 import { useRoute } from "./client/route";
+import { CitationLayer } from "./components/CitationLayer";
 import { useSidebarCollapsed } from "./components/preferences";
-import { Sidebar, SidebarToggle } from "./components/Sidebar";
-import { paneRenderer, type Pane } from "./host/panes";
+import { Sidebar, toggleSidebar } from "./components/Sidebar";
+import { Workspace } from "./components/Workspace";
+import { onMenuCommand } from "./host/bridge";
+import { DragContext, DragCoordinator } from "./host/drag";
+import {
+  useSettingsOpen,
+  useWorkspace,
+  WorkspaceContext,
+  WorkspaceController,
+} from "./host/workspace";
+import { focusedSession } from "./state/workspace";
 
-const noticeDuration = 8000;
-
-function BandStatus() {
-  const daemon = useDaemon();
-  const lost = useDaemonState((state) => state.connection === "lost");
-  const notice = useDaemonState((state) => state.notice);
+function useRouteSync(workspace: WorkspaceController, focused: string | null): void {
+  const route = useRoute();
+  const known = useDaemonState((state) => route === null || state.sessions[route] !== undefined);
   useEffect(() => {
-    if (notice === null) {
-      return;
+    if (known) {
+      workspace.follow(route);
     }
-    const timer = setTimeout(() => daemon.dismissNotice(), noticeDuration);
-    return () => clearTimeout(timer);
-  }, [daemon, notice]);
+  }, [workspace, route, known]);
+  useEffect(() => {
+    if (known) {
+      workspace.reveal(focused);
+    }
+  }, [workspace, focused, known]);
+}
+
+function Shell() {
+  const daemon = useDaemon();
+  const collapsed = useSidebarCollapsed();
+  const [workspace] = useState(() => new WorkspaceController(daemon));
+  const [citations] = useState(() => new Citations(workspace));
+  const [drag] = useState(() => new DragCoordinator());
+  const layout = useWorkspace(workspace);
+  const selected = focusedSession(layout);
+  const settingsOpen = useSettingsOpen(workspace);
+  const openSessions = useMemo(
+    () => new Set(Object.values(layout.slots).map(({ sessionId }) => sessionId)),
+    [layout.slots],
+  );
+  useRouteSync(workspace, selected);
+  useEffect(() => {
+    const commands = {
+      "toggle-sidebar": () => toggleSidebar(daemon),
+      "new-terminal": workspace.newTerminal,
+      "open-settings": workspace.openSettings,
+      "close-tab": workspace.closeActiveTab,
+    };
+    return onMenuCommand((command) => commands[command]());
+  }, [daemon, workspace]);
   return (
-    <p className="band-status truncate" role="status" data-negative={notice !== null || undefined}>
-      {notice ?? (lost ? "Reconnecting…" : "")}
-    </p>
+    <WorkspaceContext value={workspace}>
+      <CitationsContext value={citations}>
+        <DragContext value={drag}>
+          <div className="shell">
+            <Sidebar
+              selected={selected}
+              openSessions={openSessions}
+              collapsed={collapsed}
+              settingsOpen={settingsOpen}
+              onNewSession={workspace.newSession}
+              onToggleSettings={workspace.toggleSettings}
+            />
+            <Workspace workspace={workspace} layout={layout} sidebarCollapsed={collapsed} />
+          </div>
+        </DragContext>
+        <CitationLayer />
+      </CitationsContext>
+    </WorkspaceContext>
   );
 }
 
 export function App() {
   const bootstrapped = useDaemonState((state) => state.bootstrapped);
-  const route = useRoute();
-  const sessionId = useDaemonState((state) =>
-    route !== null && state.sessions[route] ? route : null,
-  );
-  const collapsed = useSidebarCollapsed();
-  if (!bootstrapped) {
-    return <div className="shell" aria-busy />;
-  }
-  const pane: Pane = { kind: "chat", sessionId };
-  const { title, Component } = paneRenderer(pane.kind);
-  return (
-    <div className="shell">
-      <Sidebar selected={sessionId} collapsed={collapsed} />
-      <main className="workspace">
-        <header className="band">
-          {collapsed && (
-            <div className="band-chrome">
-              <SidebarToggle collapsed />
-            </div>
-          )}
-          <h1 className="band-tab">{title(pane)}</h1>
-          <div className="band-rest">
-            <BandStatus />
-          </div>
-        </header>
-        <Component pane={pane} />
-      </main>
-    </div>
-  );
+  return bootstrapped ? <Shell /> : <div className="shell" aria-busy />;
 }

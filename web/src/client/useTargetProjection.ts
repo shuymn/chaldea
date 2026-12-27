@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo } from "react";
 
 import { hasProjection, type Selections } from "../state/agent-config";
 import type { TargetInfo } from "../state/protocol";
+import { enabledTargets, targetInfo, targetKey } from "../state/reducer";
 import { useDaemon, useDaemonState } from "./context";
 import { useQueryStatus } from "./useQuery";
 
@@ -11,36 +12,42 @@ export type TargetProjection = {
   loading: boolean;
 };
 
+export function useEnabledTargets(host: string): readonly string[] {
+  const targetCatalog = useDaemonState((state) => state.targetCatalog);
+  return useMemo(() => enabledTargets({ targetCatalog }, host), [targetCatalog, host]);
+}
+
 export function useTargetProjection(
+  host: string,
   target: string,
   configOptions: Selections["configOptions"],
 ): TargetProjection {
   const daemon = useDaemon();
   const connected = useDaemonState((state) => state.connection === "open");
-  const baseline = useDaemonState((state) => state.targets.find(({ id }) => id === target));
-  const probing = useDaemonState((state) => state.probing.includes(target));
-  const missing = connected && baseline !== undefined && !hasProjection(baseline);
+  const offered = useEnabledTargets(host).includes(target);
+  const baseline = useDaemonState((state) => targetInfo(state, host, target));
+  const probing = useDaemonState((state) => state.probing.includes(targetKey(host, target)));
+  const missing = connected && offered && !hasProjection(baseline);
   useEffect(() => {
     if (missing) {
-      void daemon.probe(target);
+      void daemon.probe(host, target);
     }
-  }, [daemon, missing, target]);
+  }, [daemon, missing, host, target]);
 
-  const configurable = baseline !== undefined && Object.keys(configOptions).length > 0;
-  const { data: configured, pending } = useQueryStatus(
-    "target.probe",
-    configurable ? { host: "", target, configOptions } : null,
-    baseline,
-  );
-  const [latest, setLatest] = useState(configured);
-  if (configured !== null && configured !== latest) {
-    setLatest(configured);
-  }
+  const configurable = offered && Object.keys(configOptions).length > 0;
+  const {
+    data: configured,
+    latest,
+    pending,
+  } = useQueryStatus("target.probe", configurable ? { host, target, configOptions } : null, {
+    revision: baseline,
+  });
   if (!configurable) {
     return { projection: baseline, settled: hasProjection(baseline), loading: probing };
   }
+  const current = latest?.id === target && latest.host === host ? latest : baseline;
   return {
-    projection: configured ?? (latest?.id === target ? latest : baseline),
+    projection: configured ?? current,
     settled: configured !== null,
     loading: pending || probing,
   };

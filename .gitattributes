@@ -18,4 +18,6 @@
 *.png binary
 *.jpg binary
 *.webp binary
+*.wasm binary
 *.ndjson text eol=lf
+*.woff2 binary

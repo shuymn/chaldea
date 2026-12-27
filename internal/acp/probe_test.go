@@ -10,6 +10,8 @@ import (
 	"github.com/shuymn/chaldea/internal/acp/acptest"
 )
 
+var example = targetKey{target: "example"}
+
 func (f *fixture) probe(selections map[string]string) (values map[string]string, efforts []string) {
 	f.t.Helper()
 	encoded := map[string]json.RawMessage{}
@@ -20,7 +22,7 @@ func (f *fixture) probe(selections map[string]string) (values map[string]string,
 		}
 		encoded[id] = raw
 	}
-	info, err := f.Probe(f.t.Context(), "example", encoded)
+	info, err := f.Probe(f.t.Context(), "", "example", encoded)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -100,7 +102,7 @@ func TestProbeRestartsAfterItsAgentExits(t *testing.T) {
 	f := openManager(t, t.TempDir())
 	large := map[string]string{"model": "large"}
 	f.probe(large)
-	if err := syscall.Kill(f.probes["example"].agent.pid, syscall.SIGKILL); err != nil {
+	if err := syscall.Kill(f.probes[example].agent.pid, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
 	if values, _ := f.probe(map[string]string{"model": "large", "effort": "high"}); values["model"] != "large" || values["effort"] != "high" {
@@ -114,12 +116,12 @@ func TestProbeRestartsAfterItsAgentExits(t *testing.T) {
 func TestCloseStopsTheProbeAgent(t *testing.T) {
 	f := openManager(t, t.TempDir())
 	f.probe(nil)
-	f.pid = f.probes["example"].agent.pid
+	f.pid = f.probes[example].agent.pid
 	f.Close()
 	if !f.exited() {
 		t.Errorf("agent %d still runs", f.pid)
 	}
-	if _, err := f.Probe(t.Context(), "example", map[string]json.RawMessage{"model": json.RawMessage(`"large"`)}); err == nil {
+	if _, err := f.Probe(t.Context(), "", "example", map[string]json.RawMessage{"model": json.RawMessage(`"large"`)}); err == nil {
 		t.Error("a closed manager started a probe")
 	}
 }

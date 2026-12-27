@@ -59,7 +59,8 @@
   color: var(--text-info);
 }
 
-.new-session[aria-pressed="true"] {
+.new-session[aria-pressed="true"],
+.sidebar-footer .icon-button[aria-pressed="true"] {
   background: var(--ghost-active);
   color: var(--text-primary);
 }
@@ -155,10 +156,15 @@
   }
 }
 
-.row-action {
+.row-actions {
   position: absolute;
   inset-block-end: 4px;
   inset-inline-end: 8px;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.row-action {
   display: grid;
   place-items: center;
   block-size: var(--size-inline);

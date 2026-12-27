@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 
+import { activitySummary, liveActivity } from "./format";
 import { reduceAll, stepsOf, traceEvents, type TraceName } from "../__tests__/traces";
 import type { ToolPayload } from "./protocol";
 import {
@@ -7,6 +8,7 @@ import {
   diffLines,
   displayPath,
   mergeTool,
+  permissionWarnings,
   presentStep,
   unwrapShellCommand,
   type ToolStep,
@@ -187,11 +189,21 @@ describe("targets", () => {
       },
       "Wrote n.ts",
     ],
-    [{ kind: "other", title: "docs lookup" }, "Ran docs lookup"],
+    [{ kind: "other", title: "docs lookup" }, " docs lookup"],
+    [{ kind: "think", title: "chaldea: subagent_spawn" }, " chaldea: subagent_spawn"],
+    [{ kind: "other", title: "Shell", rawInput: { CommandLine: "make" } }, "Ran make"],
+    [{ kind: "other", rawInput: { description: "Look around" } }, " Look around"],
   ])("labels %j", (payload, label) => {
     const { verb, target } = view(tool(payload));
     expect(`${verb} ${target}`).toBe(label);
   });
+});
+
+test("a tool that is not a shell command is summarized by its title", () => {
+  const sleep = tool({ kind: "other", title: "Sleep 30s" });
+  expect(view(sleep)).toMatchObject({ category: "other", icon: "wrench", request: "Use tool" });
+  expect(activitySummary([sleep], cwd, { durationMs: 22_000 })).toBe("Sleep 30s · 22s");
+  expect(liveActivity({ steps: [sleep], plan: [] }, cwd)).toBe("Sleep 30s");
 });
 
 describe("output", () => {
@@ -253,4 +265,24 @@ describe("diffs", () => {
     const rows = diffLines(joined(before), joined(after));
     expect(rows).toHaveLength(120_000);
   });
+});
+
+test.each([
+  [0, false],
+  [2, true],
+])("exit code %i of a completed command decides its outcome", (exit_code, failed) => {
+  const command = tool({ kind: "execute", status: "completed", rawOutput: { exit_code } });
+  expect(view(command)).toMatchObject({ exitCode: exit_code, failed });
+});
+
+test("a warning on several options is shown once", () => {
+  const warned = { "agy.security.warning": "Runs outside the workspace" };
+  expect(
+    permissionWarnings([
+      { optionId: "once", name: "Allow", _meta: warned },
+      { optionId: "always", name: "Always", _meta: warned },
+      { optionId: "deny", name: "Deny", _meta: { "agy.security.warning": 1 } },
+      { optionId: "other", name: "Other" },
+    ]),
+  ).toEqual(["Runs outside the workspace"]);
 });

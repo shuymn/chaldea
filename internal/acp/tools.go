@@ -61,6 +61,8 @@ func firstLine(text string) string {
 	return strings.TrimSpace(line)
 }
 
+func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }
+
 func boundedLine(text string, limit int) string {
 	line := []rune(firstLine(text))
 	if len(line) > limit {

@@ -5,7 +5,7 @@ import { activitySummary, liveActivity } from "./format";
 import { presentStep } from "./steps";
 import type { LiveFrame } from "./protocol";
 import {
-  finalText,
+  finalMessage,
   reduceTranscript,
   type ActivitySegment,
   type Transcript,
@@ -18,6 +18,7 @@ const activitiesOf = (transcript: Transcript) =>
   turnOf(transcript).segments.filter(
     (segment): segment is ActivitySegment => segment.type === "activity",
   );
+const message = (text: string) => ({ parts: [{ text }] });
 const chunk = (text: string, messageId?: string) => ({
   messageId,
   content: { type: "text", text },
@@ -30,7 +31,7 @@ describe("recorded traces", () => {
     expect(turn.segments.map(({ type }) => type)).toEqual(["activity", "message"]);
     expect(turn.plan.map(({ status }) => status)).toEqual(["completed", "completed"]);
     expect(activitiesOf(transcript)[0]?.plan).toEqual(turn.plan);
-    expect(finalText(turn)).toContain("# 動く仕組み");
+    expect(finalMessage(turn)?.text).toContain("# 動く仕組み");
     expect(activitySummary(stepsOf(transcript), cwd, { durationMs: 6200 })).toBe(
       "Read 1 file, edited 1 file, ran 1 command · 6.2s",
     );
@@ -51,7 +52,7 @@ describe("recorded traces", () => {
       severity: "warning",
       title: "Under-development features enabled: local_thread_store_compression",
     });
-    expect(finalText(turn)).toBe(
+    expect(finalMessage(turn)?.text).toBe(
       "認証ミドルウェアの初期化順序が原因でした。結果は以下のとおりです。",
     );
     const thoughts = stepsOf(transcript).filter(({ type }) => type === "thought");
@@ -202,16 +203,54 @@ describe("permissions", () => {
     const view = presentStep(permissions[0]!.toolCall, { cwd, active: true });
     expect(view.target).toBe("make test");
   });
+});
 
-  test("a context reset drops unresolved requests", () => {
+const questionTrace = (outcome: string, summary?: string) => {
+  const transcript = reduceAll(
+    sequence([
+      ["acp/turn.started", {}],
+      ["acp/agent.message", chunk("before")],
+      ["acp/question.requested", { questionId: "q1", message: "", questions: [] }],
+      ["acp/question.resolved", { questionId: "q1", outcome: { outcome }, summary }],
+      ["acp/agent.message", chunk("after")],
+    ]),
+  );
+  expect(transcript.questions).toEqual([]);
+  return turnOf(transcript).segments.map((segment) =>
+    segment.type === "question" ? `${segment.outcome} ${segment.summary}` : segment.type,
+  );
+};
+
+test("a question leaves a trace where it was resolved", () => {
+  expect(questionTrace("answered", "Which? — A")).toEqual([
+    "message",
+    "answered Which? — A",
+    "message",
+  ]);
+  expect(questionTrace("declined", "Which?")).toEqual(["message", "declined Which?", "message"]);
+  expect(questionTrace("cancelled")).toEqual(["message"]);
+});
+
+test("a handoff belongs to its turn wherever it is recorded", () => {
+  const handoff = { fromTarget: "a", toTarget: "a", turns: 1, summary: "Earlier" };
+  for (const parts of [
+    ["acp/handoff", "acp/user.message"],
+    ["acp/user.message", "acp/handoff"],
+  ] as const) {
     const transcript = reduceAll(
       sequence([
-        ["acp/permission.requested", request],
-        ["session/updated", { contextReset: true }],
+        ["acp/turn.started", {}],
+        ...parts.map((kind): [typeof kind, unknown] => [
+          kind,
+          kind === "acp/handoff" ? handoff : message("hi"),
+        ]),
+        ["acp/agent.message", chunk("hello")],
       ]),
     );
-    expect(transcript.permissions).toEqual([]);
-  });
+    expect(transcript.order).toEqual(["t1"]);
+    expect(turnOf(transcript)).toMatchObject({ handoff, prompt: message("hi") });
+    expect(turnOf(transcript).segments.map(({ type }) => type)).toEqual(["message"]);
+  }
 });
 
 const live = (kind: LiveFrame["kind"], offset: number, payload: unknown) =>
@@ -288,5 +327,207 @@ describe("streamed segments", () => {
       streamed,
     );
     expect(stepsOf(settled)).toMatchObject([{ terminalOutput: "1\n2\n3\n" }]);
+  });
+});
+
+test("a turn keeps its quotes, handoff and artifacts", () => {
+  const quote = {
+    sourceId: "m1",
+    kind: "message",
+    title: "Answer",
+    startOffset: 0,
+    endOffset: 4,
+    excerpt: "text",
+    comment: "",
+  };
+  const handoff = {
+    fromTarget: "one",
+    fromModel: "small",
+    toTarget: "two",
+    toModel: "large",
+    turns: 1,
+    summary: "briefing",
+  };
+  const artifact = { artifactId: "a1", kind: "widget", title: "Latency Widget", path: "/x.html" };
+  const transcript = reduceAll(
+    sequence([
+      ["acp/turn.started", {}],
+      ["acp/handoff", handoff],
+      ["acp/user.message", { text: "why?", quotes: [quote] }],
+      ["artifact/registered", artifact],
+      ["acp/turn.completed", {}],
+    ]),
+  );
+  expect(turnOf(transcript)).toMatchObject({
+    prompt: { parts: [{ quote }, { text: "why?" }] },
+    handoff,
+    artifacts: [artifact],
+    segments: [],
+  });
+});
+
+describe("plans", () => {
+  const entries = [{ content: "Read", status: "completed" }];
+
+  test("items and documents are tracked by plan", () => {
+    const updates = sequence([
+      [
+        "acp/plan.updated",
+        { sessionUpdate: "plan_update", plan: { type: "items", planId: "a", entries } },
+      ],
+      [
+        "acp/plan.updated",
+        { sessionUpdate: "plan_update", plan: { type: "markdown", planId: "b", content: "# One" } },
+      ],
+      [
+        "acp/plan.updated",
+        {
+          sessionUpdate: "plan_update",
+          plan: { type: "markdown", planId: "b", content: "# Two", path: "/workspace/plan.md" },
+        },
+      ],
+      ["acp/plan.updated", { sessionUpdate: "plan_removed", planId: "a" }],
+    ]);
+    const before = turnOf(reduceAll(updates.slice(0, 3)));
+    expect(before.plan).toEqual(entries);
+    expect(before.plans.map(({ id, markdown }) => [id, markdown])).toEqual([
+      ["a", ""],
+      ["b", "# Two"],
+    ]);
+    const after = turnOf(reduceAll(updates));
+    expect(after.plan).toEqual([]);
+    expect(after.plans).toEqual([
+      { id: "b", entries: [], markdown: "# Two", path: "/workspace/plan.md" },
+    ]);
+  });
+
+  test("an unnamed plan is replaced and cleared", () => {
+    const updates = sequence([
+      ["acp/plan.updated", { entries }],
+      ["acp/plan.updated", { entries: [...entries, ...entries] }],
+      ["acp/plan.updated", { entries: [] }],
+    ]);
+    expect(turnOf(reduceAll(updates.slice(0, 2))).plan).toHaveLength(2);
+    expect(turnOf(reduceAll(updates)).plans).toEqual([]);
+  });
+});
+
+test("a plan removed in a later turn leaves the earlier one, unnamed plans stay", () => {
+  const entries = [{ content: "Read", status: "completed" }];
+  const named = { sessionUpdate: "plan_update", plan: { type: "items", planId: "a", entries } };
+  const planned = sequence([
+    ["acp/plan.updated", named],
+    ["acp/plan.updated", { entries }],
+  ]);
+  const removed = sequence(
+    [
+      ["acp/plan.updated", { sessionUpdate: "plan_removed", planId: "a" }],
+      ["acp/plan.updated", { entries: [] }],
+    ],
+    { first: 10 },
+  ).map((event) => ({ ...event, turnId: "t2" }));
+  const { order, turns } = reduceAll(removed, reduceAll(planned));
+  expect(order).toEqual(["t1"]);
+  expect(turns.t1?.plans.map(({ id }) => id)).toEqual([""]);
+});
+
+test("a re-registered artifact replaces its card", () => {
+  const artifact = { artifactId: "w", kind: "widget" as const, title: "Draft", path: "" };
+  const { artifacts } = turnOf(
+    reduceAll(
+      sequence([
+        ["artifact/registered", { ...artifact, revision: 1 }],
+        ["artifact/registered", { ...artifact, artifactId: "x" }],
+        ["artifact/registered", { ...artifact, title: "Final", revision: 2 }],
+      ]),
+    ),
+  );
+  expect(artifacts.map(({ artifactId, title }) => [artifactId, title])).toEqual([
+    ["w", "Final"],
+    ["x", "Draft"],
+  ]);
+});
+
+test("a compaction is patched in place", () => {
+  const { segments } = turnOf(
+    reduceAll(
+      sequence([
+        [
+          "acp/compaction.updated",
+          { sessionUpdate: "compaction_update", compactionId: "c", status: "in_progress" },
+        ],
+        [
+          "acp/compaction.updated",
+          {
+            sessionUpdate: "compaction_summary_chunk",
+            compactionId: "c",
+            content: chunk("one ").content,
+          },
+        ],
+        [
+          "acp/compaction.updated",
+          {
+            sessionUpdate: "compaction_summary_chunk",
+            compactionId: "c",
+            content: chunk("two").content,
+          },
+        ],
+        ["acp/agent.message.chunk", chunk("after")],
+        [
+          "acp/compaction.updated",
+          { sessionUpdate: "compaction_update", compactionId: "c", status: "completed" },
+        ],
+      ]),
+    ),
+  );
+  expect(segments).toMatchObject([
+    { type: "compaction", status: "completed", summary: "one two", error: "" },
+    { type: "message", text: "after" },
+  ]);
+});
+
+test("a steered message stays between the answers around it", () => {
+  const { prompt, segments } = turnOf(
+    reduceAll(
+      sequence([
+        ["acp/user.message", { parts: [{ text: "first" }] }],
+        ["acp/agent.message.chunk", chunk("before")],
+        ["acp/user.message", { parts: [{ text: "join" }] }],
+        ["acp/agent.message.chunk", chunk("after")],
+      ]),
+    ),
+  );
+  expect(prompt).toEqual({ parts: [{ text: "first" }] });
+  expect(segments).toMatchObject([
+    { type: "message", text: "before" },
+    { type: "prompt", prompt: { parts: [{ text: "join" }] } },
+    { type: "message", text: "after" },
+  ]);
+});
+
+test("a message that arrives between turns is shown where it arrived", () => {
+  const transcript = reduceAll([
+    ...sequence([["acp/user.message", message("queued")]], { turnId: "" }),
+    ...sequence([["acp/turn.started", {}]], { first: 2 }),
+    ...sequence([["acp/agent.message.chunk", chunk("done")]], { first: 3 }),
+    ...sequence([["acp/turn.completed", {}]], { first: 4 }),
+    ...sequence(
+      [
+        ["acp/agent.message.chunk", chunk("afterwards")],
+        ["acp/user.message", message("more")],
+      ],
+      { turnId: "", first: 5 },
+    ),
+  ]);
+  const [queued, started, late] = transcript.order.map((id) => transcript.turns[id]);
+  expect(transcript.order).toHaveLength(3);
+  expect(queued).toMatchObject({ phase: "detached", prompt: message("queued"), segments: [] });
+  expect(started).toMatchObject({ phase: "completed", prompt: null });
+  expect(late).toMatchObject({
+    prompt: null,
+    segments: [
+      { type: "message", text: "afterwards" },
+      { type: "prompt", prompt: message("more") },
+    ],
   });
 });

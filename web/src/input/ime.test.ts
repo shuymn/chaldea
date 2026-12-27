@@ -39,7 +39,15 @@ describe("ImeGuard", () => {
     expect(event.preventDefault).not.toHaveBeenCalled();
   });
 
-  test("latches only Enter", () => {
+  test("latches the Escape that cancelled a composition", () => {
+    const guard = new ImeGuard();
+    guard.compositionEnded({ timeStamp: 1000 });
+    const event = key({ key: "Escape", keyCode: 27, timeStamp: 1010 });
+    expect(guard.owns(event)).toBe(true);
+    expect(guard.owns(key({ key: "Escape", keyCode: 27, timeStamp: 1030 }))).toBe(false);
+  });
+
+  test("latches no other key", () => {
     const guard = new ImeGuard();
     guard.compositionEnded({ timeStamp: 1000 });
     expect(guard.owns(key({ key: "a", keyCode: 65, timeStamp: 1001 }))).toBe(false);

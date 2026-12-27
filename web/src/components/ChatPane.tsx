@@ -1,11 +1,16 @@
 import { useDaemonState } from "../client/context";
-import type { Pane } from "../host/panes";
+import type { PaneProps } from "../host/panes";
+import type { TabOf } from "../state/workbench";
 import { Conversation } from "./Conversation";
 import { NewSession } from "./NewSession";
 
-export function ChatPane({ pane }: { pane: Pane }) {
+export function ChatPane({ tab: { sessionId }, focused }: PaneProps<TabOf<"chat">>) {
   const session = useDaemonState((state) =>
-    pane.sessionId === null ? undefined : state.sessions[pane.sessionId],
+    sessionId === null ? undefined : state.sessions[sessionId],
   );
-  return session ? <Conversation key={session.id} session={session} /> : <NewSession />;
+  return session ? (
+    <Conversation key={session.id} session={session} focused={focused} />
+  ) : (
+    <NewSession focused={focused} />
+  );
 }

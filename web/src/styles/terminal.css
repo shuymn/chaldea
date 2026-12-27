@@ -1,0 +1,122 @@
+.terminal {
+  --terminal-line: 20px;
+
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  overflow: hidden;
+  outline: 0;
+  font: var(--type-code) / var(--terminal-line) var(--font-mono);
+  font-variant-ligatures: none;
+  cursor: text;
+}
+
+.terminal-screen {
+  position: relative;
+  flex: 1;
+  min-block-size: 0;
+  margin: var(--space-8) var(--space-12);
+}
+
+.terminal-probe {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  user-select: none;
+}
+
+.terminal-rows {
+  user-select: text;
+}
+
+.terminal-row {
+  block-size: var(--terminal-line);
+  white-space: pre;
+}
+
+.terminal-run {
+  display: inline-block;
+  block-size: var(--terminal-line);
+  vertical-align: top;
+
+  &[data-faint] {
+    opacity: 0.6;
+  }
+
+  &[data-link]:hover {
+    cursor: pointer;
+    text-decoration: underline;
+  }
+
+  &[data-blink] {
+    animation: terminal-blink 1s step-end infinite;
+  }
+}
+
+@keyframes terminal-blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .terminal-run[data-blink] {
+    animation: none;
+  }
+}
+
+.terminal-cursor {
+  position: absolute;
+  block-size: var(--terminal-line);
+  outline: 1px solid var(--text-primary);
+  outline-offset: -1px;
+  color: transparent;
+  pointer-events: none;
+  user-select: none;
+  white-space: pre;
+}
+
+:root:not([data-window-focused="false"]) .terminal:focus-within .terminal-cursor {
+  outline: 0;
+
+  &[data-shape="block"] {
+    background: var(--text-primary);
+    color: var(--bg-canvas);
+  }
+
+  &[data-shape="bar"] {
+    border-inline-start: 2px solid var(--text-primary);
+  }
+
+  &[data-shape="underline"] {
+    border-block-end: 2px solid var(--text-primary);
+  }
+}
+
+.terminal-input {
+  position: absolute;
+  field-sizing: content;
+  block-size: var(--terminal-line);
+  min-inline-size: var(--terminal-cell);
+  max-inline-size: 100%;
+  overflow: hidden;
+  background: var(--fill-secondary);
+  color: var(--text-primary);
+  opacity: 0;
+  outline: 0;
+  pointer-events: none;
+  resize: none;
+  white-space: pre;
+
+  &[data-composing] {
+    opacity: 1;
+  }
+}
+
+.terminal-exit {
+  flex: none;
+  padding: var(--space-8) var(--space-12);
+  border-block-start: 1px solid var(--border-secondary);
+  color: var(--text-secondary);
+  font: var(--type-tertiary) / 1.33 var(--font-ui);
+}

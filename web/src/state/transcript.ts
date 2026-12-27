@@ -1,11 +1,17 @@
 import type {
+  Artifact,
   DaemonEvent,
+  Handoff,
   LiveFrame,
   PermissionOption,
   PlanEntry,
+  PlanUpdate,
+  Prompt,
+  Questionnaire,
   TranscriptPage,
   TurnResult,
 } from "./protocol";
+import { readPrompt } from "./prompt";
 import { mergeTool, spliceText, type Step, type ThoughtStep, type ToolStep } from "./steps";
 
 export type ActivitySegment = {
@@ -24,16 +30,40 @@ export type NoticeSegment = {
   title: string;
   description?: string;
 };
-export type TurnSegment = ActivitySegment | MessageSegment | NoticeSegment;
+export type PromptSegment = { type: "prompt"; id: string; prompt: Prompt; createdAt: string };
+export type CompactionSegment = {
+  type: "compaction";
+  id: string;
+  createdAt: string;
+  status: string;
+  summary: string;
+  error: string;
+};
+export type QuestionSegment = {
+  type: "question";
+  id: string;
+  outcome: "answered" | "declined";
+  summary: string;
+};
+export type TurnSegment =
+  | ActivitySegment
+  | MessageSegment
+  | NoticeSegment
+  | PromptSegment
+  | CompactionSegment
+  | QuestionSegment;
+export type Plan = { id: string; entries: PlanEntry[]; markdown: string; path: string };
 
 export type Turn = {
   id: string;
   phase: "running" | "completed" | "failed" | "detached";
   startedAt: string;
   endedAt: string;
-  userText: string | null;
-  contextReset: boolean;
+  prompt: Prompt | null;
+  handoff: Handoff | null;
+  artifacts: readonly Artifact[];
   segments: TurnSegment[];
+  plans: readonly Plan[];
   plan: PlanEntry[];
   result: TurnResult;
 };
@@ -45,10 +75,13 @@ export type PendingPermission = {
   options: PermissionOption[];
 };
 
+export type PendingQuestion = Questionnaire & { turnId: string };
+
 export type Transcript = {
   order: readonly string[];
   turns: Readonly<Record<string, Turn>>;
   permissions: readonly PendingPermission[];
+  questions: readonly PendingQuestion[];
   notices: ReadonlySet<string>;
   loaded: boolean;
   seq: number;
@@ -67,6 +100,7 @@ export const emptyTranscript: Transcript = {
   order: [],
   turns: {},
   permissions: [],
+  questions: [],
   notices: new Set(),
   loaded: false,
   seq: 0,
@@ -85,8 +119,8 @@ function markOf(update: Update): string {
     : (update.payload.segmentId ?? update.createdAt);
 }
 
-export function finalText(turn: Turn): string {
-  return turn.segments.findLast((segment) => segment.type === "message")?.text ?? "";
+export function finalMessage(turn: Turn): MessageSegment | undefined {
+  return turn.segments.findLast((segment) => segment.type === "message");
 }
 
 function turnKey(transcript: Transcript, event: Update): string {
@@ -111,9 +145,11 @@ function changeTurn(
     phase: event.turnId === "" ? "detached" : "running",
     startedAt: event.createdAt,
     endedAt: event.createdAt,
-    userText: null,
-    contextReset: false,
+    prompt: null,
+    handoff: null,
+    artifacts: [],
     segments: [],
+    plans: [],
     plan: [],
     result: {},
   };
@@ -338,12 +374,123 @@ function updatePermissions(
     : transcript;
 }
 
+function changedPlan({ plan, entries, planId = "" }: PlanUpdate): Plan {
+  if (plan?.type === "markdown") {
+    return { id: plan.planId, entries: [], markdown: plan.content, path: plan.path ?? "" };
+  }
+  return {
+    id: plan?.planId ?? planId,
+    entries: plan?.entries ?? entries ?? [],
+    markdown: "",
+    path: "",
+  };
+}
+
+const isEmptyPlan = (update: PlanUpdate): boolean => {
+  const { entries, markdown } = changedPlan(update);
+  return entries.length === 0 && markdown === "";
+};
+
 function updatePlan(turn: Turn, event: EventOf<"acp/plan.updated">): Turn {
-  const plan = event.payload.entries ?? [];
-  const planned = { ...turn, plan };
+  const changed = changedPlan(event.payload);
+  const known = turn.plans.some(({ id }) => id === changed.id);
+  const plans = known
+    ? turn.plans.map((plan) => (plan.id === changed.id ? changed : plan))
+    : [...turn.plans, changed];
+  const plan = plans.flatMap(({ entries }) => entries);
+  const planned = { ...turn, plans, plan };
   return plan.length > 0 || turn.segments.at(-1)?.type === "activity"
     ? changeActivity(planned, event, () => ({ plan }))
     : planned;
+}
+
+function removePlan(transcript: Transcript, event: EventOf<"acp/plan.updated">): Transcript {
+  const { id: planId } = changedPlan(event.payload);
+  const current = turnKey(transcript, event);
+  const holds = ({ id: turnId, plans }: Turn) =>
+    (planId !== "" || turnId === current) && plans.some(({ id }) => id === planId);
+  const holding = Object.values(transcript.turns).filter(holds);
+  if (holding.length === 0) {
+    return transcript;
+  }
+  const cleared = holding.map((turn) => {
+    const plans = turn.plans.filter(({ id }) => id !== planId);
+    const plan = plans.flatMap(({ entries }) => entries);
+    const last = turn.segments.at(-1);
+    const segments =
+      last?.type === "activity"
+        ? [...turn.segments.slice(0, -1), { ...last, plan }]
+        : turn.segments;
+    return [turn.id, { ...turn, plans, plan, segments }] as const;
+  });
+  return { ...transcript, turns: { ...transcript.turns, ...Object.fromEntries(cleared) } };
+}
+
+export function planProgress({ entries }: Pick<Plan, "entries">): string {
+  const done = entries.filter(({ status }) => status === "completed").length;
+  return entries.length === 0 ? "" : `${done}/${entries.length}`;
+}
+
+export function compactionLabel({ status }: Pick<CompactionSegment, "status">): string {
+  switch (status) {
+    case "completed":
+      return "Context compacted";
+    case "cancelled":
+      return "Context compaction cancelled";
+    case "failed":
+      return "Context compaction failed";
+    default:
+      return "Compacting context…";
+  }
+}
+
+const joinedText = (blocks: readonly { text?: string }[]): string =>
+  blocks.map(({ text = "" }) => text).join("");
+
+function updateCompaction(turn: Turn, event: EventOf<"acp/compaction.updated">): Turn {
+  const { compactionId, status, summary, error, content } = event.payload;
+  const id = `compaction:${compactionId}`;
+  const isCompaction = (segment: TurnSegment): segment is CompactionSegment =>
+    segment.type === "compaction" && segment.id === id;
+  const known = turn.segments.find(isCompaction);
+  const previous = known ?? {
+    type: "compaction",
+    id,
+    createdAt: event.createdAt,
+    status: "in_progress",
+    summary: "",
+    error: "",
+  };
+  const changed: CompactionSegment = {
+    ...previous,
+    type: "compaction",
+    status: status ?? previous.status,
+    summary:
+      (summary === undefined ? previous.summary : joinedText(summary ?? [])) +
+      (content ? joinedText([content]) : ""),
+    error: error === undefined ? previous.error : (error ?? ""),
+  };
+  return {
+    ...turn,
+    segments: known
+      ? turn.segments.map((segment) => (segment === known ? changed : segment))
+      : [...turn.segments, changed],
+  };
+}
+
+function writePrompt(turn: Turn, event: EventOf<"acp/user.message">): Turn {
+  const prompt = readPrompt(event.payload);
+  if (!turn.prompt && turn.segments.length === 0) {
+    return { ...turn, prompt };
+  }
+  const { createdAt } = event;
+  const steered: PromptSegment = {
+    type: "prompt",
+    id: `prompt:${markOf(event)}`,
+    prompt,
+    createdAt,
+  };
+  return { ...turn, segments: [...turn.segments, steered] };
 }
 
 function appendNotice(transcript: Transcript, event: EventOf<"acp/notice">): Transcript {
@@ -368,26 +515,45 @@ function appendNotice(transcript: Transcript, event: EventOf<"acp/notice">): Tra
   };
 }
 
-function markContextReset(transcript: Transcript): Transcript {
-  const last = transcript.order.at(-1);
-  const turn = last === undefined ? undefined : transcript.turns[last];
-  return {
-    ...transcript,
-    permissions: [],
-    turns: turn
-      ? { ...transcript.turns, [turn.id]: { ...turn, contextReset: true } }
-      : transcript.turns,
+function resolveQuestion(
+  transcript: Transcript,
+  event: EventOf<"acp/question.resolved">,
+): Transcript {
+  const { questionId: resolved, summary = "" } = event.payload;
+  const { outcome } = event.payload.outcome;
+  const questions = transcript.questions.filter(({ questionId }) => questionId !== resolved);
+  if (outcome === "cancelled" || summary === "") {
+    return { ...transcript, questions };
+  }
+  const trace: QuestionSegment = {
+    type: "question",
+    id: `question:${resolved}`,
+    outcome,
+    summary,
   };
+  return changeTurn({ ...transcript, questions }, event, (turn) => ({
+    ...turn,
+    segments: [...turn.segments, trace],
+  }));
 }
 
 export function reduceTranscript(transcript: Transcript, event: Update): Transcript {
   switch (event.kind) {
-    case "session/updated":
-      return event.payload.contextReset ? markContextReset(transcript) : transcript;
     case "acp/turn.started":
       return changeTurn(transcript, event, (turn) => turn);
     case "acp/user.message":
-      return changeTurn(transcript, event, (turn) => ({ ...turn, userText: event.payload.text }));
+      return changeTurn(transcript, event, (turn) => writePrompt(turn, event));
+    case "acp/handoff":
+      return changeTurn(transcript, event, (turn) => ({ ...turn, handoff: event.payload }));
+    case "artifact/registered":
+      return changeTurn(transcript, event, (turn) => ({
+        ...turn,
+        artifacts: turn.artifacts.some(({ artifactId }) => artifactId === event.payload.artifactId)
+          ? turn.artifacts.map((artifact) =>
+              artifact.artifactId === event.payload.artifactId ? event.payload : artifact,
+            )
+          : [...turn.artifacts, event.payload],
+      }));
     case "acp/agent.message":
     case "acp/agent.message.chunk":
       return writeText(transcript, "message", event);
@@ -400,9 +566,11 @@ export function reduceTranscript(transcript: Transcript, event: Update): Transcr
         updateTool(turn, event),
       );
     case "acp/plan.updated":
-      return event.payload.entries?.length || transcript.turns[turnKey(transcript, event)]
-        ? changeTurn(transcript, event, (turn) => updatePlan(turn, event))
-        : transcript;
+      return isEmptyPlan(event.payload)
+        ? removePlan(transcript, event)
+        : changeTurn(transcript, event, (turn) => updatePlan(turn, event));
+    case "acp/compaction.updated":
+      return changeTurn(transcript, event, (turn) => updateCompaction(turn, event));
     case "acp/notice":
       return appendNotice(transcript, event);
     case "acp/turn.completed":
@@ -431,6 +599,13 @@ export function reduceTranscript(transcript: Transcript, event: Update): Transcr
           ({ permissionId }) => permissionId !== event.payload.permissionId,
         ),
       };
+    case "acp/question.requested":
+      return {
+        ...transcript,
+        questions: [...transcript.questions, { ...event.payload, turnId: event.turnId }],
+      };
+    case "acp/question.resolved":
+      return resolveQuestion(transcript, event);
     default:
       return transcript;
   }

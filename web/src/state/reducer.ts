@@ -1,12 +1,17 @@
 import type {
+  Artifact,
   BootstrapFrame,
+  CatalogTarget,
   DaemonEvent,
   Host,
   LiveFrame,
+  QueueItem,
   Session,
   TargetInfo,
+  Terminal,
   TranscriptPage,
 } from "./protocol";
+import { followedBy, messageOf, readMessage, sessionDraftKey } from "./message";
 import {
   emptyTranscript,
   hydrateTranscript,
@@ -27,9 +32,17 @@ export type State = {
   drafts: Readonly<Record<string, unknown>>;
   preferences: Readonly<Record<string, unknown>>;
   targets: readonly TargetInfo[];
+  targetCatalog: readonly CatalogTarget[];
+  hostTargets: Readonly<Record<string, readonly TargetInfo[]>>;
   probing: readonly string[];
+  probeErrors: Readonly<Record<string, Readonly<Record<string, string>>>>;
   hosts: readonly Host[];
+  terminals: Readonly<Record<string, Terminal>>;
+  terminalActivity: Readonly<Record<string, number>>;
+  queues: Readonly<Record<string, readonly QueueItem[]>>;
+  artifacts: Readonly<Record<string, Artifact>>;
   scratchDir: string;
+  defaultScratchDir: string;
   notice: string | null;
 };
 
@@ -47,31 +60,91 @@ export const initialState: State = {
   drafts: {},
   preferences: {},
   targets: [],
+  targetCatalog: [],
+  hostTargets: {},
   probing: [],
+  probeErrors: {},
   hosts: [],
+  terminals: {},
+  terminalActivity: {},
+  queues: {},
+  artifacts: {},
   scratchDir: "",
+  defaultScratchDir: "",
   notice: null,
 };
+
+function without<T>(values: Readonly<Record<string, T>>, key: string): Readonly<Record<string, T>> {
+  const { [key]: _removed, ...rest } = values;
+  return rest;
+}
 
 export function withValue(
   values: Readonly<Record<string, unknown>>,
   key: string,
   value: unknown,
 ): Readonly<Record<string, unknown>> {
-  if (value === null || value === undefined) {
-    const { [key]: _removed, ...rest } = values;
-    return rest;
-  }
-  return { ...values, [key]: value };
+  return value === null || value === undefined ? without(values, key) : { ...values, [key]: value };
 }
 
-export function withTarget(
-  targets: readonly TargetInfo[],
-  updated: TargetInfo,
-): readonly TargetInfo[] {
+function order(a: string, b: string): number {
+  return a === b ? 0 : a < b ? -1 : 1;
+}
+
+function withHost(hosts: readonly Host[], updated: Host): readonly Host[] {
+  return [...hosts.filter(({ id }) => id !== updated.id), updated].toSorted(
+    (a, b) => Number(b.local) - Number(a.local) || order(a.name, b.name) || order(a.id, b.id),
+  );
+}
+
+function withTarget(targets: readonly TargetInfo[], updated: TargetInfo): readonly TargetInfo[] {
   return [...targets.filter(({ id }) => id !== updated.id), updated].toSorted((a, b) =>
     a.id < b.id ? -1 : 1,
   );
+}
+
+export function applyTarget(state: State, info: TargetInfo): State {
+  const { host } = info;
+  return host === ""
+    ? { ...state, targets: withTarget(state.targets, info) }
+    : {
+        ...state,
+        hostTargets: {
+          ...state.hostTargets,
+          [host]: withTarget(state.hostTargets[host] ?? [], info),
+        },
+      };
+}
+
+export function targetKey(host: string, target: string): string {
+  return JSON.stringify([host, target]);
+}
+
+export function withProbeError(
+  state: State,
+  host: string,
+  target: string,
+  error: string | null,
+): State {
+  const errors = without(state.probeErrors[host] ?? {}, target);
+  return {
+    ...state,
+    probeErrors: {
+      ...state.probeErrors,
+      [host]: error === null ? errors : { ...errors, [target]: error },
+    },
+  };
+}
+
+export function targetInfo(state: State, host: string, target: string): TargetInfo | undefined {
+  const targets = host === "" ? state.targets : state.hostTargets[host];
+  return targets?.find(({ id }) => id === target);
+}
+
+export function enabledTargets(state: Pick<State, "targetCatalog">, host: string): string[] {
+  return state.targetCatalog
+    .filter(({ hosts }) => hosts.length === 0 || hosts.includes(host))
+    .map(({ id }) => id);
 }
 
 function keepUnsaved(
@@ -106,8 +179,15 @@ export function applyBootstrap(state: State, frame: BootstrapFrame, unsaved: Uns
     drafts: keepUnsaved(frame.drafts, state.drafts, unsaved.drafts),
     preferences: keepUnsaved(frame.preferences, state.preferences, unsaved.preferences),
     targets: frame.targets,
+    targetCatalog: frame.targetCatalog,
     hosts: frame.hosts,
+    terminals: Object.fromEntries(frame.terminals.map((terminal) => [terminal.id, terminal])),
+    queues: frame.queues,
+    artifacts: Object.fromEntries(
+      frame.artifacts.map((artifact) => [artifact.artifactId, artifact]),
+    ),
     scratchDir: frame.scratchDir,
+    defaultScratchDir: frame.defaultScratchDir,
   };
 }
 
@@ -115,13 +195,16 @@ function changedSession(session: Session, event: DaemonEvent): Session {
   const touched = { ...session, updatedAt: event.createdAt };
   switch (event.kind) {
     case "acp/turn.started":
-      return { ...touched, status: "working" };
+      return { ...touched, status: event.payload.status ?? "working" };
     case "acp/turn.completed":
-      return { ...touched, status: "idle", unread: true };
+      return { ...touched, status: event.payload.status ?? "idle", unread: true };
     case "acp/turn.failed":
       return { ...touched, status: "failed", unread: true };
     case "acp/permission.requested":
       return { ...touched, status: "approval", unread: true };
+    case "acp/question.requested":
+      return { ...touched, status: "input", unread: true };
+    case "acp/question.resolved":
     case "acp/permission.resolved":
       return {
         ...session,
@@ -165,7 +248,47 @@ function applyMetadata(state: State, event: DaemonEvent, unsaved: Unsaved): Stat
         : { ...state, preferences: withValue(state.preferences, key, value) };
     }
     case "target/updated":
-      return { ...state, targets: withTarget(state.targets, event.payload) };
+      return applyTarget(state, event.payload);
+    case "host/updated": {
+      const { local, scratchDir } = event.payload;
+      return {
+        ...state,
+        hosts: withHost(state.hosts, event.payload),
+        scratchDir: local ? scratchDir || state.defaultScratchDir : state.scratchDir,
+      };
+    }
+    case "host/removed": {
+      const { id } = event.payload;
+      return {
+        ...state,
+        hosts: state.hosts.filter((host) => host.id !== id),
+        hostTargets: without(state.hostTargets, id),
+        probeErrors: without(state.probeErrors, id),
+      };
+    }
+    case "terminal/created":
+    case "terminal/updated": {
+      const { terminal } = event.payload;
+      return event.kind === "terminal/created" || state.terminals[terminal.id]
+        ? { ...state, terminals: { ...state.terminals, [terminal.id]: terminal } }
+        : state;
+    }
+    case "terminal/closed":
+      return { ...state, terminals: without(state.terminals, event.payload.terminalId) };
+    case "session/queue.updated": {
+      const { items, returned = [] } = event.payload;
+      const queues = without(state.queues, event.sessionId);
+      const key = sessionDraftKey(event.sessionId);
+      const draft = [
+        ...returned.map((prompt, index) => messageOf(prompt, `returned-${event.seq}-${index}`)),
+        readMessage(state.drafts[key]),
+      ].reduce(followedBy);
+      return {
+        ...state,
+        drafts: returned.length === 0 ? state.drafts : withValue(state.drafts, key, draft),
+        queues: items.length === 0 ? queues : { ...queues, [event.sessionId]: items },
+      };
+    }
     default: {
       const session = state.sessions[event.sessionId];
       if (!session) {
@@ -246,6 +369,14 @@ export function applyEvent(state: State, event: DaemonEvent, unsaved: Unsaved): 
   let next: State = { ...state, lastSeq: event.seq };
   if (event.sessionId !== "") {
     next = applyUpdate(next, event);
+  }
+  if (event.kind === "artifact/registered") {
+    const artifact = { ...event.payload, sessionId: event.sessionId };
+    const { artifactId } = artifact;
+    next = {
+      ...next,
+      artifacts: { ...without(next.artifacts, artifactId), [artifactId]: artifact },
+    };
   }
   if (event.seq > state.bootstrapSeq) {
     next = applyMetadata(next, event, unsaved);

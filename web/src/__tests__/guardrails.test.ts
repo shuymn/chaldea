@@ -29,7 +29,7 @@ describe("repository", () => {
     expect(violationsByFile(files, cssViolations)).toEqual([]);
   });
 
-  test("scripts avoid browser storage, forbidden packages, and off-scale icons", () => {
+  test("scripts avoid browser storage, forbidden packages, off-scale icons, and autofill", () => {
     const files = sources("src/**/*.{ts,tsx}");
     expect(files).not.toHaveLength(0);
     expect(violationsByFile(files, scriptViolations)).toEqual([]);
@@ -50,6 +50,46 @@ describe("repository", () => {
       responsibility: "turn cancellation",
       reference: /\bsession\.cancel\b/,
       owners: ["src/components/Conversation.tsx"],
+    },
+    {
+      responsibility: "IME composition checks",
+      reference: /\bisComposing\b/,
+      owners: ["src/input/ime.ts"],
+    },
+    {
+      responsibility: "browser history",
+      reference: /\bhistory\.(?:push|replace)State\b/,
+      owners: ["src/client/route.ts"],
+    },
+    {
+      responsibility: "the session slots",
+      reference: /\bworkspace:slots\b/,
+      owners: ["src/host/workspace.ts"],
+    },
+    {
+      responsibility: "pointer captures",
+      reference: /\bsetPointerCapture\b/,
+      owners: ["src/components/QueueStack.tsx", "src/components/Splitter.tsx", "src/host/drag.ts"],
+    },
+    {
+      responsibility: "custom highlight registry",
+      reference: /\bCSS\.highlights\b/,
+      owners: ["src/cite/highlight.ts"],
+    },
+    {
+      responsibility: "WebSocket connections",
+      reference: /\bnew WebSocket\b/,
+      owners: ["src/client/daemon.ts", "src/terminal/session.ts"],
+    },
+    {
+      responsibility: "HTTP fetches",
+      reference: /\bfetch\(/,
+      owners: ["src/client/daemon.ts", "src/terminal/load.ts"],
+    },
+    {
+      responsibility: "quote reference tokens, written for agents by the daemon,",
+      reference: /\[Quote\b/,
+      owners: [],
     },
   ])("$responsibility stay with their owners", ({ reference, owners }) => {
     const referring = sources("src/**/*.{ts,tsx}").filter(({ text }) => reference.test(text));
@@ -137,6 +177,9 @@ describe("rules", () => {
     'import { Check as Done } from "lucide-react"; <Done onClick={() => run()} size="20" />;',
     'import * as Icons from "lucide-react"; <Icons.Check size={24} />;',
     'import { Check } from "lucide-react"; <Check size={wide ? 18 : 16} />;',
+    '<input className="name" autoComplete="off" />;',
+    "<textarea data-1p-ignore rows={1} />;",
+    '<Combobox.Input onKeyDown={() => submit("autoComplete")} data-1p-ignore />;',
   ])("rejects script %s", (text) => {
     expect(scriptViolations({ path: "src/example.tsx", text })).toHaveLength(1);
   });
@@ -144,6 +187,7 @@ describe("rules", () => {
   test.each([
     'import { Check, X } from "lucide-react"; <><Check size={12} /><X size={16} /></>;',
     'import { Check } from "lucide-react"; <><Check /><Avatar size={40} /></>;',
+    '<input onChange={() => {}} autoComplete="off" data-1p-ignore />;',
   ])("accepts script %s", (text) => {
     expect(scriptViolations({ path: "src/example.tsx", text })).toEqual([]);
   });

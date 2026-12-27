@@ -1,4 +1,6 @@
-import type { Session } from "./protocol";
+import { summaryOf } from "./prompt";
+import type { Message } from "./message";
+import type { QueueItem, Session } from "./protocol";
 import type { Transcript } from "./transcript";
 
 export type SessionFilter = {
@@ -53,6 +55,50 @@ export function sectionSessions(
   return sections;
 }
 
+export type SessionMap = Readonly<Record<string, Session>>;
+
+export function descendantsOf(sessions: SessionMap, ancestorId: string | null): Session[] {
+  if (ancestorId === null) {
+    return [];
+  }
+  const children = Map.groupBy(Object.values(sessions), ({ parentId }) => parentId);
+  const visited = new Set([ancestorId]);
+  const descendants: Session[] = [];
+  const pending = [ancestorId];
+  for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
+    for (const child of children.get(id) ?? []) {
+      if (!visited.has(child.id)) {
+        visited.add(child.id);
+        descendants.push(child);
+        pending.push(child.id);
+      }
+    }
+  }
+  return descendants;
+}
+
+export function familyOf(sessions: SessionMap, mainId: string | null): ReadonlySet<string | null> {
+  return new Set([mainId, ...descendantsOf(sessions, mainId).map(({ id }) => id)]);
+}
+
+export function lineageOf(sessions: SessionMap, sessionId: string): string[] {
+  const lineage = [sessionId];
+  let parentId = sessions[sessionId]?.parentId;
+  while (parentId && sessions[parentId] && !lineage.includes(parentId)) {
+    lineage.push(parentId);
+    parentId = sessions[parentId]?.parentId;
+  }
+  return lineage;
+}
+
+export function rootOf(sessions: SessionMap, sessionId: string): string {
+  return lineageOf(sessions, sessionId).at(-1) ?? sessionId;
+}
+
+export function writableSessionId(sessions: SessionMap, sessionId: string): string {
+  return lineageOf(sessions, sessionId).find((id) => !sessions[id]?.readOnly) ?? sessionId;
+}
+
 export function isRunning({ status }: Session): boolean {
   return status === "working" || status === "approval" || status === "input";
 }
@@ -84,6 +130,30 @@ export function sessionTitle(session: Session, transcript: Transcript | undefine
     return session.title;
   }
   const first = transcript?.order[0];
-  const text = first === undefined ? undefined : transcript?.turns[first]?.userText;
-  return text?.trim().split("\n")[0] || "Untitled session";
+  const prompt = first === undefined ? undefined : transcript?.turns[first]?.prompt;
+  return (
+    (prompt && summaryOf(prompt).split("\n")[0]) ||
+    (session.kind === "side" ? "Side chat" : "Untitled session")
+  );
+}
+
+type Traces = {
+  transcript: Transcript | undefined;
+  queue: readonly QueueItem[] | undefined;
+  draft: Message;
+};
+
+export function isUntouched(
+  session: Session | undefined,
+  { transcript, queue = [], draft }: Traces,
+): boolean {
+  return (
+    session?.kind === "side" &&
+    session.status === "idle" &&
+    queue.length === 0 &&
+    draft.length === 0 &&
+    transcript?.loaded === true &&
+    !transcript.hasEarlier &&
+    transcript.order.every((id) => transcript.turns[id]?.phase === "detached")
+  );
 }
