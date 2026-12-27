@@ -50,6 +50,28 @@ open dist/Chaldea.app
 
 ウィンドウが手前にないときに承認や送信などのボタンを押すと、ウィンドウを手前に出すだけで、操作は実行しません。
 
+### Android アプリ
+
+`android/` は、同じ Web UI を表示する Android アプリです。Android 10 以降で動作します。Java、Gradle、Android CLI は `mise.toml` で固定しています。Android SDK は次のコマンドでインストールします。
+
+```sh
+export ANDROID_HOME="$HOME/Library/Android/sdk"
+mise exec -- android --no-metrics --sdk="$ANDROID_HOME" sdk install platforms/android-35 build-tools/36.0.0 platform-tools
+```
+
+ビルドと端末へのインストールには次のコマンドを使います。
+
+```sh
+mise exec -- gradle -p android assembleDebug
+"$ANDROID_HOME/platform-tools/adb" install -r android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+初回の起動時にペアリング画面を表示します。`Scan code` でデスクトップのペアリングコードを読み取るか、コードの内容（`https://…/#token=…`）を入力欄に貼り付けて `Pair` を押します。接続先は HTTPS に限ります。エミュレータで試す場合に限り、`http://127.0.0.1`、`http://localhost`、`http://10.0.2.2` も使えます。
+
+接続先の URL、端末のトークン、Cloudflare Access のサービストークンは、Android Keystore の鍵を使って AES-256-GCM で暗号化し、アプリ専用の領域に保存します。クラウドへのバックアップと端末間の移行の対象には含めません。設定画面の `Disconnect` を押すと、保存した内容と鍵を削除します。
+
+WebView は、アプリ内のプロキシを経由してデーモンに接続します。プロキシは `127.0.0.1` の空きポートで待ち受け、WebView からのリクエストに端末のトークンと Cloudflare Access のヘッダを付けて中継します。端末内の別のアプリからの接続を防ぐため、起動ごとに変わるトークンを含む URL と、一致する `Origin` ヘッダを要求します。Web UI がこれらの認証情報を扱うことはありません。
+
 ### 設定
 
 オペレータ設定は設定ディレクトリの次のファイルだけから読み込みます。いずれも省略できます。
@@ -111,7 +133,7 @@ open dist/Chaldea.app
 
 ペアリングできる端末は 1 台です。別の端末をペアリングするか `Unpair` を押すと、それまでの端末の接続をすぐに切断します。デーモンは端末のトークンを保存せず、SHA-256 のダイジェストだけを `chaldea.db` に保存します。
 
-スマートフォンのアプリは、コードのフラグメントにある `token` を `POST /api/pair` に Bearer トークンとして送り、応答の `deviceToken` を以降の Bearer トークンに使います。`access.clientId` を設定した場合は、フラグメントに `cfId` と `cfSecret` も含まれます。
+Android アプリは、コードのフラグメントにある `token` を `POST /api/pair` に Bearer トークンとして送り、応答の `deviceToken` を以降の Bearer トークンに使います。`access.clientId` を設定した場合は、フラグメントに `cfId` と `cfSecret` も含まれます。
 
 ### 画面
 
@@ -207,9 +229,10 @@ pnpm --dir web exec playwright install chromium
 pnpm --dir web run test:e2e
 swift test --package-path macos
 swift run --package-path macos ChaldeaSelfTest dist/Chaldea.app
+mise exec -- gradle -p android assembleDebug lintDebug testDebugUnitTest
 ```
 
-E2E テストは Go バイナリを一時ディレクトリにビルドします。ビルド済みのバイナリを使う場合は `CHALDEA_BIN` に絶対パスを指定します。
+E2E テストと Android のテストは Go バイナリを一時ディレクトリにビルドします。ビルド済みのバイナリを使う場合は `CHALDEA_BIN` に絶対パスを指定します。
 
 `swift test` で実際のデーモンの起動と停止も確認する場合は、`CHALDEA_DAEMON_BIN` にバイナリの絶対パスを指定します。`ChaldeaSelfTest` は、指定した `Chaldea.app` に同梱したデーモンを一時的なデータディレクトリで起動し、メニュー、ターミナル、ダウンロード、フルスクリーン、デーモンの異常終了からの復旧などを確認します。最後に `Chaldea.app` 自体を起動し、終了時にデーモンも停止することを確認します。
 
