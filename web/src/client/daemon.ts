@@ -345,6 +345,7 @@ export class DaemonClient {
         this.#update(applyBootstrap(this.#state, frame, this.#unsaved));
         this.#drafts.retry();
         this.#preferences.retry();
+        window.host?.daemonConnected?.();
         return;
       case "event":
         this.#enqueue([frame.event]);

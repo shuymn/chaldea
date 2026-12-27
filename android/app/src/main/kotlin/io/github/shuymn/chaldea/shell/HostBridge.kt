@@ -25,6 +25,7 @@ class HostBridge(
     private val key: String,
     hostName: String,
     private val actions: HostActions,
+    private val onConnection: (connected: Boolean) -> Unit,
 ) {
     private val script =
         webView.resources
@@ -75,6 +76,8 @@ class HostBridge(
             "copyText" -> settle(request) { actions.copyText(request.getString("text")) }
             "readClipboardText" -> settle(request) { actions.readClipboardText() }
             "disconnect" -> actions.disconnect()
+            "daemonConnected" -> onConnection(true)
+            "daemonDisconnected" -> onConnection(false)
             "setCanGoBack" -> actions.setCanGoBack(request.optBoolean("canGoBack"))
         }
     }

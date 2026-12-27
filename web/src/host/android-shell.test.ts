@@ -52,12 +52,16 @@ test("the Android shell fulfils the host contract", async () => {
   expect(host?.receive?.back).toBeUndefined();
 
   host?.setCanGoBack?.(true);
+  host?.daemonConnected?.();
+  host?.daemonDisconnected?.();
   host?.disconnect?.();
   expect(requests).toEqual([
     { key: "launch-key", type: "readClipboardText", id: 1 },
     { key: "launch-key", type: "copyText", id: 2, text: "text" },
     { key: "launch-key", type: "readClipboardText", id: 3 },
     { key: "launch-key", type: "setCanGoBack", canGoBack: true },
+    { key: "launch-key", type: "daemonConnected" },
+    { key: "launch-key", type: "daemonDisconnected" },
     { key: "launch-key", type: "disconnect" },
   ]);
 });

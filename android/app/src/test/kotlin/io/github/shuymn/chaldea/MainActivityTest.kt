@@ -10,6 +10,7 @@ import android.content.res.Configuration
 import android.net.Uri
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
@@ -363,12 +364,81 @@ class MainActivityTest {
         answer(502)
         assertNotNull(find(R.id.connection_notice))
         click(R.id.retry)
+        pageStarts()
         client.onPageFinished(webView, webView.url)
+        assertNotNull(find(R.id.connection_notice))
+        post("daemonConnected")
         assertNull(find(R.id.connection_notice))
         answer(401)
         click(R.id.disconnect)
         assertNull(app.credentials.saved)
         assertNotNull(find(R.id.onboarding))
+    }
+
+    private fun fetch(path: String): Int {
+        val address = URI(checkNotNull(webView.url) + path)
+        return Socket(address.host, address.port).use { socket ->
+            socket.getOutputStream().write("GET ${address.path} HTTP/1.1\r\nHost: x\r\n\r\n".toByteArray())
+            socket.getInputStream().bufferedReader().readText().split(' ')[1].toInt()
+        }
+    }
+
+    private val noticed
+        get() = find<ViewGroup>(R.id.connection_notice)?.let { (it.getChildAt(0) as TextView).text.toString() }
+
+    @Test
+    fun `a stream that fails before the page starts offers a way out`() {
+        launch()
+        pageStarts()
+        shadowOf(webView).webViewClient.onPageFinished(webView, webView.url)
+        assertNull(noticed)
+        post("daemonDisconnected")
+        assertEquals(activity.getString(R.string.unreachable), noticed)
+        val notice = find<View>(R.id.connection_notice)
+        post("daemonDisconnected")
+        assertSame(notice, find(R.id.connection_notice))
+        post("daemonConnected")
+        assertNull(noticed)
+        post("daemonDisconnected")
+        assertNull(noticed)
+    }
+
+    @Test
+    fun `a phone unpaired from the desktop offers a way out`() {
+        launch()
+        pageStarts()
+        post("daemonConnected")
+        post("setCanGoBack", "canGoBack" to true)
+        desktop.enqueue(MockResponse.Builder().code(401).build())
+        assertEquals(401, fetch("api/queries"))
+        idle()
+        assertEquals(activity.getString(R.string.unpaired), noticed)
+        assertFalse(activity.onBackPressedDispatcher.hasEnabledCallbacks())
+        post("daemonDisconnected")
+        assertEquals(activity.getString(R.string.unpaired), noticed)
+
+        post("daemonConnected")
+        assertNull(noticed)
+        assertTrue(activity.onBackPressedDispatcher.hasEnabledCallbacks())
+
+        desktop.enqueue(MockResponse.Builder().code(401).build())
+        fetch("ws")
+        idle()
+        click(R.id.disconnect)
+        assertNull(app.credentials.saved)
+        assertNotNull(find(R.id.onboarding))
+    }
+
+    @Test
+    fun `an unpaired phone is named even after a failed start`() {
+        launch()
+        pageStarts()
+        post("daemonDisconnected")
+        assertEquals(activity.getString(R.string.unreachable), noticed)
+        desktop.enqueue(MockResponse.Builder().code(401).build())
+        fetch("ws")
+        idle()
+        assertEquals(activity.getString(R.string.unpaired), noticed)
     }
 
     @Test

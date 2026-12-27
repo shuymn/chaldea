@@ -20,6 +20,7 @@ export type MobileHost = {
   pairedHost: string;
   disconnect(): void;
   setCanGoBack(canGoBack: boolean): void;
+  daemonConnected(): void;
   receive: { back?: () => boolean };
 };
 export type NativeShell = {

@@ -16,6 +16,8 @@
     copyText: (text) => ask("copyText", { text }).then(() => {}),
     readClipboardText: () => ask("readClipboardText"),
     disconnect: () => post("disconnect"),
+    daemonConnected: () => post("daemonConnected"),
+    daemonDisconnected: () => post("daemonDisconnected"),
     setCanGoBack: (canGoBack) => post("setCanGoBack", { canGoBack }),
     receive: {
       settle: (id, succeeded, value) => {

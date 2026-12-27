@@ -108,6 +108,17 @@ const queueReturned = {
   ],
 };
 
+const bootstrap = (drafts: Record<string, unknown>) => ({
+  type: "bootstrap",
+  seq: 1,
+  sessions: [],
+  drafts,
+  preferences: {},
+  terminals: [],
+  queues: {},
+  artifacts: [],
+});
+
 function connect(drafts: Record<string, unknown>, onSave: (socket: FakeSocket) => void) {
   vi.useFakeTimers();
   vi.stubGlobal("WebSocket", FakeSocket);
@@ -127,16 +138,7 @@ function connect(drafts: Record<string, unknown>, onSave: (socket: FakeSocket) =
       return new Response("{}", { status: 202 });
     }),
   );
-  socket.receive({
-    type: "bootstrap",
-    seq: 1,
-    sessions: [],
-    drafts,
-    preferences: {},
-    terminals: [],
-    queues: {},
-    artifacts: [],
-  });
+  socket.receive(bootstrap(drafts));
   return { client, socket, sent };
 }
 
@@ -166,6 +168,18 @@ describe("DaemonClient connection", () => {
     vi.advanceTimersByTime(60_000);
     expect(opened()).toHaveLength(2);
   });
+});
+
+test("the host learns when the daemon starts to answer", () => {
+  const { client, socket } = connect({}, () => {});
+  const daemonConnected = vi.fn();
+  Object.assign(window, { host: { daemonConnected } });
+  socket.close();
+  client.resync();
+  expect(daemonConnected).not.toHaveBeenCalled();
+  FakeSocket.opened.at(-1)?.receive(bootstrap({}));
+  expect(daemonConnected).toHaveBeenCalledTimes(1);
+  vi.unstubAllGlobals();
 });
 
 describe("DaemonClient drafts", () => {

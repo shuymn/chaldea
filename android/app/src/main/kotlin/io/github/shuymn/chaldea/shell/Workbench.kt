@@ -18,11 +18,17 @@ import android.webkit.WebViewClient
 import io.github.shuymn.chaldea.R
 import io.github.shuymn.chaldea.pairing.Credentials
 import io.github.shuymn.chaldea.proxy.LoopbackAuthProxy
+import io.github.shuymn.chaldea.proxy.UNAUTHORIZED
 import io.github.shuymn.chaldea.proxy.Upstream
 import java.io.Closeable
 import java.util.UUID
 import okhttp3.OkHttpClient
 import okhttp3.Request
+
+enum class Failure {
+    UNREACHABLE,
+    UNPAIRED,
+}
 
 interface WorkbenchHost : HostActions {
     val context: Context
@@ -33,21 +39,24 @@ interface WorkbenchHost : HostActions {
 
     fun loaded()
 
-    fun failed(status: Int?)
+    fun failed(failure: Failure)
 
     fun rendererGone()
 }
 
 class Workbench(credentials: Credentials, client: OkHttpClient, private val host: WorkbenchHost) : Closeable {
     private val upstream = Upstream(credentials, client)
-    private val proxy = LoopbackAuthProxy(upstream)
+    private val proxy =
+        LoopbackAuthProxy(upstream) { host.context.mainExecutor.execute { if (!closed) fail(Failure.UNPAIRED) } }
     private var insets = WebInsets(0f, 0f)
-    private var failed = false
+    private var bootstrapped = false
+    private var failure: Failure? = null
+    private var closed = false
 
     val webView = WebView(host.context)
     val address = proxy.baseUrl
     private val entries = setOf(address, address + "index.html")
-    val bridge = HostBridge(webView, proxy.origin, UUID.randomUUID().toString(), credentials.hostName, host)
+    val bridge = HostBridge(webView, proxy.origin, UUID.randomUUID().toString(), credentials.hostName, host, ::connectionChanged)
 
     init {
         configure(webView.settings)
@@ -60,7 +69,8 @@ class Workbench(credentials: Credentials, client: OkHttpClient, private val host
     }
 
     fun load() {
-        failed = false
+        bootstrapped = false
+        failure = null
         webView.loadUrl(address)
     }
 
@@ -77,8 +87,27 @@ class Workbench(credentials: Credentials, client: OkHttpClient, private val host
     }
 
     override fun close() {
+        closed = true
         proxy.close()
         webView.destroy()
+    }
+
+    private fun connectionChanged(connected: Boolean) {
+        if (connected) {
+            bootstrapped = true
+            failure = null
+            host.loaded()
+        } else if (!bootstrapped) {
+            fail(Failure.UNREACHABLE)
+        }
+    }
+
+    private fun fail(next: Failure) {
+        val current = failure
+        if (current == null || next > current) {
+            failure = next
+            host.failed(next)
+        }
     }
 
     private fun syncInsets() = webView.evaluateJavascript(insets.script(), null)
@@ -114,20 +143,17 @@ class Workbench(credentials: Credentials, client: OkHttpClient, private val host
 
         override fun onPageFinished(view: WebView, url: String) {
             syncInsets()
-            if (!failed) {
-                host.loaded()
-            }
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (request.isForMainFrame) {
-                fail(null)
+                fail(Failure.UNREACHABLE)
             }
         }
 
         override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
             if (request.isForMainFrame) {
-                fail(response.statusCode)
+                fail(if (response.statusCode == UNAUTHORIZED) Failure.UNPAIRED else Failure.UNREACHABLE)
             }
         }
 
@@ -144,11 +170,6 @@ class Workbench(credentials: Credentials, client: OkHttpClient, private val host
                 requestOf(url.toString())?.let(host::download)
             }
             return false
-        }
-
-        private fun fail(status: Int?) {
-            failed = true
-            host.failed(status)
         }
     }
 

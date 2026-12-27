@@ -14,8 +14,12 @@ import okhttp3.WebSocketListener
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 
-internal class WebSocketRelay(private val socket: Socket, private val input: InputStream, key: String) :
-    WebSocketListener() {
+internal class WebSocketRelay(
+    private val socket: Socket,
+    private val input: InputStream,
+    key: String,
+    private val onUnauthorized: () -> Unit,
+) : WebSocketListener() {
     private val output = socket.getOutputStream().buffered()
     private val frames = FrameWriter(output)
     private val acceptance = acceptanceOf(key)
@@ -104,6 +108,9 @@ internal class WebSocketRelay(private val socket: Socket, private val input: Inp
     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
         ended.countDown()
         val status = response?.code ?: BAD_GATEWAY
+        if (status == UNAUTHORIZED) {
+            onUnauthorized()
+        }
         if (!refusal.complete(if (status in 400..599) status else BAD_GATEWAY)) {
             socket.close()
         }

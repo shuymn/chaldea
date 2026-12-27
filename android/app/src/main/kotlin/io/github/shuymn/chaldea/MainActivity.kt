@@ -30,6 +30,7 @@ import io.github.shuymn.chaldea.pairing.PairingException
 import io.github.shuymn.chaldea.pairing.PairingOffer
 import io.github.shuymn.chaldea.pairing.withoutRedirects
 import io.github.shuymn.chaldea.shell.Downloads
+import io.github.shuymn.chaldea.shell.Failure
 import io.github.shuymn.chaldea.shell.NoticeView
 import io.github.shuymn.chaldea.shell.OnboardingView
 import io.github.shuymn.chaldea.shell.QrScanner
@@ -227,12 +228,16 @@ class MainActivity : ComponentActivity(), WorkbenchHost {
     private fun leave() {
         goBack.isEnabled = false
         onBackPressedDispatcher.onBackPressed()
-        goBack.isEnabled = canGoBack
+        updateBack()
+    }
+
+    private fun updateBack() {
+        goBack.isEnabled = canGoBack && notice == null
     }
 
     override fun setCanGoBack(canGoBack: Boolean) {
         this.canGoBack = canGoBack
-        goBack.isEnabled = canGoBack
+        updateBack()
     }
 
     override fun copyText(text: String) =
@@ -266,17 +271,22 @@ class MainActivity : ComponentActivity(), WorkbenchHost {
     override fun loaded() {
         notice?.let(root::removeView)
         notice = null
+        updateBack()
     }
 
-    override fun failed(status: Int?) {
+    override fun failed(failure: Failure) {
         val current = workbench ?: return
         notice?.let(root::removeView)
-        val message = if (status == 401) R.string.unpaired else R.string.unreachable
+        val message =
+            when (failure) {
+                Failure.UNREACHABLE -> R.string.unreachable
+                Failure.UNPAIRED -> R.string.unpaired
+            }
         notice =
             NoticeView(this, message, onRetry = current::load, onDisconnect = ::disconnect).also {
                 root.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             }
-        setCanGoBack(false)
+        updateBack()
     }
 
     override fun rendererGone() {

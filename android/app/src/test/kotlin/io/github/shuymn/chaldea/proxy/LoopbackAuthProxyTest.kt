@@ -35,6 +35,7 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class LoopbackAuthProxyTest {
     private val desktop = MockWebServer().apply { start() }
+    @Volatile private var rejections = 0
     private val client = OkHttpClient()
     private val access = AccessToken("id.access", "a b+c")
     private val proxy = proxyTo(desktop.url("/").toString().trimEnd('/'))
@@ -43,7 +44,7 @@ class LoopbackAuthProxyTest {
     private val host = proxy.origin.removePrefix("http://")
 
     private fun proxyTo(address: String) =
-        LoopbackAuthProxy(Upstream(Credentials(address, "device-token", "workstation", access), client))
+        LoopbackAuthProxy(Upstream(Credentials(address, "device-token", "workstation", access), client)) { rejections++ }
 
     @After
     fun stop() {
@@ -463,6 +464,20 @@ class LoopbackAuthProxyTest {
             )) {
             assertEquals(400, exchange(broken).status)
         }
+    }
+
+    @Test
+    fun `a rejected device token is reported`() {
+        exchange(head("GET", "/"))
+        answer { code(403) }
+        exchange(head("GET", "$prefix/"))
+        assertEquals(0, rejections)
+        answer { code(401) }
+        assertEquals(401, exchange(head("GET", "$prefix/")).status)
+        assertEquals(1, rejections)
+        answer { code(401) }
+        assertEquals(401, exchange(upgradeHead("$prefix/ws")).status)
+        assertEquals(2, rejections)
     }
 
     @Test

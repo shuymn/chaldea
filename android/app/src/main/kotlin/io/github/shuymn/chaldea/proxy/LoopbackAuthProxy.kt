@@ -21,9 +21,10 @@ import okhttp3.RequestBody
 import okhttp3.Response
 import okio.BufferedSink
 
+internal const val UNAUTHORIZED = 401
 internal const val BAD_GATEWAY = 502
 
-class LoopbackAuthProxy(private val upstream: Upstream) : Closeable {
+class LoopbackAuthProxy(private val upstream: Upstream, private val onUnauthorized: () -> Unit = {}) : Closeable {
     private val capability = CAPABILITY_PREFIX + randomHex()
     private val listener = ServerSocket(0, BACKLOG, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
     private val connections = ConcurrentHashMap.newKeySet<Socket>()
@@ -91,7 +92,7 @@ class LoopbackAuthProxy(private val upstream: Upstream) : Closeable {
     }
 
     private fun handle(socket: Socket, input: BufferedInputStream, head: RequestHead): Int? {
-        val target = authorizedTarget(head.target) ?: return 401
+        val target = authorizedTarget(head.target) ?: return UNAUTHORIZED
         val upgrading = head.lists("Upgrade", "websocket")
         if ((upgrading || head.method !in SAFE_METHODS) && head.values("Origin").singleOrNull() != origin) {
             return 403
@@ -128,6 +129,9 @@ class LoopbackAuthProxy(private val upstream: Upstream) : Closeable {
         response.use {
             if (it.code in 300..399 && it.code != NOT_MODIFIED) {
                 return BAD_GATEWAY
+            }
+            if (it.code == UNAUTHORIZED) {
+                onUnauthorized()
             }
             respond(socket.getOutputStream().buffered(), head.method, it)
         }
@@ -173,7 +177,7 @@ class LoopbackAuthProxy(private val upstream: Upstream) : Closeable {
         if (key == null || !valid) {
             return 400
         }
-        val relay = WebSocketRelay(socket, input, key)
+        val relay = WebSocketRelay(socket, input, key, onUnauthorized)
         return relay.run(upstream.client.newWebSocket(request.build(), relay))
     }
 
@@ -222,7 +226,7 @@ class LoopbackAuthProxy(private val upstream: Upstream) : Closeable {
         val REASONS =
             mapOf(
                 400 to "Bad Request",
-                401 to "Unauthorized",
+                UNAUTHORIZED to "Unauthorized",
                 403 to "Forbidden",
                 431 to "Request Header Fields Too Large",
                 501 to "Not Implemented",
