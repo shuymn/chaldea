@@ -173,6 +173,25 @@ struct Driver {
         NSApp.postEvent(mouse(.leftMouseUp, at: point, clickCount: clickCount), atStart: false)
     }
 
+    // An event made this way belongs to no window, so its place is read as one in the window.
+    func scroll(by distance: Int32, at point: CGPoint) throws {
+        guard
+            let event = CGEvent(
+                scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: distance,
+                wheel2: 0, wheel3: 0),
+            let screen = NSScreen.screens.first
+        else { throw Failure(description: "no scroll event could be made") }
+        let location = mouse(.leftMouseDown, at: point).locationInWindow
+        event.location = CGPoint(x: location.x, y: screen.frame.maxY - location.y)
+        NSEvent(cgEvent: event).map(webView.scrollWheel(with:))
+    }
+
+    func type(_ text: String) {
+        for character in text {
+            key(String(character))
+        }
+    }
+
     func key(
         _ characters: String, _ modifiers: NSEvent.ModifierFlags = [], code: UInt16 = 0,
         repeats: Bool = false

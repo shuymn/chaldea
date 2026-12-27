@@ -3,12 +3,15 @@ import ChaldeaShell
 
 @MainActor
 struct AppProcess {
+    // The preferences of an installed app stay untouched under another identifier.
+    private static let identifier = "io.github.shuymn.chaldea.self-test"
+
     let app: URL
     let workspace: Workspace
 
     func check(_ driver: Driver) async throws {
-        let restoreDefaults = keepDefaults()
-        defer { restoreDefaults() }
+        let app = try separateApp()
+        defer { UserDefaults.standard.removePersistentDomain(forName: Self.identifier) }
         let data = workspace.root.appendingPathComponent("app-data")
         let process = Process()
         process.executableURL = app.appendingPathComponent("Contents/MacOS/Chaldea")
@@ -47,16 +50,26 @@ struct AppProcess {
             "daemon.json remains")
     }
 
-    private func keepDefaults() -> () -> Void {
-        guard let domain = Bundle(url: app)?.bundleIdentifier else { return {} }
-        let defaults = UserDefaults.standard
-        let previous = defaults.persistentDomain(forName: domain)
-        return {
-            if let previous {
-                defaults.setPersistentDomain(previous, forName: domain)
-            } else {
-                defaults.removePersistentDomain(forName: domain)
-            }
+    private func separateApp() throws -> URL {
+        let copy = workspace.root.appendingPathComponent("Chaldea.app")
+        try FileManager.default.copyItem(at: app, to: copy)
+        let information = copy.appendingPathComponent("Contents/Info.plist")
+        try run(
+            "/usr/bin/plutil", "-replace", "CFBundleIdentifier", "-string", Self.identifier,
+            information.path)
+        try run("/usr/bin/codesign", "--force", "--sign", "-", copy.path)
+        return copy
+    }
+
+    private func run(_ tool: String, _ arguments: String...) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        if process.terminationStatus != 0 {
+            throw Failure(description: "\(tool) ended with \(process.terminationStatus)")
         }
     }
 

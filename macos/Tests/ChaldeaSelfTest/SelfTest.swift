@@ -87,7 +87,9 @@ final class SelfTest {
         await check("the worker highlights code", highlightsCode)
         await check("a file is downloaded", downloadsFile)
         await check("a shelf keeps its header over its rows", keepsShelfHeader)
+        await check("the Edit menu finds text in the pane", findsText)
         await check("links and copied text leave the web view", leavesWebView)
+        await check("older turns arrive without moving the reader", keepsReaderInPlace)
         await check("waking reconnects to the daemon", reconnectsAfterWake)
         await check("full screen closes the gap of the traffic lights", fillsScreen)
         await check("a daemon that crashes is replaced on the same route", recoversFromCrash)
@@ -113,6 +115,12 @@ final class SelfTest {
         let height: Double = try await driver.evaluate("return window.innerHeight")
         try driver.expect(
             height == driver.window.frame.height, "the page is \(height)pt high")
+        let background = driver.webView.underPageBackgroundColor.usingColorSpace(.sRGB)
+        try driver.expect(
+            driver.webView.value(forKey: "drawsBackground") as? Bool == true
+                && background == MainWindow.canvas.usingColorSpace(.sRGB)
+                && driver.webView.alphaValue == 1,
+            "the web view draws \(String(describing: background))")
     }
 
     private func pinsTrafficLights() async throws {
@@ -395,6 +403,116 @@ final class SelfTest {
         try await driver.wait(for: "the closed shelf") {
             try await driver.count(".shelves .session-row") == 0
         }
+    }
+
+    private func findsText() async throws {
+        let edit = NSApp.mainMenu?.items.first { $0.title == "Edit" }?.submenu
+        guard let find = edit?.items.first(where: { $0.title == "Find…" }) else {
+            throw Failure(description: "the Edit menu cannot find")
+        }
+        try driver.expect(
+            find.keyEquivalent == "f" && find.keyEquivalentModifierMask == .command,
+            "Find has another shortcut")
+        try await driver.press(at: driver.center(".composer"))
+        driver.key("f", .command, code: 3)
+        try await driver.wait(for: "the focused find bar") {
+            try await driver.count(".pane[data-focused] .find-input:focus") == 1
+        }
+        driver.type("answered")
+        try await driver.wait(for: "matches") {
+            try await driver.text(".find-count").hasSuffix("/2")
+        }
+        let highlighted = """
+            const text = (name) => [...(CSS.highlights.get(name) ?? [])]
+              .map((range) => range.startContainer.data.slice(range.startOffset, range.endOffset));
+            return [text("find").join(), text("find-current").join()].join("|");
+            """
+        let marks: String = try await driver.evaluate(highlighted)
+        try driver.expect(marks == "answered,answered|answered", "\(marks) is highlighted")
+        let first = try await driver.text(".find-count")
+        driver.key("g", .command, code: 5)
+        try await driver.wait(for: "the next match") {
+            try await driver.text(".find-count") != first
+        }
+        driver.key("G", [.command, .shift], code: 5)
+        try await driver.wait(for: "the previous match") {
+            try await driver.text(".find-count") == first
+        }
+        driver.key("\u{1b}", code: 53)
+        try await driver.wait(for: "a closed find bar") {
+            try await driver.count(".find-bar") == 0
+        }
+        let cleared: String = try await driver.evaluate(highlighted)
+        try driver.expect(cleared == "|", "\(cleared) stays highlighted")
+    }
+
+    private func keepsReaderInPlace() async throws {
+        for number in 1...40 {
+            try await driver.wait(for: "turn \(number)") {
+                let status: Int = try await driver.evaluate(
+                    """
+                    const payload = { sessionId, text };
+                    const body = JSON.stringify({
+                      requestId: text, type: "session.prompt", payload,
+                    });
+                    return (await fetch("./api/commands", { method: "POST", body })).status;
+                    """, ["sessionId": Self.sessionId, "text": "turn \(number)"])
+                return status == 202
+            }
+        }
+        try await driver.wait(for: "the last turn") { try await lastAnswer() == "turn 40" }
+        driver.webView.reload()
+        try await driver.wait(for: "the last turns") {
+            let mounted = try await driver.count(".turn")
+            return mounted >= 12 && mounted < 40
+        }
+        let remaining = """
+            const { scrollHeight, clientHeight, scrollTop } =
+              document.querySelector(".conversation-viewport");
+            return scrollHeight - clientHeight - scrollTop;
+            """
+        try await driver.wait(for: "the end") {
+            let distance: Double = try await driver.evaluate(remaining)
+            return distance <= 1
+        }
+        let lane: Double = try await driver.evaluate(
+            """
+            const viewport = document.querySelector(".conversation-viewport");
+            return viewport.offsetWidth - viewport.clientWidth;
+            """)
+        try driver.expect(lane == 6, "the scrollbar is \(lane)px wide")
+
+        let middle = try await driver.center(".conversation-viewport")
+        let _: Bool = try await driver.evaluate(
+            """
+            const viewport = document.querySelector(".conversation-viewport");
+            const last = [...document.querySelectorAll(".turn")].at(-1);
+            const measure = () => [last.getBoundingClientRect().top, viewport.scrollHeight];
+            window.shifts = [];
+            let [top, height] = measure();
+            const watch = () => {
+              const [nextTop, nextHeight] = measure();
+              if (nextHeight !== height) {
+                window.shifts.push(Math.round(nextTop - top));
+              }
+              [top, height] = [nextTop, nextHeight];
+              requestAnimationFrame(watch);
+            };
+            watch();
+            return true;
+            """)
+        let mounted = try await driver.count(".turn")
+        for _ in 0..<150 {
+            try driver.scroll(by: 40, at: middle)
+            try await Task.sleep(for: .milliseconds(8))
+        }
+        try await driver.wait(for: "older turns") { try await driver.count(".turn") > mounted }
+        let shifts: [Double] = try await driver.evaluate("return window.shifts")
+        try driver.expect(
+            !shifts.isEmpty && shifts.allSatisfy { abs($0) < 200 },
+            "the turns jumped by \(shifts)")
+        let away: Double = try await driver.evaluate(remaining)
+        try driver.expect(away > 1000, "the end pulled the reader back to \(away)")
     }
 
     private func leavesWebView() async throws {
