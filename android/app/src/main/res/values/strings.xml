@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Chaldea</string>
+    <string name="camera_denied">Camera access is off. Paste the pairing link instead.</string>
+    <string name="camera_unavailable">The camera is not available. Paste the pairing link instead.</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="download_failed">The file could not be downloaded</string>
+    <string name="downloaded">Saved %1$s to Downloads</string>
+    <string name="empty" translatable="false" />
+    <string name="invalid_link">This is not a Chaldea pairing code.</string>
+    <string name="no_browser">No app can open this link</string>
+    <string name="pair">Pair</string>
+    <string name="pairing">Pairing…</string>
+    <string name="pairing_guide">Open Settings on your desktop, press Pair mobile, and scan the code.</string>
+    <string name="pairing_link_guide">Or paste the pairing link</string>
+    <string name="pairing_link_hint" translatable="false">https://…/#token=…</string>
+    <string name="pairing_redirected">The desktop answered with a redirect. Check the Cloudflare Access settings.</string>
+    <string name="pairing_rejected">The code has expired or was already used. Show a new code and try again.</string>
+    <string name="pairing_unexpected">The desktop sent an unexpected answer.</string>
+    <string name="pairing_unreachable">The desktop cannot be reached.</string>
+    <string name="pairing_unsaved">The pairing could not be saved on this phone.</string>
+    <string name="retry">Try again</string>
+    <string name="scan_code">Scan code</string>
+    <string name="unpaired">This phone is no longer paired. Disconnect it and pair it again.</string>
+    <string name="unreachable">The desktop cannot be reached.</string>
+    <string name="unreadable_pairing">The saved pairing cannot be read. Pair this phone again.</string>
+    <string name="unwiped_pairing">The saved pairing could not be erased.</string>
+</resources>

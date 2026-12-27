@@ -9,6 +9,8 @@
 *.swift text eol=lf
 *.kt text eol=lf
 *.kts text eol=lf
+*.xml text eol=lf
+*.properties text eol=lf
 *.json text eol=lf
 *.md text eol=lf diff=markdown
 *.toml text eol=lf

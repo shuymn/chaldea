@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="canvas">#1B1B1B</color>
+    <color name="card">#222222</color>
+    <color name="edge">#1FF6F6F6</color>
+    <color name="input">#2E2E2E</color>
+    <color name="negative">#E89089</color>
+    <color name="pressed">#24F6F6F6</color>
+    <color name="primary">#2A6581</color>
+    <color name="shell">#121212</color>
+    <color name="text_primary">#F6F6F6</color>
+    <color name="text_secondary">#ABABAB</color>
+</resources>
