@@ -162,12 +162,14 @@ struct Driver {
         if isSimulated {
             try await click(selector)
         } else {
-            press(at: try await center(selector))
+            try await press(at: center(selector))
         }
     }
 
-    func press(at point: CGPoint, clickCount: Int = 1) {
+    // WebKit asks the input method about a press, so an immediate release can overtake it.
+    func press(at point: CGPoint, clickCount: Int = 1) async throws {
         NSApp.postEvent(mouse(.leftMouseDown, at: point, clickCount: clickCount), atStart: false)
+        try await Task.sleep(for: .milliseconds(60))
         NSApp.postEvent(mouse(.leftMouseUp, at: point, clickCount: clickCount), atStart: false)
     }
 

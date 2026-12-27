@@ -86,6 +86,7 @@ final class SelfTest {
         await check("the terminal runs in its WebAssembly engine", runsTerminal)
         await check("the worker highlights code", highlightsCode)
         await check("a file is downloaded", downloadsFile)
+        await check("a shelf keeps its header over its rows", keepsShelfHeader)
         await check("links and copied text leave the web view", leavesWebView)
         await check("waking reconnects to the daemon", reconnectsAfterWake)
         await check("full screen closes the gap of the traffic lights", fillsScreen)
@@ -165,6 +166,12 @@ final class SelfTest {
         }
         driver.key(",", .command, code: 43)
         try await driver.appears(".settings-stage")
+        let isReadable: Bool = try await driver.evaluate(
+            """
+            const name = document.querySelector(".settings-stage .band-tab .truncate");
+            return name.textContent === "Settings" && name.scrollWidth <= name.clientWidth;
+            """)
+        try driver.expect(isReadable, "the settings tab cuts its name")
         driver.key("w", .command, code: 13)
         try await driver.wait(for: "closed settings") {
             try await driver.count(".settings-stage") == 0
@@ -183,7 +190,7 @@ final class SelfTest {
         let lights = driver.window.trafficLights.frames
         try driver.expect(
             toggle.minX - lights[2].maxX >= 6, "the zoom button ends at \(lights[2].maxX)")
-        driver.press(at: CGPoint(x: toggle.midX, y: toggle.midY))
+        try await driver.press(at: CGPoint(x: toggle.midX, y: toggle.midY))
         try await driver.appears(".sidebar")
     }
 
@@ -201,10 +208,10 @@ final class SelfTest {
         try await driver.settle()
         let rest = try await driver.center(".band-rest")
         let tab = try await driver.center(".band-tab")
-        driver.press(at: rest)
+        try await driver.press(at: rest)
         try await driver.wait(for: "a drag") { drags == 1 }
-        driver.press(at: tab)
-        driver.press(at: try await driver.center(".composer"))
+        try await driver.press(at: tab)
+        try await driver.press(at: driver.center(".composer"))
         try await driver.settle()
         try driver.expect(drags == 1, "\(drags) drags started")
 
@@ -212,7 +219,7 @@ final class SelfTest {
         let action = WorkbenchWebView.DoubleClickAction(
             preference: UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick"))
         guard action == .zoom else { return }
-        driver.press(at: rest, clickCount: 2)
+        try await driver.press(at: rest, clickCount: 2)
         try await driver.wait(for: "a zoomed window") { driver.window.frame != small }
         try await driver.settle()
         try driver.expect(drags == 1, "a double click started a drag")
@@ -243,7 +250,7 @@ final class SelfTest {
         try driver.expect(
             !driver.webView.acceptsFirstMouse(for: driver.mouse(.leftMouseDown, at: approve)),
             "an action takes the first click")
-        driver.press(at: approve)
+        try await driver.press(at: approve)
         try await driver.settle()
         try await driver.regainKeyState()
         try await driver.settle()
@@ -346,7 +353,7 @@ final class SelfTest {
     private func downloadsFile() async throws {
         try await openLink("archive")
         try await driver.appears(".file-download")
-        driver.press(at: try await driver.center(".file-download"))
+        try await driver.press(at: driver.center(".file-download"))
         try await driver.wait(for: "a download") {
             !driver.controller.page.downloads.finished.isEmpty
         }
@@ -356,6 +363,40 @@ final class SelfTest {
         let page: String = try await driver.evaluate("return location.href.split('#')[0]")
         try driver.expect(
             page == driver.controller.connection?.url.absoluteString, "the page moved to \(page)")
+    }
+
+    private func keepsShelfHeader() async throws {
+        let count = 24
+        for index in 0..<count {
+            let sessionId = "settled-\(index)"
+            try await driver.command(
+                "session.create", ["sessionId": sessionId, "target": "self-test", "title": sessionId])
+            try await driver.command(
+                "session.lifecycle.set", ["sessionId": sessionId, "lifecycle": "settled"])
+        }
+        try await driver.wait(for: "every settled session") {
+            try await driver.text(".shelf-trigger") == "Settled\(count)"
+        }
+        try await driver.click(".shelf-trigger")
+        try await driver.wait(for: "the open shelf") {
+            try await driver.count(".shelves .session-row") == count
+        }
+        let covers: Bool = try await driver.evaluate(
+            """
+            const viewport = document.querySelector(".sidebar .scroll-viewport");
+            const header = document.querySelector(".shelf-trigger");
+            viewport.scrollTop = viewport.scrollHeight;
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            const { x, y, width, height } = header.getBoundingClientRect();
+            return viewport.scrollTop > 0 && y === viewport.getBoundingClientRect().y
+              && header.contains(document.elementFromPoint(x + width / 2, y + height / 2))
+              && document.scrollingElement.scrollTop === 0;
+            """)
+        try driver.expect(covers, "the header left with its rows")
+        try await driver.press(at: driver.center(".shelf-trigger"))
+        try await driver.wait(for: "the closed shelf") {
+            try await driver.count(".shelves .session-row") == 0
+        }
     }
 
     private func leavesWebView() async throws {
