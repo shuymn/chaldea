@@ -1,9 +1,12 @@
 [tools]
 "github:babarot/gh-infra" = "0"
 actionlint = "1"
+android-cli = "1"
 betterleaks = "1"
 ghalint = "1"
 go = "1"
+gradle = "9"
+java = "21"
 lefthook = "2"
 node = "24"
 pnpm = "12"
