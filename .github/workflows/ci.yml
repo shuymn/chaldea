@@ -24,7 +24,7 @@ jobs:
           - macos-latest
           - ubuntu-latest
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -53,6 +53,24 @@ jobs:
 
       - name: Test with race detector
         run: go test -race ./...
+
+      - name: Build macOS app
+        if: runner.os == 'macOS'
+        run: swift build --package-path macos
+
+      - name: Test macOS app
+        if: runner.os == 'macOS'
+        env:
+          CHALDEA_DAEMON_BIN: ${{ github.workspace }}/chaldea
+        run: swift test --package-path macos
+
+      - name: Test macOS app bundle
+        if: runner.os == 'macOS'
+        run: |
+          output=$(mktemp -d)
+          macos/scripts/bundle-app.sh "$output"
+          codesign --verify --deep --strict "$output/Chaldea.app"
+          "$output/Chaldea.app/Contents/MacOS/Chaldea" --self-test
 
   web:
     runs-on: ubuntu-latest
