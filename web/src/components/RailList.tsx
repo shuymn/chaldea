@@ -68,21 +68,19 @@ function RailShelf({ shelf, children }: { shelf: Rail["shelf"]; children: ReactN
   const { title, preference, sessions } = shelf;
   const open = useDaemonState((state) => state.preferences[preference] === true);
   return (
-    <ScrollPane className="shelves">
-      <div className="shelf-list">
-        <Collapsible.Root
-          open={open}
-          onOpenChange={(next) => daemon.savePreference(preference, next)}
-        >
-          <Collapsible.Trigger className="shelf-trigger">
-            <span>{title}</span>
-            <span className="shelf-count">{sessions.length}</span>
-            <ChevronRight size={12} className="chevron" aria-hidden />
-          </Collapsible.Trigger>
-          <Collapsible.Panel className="shelf-panel">{children}</Collapsible.Panel>
-        </Collapsible.Root>
-      </div>
-    </ScrollPane>
+    <div className="shelves">
+      <Collapsible.Root
+        open={open}
+        onOpenChange={(next) => daemon.savePreference(preference, next)}
+      >
+        <Collapsible.Trigger className="shelf-trigger">
+          <span>{title}</span>
+          <span className="shelf-count">{sessions.length}</span>
+          <ChevronRight size={12} className="chevron" aria-hidden />
+        </Collapsible.Trigger>
+        <Collapsible.Panel className="shelf-panel">{children}</Collapsible.Panel>
+      </Collapsible.Root>
+    </div>
   );
 }
 
@@ -104,12 +102,12 @@ export function RailList({ tab, focused, title, active, shelf, ...row }: RailLis
     sessions.map((session) => <RailRow key={session.id} kind={kind} session={session} {...row} />);
   return (
     <div className="rail-list">
-      <ScrollPane className="session-scroll" role="group" aria-label={active.label}>
-        <div className="session-list">
+      <ScrollPane className="session-scroll">
+        <div className="session-list" role="group" aria-label={active.label}>
           {active.sessions.length === 0 ? active.empty : rows(active.sessions)}
         </div>
+        {shelf.sessions.length > 0 && <RailShelf shelf={shelf}>{rows(shelf.sessions)}</RailShelf>}
       </ScrollPane>
-      {shelf.sessions.length > 0 && <RailShelf shelf={shelf}>{rows(shelf.sessions)}</RailShelf>}
     </div>
   );
 }
