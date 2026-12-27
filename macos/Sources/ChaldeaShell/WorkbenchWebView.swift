@@ -8,7 +8,7 @@ package final class WorkbenchWebView: WKWebView {
 
     package override init(frame: CGRect, configuration: WKWebViewConfiguration) {
         super.init(frame: frame, configuration: configuration)
-        setValue(false, forKey: "drawsBackground")
+        underPageBackgroundColor = MainWindow.canvas
     }
 
     @available(*, unavailable)

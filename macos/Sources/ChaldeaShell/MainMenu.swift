@@ -2,7 +2,7 @@ import AppKit
 
 @MainActor
 struct MainMenu {
-    let target: AnyObject
+    unowned let target: AnyObject
     let command: Selector
 
     @discardableResult

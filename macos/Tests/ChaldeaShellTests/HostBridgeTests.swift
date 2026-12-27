@@ -45,6 +45,7 @@ struct HostBridgeTests {
 
     @Test func theHostExistsBeforeThePageRuns() async throws {
         #expect(try await evaluate("return window.early") as? Bool == true)
+        #expect(page.webView.alphaValue == 1)
     }
 
     @Test func aMessageFromASubframeIsRefused() async throws {

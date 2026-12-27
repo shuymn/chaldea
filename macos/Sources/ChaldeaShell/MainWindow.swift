@@ -2,7 +2,7 @@ import AppKit
 
 open class MainWindow: NSWindow {
     static let defaultSize = NSSize(width: 1440, height: 900)
-    static let canvas = NSColor(
+    package static let canvas = NSColor(
         srgbRed: 0x1B / 255.0, green: 0x1B / 255.0, blue: 0x1B / 255.0, alpha: 1)
 
     package private(set) lazy var trafficLights = TrafficLights(window: self)

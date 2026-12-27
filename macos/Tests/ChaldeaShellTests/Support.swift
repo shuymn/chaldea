@@ -91,3 +91,13 @@ func wait(
         try await Task.sleep(for: .milliseconds(20))
     }
 }
+
+extension NSColor {
+    func isClose(to other: NSColor) -> Bool {
+        zip(components, other.components).allSatisfy { abs($0 - $1) < 0.01 }
+    }
+
+    private var components: [CGFloat] {
+        [redComponent, greenComponent, blueComponent, alphaComponent]
+    }
+}

@@ -13,7 +13,10 @@ package final class WorkbenchPage: NSObject {
     var onLoad: () -> Void = {}
     private let openExternally: (URL) -> Void
     private var home: URL?
-    package private(set) var isReady = false
+    // WebKit paints white until a document draws, so the canvas of the window shows meanwhile.
+    package private(set) var isReady = false {
+        didSet { webView.alphaValue = isReady ? 1 : 0 }
+    }
 
     init(
         window: NSWindow,
@@ -30,6 +33,7 @@ package final class WorkbenchPage: NSObject {
                 source: HostScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         webView = WorkbenchWebView(frame: window.contentLayoutRect, configuration: configuration)
         webView.isInspectable = inspectable
+        webView.alphaValue = 0
         downloads = Downloads(destination: destination, window: window)
         self.openExternally = openExternally
         super.init()

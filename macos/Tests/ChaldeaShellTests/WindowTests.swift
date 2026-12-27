@@ -99,6 +99,13 @@ struct MainWindowTests {
         }
     }
 
+    @Test func theWebViewIsOpaqueAndHiddenUntilItsPageLoads() throws {
+        #expect(page.webView.value(forKey: "drawsBackground") as? Bool == true)
+        let color = try #require(page.webView.underPageBackgroundColor.usingColorSpace(.sRGB))
+        #expect(color.isClose(to: MainWindow.canvas))
+        #expect(page.webView.alphaValue == 0)
+    }
+
     @Test func theTrafficLightsStayInPlace() {
         let change: [() -> Void] = [
             {}, { window.title = "Renamed" },
