@@ -6,6 +6,7 @@ import type {
   ToolLocation,
   ToolPayload,
 } from "./protocol";
+import { plainLine } from "./plain-line";
 
 export type ToolStep = {
   type: "tool";
@@ -483,7 +484,7 @@ function presentThought(step: ThoughtStep, active: boolean): StepView {
   return {
     ...style,
     verb: active ? thinking : settled,
-    target: clip(firstLine(step.text)),
+    target: clip(plainLine(firstLine(step.text))),
     failed: false,
     diffStat: null,
     exitCode: null,
