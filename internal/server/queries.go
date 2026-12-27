@@ -130,6 +130,13 @@ func (d *Dispatcher) answer(ctx context.Context, command Command) (answer, error
 		}) (answer, error) {
 			return func(ctx context.Context) (any, error) { return d.readArtifact(ctx, p.SessionID, p.ArtifactID) }, nil
 		})
+	case "file.read":
+		return asked(command, func(p struct {
+			SessionID string `json:"sessionId"`
+			Path      string `json:"path"`
+		}) (answer, error) {
+			return func(ctx context.Context) (any, error) { return d.previewFile(ctx, p.SessionID, p.Path) }, nil
+		})
 	case "terminal.list":
 		return asked(command, func(p sessionPayload) (answer, error) {
 			return func(context.Context) (any, error) {

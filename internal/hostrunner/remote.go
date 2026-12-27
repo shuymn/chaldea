@@ -133,13 +133,6 @@ func (r remote) shell(process Process) *exec.Cmd {
 	return cmd
 }
 
-func (r remote) read(ctx context.Context, path string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
-	defer cancel()
-	output, err := capture(r.batch(ctx, fmt.Sprintf("test -f %[1]s && exec head -c %[2]d %[1]s", quote(path), MaxFileBytes+1)))
-	return []byte(output), err
-}
-
 func quote(argument string) string {
 	return "'" + strings.ReplaceAll(argument, "'", `'\''`) + "'"
 }

@@ -141,7 +141,7 @@ type transport interface {
 	worktrees(ctx context.Context) (string, error)
 	agent(process Process) (*exec.Cmd, error)
 	shell(process Process) *exec.Cmd
-	read(ctx context.Context, path string) ([]byte, error)
+	open(ctx context.Context, path string, limit int64) (*File, error)
 }
 
 type Process struct {
@@ -179,17 +179,20 @@ func (h *HostRunner) Scratch(ctx context.Context) (string, error) { return h.scr
 func (h *HostRunner) Agent(process Process) (*exec.Cmd, error) { return h.agent(process) }
 
 func (h *HostRunner) ReadFile(ctx context.Context, path string) ([]byte, error) {
-	if !filepath.IsAbs(path) {
-		return nil, fmt.Errorf("%w: file must be an absolute path", ErrInvalidWorkspace)
-	}
-	content, err := h.read(ctx, path)
+	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
+	defer cancel()
+	file, err := h.OpenFile(ctx, path, MaxFileBytes)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidWorkspace, err)
 	}
-	if len(content) > MaxFileBytes {
+	defer file.Close()
+	switch {
+	case file.Directory:
+		return nil, fmt.Errorf("%w: %w", ErrInvalidWorkspace, errIrregularFile)
+	case file.Size > MaxFileBytes:
 		return nil, fmt.Errorf("%w: file is larger than %d bytes", ErrInvalidWorkspace, MaxFileBytes)
 	}
-	return content, nil
+	return file.Content()
 }
 
 func (h *HostRunner) Shell(process Process) (cmd *exec.Cmd, title string) {

@@ -183,6 +183,7 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 		Widgets:  server.FileWidgets{Root: os.DirFS(filepath.Join(opts.dataDir, "widgets"))},
 		Commands: dispatcher,
 		Queries:  dispatcher,
+		Files:    dispatcher,
 		Events:   &server.Stream{Hub: hub, Store: st, Manager: manager, Terminals: terminals, ScratchDir: runner.ScratchDir, DefaultScratchDir: runner.DefaultScratchDir()},
 		PTY:      server.TerminalStream{Terminals: terminals},
 	})

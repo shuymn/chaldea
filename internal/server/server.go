@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/shuymn/chaldea/internal/acp"
+	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/pty"
 	"github.com/shuymn/chaldea/internal/store"
 )
@@ -38,6 +39,7 @@ type Options struct {
 	Widgets  WidgetProvider
 	Commands CommandSink
 	Queries  QuerySource
+	Files    FileSource
 	Events   http.Handler
 	PTY      http.Handler
 }
@@ -48,6 +50,9 @@ func New(opts Options) http.Handler {
 	mux.Handle("POST /api/commands", commandHandler{sink: opts.Commands})
 	if opts.Queries != nil {
 		mux.Handle("POST /api/queries", queryHandler{source: opts.Queries})
+	}
+	if opts.Files != nil {
+		mux.Handle("GET /files/{sessionId}", fileHandler{source: opts.Files})
 	}
 	mux.Handle("GET /ws", socketHandler(opts.Events))
 	mux.Handle("GET /ws/pty", socketHandler(opts.PTY))
@@ -127,7 +132,7 @@ func commandStatus(err error) int {
 	switch {
 	case errors.Is(err, ErrInvalidCommand):
 		return http.StatusBadRequest
-	case errors.Is(err, store.ErrSessionNotFound), errors.Is(err, store.ErrArtifactNotFound), errors.Is(err, pty.ErrNotFound):
+	case errors.Is(err, store.ErrSessionNotFound), errors.Is(err, store.ErrArtifactNotFound), errors.Is(err, pty.ErrNotFound), errors.Is(err, hostrunner.ErrFileNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, acp.ErrBusy):
 		return http.StatusConflict

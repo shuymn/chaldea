@@ -100,6 +100,7 @@ func startDaemon(t *testing.T, options daemonOptions) *daemon {
 		Widgets:  FileWidgets{Root: os.DirFS(filepath.Join(options.dataDir, "widgets"))},
 		Commands: d.dispatcher,
 		Queries:  d.dispatcher,
+		Files:    d.dispatcher,
 		PTY:      TerminalStream{Terminals: terminals},
 		Events:   &Stream{Hub: d.hub, Store: st, Manager: manager, Terminals: terminals, ScratchDir: runner.ScratchDir, DefaultScratchDir: runner.DefaultScratchDir(), heartbeat: 20 * time.Millisecond},
 	}))
