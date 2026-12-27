@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "Chaldea",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("14.4")],
     products: [.executable(name: "Chaldea", targets: ["ChaldeaApp"])],
     targets: [
         .target(name: "ChaldeaShell"),

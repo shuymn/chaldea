@@ -98,7 +98,7 @@ struct HostBridgeTests {
         #expect(
             messages == [
                 .menuState(canCloseTab: true),
-                .chromeRegions(ChromeRegions(dragRegions: [box], guardedRegions: [box])),
+                .chromeRegions(ChromeRegions(isLoaded: true, dragRegions: [box], guardedRegions: [box])),
                 .attention(Attention(count: 2)),
                 .attention(
                     Attention(
@@ -108,6 +108,15 @@ struct HostBridgeTests {
                 .copyText("copied"),
                 .daemonDisconnected,
             ])
+    }
+
+    @Test func aNewDocumentForgetsTheRegionsOfThePrevious() async throws {
+        page.webView.regions = ChromeRegions(isLoaded: true)
+        var isLoaded = false
+        page.onLoad = { isLoaded = true }
+        page.webView.loadHTMLString("", baseURL: URL(string: "http://127.0.0.1:1/")!)
+        try await wait(for: "another page") { isLoaded }
+        #expect(!page.webView.regions.isLoaded)
     }
 
     @Test func anUnknownMessageIsRejected() async {

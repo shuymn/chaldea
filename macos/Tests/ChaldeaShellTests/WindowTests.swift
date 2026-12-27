@@ -5,6 +5,7 @@ import Testing
 
 struct ChromeRegionsTests {
     private let regions = ChromeRegions(
+        isLoaded: true,
         dragRegions: [.init(x: 0, y: 0, width: 600, height: 36)],
         interactiveRegions: [.init(x: 99, y: -1, width: 82, height: 38)],
         guardedRegions: [.init(x: 500, y: 700, width: 80, height: 24)])
@@ -22,6 +23,12 @@ struct ChromeRegionsTests {
     ])
     func aPressIsResolvedByItsPlace(point: CGPoint, isKey: Bool, expected: ChromeRegions.Press) {
         #expect(regions.press(at: point, isKeyWindow: isKey) == expected)
+    }
+
+    @Test func anUnmeasuredPageOnlyActivatesTheWindow() {
+        let unmeasured = ChromeRegions()
+        #expect(unmeasured.press(at: .zero, isKeyWindow: false) == .activation)
+        #expect(unmeasured.press(at: .zero, isKeyWindow: true) == .content)
     }
 }
 
@@ -62,6 +69,7 @@ struct MainWindowTests {
             window: window, inspectable: false, downloads: .savePanel, openExternally: { _ in })
         window.contentView = page.webView
         page.webView.regions = ChromeRegions(
+            isLoaded: true,
             dragRegions: [.init(x: 0, y: 0, width: 600, height: 36)],
             interactiveRegions: [.init(x: 99, y: -1, width: 82, height: 38)],
             guardedRegions: [.init(x: 500, y: 700, width: 80, height: 24)])

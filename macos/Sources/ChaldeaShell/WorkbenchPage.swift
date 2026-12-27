@@ -161,6 +161,10 @@ extension WorkbenchPage: WKNavigationDelegate, WKUIDelegate {
         download.delegate = downloads
     }
 
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        self.webView.regions = ChromeRegions()
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         onLoad()
     }
