@@ -111,3 +111,37 @@ jobs:
         env:
           CHALDEA_BIN: ${{ github.workspace }}/chaldea
         run: pnpm --dir web run test:e2e
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install tools
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        with:
+          install_args: android-cli go gradle java node pnpm
+          cache: false
+
+      - name: Install Android SDK
+        run: |
+          echo "ANDROID_HOME=$RUNNER_TEMP/android-sdk" >>"$GITHUB_ENV"
+          android --no-metrics --sdk="$RUNNER_TEMP/android-sdk" sdk install \
+            platforms/android-35 build-tools/36.0.0 platform-tools </dev/null
+
+      - name: Build web assets
+        run: pnpm --dir web install --frozen-lockfile && pnpm --dir web run build
+
+      - name: Build daemon
+        run: CGO_ENABLED=0 go build -o chaldea ./cmd/chaldea
+
+      - name: Build and test Android app
+        env:
+          CHALDEA_BIN: ${{ github.workspace }}/chaldea
+        run: gradle -p android --no-daemon assembleDebug lintDebug testDebugUnitTest
