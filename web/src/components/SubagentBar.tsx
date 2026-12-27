@@ -6,7 +6,7 @@ import { useDrag } from "../host/drag";
 import { useWorkbenchController } from "../host/workbench";
 import { formatElapsed } from "../state/format";
 import type { Session } from "../state/protocol";
-import { isRunning, sessionTitle } from "../state/sessions";
+import { sessionTitle } from "../state/sessions";
 import { useOpenBeside } from "./FileCard";
 import { childDrag } from "./drag-items";
 import { HarnessGlyph } from "./HarnessGlyph";
@@ -25,7 +25,6 @@ export function SubagentBar({ mainId, subagent }: { mainId: string; subagent: Se
     <button
       type="button"
       className="subagent-bar"
-      data-running={isRunning(subagent) || undefined}
       onClick={() => openBeside({ kind: "subagents", openSessionId: subagent.id })}
       {...drag}
     >

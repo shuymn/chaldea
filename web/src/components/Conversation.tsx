@@ -38,7 +38,7 @@ import { QueueStack } from "./QueueStack";
 import { ScrollPane } from "./ScrollPane";
 import { StepFold, StepStatus } from "./StepFold";
 import { SubagentBar } from "./SubagentBar";
-import { groupByTurn, statusLabel, useSubagents } from "./children";
+import { groupByTurn, statusLabel, useSpawned } from "./children";
 import { TurnNotice } from "./TurnNotice";
 
 type Place = {
@@ -410,10 +410,10 @@ function ChildHeader({ session, origin }: { session: Session; origin?: Conversat
             {origin.title}
           </button>
           <span aria-hidden>/</span>
+          <HarnessGlyph target={session.target} />
+          <span className="subagent-title truncate">{title}</span>
         </>
       )}
-      <HarnessGlyph target={session.target} />
-      <span className="subagent-title truncate">{title}</span>
       <div className="subagent-status">
         {readOnly && (
           <>
@@ -507,10 +507,13 @@ export function Conversation({ session, focused, origin }: ConversationProps) {
   const loaded = useDaemonState((state) => state.transcripts[session.id]?.loaded ?? false);
   const hasEarlier = useDaemonState((state) => state.transcripts[session.id]?.hasEarlier ?? false);
   const connected = useDaemonState((state) => state.connection === "open");
-  const subagents = useSubagents(session.kind === "main" ? session.id : null);
+  const subagents = useSpawned(session.id);
+  const turns = useDaemonState((state) =>
+    subagents.length > 0 ? state.transcripts[session.id]?.turns : undefined,
+  );
   const spawned = useMemo(
-    () => groupByTurn(subagents, order, daemon.getState().transcripts[session.id]?.turns ?? {}),
-    [daemon, subagents, order, session.id],
+    () => groupByTurn(subagents, order, turns ?? {}),
+    [subagents, order, turns],
   );
   const title = useDaemonState((state) =>
     session.kind === "main" ? "Chat" : sessionTitle(session, state.transcripts[session.id]),

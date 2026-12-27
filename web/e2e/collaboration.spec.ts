@@ -625,6 +625,10 @@ test("answers waiting agents from one dock and hands the session over", async ({
   await expect(custom).toHaveCSS("outline-style", "none");
   await expect(custom).toHaveCSS("background-color", "rgb(46, 46, 46)");
   await composeThenEnter(custom, "保持は 7 日");
+  await expect(options.nth(1)).not.toBeChecked();
+  await options.nth(1).click();
+  await expect(custom).toHaveValue("");
+  await composeThenEnter(custom, "保持は 7 日");
   await expect(question).toBeVisible();
   await capture(page, "question-handoff.png");
   const answered = page.waitForRequest((request) =>
@@ -633,7 +637,7 @@ test("answers waiting agents from one dock and hands the session over", async ({
   await question.getByRole("button", { name: "Answer" }).click();
   expect((await answered).postDataJSON().payload).toMatchObject({
     action: "accept",
-    answers: { question_0: { selectedIds: ["postgres"], customText: "保持は 7 日" } },
+    answers: { question_0: { selectedIds: [], customText: "保持は 7 日" } },
   });
   await expect(question).toHaveCount(0);
   expect(problems).toEqual([]);

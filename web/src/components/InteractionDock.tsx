@@ -21,20 +21,20 @@ import { ScrollPane } from "./ScrollPane";
 import { useSubagents } from "./children";
 
 const choices = [
-  { variant: "decline", label: "Decline" },
-  { variant: "remember", label: "Allow for session" },
-  { variant: "approve", label: "Approve" },
+  { variant: "tertiary", label: "Decline" },
+  { variant: "secondary", label: "Allow for session" },
+  { variant: "primary", label: "Approve" },
 ] as const;
 
 function variantOf({ kind }: PermissionOption): (typeof choices)[number]["variant"] {
   switch (kind) {
     case "reject_once":
     case "reject_always":
-      return "decline";
+      return "tertiary";
     case "allow_always":
-      return "remember";
+      return "secondary";
     default:
-      return "approve";
+      return "primary";
   }
 }
 
@@ -80,7 +80,7 @@ function Approval({ session, permission, headed }: ApprovalProps) {
             <button
               key={option.optionId}
               type="button"
-              className="approval-action"
+              className="button"
               data-variant={variant}
               title={option.name}
               disabled={answering}
@@ -199,12 +199,12 @@ function QuestionForm({ session, question: pending, headed }: QuestionFormProps)
 
   return (
     <div className="question-form" role="group" aria-label={pending.message} tabIndex={-1} {...ime}>
-      {questions.map((question) => (
+      {questions.map((question, index) => (
         <QuestionField
           key={question.id}
           question={question}
           answers={answers}
-          headed={headed}
+          headed={headed && index === 0}
           onChange={setAnswers}
         />
       ))}

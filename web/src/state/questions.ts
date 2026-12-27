@@ -22,7 +22,7 @@ export function toggleOption(
     ...answers,
     [question.id]: {
       selectedIds: others.length < selectedIds.length ? others : added,
-      customText,
+      customText: question.multiSelect ? customText : "",
     },
   };
 }
@@ -32,7 +32,8 @@ export function writeAnswer(
   question: Question,
   customText: string,
 ): QuestionAnswers {
-  const { selectedIds } = answerOf(answers, question);
+  const replaces = !question.multiSelect && customText.trim() !== "";
+  const selectedIds = replaces ? [] : answerOf(answers, question).selectedIds;
   return { ...answers, [question.id]: { selectedIds, customText } };
 }
 

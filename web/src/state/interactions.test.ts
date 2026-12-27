@@ -36,7 +36,7 @@ describe("waiting targets", () => {
     expect(waitingTargets(family, {})).toEqual([]);
   });
 
-  test("names the target unless the session itself has one request", () => {
+  test("names the targets only when another session waits", () => {
     const own = (count: number) =>
       waitingTargets(family, {
         main: transcript({
@@ -44,7 +44,7 @@ describe("waiting targets", () => {
         }),
       });
     expect(needsTargets(own(1), "main")).toBe(false);
-    expect(needsTargets(own(2), "main")).toBe(true);
+    expect(needsTargets(own(2), "main")).toBe(false);
     expect(
       needsTargets(
         waitingTargets(family, { a: transcript({ questions: [question("q")] }) }),

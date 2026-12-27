@@ -4,7 +4,7 @@ import type { PendingPermission, PendingQuestion, Transcript } from "./transcrip
 export type Interaction =
   | { kind: "approval"; permission: PendingPermission }
   | { kind: "question"; question: PendingQuestion };
-export type WaitingTarget = { session: Session; interaction: Interaction; count: number };
+export type WaitingTarget = { session: Session; interaction: Interaction };
 
 export function awaitsOperator({ status }: Session): boolean {
   return status === "approval" || status === "input";
@@ -21,10 +21,10 @@ export function waitingTargets(
       ...questions.map((question) => ({ kind: "question" as const, question })),
     ];
     const [interaction] = interactions;
-    return interaction ? [{ session, interaction, count: interactions.length }] : [];
+    return interaction ? [{ session, interaction }] : [];
   });
 }
 
 export function needsTargets(waiting: readonly WaitingTarget[], sessionId: string): boolean {
-  return waiting.some(({ session, count }) => count > 1 || session.id !== sessionId);
+  return waiting.some(({ session }) => session.id !== sessionId);
 }

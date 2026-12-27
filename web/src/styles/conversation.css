@@ -621,49 +621,6 @@
   gap: var(--space-8);
 }
 
-.approval-action {
-  block-size: var(--size-medium);
-  padding-inline: 12px;
-  border-radius: var(--radius-small);
-  cursor: pointer;
-
-  &:focus-visible {
-    outline: 2px solid var(--semantic-color-focus-halo);
-  }
-
-  &:disabled {
-    cursor: default;
-  }
-
-  &[data-variant="decline"] {
-    padding-inline: 10px;
-    color: var(--text-secondary);
-
-    &:hover:enabled {
-      background: var(--ghost-hover);
-    }
-  }
-
-  &[data-variant="remember"] {
-    border: 1px solid var(--border-edge);
-    background: var(--bg-canvas);
-
-    &:hover:enabled {
-      background: var(--fill-secondary-hover);
-    }
-  }
-
-  &[data-variant="approve"] {
-    border: 1px solid var(--border-edge);
-    background: var(--fill-primary);
-    font-weight: 500;
-
-    &:hover:enabled {
-      background: var(--fill-primary-hover);
-    }
-  }
-}
-
 .question-form,
 .question-field {
   display: flex;

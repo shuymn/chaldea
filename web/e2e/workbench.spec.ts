@@ -458,6 +458,17 @@ test("collects subagents in one tab and pops them out", async ({
   await expect(subagents.getByRole("heading", { name: "Subagents · 1" })).toBeVisible();
   const header = subagents.locator(".subagent-header");
   await expect(header).toContainText("audit-firewall");
+  const nested = await spawn(page, daemon, children.get("audit-firewall") ?? "", {
+    title: "read-rules",
+    prompt: "rules",
+  });
+  await expect(subagents.locator(".subagent-bar")).toContainText("read-rules");
+  await expect(paneWith(page, "Chat").locator(".subagent-bar")).toHaveCount(2);
+  await command(page, daemon, "session.lifecycle.set", {
+    sessionId: nested,
+    lifecycle: "archived",
+  });
+  await expect(subagents.locator(".subagent-bar")).toHaveCount(0);
   expect((await box(header)).height).toBe(36);
   await expect(subagents.locator(".fold")).toContainText("Watching the build");
 

@@ -16,7 +16,7 @@ export function QuoteChipView({ chip, onEdit }: QuoteChipViewProps) {
     citations.subscribe,
     () => citations.getState().editing?.chipId === chip.id,
   );
-  const { kind, excerpt, comment } = chip.quote;
+  const { excerpt, comment } = chip.quote;
   return (
     <button
       type="button"
@@ -28,7 +28,7 @@ export function QuoteChipView({ chip, onEdit }: QuoteChipViewProps) {
       onKeyDown={keepFromPrompt}
       onClick={() => onEdit(chip)}
     >
-      <QuoteIcon kind={kind} />
+      <QuoteIcon {...chip.quote} />
       <span className="truncate">{(!editing && comment.trim()) || excerpt}</span>
       <Pencil size={12} aria-hidden />
     </button>

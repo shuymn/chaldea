@@ -206,6 +206,7 @@
 
 .subagent-state {
   flex: none;
+  font-size: var(--type-tertiary);
 }
 
 .subagent-status {

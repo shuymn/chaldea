@@ -4,7 +4,9 @@ import { fileCategory } from "../state/files";
 
 const icons = { archive: FileArchive, image: Image, text: FileText, code: FileCode, file: File };
 
-export function FileIcon({ path, className }: { path: string; className?: string }) {
+type FileIconProps = { path: string; className?: string; size?: 12 };
+
+export function FileIcon({ path, ...props }: FileIconProps) {
   const Icon = icons[fileCategory(path)];
-  return <Icon className={className} aria-hidden />;
+  return <Icon {...props} aria-hidden />;
 }

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import type { Session } from "../state/protocol";
-import { subagentsOf } from "./children";
+import { spawnedBy, subagentsOf } from "./children";
 
 const session = (id: string, parentId: string, changes: Partial<Session> = {}) =>
   ({ id, parentId, kind: "subagent", lifecycle: "active", createdAt: id, ...changes }) as Session;
@@ -22,4 +22,7 @@ test("subagents of side chats and of other subagents belong to the main session"
   expect(subagentsOf(sessions, "0").map(({ id }) => id)).toEqual(["1", "3", "4", "5"]);
   expect(subagentsOf(sessions, "2").map(({ id }) => id)).toEqual(["5"]);
   expect(subagentsOf(sessions, null)).toEqual([]);
+  expect(spawnedBy(sessions, "0").map(({ id }) => id)).toEqual(["1"]);
+  expect(spawnedBy(sessions, "1").map(({ id }) => id)).toEqual(["3"]);
+  expect(spawnedBy(sessions, "2").map(({ id }) => id)).toEqual(["5"]);
 });

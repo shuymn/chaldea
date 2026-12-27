@@ -19,12 +19,16 @@ const childrenOf =
 export const subagentsOf = childrenOf("subagent");
 export const sideChatsOf = childrenOf("side");
 
+export const spawnedBy: ChildrenOf = (sessions, parentId) =>
+  subagentsOf(sessions, parentId).filter((subagent) => subagent.parentId === parentId);
+
 function useChildren(select: ChildrenOf, mainId: string | null): readonly Session[] {
   const sessions = useDaemonState((state) => state.sessions);
   return useMemo(() => select(sessions, mainId), [select, sessions, mainId]);
 }
 
 export const useSubagents = (mainId: string | null) => useChildren(subagentsOf, mainId);
+export const useSpawned = (parentId: string) => useChildren(spawnedBy, parentId);
 export const useSideChats = (mainId: string | null) => useChildren(sideChatsOf, mainId);
 
 export function groupByTurn(
