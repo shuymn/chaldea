@@ -3,7 +3,17 @@ import { tmpdir } from "node:os";
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { test } from "./daemon";
-import { box, capture, command, openSession, pane, paneWith, prompt, startSession } from "./page";
+import {
+  box,
+  capture,
+  command,
+  openSession,
+  pane,
+  paneWith,
+  prompt,
+  spawn,
+  startSession,
+} from "./page";
 import { observeProblems } from "./problems";
 
 const slot = (page: Page) => page.locator(".slot");
@@ -206,14 +216,7 @@ test("drags tabs, new tabs and subagents into panes", async ({ isolatedDaemon: d
   await drop(page, side, await within(paneWith(page, "sh ·").locator(".band"), 0.6, 0.5), "center");
   await expect(pane(page)).toHaveCount(2);
 
-  const child = crypto.randomUUID();
-  await command(page, daemon, "session.create", {
-    sessionId: child,
-    kind: "subagent",
-    parentId,
-    title: "audit-firewall",
-  });
-  await command(page, daemon, "session.prompt", { sessionId: child, text: "wait" });
+  const child = await spawn(page, daemon, parentId, { title: "audit-firewall", prompt: "wait" });
   const bar = page.locator(".subagent-bar");
   await expect(bar).toContainText("Watching the build");
   await drop(page, bar, await within(chatPane(page), 0.05, 0.4), "left");
@@ -336,15 +339,16 @@ test("opens a linked subagent inside the slot of its main session", async ({
   page,
 }) => {
   const main = await openSession(page, daemon, "family");
-  const create = async (kind: string, parentId: string, title: string) => {
-    const sessionId = crypto.randomUUID();
-    await command(page, daemon, "session.create", { sessionId, kind, parentId, title });
-    return sessionId;
-  };
-  const side = await create("side", main, "aside");
-  const first = await create("subagent", side, "level one");
-  const second = await create("subagent", first, "level two");
-  await command(page, daemon, "session.prompt", { sessionId: second, text: "permit make" });
+  const side = crypto.randomUUID();
+  await command(page, daemon, "session.create", {
+    sessionId: side,
+    kind: "side",
+    parentId: main,
+    title: "aside",
+  });
+  await command(page, daemon, "session.prompt", { sessionId: side, text: "hello" });
+  const first = await spawn(page, daemon, side, { title: "level one", prompt: "hello" });
+  const second = await spawn(page, daemon, first, { title: "level two", prompt: "permit make" });
   const approval = page.getByRole("region", { name: "Approval request" });
   await expect(approval).toContainText("level two");
   await approval.getByRole("button", { name: "Approve" }).click();

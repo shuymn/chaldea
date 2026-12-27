@@ -31,7 +31,7 @@ type remote struct {
 
 func (r remote) batch(ctx context.Context, script string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, r.binary, r.batchArguments(script)...)
-	cmd.Env = config.IsolatedEnviron(os.Environ())
+	cmd.Env = config.ChildEnviron(os.Environ())
 	return cmd
 }
 
@@ -122,14 +122,14 @@ func (r remote) agent(process Process) (*exec.Cmd, error) {
 	}
 	script += "exec " + quoteAll(append([]string{process.Target.Command}, process.Target.Args...))
 	cmd := exec.Command(r.binary, r.batchArguments(script, forwardOptions(process)...)...)
-	cmd.Env = config.IsolatedEnviron(os.Environ())
+	cmd.Env = config.ChildEnviron(os.Environ())
 	return cmd, nil
 }
 
 func (r remote) shell(process Process) *exec.Cmd {
 	script := "cd -- " + quote(process.Cwd) + " && " + strings.Join(terminalEnviron, " ") + ` exec "${SHELL:-/bin/sh}" -l`
 	cmd := exec.Command(r.binary, "-tt", "--", r.host.Address, posix(script))
-	cmd.Env = append(config.IsolatedEnviron(os.Environ()), terminalEnviron...)
+	cmd.Env = append(config.ChildEnviron(os.Environ()), terminalEnviron...)
 	return cmd
 }
 

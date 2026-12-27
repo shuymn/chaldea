@@ -80,15 +80,15 @@ func sources(t *testing.T) []source {
 }
 
 func TestPackagesDependInOneDirection(t *testing.T) {
-	outer := []string{"internal/acp", "internal/server", "internal/hostrunner", "internal/cli", "internal/mcp", "web"}
+	outer := []string{"internal/acp", "internal/server", "internal/hostrunner", "internal/mcp", "web"}
 	forbidden := map[string][]string{
 		"internal/pty":        outer,
 		"internal/store":      outer,
 		"internal/auth":       outer,
 		"internal/config":     outer,
-		"internal/hostrunner": {"internal/acp", "internal/server", "internal/pty", "internal/cli", "internal/mcp", "web"},
-		"internal/acp":        {"internal/server", "internal/pty", "internal/cli", "internal/mcp", "web"},
-		"internal/mcp":        {"internal/server", "internal/hostrunner", "internal/pty", "internal/cli", "web"},
+		"internal/hostrunner": {"internal/acp", "internal/server", "internal/pty", "internal/mcp", "web"},
+		"internal/acp":        {"internal/server", "internal/pty", "internal/mcp", "web"},
+		"internal/mcp":        {"internal/server", "internal/hostrunner", "internal/pty", "web"},
 	}
 	checked := map[string]bool{}
 	for _, s := range sources(t) {
@@ -125,7 +125,7 @@ func TestResponsibilitiesStayWithTheirOwners(t *testing.T) {
 				t.Errorf("%s starts a process with exec.%s", s.path, name)
 			case s.in("internal/acp") && slices.Contains([]string{"SaveDraft", "DeleteDraft", "Draft", "SavePreference"}, name):
 				t.Errorf("%s touches interface state with %s", s.path, name)
-			case owner == "unix" && name == "Flock" && !s.in("internal/cli"):
+			case owner == "unix" && name == "Flock" && !s.in("internal/store"):
 				t.Errorf("%s locks a file", s.path)
 			case owner == "subtle" && name == "ConstantTimeCompare" && !s.in("internal/auth", "internal/mcp"):
 				t.Errorf("%s compares credentials", s.path)

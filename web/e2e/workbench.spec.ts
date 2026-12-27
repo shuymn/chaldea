@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "./daemon";
-import { box, capture, command, openSession, pane, paneWith, prompt } from "./page";
+import { box, capture, command, openSession, pane, paneWith, prompt, spawn } from "./page";
 import { observeProblems } from "./problems";
 
 const terminal = (page: Page) => page.locator(".terminal");
@@ -432,18 +432,8 @@ test("collects subagents in one tab and pops them out", async ({
   await expect(page.getByRole("log")).toContainText("echo: delegate");
   const children = new Map<string, string>();
   for (const title of ["audit-firewall", "docs-table"]) {
-    const id = crypto.randomUUID();
-    children.set(title, id);
-    await command(page, daemon, "session.create", {
-      sessionId: id,
-      kind: "subagent",
-      parentId: sessionId,
-      title,
-    });
-    await command(page, daemon, "session.prompt", {
-      sessionId: id,
-      text: title === "docs-table" ? "tour" : "wait",
-    });
+    const text = title === "docs-table" ? "tour" : "wait";
+    children.set(title, await spawn(page, daemon, sessionId, { title, prompt: text }));
   }
   const bar = page.locator(".subagent-bar").filter({ hasText: "audit-firewall" });
   await expect(bar).toContainText("Watching the build");
@@ -851,14 +841,7 @@ test("captures the split workbench", async ({ isolatedDaemon: daemon, page }) =>
     ["audit-firewall", "tour"],
     ["bench-latency", "wait"],
   ] as const) {
-    const id = crypto.randomUUID();
-    await command(page, daemon, "session.create", {
-      sessionId: id,
-      kind: "subagent",
-      parentId: sessionId,
-      title,
-    });
-    await command(page, daemon, "session.prompt", { sessionId: id, text });
+    await spawn(page, daemon, sessionId, { title, prompt: text });
   }
   await command(page, daemon, "artifact.register", {
     sessionId,

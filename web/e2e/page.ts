@@ -50,3 +50,38 @@ export async function openSession(page: Page, daemon: Daemon, text: string): Pro
   expect(id).not.toBe("");
   return id;
 }
+
+type Subagent = { title: string; prompt: string; target?: string };
+
+export async function spawn(
+  page: Page,
+  daemon: Daemon,
+  parentId: string,
+  subagent: Subagent,
+): Promise<string> {
+  let tools: ReturnType<Daemon["tools"]>;
+  await expect(async () => {
+    const response = await page.request.post(`${daemon.url}api/queries`, {
+      headers: { Origin: daemon.origin },
+      data: { type: "session.list" },
+    });
+    const { data } = (await response.json()) as {
+      data: { sessions: { id: string; acpSessionId: string }[] };
+    };
+    const parent = data.sessions.find(({ id }) => id === parentId);
+    tools = daemon.tools(parent?.acpSessionId ?? "");
+    expect(tools).toBeDefined();
+  }).toPass();
+  const response = await page.request.post(tools?.url ?? "", {
+    headers: Object.fromEntries((tools?.headers ?? []).map(({ name, value }) => [name, value])),
+    data: {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "subagent_spawn", arguments: { ...subagent, wait: false } },
+    },
+  });
+  const { result } = (await response.json()) as { result: { content: { text: string }[] } };
+  const { sessionId } = JSON.parse(result.content[0]?.text ?? "") as { sessionId: string };
+  return sessionId;
+}

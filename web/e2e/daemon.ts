@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -10,10 +10,13 @@ import { test as base } from "@playwright/test";
 type Environment = Record<string, string>;
 type Repositories = { app: string; library: string; webapp: string; server: string };
 
+type ToolServer = { url: string; headers: { name: string; value: string }[] };
+
 export type Daemon = {
   readonly url: string;
   readonly origin: string;
   readonly repositories: Repositories;
+  tools(acpSessionId: string): ToolServer | undefined;
   restart(environment?: Environment): Promise<void>;
 };
 
@@ -109,13 +112,18 @@ async function withDaemon(
     mkdirSync(join(dataDir, "widgets"), { recursive: true });
     writeFileSync(join(dataDir, "widgets", "example.html"), widget);
     const repositories = createRepositories(join(workspace, "repositories"));
+    const toolsDir = join(workspace, "tools");
+    mkdirSync(toolsDir);
     const configDir = join(workspace, "config");
     mkdirSync(configDir);
     writeFileSync(
       join(configDir, "targets.json"),
       JSON.stringify(
         Object.fromEntries(
-          Object.entries(targets).map(([id, limits]) => [id, { ...agent, ...limits }]),
+          Object.entries(targets).map(([id, limits]) => [
+            id,
+            { ...agent, env: { FAKE_AGENT_TOOLS: toolsDir }, ...limits },
+          ]),
         ),
       ),
     );
@@ -134,6 +142,12 @@ async function withDaemon(
           return new URL(running.url).origin;
         },
         repositories,
+        tools: (acpSessionId) => {
+          const path = join(toolsDir, acpSessionId);
+          const servers: ({ name: string } & ToolServer)[] =
+            acpSessionId !== "" && existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : [];
+          return servers.find(({ name }) => name === "chaldea");
+        },
         restart: async (next = {}) => {
           await running.stop();
           running = await launch(command, next);

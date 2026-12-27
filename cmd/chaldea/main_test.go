@@ -3,13 +3,19 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
+	"flag"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/shuymn/chaldea/internal/config"
 )
 
 func TestParseOptions(t *testing.T) {
@@ -25,9 +31,9 @@ func TestParseOptions(t *testing.T) {
 		env  map[string]string
 		want options
 	}{
-		{"defaults", nil, nil, options{"127.0.0.1:0", filepath.Join(home, ".local/share/chaldea"), filepath.Join(home, ".config/chaldea"), ""}},
-		{"environment", nil, env, options{"127.0.0.1:0", filepath.Join(home, "env-data"), filepath.Join(home, "env-config"), "env-token"}},
-		{"flags win", []string{"--listen", "[::1]:0", "--data-dir", "/workspace/data", "--config-dir", "/workspace/config", "--device-token", "flag-token"}, env, options{"[::1]:0", "/workspace/data", "/workspace/config", "flag-token"}},
+		{"defaults", nil, nil, options{"127.0.0.1:0", filepath.Join(home, ".local/share/chaldea"), filepath.Join(home, ".config/chaldea"), "", false}},
+		{"environment", nil, env, options{"127.0.0.1:0", filepath.Join(home, "env-data"), filepath.Join(home, "env-config"), "env-token", false}},
+		{"flags win", []string{"--listen", "[::1]:0", "--data-dir", "/workspace/data", "--config-dir", "/workspace/config", "--device-token", "flag-token"}, env, options{"[::1]:0", "/workspace/data", "/workspace/config", "flag-token", false}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := parseOptions(tt.args, func(name string) string { return tt.env[name] }, home, io.Discard)
@@ -35,6 +41,30 @@ func TestParseOptions(t *testing.T) {
 				t.Errorf("got %+v, %v; want %+v", got, err, tt.want)
 			}
 		})
+	}
+}
+
+func TestVersionIsPrintedWithoutStartingADaemon(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "data")
+	var output strings.Builder
+	if err := execute(t.Context(), []string{"--version", "--data-dir", dataDir}, t.TempDir(), &output, io.Discard); err != nil || output.String() != config.Version+"\n" {
+		t.Errorf("version = %q, %v", output.String(), err)
+	}
+	if _, err := os.Stat(dataDir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("data directory = %v", err)
+	}
+}
+
+func TestOnlyFlagsAreAccepted(t *testing.T) {
+	for _, args := range [][]string{{"sessions"}, {"--socket", "x"}, {"--data-dir", ""}} {
+		if err := execute(t.Context(), args, t.TempDir(), io.Discard, io.Discard); err == nil {
+			t.Errorf("%q was accepted", args)
+		}
+	}
+	for _, flagName := range []string{"-h", "--help"} {
+		if err := execute(t.Context(), []string{flagName}, t.TempDir(), io.Discard, io.Discard); !errors.Is(err, flag.ErrHelp) {
+			t.Errorf("%s = %v", flagName, err)
+		}
 	}
 }
 

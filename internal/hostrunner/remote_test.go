@@ -25,7 +25,7 @@ func remoteRunner(t *testing.T, ssh *sshtest.SSH, host store.Host, commands Comm
 	}
 	host.ID, host.Name = "remote-dev", "Remote dev"
 	runner, err := New(Options{
-		DataDir: t.TempDir(), SSHBinary: ssh.Binary, Socket: "/workspace/data/chaldea.sock", Commands: fixedCommands(commands),
+		DataDir: t.TempDir(), SSHBinary: ssh.Binary, Commands: fixedCommands(commands),
 		Hosts: func(_ context.Context, id string) (store.Host, error) {
 			if id != host.ID {
 				return store.Host{}, store.ErrHostNotFound
@@ -41,7 +41,6 @@ func remoteRunner(t *testing.T, ssh *sshtest.SSH, host store.Host, commands Comm
 
 func TestRemoteDiscoveryAndWorktrees(t *testing.T) {
 	t.Setenv(config.DeviceTokenVariable, "generic-device-token")
-	t.Setenv(config.SocketVariable, "/workspace/data/chaldea.sock")
 	ssh := sshtest.Install(t)
 	repo := repository(t)
 	linked := filepath.Join(filepath.Dir(repo), "it's linked")
@@ -68,7 +67,7 @@ func TestRemoteDiscoveryAndWorktrees(t *testing.T) {
 		t.Errorf("invalid repository = %v", err)
 	}
 	for _, call := range ssh.Calls() {
-		if !slices.Equal(call.Options, batchOptions) || call.Address != sshtest.Address || !slices.Equal(call.Environment, []string{"token=", "socket="}) {
+		if !slices.Equal(call.Options, batchOptions) || call.Address != sshtest.Address || !slices.Equal(call.Environment, []string{"token="}) {
 			t.Errorf("call = %+v", call)
 		}
 	}
@@ -127,7 +126,7 @@ func TestRemoteAgentReceivesItsEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := config.Target{
-		Command: "sh", Args: []string{"-c", `printf '%s|' "$(pwd)" "$MODE" "$CHALDEA_DEVICE_TOKEN" "$CHALDEA_SOCKET" "$REMOTE" "$1"`, "agent", "a 'b' $HOME"},
+		Command: "sh", Args: []string{"-c", `printf '%s|' "$(pwd)" "$MODE" "$CHALDEA_DEVICE_TOKEN" "$REMOTE" "$1"`, "agent", "a 'b' $HOME"},
 		Env: map[string]string{"MODE": "it's $(acp)", config.DeviceTokenVariable: "configured-token"},
 	}
 	runner := remoteRunner(t, ssh, store.Host{}, Commands{})
@@ -136,7 +135,7 @@ func TestRemoteAgentReceivesItsEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	output, err := cmd.CombinedOutput()
-	if want := cwd + "|it's $(acp)|||1|a 'b' $HOME|"; err != nil || string(output) != want {
+	if want := cwd + "|it's $(acp)||1|a 'b' $HOME|"; err != nil || string(output) != want {
 		t.Errorf("agent saw %q, %v; want %q", output, err, want)
 	}
 	call := ssh.Calls()[0]
@@ -182,8 +181,7 @@ func TestOnlyConversationAgentsForwardTheTools(t *testing.T) {
 
 func TestLocalAgentEnvironment(t *testing.T) {
 	t.Setenv(config.DeviceTokenVariable, "generic-device-token")
-	t.Setenv(config.SessionVariable, "inherited")
-	runner, err := New(Options{DataDir: t.TempDir(), Socket: "/workspace/data/chaldea.sock"}).Host(t.Context(), "")
+	runner, err := New(Options{DataDir: t.TempDir()}).Host(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,11 +196,8 @@ func TestLocalAgentEnvironment(t *testing.T) {
 			t.Fatal(err)
 		}
 		environ := "\n" + string(output)
-		if strings.Contains(environ, config.DeviceTokenVariable) || !strings.Contains(environ, "\nMODE=acp\n") || !strings.Contains(environ, "\nCHALDEA_SOCKET=/workspace/data/chaldea.sock\n") {
+		if strings.Contains(environ, config.DeviceTokenVariable) || !strings.Contains(environ, "\nMODE=acp\n") || strings.Contains(environ, "\nCHALDEA_") {
 			t.Errorf("environment = %s", environ)
-		}
-		if strings.Contains(environ, "\nCHALDEA_SESSION_ID="+sessionID+"\n") != (sessionID != "") || strings.Contains(environ, "inherited") {
-			t.Errorf("session %q: environment = %s", sessionID, environ)
 		}
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/shuymn/chaldea/internal/config"
@@ -85,23 +84,17 @@ type Location struct {
 type Options struct {
 	DataDir   string
 	SSHBinary string
-	Socket    string
 	Commands  func(context.Context) (Commands, error)
 	Hosts     func(ctx context.Context, id string) (store.Host, error)
 }
 
-type Runner struct {
-	Options
-	bin func() string
-}
+type Runner struct{ Options }
 
 func New(options Options) *Runner {
 	if options.SSHBinary == "" {
 		options.SSHBinary = defaultSSHBinary
 	}
-	r := &Runner{Options: options}
-	r.bin = sync.OnceValue(r.linkExecutable)
-	return r
+	return &Runner{Options: options}
 }
 
 func (r *Runner) DefaultScratchDir() string { return filepath.Join(r.DataDir, "scratch") }

@@ -16,7 +16,7 @@ const (
 	Unreachable = "unreachable.example.test"
 
 	script = `#!/bin/sh
-call=$(printf '%%s\037' "token=${CHALDEA_DEVICE_TOKEN+set}" "socket=${CHALDEA_SOCKET+set}" "$@")
+call=$(printf '%%s\037' "token=${CHALDEA_DEVICE_TOKEN+set}" "$@")
 printf '%%s\036' "$call" >> '%[1]s'
 while [ "$1" != "--" ]; do
   if [ "$1" = "-R" ]; then
@@ -126,8 +126,8 @@ func (s *SSH) Calls() []Call {
 	var calls []Call
 	for record := range strings.SplitSeq(strings.TrimSuffix(string(content), "\x1e"), "\x1e") {
 		fields := strings.Split(strings.TrimSuffix(record, "\x1f"), "\x1f")
-		call := Call{Environment: fields[:2]}
-		options, rest := fields[2:], []string(nil)
+		call := Call{Environment: fields[:1]}
+		options, rest := fields[1:], []string(nil)
 		for i, option := range options {
 			if option == "--" {
 				options, rest = options[:i], options[i+1:]

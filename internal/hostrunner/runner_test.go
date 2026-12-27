@@ -63,42 +63,6 @@ func TestCommandsDoNotInheritTheDeviceToken(t *testing.T) {
 	}
 }
 
-func TestLocalProcessesFindTheRunningExecutable(t *testing.T) {
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dataDir := t.TempDir()
-	link := filepath.Join(dataDir, "bin", "chaldea")
-	if err := os.Mkdir(filepath.Dir(link), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("/workspace/previous", link); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", "/usr/bin:/bin")
-	t.Setenv("SHELL", "/bin/sh")
-	host := localRunner(t, dataDir, nil)
-	target := config.Target{Command: "/usr/bin/env", Env: map[string]string{"PATH": "/opt/agent/bin"}}
-	agent, err := host.Agent(Process{Cwd: dataDir, Target: target})
-	if err != nil {
-		t.Fatal(err)
-	}
-	shell, _ := host.Shell(Process{Cwd: dataDir})
-	for path, environ := range map[string][]string{"/opt/agent/bin": agent.Env, "/usr/bin:/bin": shell.Env} {
-		if got, want := environ[len(environ)-1], "PATH="+filepath.Dir(link)+":"+path; got != want {
-			t.Errorf("got %s, want %s", got, want)
-		}
-	}
-	if linked, err := os.Readlink(link); err != nil || linked != executable {
-		t.Errorf("link = %q, %v", linked, err)
-	}
-	entries, err := os.ReadDir(filepath.Dir(link))
-	if info, statErr := os.Stat(filepath.Dir(link)); err != nil || statErr != nil || len(entries) != 1 || info.Mode().Perm() != 0o700 {
-		t.Errorf("bin = %v, %v", entries, err)
-	}
-}
-
 func TestParseWorktrees(t *testing.T) {
 	got := parseWorktrees(`worktree /workspace/demo app
 HEAD 0123456789012345678901234567890123456789

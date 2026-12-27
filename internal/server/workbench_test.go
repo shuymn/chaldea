@@ -976,7 +976,12 @@ func TestRemoteSessions(t *testing.T) {
 		t.Errorf("remote briefing = %s", recorded.Summary)
 	}
 
-	child := d.createSession(s, object{"target": "", "kind": "subagent", "parentId": parent.ID})
+	child := d.createSession(s, object{"target": "", "kind": "side", "parentId": parent.ID})
+	for _, target := range []string{"", "example"} {
+		if status, body := d.post("subagent"+target, "session.create", object{"target": target, "kind": "subagent", "parentId": parent.ID}); status != http.StatusBadRequest || !strings.Contains(body, "subagent") {
+			t.Errorf("creating a subagent = %d %s", status, body)
+		}
+	}
 	if child.Host != parent.Host || child.Cwd != parent.Cwd || child.Target != "example" {
 		t.Errorf("child = %+v", child)
 	}
@@ -1247,8 +1252,8 @@ func TestTerminalsOutliveTheirClients(t *testing.T) {
 	first.send(websocket.MessageText, `{"type":"resize","cols":0,"rows":0}`)
 	first.send(websocket.MessageText, `{"type":"resize","cols":120,"rows":36}`)
 	first.send(websocket.MessageText, `not json`)
-	first.send(websocket.MessageBinary, "printf '<%s|%s|%s|%s|%s>\\n' \"$PWD\" \"$TERM\" \"$COLORTERM\" \"$CHALDEA_SESSION_ID\" \"${CHALDEA_DEVICE_TOKEN-unset}\"; stty size; echo re-$((40+2))\n")
-	if output := first.until("re-42"); !strings.Contains(output, fmt.Sprintf("<%s|xterm-256color|truecolor|%s|unset>", session.Cwd, session.ID)) || !strings.Contains(output, "36 120") {
+	first.send(websocket.MessageBinary, "printf '<%s|%s|%s|%s>\\n' \"$PWD\" \"$TERM\" \"$COLORTERM\" \"${CHALDEA_DEVICE_TOKEN-unset}\"; stty size; echo re-$((40+2))\n")
+	if output := first.until("re-42"); !strings.Contains(output, fmt.Sprintf("<%s|xterm-256color|truecolor|unset>", session.Cwd)) || !strings.Contains(output, "36 120") {
 		t.Errorf("output = %q", output)
 	}
 	first.socket.CloseNow()

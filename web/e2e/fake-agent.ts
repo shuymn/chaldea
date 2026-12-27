@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { resolve as resolvePath } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join, resolve as resolvePath } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -382,6 +382,7 @@ async function handle({ id, method, params = {}, result }: Message): Promise<voi
         protocolVersion: 1,
         agentCapabilities: {
           loadSession: false,
+          mcpCapabilities: { http: true },
           sessionCapabilities: {
             additionalDirectories: {},
             ...(process.env.FAKE_AGENT_FORK ? { fork: {} } : {}),
@@ -390,6 +391,10 @@ async function handle({ id, method, params = {}, result }: Message): Promise<voi
       });
     case "session/fork":
     case "session/new":
+      writeFileSync(
+        join(process.env.FAKE_AGENT_TOOLS ?? "", sessionId),
+        JSON.stringify(params.mcpServers),
+      );
       return respond({ sessionId, configOptions: configOptions(), modes: modes() });
     case "session/set_config_option":
       return configure(String(params.configId), String(params.value))

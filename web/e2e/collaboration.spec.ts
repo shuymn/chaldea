@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { test, type Daemon } from "./daemon";
-import { box, capture, command, composer, openSession, paneWith, prompt } from "./page";
+import { box, capture, command, composer, openSession, paneWith, prompt, spawn } from "./page";
 import { observeProblems } from "./problems";
 
 const chips = (page: Page) => composer(page).locator(".quote-chip");
@@ -78,18 +78,12 @@ const widget = `<!doctype html>
 <p id="lead">p99 latency drops from 42 ms to 9 ms after coalescing.</p>
 <ul><li>First resize is sent at once</li><li>Trailing size wins</li></ul>`;
 
-async function subagent(page: Page, daemon: Daemon, parentId: string, title: string, text: string) {
-  const sessionId = crypto.randomUUID();
-  await command(page, daemon, "session.create", {
-    sessionId,
-    kind: "subagent",
-    parentId,
+const subagent = (page: Page, daemon: Daemon, parentId: string, title: string, text: string) =>
+  spawn(page, daemon, parentId, {
     title,
+    prompt: text,
     target: title.startsWith("claude") ? "claude-fixture" : "custom-agent",
   });
-  await command(page, daemon, "session.prompt", { sessionId, text });
-  return sessionId;
-}
 
 test("cites chat text and widget text without losing either", async ({
   isolatedDaemon: daemon,

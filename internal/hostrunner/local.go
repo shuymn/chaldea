@@ -2,24 +2,15 @@ package hostrunner
 
 import (
 	"context"
-	"crypto/rand"
-	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 
 	"github.com/shuymn/chaldea/internal/config"
 	"github.com/shuymn/chaldea/internal/store"
-)
-
-const (
-	commandName  = "chaldea"
-	pathVariable = "PATH"
 )
 
 var terminalEnviron = []string{"TERM=xterm-256color", "COLORTERM=truecolor"}
@@ -74,76 +65,21 @@ func (l local) worktrees(context.Context) (string, error) {
 	return filepath.Join(l.runner.DataDir, "worktrees"), nil
 }
 
-func (l local) environ(process Process, extra []string) []string {
-	environ := config.IsolatedEnviron(os.Environ())
-	if l.runner.Socket != "" {
-		environ = append(environ, config.SocketVariable+"="+l.runner.Socket)
-	}
-	if process.SessionID != "" {
-		environ = append(environ, config.SessionVariable+"="+process.SessionID)
-	}
-	environ = append(environ, extra...)
-	if bin := l.runner.bin(); bin != "" {
-		environ = append(environ, pathVariable+"="+prepended(bin, environ))
-	}
-	return config.ChildEnviron(environ)
-}
-
-func prepended(directory string, environ []string) string {
-	for _, entry := range slices.Backward(environ) {
-		if path, found := strings.CutPrefix(entry, pathVariable+"="); found && path != "" {
-			return directory + string(filepath.ListSeparator) + path
-		}
-	}
-	return directory
-}
-
-func (r *Runner) linkExecutable() string {
-	executable, err := os.Executable()
-	if r.DataDir == "" || err != nil {
-		return ""
-	}
-	directory := filepath.Join(r.DataDir, "bin")
-	if err := replaceLink(directory, executable); err != nil {
-		slog.Warn("the chaldea command could not be linked", "error", err)
-		return ""
-	}
-	return directory
-}
-
-func replaceLink(directory, executable string) error {
-	if err := os.MkdirAll(directory, 0o700); err != nil {
-		return err
-	}
-	link := filepath.Join(directory, commandName)
-	if target, err := os.Readlink(link); err == nil && target == executable {
-		return nil
-	}
-	pending := filepath.Join(directory, "."+commandName+"-"+rand.Text())
-	if err := os.Symlink(executable, pending); err != nil {
-		return err
-	}
-	if err := os.Rename(pending, link); err != nil {
-		return errors.Join(err, os.Remove(pending))
-	}
-	return nil
-}
-
-func (l local) agent(process Process) (*exec.Cmd, error) {
+func (local) agent(process Process) (*exec.Cmd, error) {
 	cmd := exec.Command(process.Target.Command, process.Target.Args...)
 	cmd.Dir = process.Cwd
-	extra := []string{"PWD=" + process.Cwd}
+	environ := append(os.Environ(), "PWD="+process.Cwd)
 	for name, value := range process.Target.Env {
-		extra = append(extra, name+"="+value)
+		environ = append(environ, name+"="+value)
 	}
-	cmd.Env = l.environ(process, extra)
+	cmd.Env = config.ChildEnviron(environ)
 	return cmd, nil
 }
 
-func (l local) shell(process Process) *exec.Cmd {
+func (local) shell(process Process) *exec.Cmd {
 	cmd := exec.Command(loginShell(), "-l")
 	cmd.Dir = process.Cwd
-	cmd.Env = l.environ(process, append([]string{"PWD=" + process.Cwd}, terminalEnviron...))
+	cmd.Env = config.ChildEnviron(slices.Concat(os.Environ(), []string{"PWD=" + process.Cwd}, terminalEnviron))
 	return cmd
 }
 

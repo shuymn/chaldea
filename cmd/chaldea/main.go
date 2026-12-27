@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/auth"
-	"github.com/shuymn/chaldea/internal/cli"
 	"github.com/shuymn/chaldea/internal/config"
 	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/mcp"
@@ -39,6 +37,7 @@ type options struct {
 	dataDir     string
 	configDir   string
 	deviceToken string
+	version     bool
 }
 
 func main() {
@@ -47,7 +46,7 @@ func main() {
 
 	home, err := os.UserHomeDir()
 	if err == nil {
-		err = execute(ctx, os.Args[1:], home)
+		err = execute(ctx, os.Args[1:], home, os.Stdout, os.Stderr)
 	}
 	if errors.Is(err, flag.ErrHelp) {
 		return
@@ -58,21 +57,17 @@ func main() {
 	}
 }
 
-func execute(ctx context.Context, args []string, home string) error {
-	if cli.IsCommand(args) {
-		return cli.Run(ctx, args, cli.Environment{
-			Getenv: os.Getenv, DataDir: cmp.Or(os.Getenv(dataDirVariable), defaultDataDir(home)),
-			Stdout: os.Stdout, Stderr: os.Stderr,
-		})
-	}
-	opts, err := parseOptions(args, os.Getenv, home, os.Stderr)
+func execute(ctx context.Context, args []string, home string, stdout, stderr io.Writer) error {
+	opts, err := parseOptions(args, os.Getenv, home, stderr)
 	if err != nil {
 		return err
 	}
-	return run(ctx, opts, os.Stdout)
+	if opts.version {
+		_, err := fmt.Fprintln(stdout, config.Version)
+		return err
+	}
+	return run(ctx, opts, stdout)
 }
-
-func defaultDataDir(home string) string { return filepath.Join(home, ".local", "share", "chaldea") }
 
 func parseOptions(args []string, getenv func(string) string, home string, stderr io.Writer) (options, error) {
 	envOr := func(name, fallback string) string {
@@ -86,9 +81,10 @@ func parseOptions(args []string, getenv func(string) string, home string, stderr
 	flags := flag.NewFlagSet("chaldea", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.StringVar(&opts.listen, "listen", "127.0.0.1:0", "listen address")
-	flags.StringVar(&opts.dataDir, "data-dir", envOr(dataDirVariable, defaultDataDir(home)), "data directory ("+dataDirVariable+")")
+	flags.StringVar(&opts.dataDir, "data-dir", envOr(dataDirVariable, filepath.Join(home, ".local", "share", "chaldea")), "data directory ("+dataDirVariable+")")
 	flags.StringVar(&opts.configDir, "config-dir", envOr("CHALDEA_CONFIG_DIR", filepath.Join(home, ".config", "chaldea")), "configuration directory (CHALDEA_CONFIG_DIR)")
 	flags.StringVar(&opts.deviceToken, "device-token", "", "bearer token for remote access ("+config.DeviceTokenVariable+")")
+	flags.BoolVar(&opts.version, "version", false, "print the version and exit")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -121,17 +117,11 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 		return err
 	}
 
-	lock, err := cli.Lock(opts.dataDir)
+	lock, err := store.Lock(opts.dataDir)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, lock.Close()) }()
-	socketPath := filepath.Join(opts.dataDir, cli.SocketName)
-	socket, err := cli.Listen(socketPath)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, socket.Close()) }()
 
 	hub := server.NewHub()
 	st, err := store.Open(ctx, opts.dataDir, hub.PublishEvents)
@@ -140,7 +130,7 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 	}
 	defer func() { err = errors.Join(err, st.Close()) }()
 	runner := hostrunner.New(hostrunner.Options{
-		DataDir: opts.dataDir, Socket: socketPath, Commands: server.PreferredCommands(st), Hosts: st.Host,
+		DataDir: opts.dataDir, Commands: server.PreferredCommands(st), Hosts: st.Host,
 	})
 	gateway, err := mcp.Listen()
 	if err != nil {
@@ -192,16 +182,13 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 		Port:        uint16(address.Port),
 		DeviceToken: opts.deviceToken,
 	}, api)}
-	socketServer := &http.Server{ReadHeaderTimeout: readHeaderTimeout, Handler: api}
 	defer httpServer.Close()
-	defer socketServer.Close()
 
-	served := make(chan error, 3)
+	served := make(chan error, 2)
 	go func() {
 		served <- gateway.Serve(mcp.Backend{Store: st, Manager: manager, RegisterArtifact: dispatcher.RegisterArtifact})
 	}()
 	go func() { served <- httpServer.Serve(listener) }()
-	go func() { served <- socketServer.Serve(socket) }()
 	if _, err := fmt.Fprintf(stdout, "http://%s:%d%s\n", host, address.Port, capability.Path()); err != nil {
 		return err
 	}
@@ -216,7 +203,7 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 	terminals.Shutdown()
 	shutdown, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	return errors.Join(httpServer.Shutdown(shutdown), socketServer.Shutdown(shutdown))
+	return httpServer.Shutdown(shutdown)
 }
 
 func pairing(address *net.TCPAddr, deviceToken string) server.Pairing {

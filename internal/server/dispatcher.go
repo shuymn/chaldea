@@ -246,6 +246,9 @@ type createPayload struct {
 }
 
 func (d *Dispatcher) create(ctx context.Context, requestID string, p createPayload) error {
+	if p.Kind == store.KindSubagent {
+		return fmt.Errorf("%w: a subagent is started by its parent agent", ErrInvalidCommand)
+	}
 	d.creating.Lock()
 	defer d.creating.Unlock()
 	if applied, err := d.Store.Applied(ctx, requestID); err != nil || applied {
