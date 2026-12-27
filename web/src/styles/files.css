@@ -62,9 +62,15 @@
 
 .file-place {
   flex: 0 1 auto;
+  margin-inline-start: -4px;
+  padding: 2px 4px;
   color: var(--text-secondary);
   font: var(--type-tertiary) / 1.33 var(--font-mono);
-  user-select: text;
+
+  &:hover:not(:disabled) {
+    background: var(--ghost-hover);
+    color: var(--text-primary);
+  }
 }
 
 .file-dot,

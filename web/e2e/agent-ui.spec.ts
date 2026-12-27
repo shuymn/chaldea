@@ -219,6 +219,13 @@ test("cites a subagent that its parent runs", async ({ isolatedDaemon: daemon, p
 
 test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page }) => {
   const problems = await observeProblems(page);
+  await page.addInitScript(() => {
+    window.host = {
+      copyText: async (text) => {
+        document.documentElement.dataset.copied = text;
+      },
+    };
+  });
   const root = daemon.repositories.app;
   const archive = Buffer.concat([Buffer.from("PK\u0003\u0004"), Buffer.alloc(2048, 0xff)]);
   const files = {
@@ -272,7 +279,21 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
   const header = shown.locator(".file-header");
   await expect(header).toHaveText(/\/dist\/app one\.zip·2\.0 KB$/);
   await expect(header.getByRole("button")).toHaveCount(1);
-  await expect(header.getByRole("button", { name: "Copy path" })).toBeEnabled();
+  const copied = (text: string) =>
+    expect(page.locator("html")).toHaveAttribute("data-copied", text);
+  const tooltip = page.locator(".tooltip");
+  const copyPath = header.getByRole("button", { name: "Copy path" });
+  const copyContents = header.getByRole("button", { name: "Copy contents" });
+  const pathBox = await box(copyPath);
+  await copyPath.click();
+  await copied(join(root, "dist/app one.zip"));
+  await expect(tooltip).toHaveText("Copied path");
+  expect(await box(copyPath)).toEqual(pathBox);
+  const tooltipBox = await box(tooltip);
+  expect(tooltipBox.y).toBeGreaterThanOrEqual(pathBox.y + pathBox.height);
+  await capture(page, "file-copied-path.png");
+  await expect(tooltip).toHaveText("Copy path");
+  await expect(copyContents).toHaveCount(0);
   await expect(shown.locator("footer")).toHaveCount(0);
   const [headerBox, paneBox] = [await box(header), await box(shown)];
   expect(headerBox).toMatchObject({ x: paneBox.x, y: paneBox.y, height: 36 });
@@ -302,6 +323,8 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
   await expect(line.nth(2)).toHaveAttribute("data-current", "true");
   await expect(line.nth(2)).toHaveCSS("background-color", "rgb(30, 49, 59)");
   await expect(line.nth(2).locator("span").nth(1)).toBeVisible();
+  await copyContents.click();
+  await copied(files["src/parser.ts"]);
   await line.nth(2).getByText("line3").dblclick();
   await page.getByRole("button", { name: "Cite", exact: true }).click();
   await expect(page.locator(".quote-summary")).toHaveText("parser.ts · line3");
@@ -315,7 +338,16 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
   await expect(view("View rendered")).toHaveCount(0);
   expect(await box(view("View source"))).toMatchObject({ width: 24, height: 24 });
   await expect(header.getByRole("link", { name: "Download notes.md" })).toBeVisible();
+  const contentsBox = await box(copyContents);
+  await copyContents.click();
+  await copied(files["docs/notes.md"]);
+  await expect(tooltip).toHaveText("Copied");
+  await expect(copyContents.locator(".lucide-check")).toBeVisible();
+  expect(await box(copyContents)).toEqual(contentsBox);
   await capture(page, "file-rendered.png");
+  await expect(copyContents.locator(".lucide-copy")).toBeVisible();
+  await view("View source").hover();
+  await expect(tooltip).toHaveText("View source");
   await view("View source").click();
   await expect(view("View source")).toHaveCount(0);
   await expect(line).toHaveCount(3);
@@ -343,8 +375,10 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
   await expect
     .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
     .toBe(20);
+  await expect(copyContents).toHaveCount(0);
   await link("docs").last().click();
   await expect(shown).toContainText("This path is a directory");
+  await expect(copyContents).toHaveCount(0);
   await expect(shown.getByRole("link")).toHaveCount(0);
 
   await page.getByRole("button", { name: "Close parser.ts" }).click();

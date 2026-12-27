@@ -1,5 +1,6 @@
-import { CodeXml, Copy, Download, Eye } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Tooltip } from "@base-ui/react/tooltip";
+import { Check, CodeXml, Copy, Download, Eye } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from "react";
 
 import type { CiteOrigin } from "../cite/citations";
 import { useCiteSource } from "../cite/context";
@@ -17,8 +18,10 @@ import { highlightCode } from "../workers/highlighter";
 import { AnswerMarkdown } from "./AnswerMarkdown";
 import { FileIcon } from "./FileIcon";
 import { ScrollPane } from "./ScrollPane";
+import { TooltipPopup } from "./TooltipPopup";
 
 const highlightLimit = 256 * 1024;
+const copiedDuration = 1500;
 
 type CodeLine = readonly { content: string; color?: string | undefined }[];
 
@@ -150,6 +153,74 @@ function FileBody({ file, tab, view }: FileBodyProps) {
   }
 }
 
+function useCopy() {
+  const daemon = useDaemon();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (copied) {
+      const timer = setTimeout(() => setCopied(false), copiedDuration);
+      return () => clearTimeout(timer);
+    }
+  }, [copied]);
+  const copy = (text: string) =>
+    hostBridge()
+      .copyText(text)
+      .then(
+        () => setCopied(true),
+        (error: unknown) => daemon.report(error),
+      );
+  return { copied, copy };
+}
+
+type HintProps = { text: string; held?: boolean; disabled?: boolean; children: ReactElement };
+
+function Hint({ text, held = false, disabled = false, children }: HintProps) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Tooltip.Root open={open || held} onOpenChange={setOpen} disabled={disabled}>
+      <Tooltip.Trigger closeOnClick={false} render={children} />
+      <TooltipPopup side="bottom" sideOffset={6}>
+        {text}
+      </TooltipPopup>
+    </Tooltip.Root>
+  );
+}
+
+function CopyPath({ path, place, disabled }: { path: string; place: string; disabled: boolean }) {
+  const { copied, copy } = useCopy();
+  return (
+    <Hint text={copied ? "Copied path" : "Copy path"} held={copied} disabled={disabled}>
+      <button
+        type="button"
+        className="file-place truncate"
+        aria-label="Copy path"
+        aria-description={place}
+        disabled={disabled}
+        onClick={() => void copy(path)}
+      >
+        {place}
+      </button>
+    </Hint>
+  );
+}
+
+function CopyContents({ content }: { content: string }) {
+  const { copied, copy } = useCopy();
+  const Icon = copied ? Check : Copy;
+  return (
+    <Hint text={copied ? "Copied" : "Copy contents"} held={copied}>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label="Copy contents"
+        onClick={() => void copy(content)}
+      >
+        <Icon size={14} aria-hidden />
+      </button>
+    </Hint>
+  );
+}
+
 type FileHeaderProps = {
   sessionId: string;
   path: string;
@@ -160,7 +231,6 @@ type FileHeaderProps = {
 };
 
 function FileHeader({ sessionId, path, file, settled, view, onView }: FileHeaderProps) {
-  const daemon = useDaemon();
   const host = useDaemonState((state) => state.sessions[sessionId]?.host ?? "");
   const place = host === "" ? path : `${host}:${path}`;
   const readable = file !== null && file.kind !== "directory";
@@ -168,9 +238,7 @@ function FileHeader({ sessionId, path, file, settled, view, onView }: FileHeader
   const ViewIcon = view === "rendered" ? CodeXml : Eye;
   return (
     <header className="file-header">
-      <span className="file-place truncate" title={place}>
-        {place}
-      </span>
+      <CopyPath path={path} place={place} disabled={!settled} />
       {readable && (
         <>
           <span className="file-dot" aria-hidden>
@@ -181,37 +249,29 @@ function FileHeader({ sessionId, path, file, settled, view, onView }: FileHeader
       )}
       <div className="file-actions">
         {file?.kind === "markdown" && (
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={`View ${other}`}
-            onClick={() => onView(other)}
-          >
-            <ViewIcon size={14} aria-hidden />
-          </button>
+          <Hint text={`View ${other}`}>
+            <button
+              type="button"
+              className="icon-button"
+              aria-label={`View ${other}`}
+              onClick={() => onView(other)}
+            >
+              <ViewIcon size={14} aria-hidden />
+            </button>
+          </Hint>
         )}
-        <button
-          type="button"
-          className="icon-button"
-          aria-label="Copy path"
-          disabled={!settled}
-          onClick={() =>
-            hostBridge()
-              .copyText(path)
-              .catch((error: unknown) => daemon.report(error))
-          }
-        >
-          <Copy size={14} aria-hidden />
-        </button>
+        {file?.content !== undefined && <CopyContents content={file.content} />}
         {readable && file.kind !== "binary" && (
-          <a
-            className="icon-button"
-            href={fileUrl(sessionId, path, true)}
-            download={file.name}
-            aria-label={`Download ${file.name}`}
-          >
-            <Download size={14} aria-hidden />
-          </a>
+          <Hint text="Download">
+            <a
+              className="icon-button"
+              href={fileUrl(sessionId, path, true)}
+              download={file.name}
+              aria-label={`Download ${file.name}`}
+            >
+              <Download size={14} aria-hidden />
+            </a>
+          </Hint>
         )}
       </div>
     </header>

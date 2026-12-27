@@ -1,6 +1,6 @@
 import { Tooltip } from "@base-ui/react/tooltip";
 import { Folder, FolderPlus, Plus, Server, X } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { useQuery } from "../client/useQuery";
@@ -11,6 +11,7 @@ import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/m
 import type { Repository } from "../state/protocol";
 import { baseName } from "../state/sessions";
 import { AgentConfig } from "./AgentConfig";
+import { TooltipPopup } from "./TooltipPopup";
 import { ComposerSurface } from "./ComposerSurface";
 import { GhostSelect } from "./GhostSelect";
 import {
@@ -74,16 +75,6 @@ function ProjectChip(props: {
         }
       />
     </div>
-  );
-}
-
-function TooltipPopup({ children }: { children: ReactNode }) {
-  return (
-    <Tooltip.Portal>
-      <Tooltip.Positioner className="floating" side="top" sideOffset={8}>
-        <Tooltip.Popup className="tooltip">{children}</Tooltip.Popup>
-      </Tooltip.Positioner>
-    </Tooltip.Portal>
   );
 }
 
