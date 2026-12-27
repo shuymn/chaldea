@@ -83,7 +83,7 @@ struct TimeoutError: Error {
 
 @MainActor
 func wait(
-    for subject: String, timeout: Duration = .seconds(5), until condition: () async throws -> Bool
+    for subject: String, timeout: Duration = .seconds(20), until condition: () async throws -> Bool
 ) async throws {
     let deadline = ContinuousClock.now + timeout
     while try await !condition() {

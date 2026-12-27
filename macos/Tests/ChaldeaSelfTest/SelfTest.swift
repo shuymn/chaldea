@@ -265,7 +265,7 @@ final class SelfTest {
         try await driver.wait(for: "the focused page") {
             try await driver.count("[data-window-focused=true]") == 1
         }
-        try await driver.clickAction(Self.approve)
+        try await driver.press(at: driver.center(Self.approve))
         try await driver.wait(for: "the approval") { try await driver.count(Self.approve) == 0 }
         try await driver.wait(for: "no badge") { NSApp.dockTile.badgeLabel == nil }
     }

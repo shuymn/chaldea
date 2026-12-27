@@ -147,7 +147,7 @@ struct Driver {
             pressure: type == .leftMouseUp ? 0 : 1)!
     }
 
-    // An inactive app has no key window, so AppKit withholds these actions and clicks.
+    // An inactive app has no key window, so AppKit withholds these actions.
     func perform(
         _ action: Selector, by characters: String, _ modifiers: NSEvent.ModifierFlags, code: UInt16
     ) {
@@ -158,19 +158,21 @@ struct Driver {
         }
     }
 
-    func clickAction(_ selector: String) async throws {
-        if isSimulated {
-            try await click(selector)
-        } else {
-            try await press(at: center(selector))
-        }
-    }
-
     // WebKit asks the input method about a press, so an immediate release can overtake it.
     func press(at point: CGPoint, clickCount: Int = 1) async throws {
-        NSApp.postEvent(mouse(.leftMouseDown, at: point, clickCount: clickCount), atStart: false)
+        let down = mouse(.leftMouseDown, at: point, clickCount: clickCount)
+        let up = { mouse(.leftMouseUp, at: point, clickCount: clickCount) }
+        if isSimulated {
+            webView.mouseDown(with: down)
+        } else {
+            NSApp.postEvent(down, atStart: false)
+        }
         try await Task.sleep(for: .milliseconds(60))
-        NSApp.postEvent(mouse(.leftMouseUp, at: point, clickCount: clickCount), atStart: false)
+        if isSimulated {
+            webView.mouseUp(with: up())
+        } else {
+            NSApp.postEvent(up(), atStart: false)
+        }
     }
 
     // An event made this way belongs to no window, so its place is read as one in the window.
