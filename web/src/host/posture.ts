@@ -10,7 +10,8 @@ const [wide, unfolded] = [atLeast(desktopWidth), atLeast(compactWidth)];
 const coarse = globalThis.window?.matchMedia?.("(pointer: coarse)");
 
 export function currentPosture(): Posture {
-  if (wide === undefined || wide.matches || window.host?.nativeShell) {
+  const { host } = window;
+  if (host?.nativeShell || (wide?.matches !== false && !host?.androidShell)) {
     return "desktop";
   }
   return unfolded?.matches ? "unfolded" : "compact";
