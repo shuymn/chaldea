@@ -67,6 +67,7 @@ func (t Target) ForHost(hostID string) (Target, bool) {
 type Config struct {
 	Targets    map[string]Target
 	MCPServers []json.RawMessage
+	Server     Server
 }
 
 func Load(configDir string) (Config, error) {
@@ -93,7 +94,9 @@ func Load(configDir string) (Config, error) {
 			return Config{}, fmt.Errorf("%s: the server name %q is reserved", mcpFile, MCPServerName)
 		}
 	}
-	return cfg, nil
+	var err error
+	cfg.Server, err = loadServer(configDir)
+	return cfg, err
 }
 
 func ChildEnviron(environ []string) []string {
