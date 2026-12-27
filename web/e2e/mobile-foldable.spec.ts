@@ -506,8 +506,9 @@ test.describe("terminal", () => {
   }) => {
     await startFinished(page, daemon);
     await openTerminal(page);
-    await page.keyboard.insertText("cat -v");
+    await page.keyboard.insertText("sh -c 'printf rea%s dy; exec cat -v'");
     await page.keyboard.press("Enter");
+    await expect(terminal(page)).toContainText("ready");
     const control = keys(page).getByRole("button", { name: "Ctrl" });
     await control.tap();
     const devtools = await page.context().newCDPSession(page);
