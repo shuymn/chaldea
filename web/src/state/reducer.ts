@@ -41,6 +41,7 @@ export type State = {
   terminalActivity: Readonly<Record<string, number>>;
   queues: Readonly<Record<string, readonly QueueItem[]>>;
   artifacts: Readonly<Record<string, Artifact>>;
+  pairing: { changes: number; paired: boolean | null };
   scratchDir: string;
   defaultScratchDir: string;
   notice: string | null;
@@ -69,6 +70,7 @@ export const initialState: State = {
   terminalActivity: {},
   queues: {},
   artifacts: {},
+  pairing: { changes: 0, paired: null },
   scratchDir: "",
   defaultScratchDir: "",
   notice: null,
@@ -186,6 +188,7 @@ export function applyBootstrap(state: State, frame: BootstrapFrame, unsaved: Uns
     artifacts: Object.fromEntries(
       frame.artifacts.map((artifact) => [artifact.artifactId, artifact]),
     ),
+    pairing: { ...state.pairing, paired: null },
     scratchDir: frame.scratchDir,
     defaultScratchDir: frame.defaultScratchDir,
   };
@@ -266,6 +269,11 @@ function applyMetadata(state: State, event: DaemonEvent, unsaved: Unsaved): Stat
         probeErrors: without(state.probeErrors, id),
       };
     }
+    case "pairing/updated":
+      return {
+        ...state,
+        pairing: { changes: state.pairing.changes + 1, paired: event.payload.paired },
+      };
     case "terminal/created":
     case "terminal/updated": {
       const { terminal } = event.payload;

@@ -4,11 +4,11 @@ import { useState, type FormEvent, type ReactElement, type ReactNode } from "rea
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { messageOf } from "../client/daemon";
-import { useQuery } from "../client/useQuery";
 import { useImeGuard } from "../input/useImeGuard";
 import { unusedHostId } from "../state/hosts";
+import { PairingDetails } from "./PairingDetails";
+
 const emptyFields = { name: "", address: "" };
-const everything = {};
 
 function SettingsPopover(props: {
   label: string;
@@ -121,26 +121,6 @@ export function AddHost({ onAdded }: { onAdded: (id: string) => void }) {
         </div>
       </form>
     </SettingsPopover>
-  );
-}
-
-function PairingDetails() {
-  const pairing = useQuery("pairing.info", everything);
-  if (!pairing) {
-    return <p className="menu-empty">Loading…</p>;
-  }
-  const { hostName, listenUrl, deviceTokenConfigured } = pairing;
-  return (
-    <dl className="pairing">
-      <dt className="pairing-term">Host</dt>
-      <dd className="pairing-value">{hostName}</dd>
-      <dt className="pairing-term">Endpoint</dt>
-      <dd className="pairing-value" data-code>
-        {listenUrl}
-      </dd>
-      <dt className="pairing-term">Device token</dt>
-      <dd className="pairing-value">{deviceTokenConfigured ? "Configured" : "Not configured"}</dd>
-    </dl>
   );
 }
 

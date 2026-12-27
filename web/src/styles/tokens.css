@@ -49,6 +49,8 @@
   --text-on-find-current: #1b1b1b;
   --scrollbar-thumb: #f6f6f62e;
   --scrollbar-thumb-hover: #f6f6f652;
+  --qr-light: #ffffff;
+  --qr-dark: #000000;
   --shadow-popup: 2px 4px 16px rgb(0 0 0 / 0.5);
 
   --font-ui:
