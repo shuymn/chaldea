@@ -101,10 +101,10 @@ function survey(): ChromeSurvey {
 }
 
 export function trackChromeRegions(report: (regions: ChromeRegions) => void): void {
-  let frame: number | undefined;
+  let scheduled = false;
   let reported = "";
   const measure = () => {
-    frame = undefined;
+    scheduled = false;
     const regions = chromeRegions(survey());
     const encoded = JSON.stringify(regions);
     if (encoded !== reported) {
@@ -113,7 +113,15 @@ export function trackChromeRegions(report: (regions: ChromeRegions) => void): vo
     }
   };
   const schedule = () => {
-    frame ??= requestAnimationFrame(measure);
+    if (scheduled) {
+      return;
+    }
+    scheduled = true;
+    if (document.hidden) {
+      setTimeout(measure);
+    } else {
+      requestAnimationFrame(measure);
+    }
   };
   new ResizeObserver(schedule).observe(document.documentElement);
   new MutationObserver(schedule).observe(document.documentElement, {
@@ -125,5 +133,6 @@ export function trackChromeRegions(report: (regions: ChromeRegions) => void): vo
   for (const type of ["scroll", "transitionend", "animationend"]) {
     document.addEventListener(type, schedule, { capture: true, passive: true });
   }
+  document.addEventListener("visibilitychange", measure);
   void document.fonts.ready.then(schedule);
 }
