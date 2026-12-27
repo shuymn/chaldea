@@ -319,8 +319,7 @@ func (c *conversation) enterMode(modeID string) error {
 	})
 }
 
-func (l *link) synchronize(ctx context.Context) (*selection, error) {
-	attempted := map[string]bool{}
+func (l *link) synchronize(ctx context.Context, attempted map[selectionKey]bool) (*selection, error) {
 	for {
 		_, cfg, err := l.conversation.settings(ctx)
 		if err != nil {
@@ -330,7 +329,7 @@ func (l *link) synchronize(ctx context.Context) (*selection, error) {
 		if !ok {
 			return nil, nil
 		}
-		attempted[wanted.configID] = true
+		attempted[wanted.key()] = true
 		method, params := wanted.request(l.acpSessionID)
 		if err := l.agent.call(ctx, method, params, func(raw json.RawMessage) error {
 			return l.selected(wanted, raw)

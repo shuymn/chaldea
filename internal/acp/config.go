@@ -97,6 +97,16 @@ type selection struct {
 	modeID   string
 }
 
+type selectionKey struct {
+	configID string
+	value    any
+	modeID   string
+}
+
+func (s selection) key() selectionKey {
+	return selectionKey{configID: s.configID, value: scalar(s.value), modeID: s.modeID}
+}
+
 func (s selection) request(acpSessionID string) (method string, params map[string]any) {
 	if s.configID == modeSelection {
 		return "session/set_mode", map[string]any{"sessionId": acpSessionID, "modeId": s.modeID}
@@ -210,20 +220,22 @@ func (o configOption) rank() int {
 	}
 }
 
-func (c *SessionConfig) next(attempted map[string]bool) (selection, bool) {
+func (c *SessionConfig) next(attempted map[selectionKey]bool) (selection, bool) {
 	options := c.options()
 	slices.SortStableFunc(options, func(a, b configOption) int { return a.rank() - b.rank() })
 	for _, option := range options {
 		wanted, selected := c.Selections[option.ID]
-		if !selected || attempted[option.ID] || scalar(wanted) == scalar(option.CurrentValue) {
+		s := selection{configID: option.ID, value: wanted}
+		if !selected || attempted[s.key()] || scalar(wanted) == scalar(option.CurrentValue) {
 			continue
 		}
 		if option.isModel() || option.offers(wanted) {
-			return selection{configID: option.ID, value: wanted}, true
+			return s, true
 		}
 	}
-	if c.Modes != nil && !attempted[modeSelection] && c.SelectedModeID != "" && c.SelectedModeID != c.Modes.CurrentModeID && c.offersMode(c.SelectedModeID) {
-		return selection{modeID: c.SelectedModeID}, true
+	s := selection{modeID: c.SelectedModeID}
+	if c.Modes != nil && !attempted[s.key()] && c.SelectedModeID != "" && c.SelectedModeID != c.Modes.CurrentModeID && c.offersMode(c.SelectedModeID) {
+		return s, true
 	}
 	return selection{}, false
 }
@@ -336,7 +348,7 @@ func (c *SessionConfig) pruneUnoffered() (pruned bool) {
 		options := c.options()
 		maps.DeleteFunc(c.Selections, func(id string, value json.RawMessage) bool {
 			return !slices.ContainsFunc(options, func(option configOption) bool {
-				return option.ID == id && option.offers(value)
+				return option.ID == id && (option.offers(value) || scalar(option.CurrentValue) == scalar(value))
 			})
 		})
 	}
