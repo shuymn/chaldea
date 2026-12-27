@@ -213,7 +213,7 @@ test("the shell learns which buttons act", async ({ page, isolatedDaemon }) => {
   await prompt(page).fill("later");
   await guards(composer.getByRole("button", { name: "Send" }), true);
   await guards(composer.getByRole("button", { name: "Agent configuration" }), false);
-  await prompt(page).press("Meta+Enter");
+  await prompt(page).press("ControlOrMeta+Enter");
   const queue = page.locator(".queue-row");
   await guards(queue.getByRole("button", { name: "Steer" }), true);
   await guards(queue.getByRole("button", { name: "Remove queued message" }), true);
