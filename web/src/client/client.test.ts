@@ -86,6 +86,10 @@ class FakeSocket extends EventTarget {
     FakeSocket.opened.push(this);
   }
 
+  close(): void {
+    this.dispatchEvent(new Event("close"));
+  }
+
   receive(frame: unknown): void {
     this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
   }
@@ -135,6 +139,30 @@ function connect(drafts: Record<string, unknown>, onSave: (socket: FakeSocket) =
   });
   return { client, socket, sent };
 }
+
+describe("DaemonClient connection", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("a resync replaces the socket at once and ignores the replaced one", () => {
+    const { client, socket } = connect({}, () => {});
+    const opened = () => FakeSocket.opened.slice(FakeSocket.opened.indexOf(socket) + 1);
+
+    client.resync();
+    expect(opened()).toHaveLength(1);
+    socket.receive(queueReturned);
+    vi.advanceTimersByTime(1000);
+    expect(client.getState()).toMatchObject({ connection: "open", lastSeq: 1 });
+
+    opened()[0]?.close();
+    expect(client.getState().connection).toBe("lost");
+    client.resync();
+    expect(opened()).toHaveLength(2);
+    vi.advanceTimersByTime(60_000);
+    expect(opened()).toHaveLength(2);
+  });
+});
 
 describe("DaemonClient drafts", () => {
   afterEach(() => {

@@ -111,6 +111,8 @@ export class DaemonClient {
   #incoming: (DaemonEvent | LiveFrame)[] = [];
   #flushTimer: ReturnType<typeof setTimeout> | undefined;
   #noticeTimer: ReturnType<typeof setTimeout> | undefined;
+  #socket: WebSocket | undefined;
+  #retryTimer: ReturnType<typeof setTimeout> | undefined;
   #retryDelay = shortestRetry;
   readonly #hostQueries = new Slots(hostQuerySlots);
   readonly #inFlight = new Map<string, Promise<unknown>>();
@@ -140,6 +142,15 @@ export class DaemonClient {
       this.#preferences.sendNow();
     });
   }
+
+  readonly resync = (): void => {
+    clearTimeout(this.#retryTimer);
+    this.#retryDelay = shortestRetry;
+    this.#flush();
+    const replaced = this.#socket;
+    this.#connect();
+    replaced?.close();
+  };
 
   async command(type: string, payload: unknown): Promise<void> {
     await send(type, payload, crypto.randomUUID());
@@ -309,13 +320,19 @@ export class DaemonClient {
 
   #connect(): void {
     const socket = new WebSocket(socketUrl(this.#state.lastSeq, window.location.href));
-    socket.addEventListener("message", ({ data }: MessageEvent<string>) =>
-      this.#receive(JSON.parse(data) as ServerFrame),
-    );
+    this.#socket = socket;
+    socket.addEventListener("message", ({ data }: MessageEvent<string>) => {
+      if (this.#socket === socket) {
+        this.#receive(JSON.parse(data) as ServerFrame);
+      }
+    });
     socket.addEventListener("close", () => {
+      if (this.#socket !== socket) {
+        return;
+      }
       this.#flush();
       this.#update({ ...this.#state, connection: "lost" });
-      setTimeout(() => this.#connect(), this.#retryDelay);
+      this.#retryTimer = setTimeout(() => this.#connect(), this.#retryDelay);
       this.#retryDelay = Math.min(this.#retryDelay * 2, longestRetry);
     });
   }
