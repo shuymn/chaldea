@@ -883,8 +883,18 @@ func TestHostsAreAnnouncedAndConstrained(t *testing.T) {
 	if status, _ := d.post("again", "host.remove", object{"id": "remote-dev"}); status != http.StatusBadRequest {
 		t.Errorf("removing twice = %d", status)
 	}
-	if status, body := d.ask("pairing.info", nil); status != 200 || body != `{"data":{"listenUrl":"http://127.0.0.1:0","deviceTokenConfigured":true,"hostName":"workstation"}}` {
+	if status, body := d.ask("pairing.info", nil); status != 200 || body != `{"data":{"configured":false,"hostName":"workstation","publicUrl":"","accessEnabled":false,"paired":false}}` {
 		t.Errorf("pairing = %d %s", status, body)
+	}
+}
+
+func TestPairingIsIssuedToTheLocalOperatorOnly(t *testing.T) {
+	d := startDaemon(t, daemonOptions{publicURL: "https://chaldea.example.com"})
+	if status, body := d.ask("pairing.info", object{}); status != 200 || !strings.Contains(body, `"configured":true`) {
+		t.Errorf("info = %d %s", status, body)
+	}
+	if status, body := d.ask("pairing.issue", object{}); status != http.StatusForbidden || strings.Contains(body, "token=") {
+		t.Errorf("issue = %d %s", status, body)
 	}
 }
 

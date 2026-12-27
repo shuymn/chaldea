@@ -36,7 +36,11 @@ func startDaemon(t *testing.T, dataDir string) *daemon {
 
 func startDaemonOn(t *testing.T, dataDir, listen string) *daemon {
 	t.Helper()
-	configDir := t.TempDir()
+	return startConfiguredDaemon(t, dataDir, t.TempDir(), listen)
+}
+
+func startConfiguredDaemon(t *testing.T, dataDir, configDir, listen string) *daemon {
+	t.Helper()
 	targets, err := json.Marshal(map[string]config.Target{"example": acptest.Target(t, "", acptest.LoadUnsupported)})
 	if err != nil {
 		t.Fatal(err)

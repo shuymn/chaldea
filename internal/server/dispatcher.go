@@ -192,6 +192,8 @@ func (d *Dispatcher) dispatch(ctx context.Context, command Command) error {
 		return decoded(command, func(p draftPayload) error { return d.saveDraft(ctx, command.RequestID, p) })
 	case "preferences.save":
 		return decoded(command, func(p preferencePayload) error { return d.savePreference(ctx, command.RequestID, p) })
+	case "pairing.revoke":
+		return d.Pairing.Device.Revoke(ctx, command.RequestID)
 	default:
 		return fmt.Errorf("%w: unknown type %q", ErrInvalidCommand, command.Type)
 	}

@@ -132,6 +132,8 @@ func commandStatus(err error) int {
 	switch {
 	case errors.Is(err, ErrInvalidCommand):
 		return http.StatusBadRequest
+	case errors.Is(err, ErrForbidden):
+		return http.StatusForbidden
 	case errors.Is(err, store.ErrSessionNotFound), errors.Is(err, store.ErrArtifactNotFound), errors.Is(err, pty.ErrNotFound), errors.Is(err, hostrunner.ErrFileNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, acp.ErrBusy):
