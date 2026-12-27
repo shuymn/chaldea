@@ -17,6 +17,10 @@ struct ShellControllerTests {
             "CHALDEA_DAEMON_BIN": daemonBinary ?? "", "HOME": directory.url.path,
             "PATH": "/usr/bin:/bin", "SHELL": "/bin/sh",
         ]
+        let config = directory.url.appendingPathComponent("config")
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        try Data(#"{"example":{"command":"/bin/cat"}}"#.utf8)
+            .write(to: config.appendingPathComponent("targets.json"))
         let external = DaemonSupervisor(environment: environment)
         let first = try await external.connect()
         defer { external.stop() }
@@ -38,7 +42,19 @@ struct ShellControllerTests {
             try await webView.evaluateJavaScript("document.querySelector('.band') !== null")
                 as? Bool == true
         }
-        _ = try await webView.evaluateJavaScript("window.location.hash = '#/kept'; true")
+        let status = try await webView.callAsyncJavaScript(
+            """
+            const payload = { sessionId: "kept", target: "example" };
+            const body = JSON.stringify({ requestId: "create", type: "session.create", payload });
+            return (await fetch("./api/commands", { method: "POST", body })).status;
+            """, contentWorld: .page)
+        #expect(status as? Int == 202)
+        try await wait(for: "the session") {
+            try await webView.evaluateJavaScript("document.querySelector('.row-open') !== null")
+                as? Bool == true
+        }
+        controller.open(sessionId: "kept")
+        try await wait(for: "the route") { webView.url?.fragment() == "/sessions/kept" }
 
         external.stop()
         try await wait(for: "another daemon", timeout: .seconds(20)) {
@@ -50,6 +66,6 @@ struct ShellControllerTests {
             webView.url?.absoluteString.hasPrefix(second.url.absoluteString) == true
                 && !webView.isLoading
         }
-        #expect(webView.url?.fragment() == "/kept")
+        #expect(webView.url?.fragment() == "/sessions/kept")
     }
 }
