@@ -8,6 +8,7 @@ import { descendantsOf, isUntouched } from "../state/sessions";
 import {
   closePane,
   closeTab,
+  openBeside,
   openTab,
   openTabs,
   placeTab,
@@ -24,6 +25,7 @@ import {
   type Workbench,
 } from "../state/workbench";
 import { paneRenderer } from "./panes";
+import { isMobile } from "./posture";
 
 type Sources = Pick<State, "sessions" | "terminals">;
 
@@ -238,6 +240,10 @@ export class WorkbenchController {
       this.daemon.report(error);
     }
   }
+}
+
+export function showBeside(workbench: Workbench, sessionId: string, tab: Tab): Workbench {
+  return isMobile() ? openTab(workbench, tab) : openBeside(workbench, sessionId, tab);
 }
 
 export type OpenWorkbench = {

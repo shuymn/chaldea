@@ -1,12 +1,12 @@
 import { ChartColumn, FileText } from "lucide-react";
 
-import { useWorkbenchController } from "../host/workbench";
+import { showBeside, useWorkbenchController } from "../host/workbench";
 import type { Artifact } from "../state/protocol";
-import { artifactTab, openBeside, type Tab } from "../state/workbench";
+import { artifactTab, type Tab } from "../state/workbench";
 
 export function useOpenBeside(sessionId: string) {
   const controller = useWorkbenchController();
-  return (tab: Tab) => controller.edit((workbench) => openBeside(workbench, sessionId, tab));
+  return (tab: Tab) => controller.edit((workbench) => showBeside(workbench, sessionId, tab));
 }
 
 export function FileCard({ sessionId, artifact }: { sessionId: string; artifact: Artifact }) {

@@ -232,14 +232,40 @@ test.describe("cover", () => {
     await expect(drawer(page)).toHaveCount(0);
   });
 
-  test("opens linked files on the stage", async ({ page, isolatedDaemon: daemon }) => {
-    await start(page, daemon, "links");
-    const link = page.locator(".file-link").first();
-    await link.click();
+  test("opens files and artifacts without splitting the saved layout", async ({
+    page,
+    isolatedDaemon: daemon,
+  }) => {
+    const layouts: { panes: Record<string, { tabs: { kind: string }[] }> }[] = [];
+    page.on("request", (request) => {
+      const { type, payload } = request.method() === "POST" ? request.postDataJSON() : {};
+      if (type === "preferences.save" && payload.key.startsWith("workbench:")) {
+        layouts.push(payload.value);
+      }
+    });
+    const id = await start(page, daemon, "links");
+    await command(page, daemon, "artifact.register", {
+      sessionId: id,
+      kind: "markdown",
+      title: "Findings",
+      content: "The divider is stable.",
+    });
+    await page.locator(".file-link").first().click();
     await expect(page.locator(".file-pane")).toBeVisible();
     await expect(log(page)).toHaveCount(0);
     await back(page).click();
+    await page.getByRole("button", { name: "Findings" }).click();
+    await expect(page.getByRole("article", { name: "Findings" })).toBeVisible();
+    await back(page).click();
     await expect(log(page)).toBeVisible();
+
+    const saved = () => Object.values(layouts.at(-1)?.panes ?? {});
+    await expect
+      .poll(() => saved()[0]?.tabs.map(({ kind }) => kind))
+      .toEqual(["chat", "file", "markdown"]);
+    expect(layouts.map(({ panes }) => Object.keys(panes).length)).toEqual(layouts.map(() => 1));
+    await page.setViewportSize(desktop);
+    await expect(page.getByRole("region", { name: "Pane" })).toHaveCount(1);
   });
 });
 
@@ -426,6 +452,7 @@ test.describe("citations", () => {
   });
 
   test("of a document return to the chat", async ({ page, isolatedDaemon: daemon }) => {
+    await installHost(page);
     const id = await startFinished(page, daemon);
     await command(page, daemon, "artifact.register", {
       sessionId: id,
@@ -440,6 +467,17 @@ test.describe("citations", () => {
     await page.locator(".quote-chip", { hasText: "prove it" }).click();
     await expect(title(page)).toHaveText("Findings");
     await expect(comment(page)).toHaveValue("prove it");
+
+    await comment(page).fill("prove it twice");
+    expect(await pressBack(page)).toBe(true);
+    await expect(title(page)).toHaveText("hello");
+    const chip = page.locator(".quote-chip");
+    await expect(chip).toHaveText("prove it twice");
+    await chip.click();
+    await comment(page).fill("prove it again");
+    await page.locator(".document-scroll").click({ position: { x: 200, y: 200 } });
+    await expect(title(page)).toHaveText("hello");
+    await expect(chip).toHaveText("prove it again");
   });
 });
 

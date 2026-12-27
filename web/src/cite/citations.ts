@@ -1,6 +1,7 @@
 import type { RefObject } from "react";
 
 import { isMobile } from "../host/posture";
+import { showBeside } from "../host/workbench";
 import type { WorkspaceController } from "../host/workspace";
 import {
   chipsOf,
@@ -16,7 +17,6 @@ import type { Quote, QuoteChip } from "../state/protocol";
 import {
   artifactTab,
   focusPane,
-  openBeside,
   openTabs,
   tabId,
   type Tab,
@@ -302,7 +302,7 @@ export class Citations {
       if (tab === null) {
         return workbench;
       }
-      const opened = openBeside(workbench, sessionId, tab);
+      const opened = showBeside(workbench, sessionId, tab);
       return isMobile() ? opened : focusPane(opened, workbench.focusedPaneId);
     });
     this.#awaited = quote;
