@@ -74,3 +74,18 @@ final class CannedServer: Sendable {
         ] + headers + ["", body]).joined(separator: "\r\n")
     }
 }
+
+struct TimeoutError: Error {
+    let subject: String
+}
+
+@MainActor
+func wait(
+    for subject: String, timeout: Duration = .seconds(5), until condition: () async throws -> Bool
+) async throws {
+    let deadline = ContinuousClock.now + timeout
+    while try await !condition() {
+        guard .now < deadline else { throw TimeoutError(subject: subject) }
+        try await Task.sleep(for: .milliseconds(20))
+    }
+}

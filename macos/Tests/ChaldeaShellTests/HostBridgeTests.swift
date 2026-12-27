@@ -5,8 +5,10 @@ import WebKit
 @testable import ChaldeaShell
 
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .timeLimit(.minutes(1)))
 struct HostBridgeTests {
+    private enum Frame { case main, sub, new }
+
     private let window: MainWindow
     private let page: WorkbenchPage
 
@@ -18,8 +20,8 @@ struct HostBridgeTests {
         window.contentView = page.webView
         let home = URL(string: "http://127.0.0.1:1/")!
         page.load(home)
-        let (loaded, continuation) = AsyncStream<Void>.makeStream()
-        page.onLoad = { continuation.finish() }
+        var isLoaded = false
+        page.onLoad = { isLoaded = true }
         page.webView.loadHTMLString(
             """
             <script>
@@ -34,7 +36,7 @@ struct HostBridgeTests {
               );
             </script>"></iframe>
             """, baseURL: home)
-        for await _ in loaded {}
+        try await wait(for: "the page") { isLoaded }
     }
 
     private func evaluate(_ body: String) async throws -> Any? {
@@ -45,15 +47,33 @@ struct HostBridgeTests {
         #expect(try await evaluate("return window.early") as? Bool == true)
     }
 
-    @Test func aWidgetCannotReachTheHost() async throws {
-        let answer = try await evaluate(
-            """
-            while (window.nested === undefined) {
-              await new Promise((resolve) => setTimeout(resolve, 10));
-            }
-            return window.nested;
-            """)
-        #expect(answer as? String == "refused undefined")
+    @Test func aMessageFromASubframeIsRefused() async throws {
+        var answer: String?
+        try await wait(for: "the subframe") {
+            answer = try await evaluate("return window.nested ?? null") as? String
+            return answer != nil
+        }
+        #expect(answer == "refused undefined")
+    }
+
+    @Test func aMessageFromAnotherOriginIsRefused() async throws {
+        var messages: [HostMessage] = []
+        page.onMessage = { messages.append($0) }
+        page.load(URL(string: "http://127.0.0.1:2/")!)
+        await #expect(throws: (any Error).self) {
+            _ = try await evaluate("await window.host.copyText('taken')")
+        }
+        #expect(messages.isEmpty)
+    }
+
+    @Test func originsCompareEffectivePortsAndAddresses() {
+        let origin = { WebOrigin(URL(string: $0)!) }
+        #expect(origin("http://example.com/a") == origin("HTTP://EXAMPLE.com:80/b"))
+        #expect(origin("https://example.com/") == origin("https://example.com:443/"))
+        #expect(origin("http://[::1]:40/") == origin("http://[::1]:40/a"))
+        #expect(origin("http://127.0.0.1:40/") != origin("http://127.0.0.1:41/"))
+        #expect(origin("http://127.0.0.1:40/") != origin("https://127.0.0.1:40/"))
+        #expect(origin("http://127.0.0.1:40/") != origin("http://[::1]:40/"))
     }
 
     @Test func thePageReportsTypedMessages() async throws {
@@ -112,14 +132,14 @@ struct HostBridgeTests {
             page.send(signal)
         }
         var seen: [String] = []
-        for _ in 0..<100 where seen.count < 8 {
-            try await Task.sleep(for: .milliseconds(20))
+        try await wait(for: "every signal") {
             seen = try #require(
                 try await evaluate(
                     """
                     const { fullscreen } = document.documentElement.dataset;
                     return [...window.seen, ...(fullscreen ? [fullscreen] : [])].map(String);
                     """) as? [String])
+            return seen.count >= 8
         }
         #expect(
             seen == [
@@ -130,18 +150,31 @@ struct HostBridgeTests {
 
     @Test func onlyTheDaemonStaysInTheWindow() throws {
         let home = URL(string: "http://127.0.0.1:4000/_cap_example/")
-        let destination = { (url: String, mainFrame: Bool, newWindow: Bool) in
+        let destination = { (url: String, frame: Frame, followsLink: Bool) in
             WorkbenchPage.destination(
-                of: URL(string: url)!, home: home, mainFrame: mainFrame, newWindow: newWindow)
+                of: URL(string: url)!, home: home, mainFrame: frame == .main,
+                newWindow: frame == .new, followsLink: followsLink)
         }
-        #expect(destination("http://127.0.0.1:4000/_cap_example/#/", true, false) == .page)
-        #expect(destination("http://127.0.0.1:4001/", true, false) == .browser)
-        #expect(destination("https://example.com/", true, false) == .browser)
-        #expect(destination("mailto:someone@example.com", true, false) == .browser)
-        #expect(destination("https://example.com/", true, true) == .browser)
-        #expect(destination("file:///etc/hosts", true, false) == .nowhere)
-        #expect(destination("file:///etc/hosts", true, true) == .nowhere)
-        #expect(destination("about:srcdoc", false, false) == .page)
+        let inside = "http://127.0.0.1:4000/_cap_example/widgets/a"
+        for followsLink in [true, false] {
+            #expect(destination(inside, .main, followsLink) == .page)
+            #expect(destination(inside, .sub, followsLink) == .page)
+            #expect(destination(inside, .new, followsLink) == .browser)
+            for url in ["http://127.0.0.1:4001/", "https://example.com/", "mailto:a@example.com"] {
+                #expect(destination(url, .main, followsLink) == .browser)
+                #expect(destination(url, .new, followsLink) == .browser)
+                #expect(destination(url, .sub, followsLink) == (followsLink ? .browser : .nowhere))
+            }
+            for frame in [Frame.main, .sub, .new] {
+                #expect(destination("file:///etc/hosts", frame, followsLink) == .nowhere)
+            }
+        }
+        for url in ["about:blank", "about:srcdoc"] {
+            #expect(destination(url, .sub, false) == .page)
+            #expect(destination(url, .sub, true) == .nowhere)
+            #expect(destination(url, .main, false) == .nowhere)
+        }
+        #expect(destination("data:text/html,a", .sub, false) == .nowhere)
     }
 }
 

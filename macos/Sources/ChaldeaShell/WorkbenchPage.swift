@@ -51,20 +51,24 @@ final class WorkbenchPage: NSObject {
         }
     }
 
-    static func destination(of url: URL, home: URL?, mainFrame: Bool, newWindow: Bool) -> Destination {
-        if !newWindow, !mainFrame {
+    static func destination(
+        of url: URL, home: URL?, mainFrame: Bool, newWindow: Bool, followsLink: Bool
+    ) -> Destination {
+        if !newWindow, let home, WebOrigin(url) == WebOrigin(home) {
             return .page
         }
-        if !newWindow, let home, url.scheme == home.scheme, url.host() == home.host(),
-            url.port == home.port
-        {
-            return .page
+        let embedded = !mainFrame && !newWindow && !followsLink
+        if embedded {
+            return ["about:blank", "about:srcdoc"].contains(url.absoluteString) ? .page : .nowhere
         }
         return ["http", "https", "mailto"].contains(url.scheme?.lowercased()) ? .browser : .nowhere
     }
 
     fileprivate func receive(_ message: WKScriptMessage) -> (Any?, String?) {
-        guard message.frameInfo.isMainFrame else { return (nil, "unavailable in this frame") }
+        let frame = message.frameInfo
+        guard frame.isMainFrame, let home, WebOrigin(frame.securityOrigin) == WebOrigin(home) else {
+            return (nil, "unavailable in this frame")
+        }
         do {
             onMessage(try HostMessage(body: message.body))
             return (nil, nil)
@@ -96,10 +100,9 @@ extension WorkbenchPage: WKNavigationDelegate, WKUIDelegate {
     ) async -> WKNavigationActionPolicy {
         guard let url = navigationAction.request.url else { return .cancel }
         let frame = navigationAction.targetFrame
-        let followsLink = navigationAction.navigationType == .linkActivated
         switch Self.destination(
-            of: url, home: home, mainFrame: frame?.isMainFrame ?? true || followsLink,
-            newWindow: frame == nil)
+            of: url, home: home, mainFrame: frame?.isMainFrame ?? false, newWindow: frame == nil,
+            followsLink: navigationAction.navigationType == .linkActivated)
         {
         case .page:
             return navigationAction.shouldPerformDownload ? .download : .allow
@@ -116,7 +119,9 @@ extension WorkbenchPage: WKNavigationDelegate, WKUIDelegate {
         for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         if let url = navigationAction.request.url,
-            Self.destination(of: url, home: home, mainFrame: true, newWindow: true) == .browser
+            Self.destination(
+                of: url, home: home, mainFrame: false, newWindow: true, followsLink: false)
+                == .browser
         {
             openExternally(url)
         }
