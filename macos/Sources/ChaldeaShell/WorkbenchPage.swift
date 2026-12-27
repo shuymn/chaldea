@@ -1,0 +1,157 @@
+import AppKit
+import WebKit
+
+@MainActor
+final class WorkbenchPage: NSObject {
+    enum Destination: Equatable {
+        case page, browser, nowhere
+    }
+
+    let webView: WorkbenchWebView
+    let downloads: Downloads
+    var onMessage: (HostMessage) -> Void = { _ in }
+    var onLoad: () -> Void = {}
+    private let openExternally: (URL) -> Void
+    private var home: URL?
+
+    init(
+        window: NSWindow,
+        inspectable: Bool,
+        downloads destination: Downloads.Destination,
+        openExternally: @escaping (URL) -> Void
+    ) {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.preferences.inactiveSchedulingPolicy = .none
+        configuration.preferences.setValue(inspectable, forKey: "developerExtrasEnabled")
+        configuration.userContentController.addUserScript(
+            WKUserScript(
+                source: HostScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        webView = WorkbenchWebView(frame: window.contentLayoutRect, configuration: configuration)
+        webView.isInspectable = inspectable
+        downloads = Downloads(destination: destination, window: window)
+        self.openExternally = openExternally
+        super.init()
+        configuration.userContentController.addScriptMessageHandler(
+            WeakReplyHandler(self), contentWorld: .page, name: HostScript.handler)
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+    }
+
+    func load(_ url: URL) {
+        home = url
+        webView.load(URLRequest(url: url))
+    }
+
+    func send(_ signal: HostSignal) {
+        Task {
+            _ = try? await webView.callAsyncJavaScript(
+                HostScript.deliver, arguments: ["name": signal.name, "value": signal.value],
+                contentWorld: .page)
+        }
+    }
+
+    static func destination(of url: URL, home: URL?, mainFrame: Bool, newWindow: Bool) -> Destination {
+        if !newWindow, !mainFrame {
+            return .page
+        }
+        if !newWindow, let home, url.scheme == home.scheme, url.host() == home.host(),
+            url.port == home.port
+        {
+            return .page
+        }
+        return ["http", "https", "mailto"].contains(url.scheme?.lowercased()) ? .browser : .nowhere
+    }
+
+    fileprivate func receive(_ message: WKScriptMessage) -> (Any?, String?) {
+        guard message.frameInfo.isMainFrame else { return (nil, "unavailable in this frame") }
+        do {
+            onMessage(try HostMessage(body: message.body))
+            return (nil, nil)
+        } catch {
+            return (nil, "invalid message")
+        }
+    }
+}
+
+private final class WeakReplyHandler: NSObject, WKScriptMessageHandlerWithReply {
+    private weak var page: WorkbenchPage?
+
+    init(_ page: WorkbenchPage) {
+        self.page = page
+    }
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) async -> (Any?, String?) {
+        page?.receive(message) ?? (nil, "the window is closed")
+    }
+}
+
+extension WorkbenchPage: WKNavigationDelegate, WKUIDelegate {
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction
+    ) async -> WKNavigationActionPolicy {
+        guard let url = navigationAction.request.url else { return .cancel }
+        let frame = navigationAction.targetFrame
+        let followsLink = navigationAction.navigationType == .linkActivated
+        switch Self.destination(
+            of: url, home: home, mainFrame: frame?.isMainFrame ?? true || followsLink,
+            newWindow: frame == nil)
+        {
+        case .page:
+            return navigationAction.shouldPerformDownload ? .download : .allow
+        case .browser:
+            openExternally(url)
+            return .cancel
+        case .nowhere:
+            return .cancel
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if let url = navigationAction.request.url,
+            Self.destination(of: url, home: home, mainFrame: true, newWindow: true) == .browser
+        {
+            openExternally(url)
+        }
+        return nil
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse
+    ) async -> WKNavigationResponsePolicy {
+        let disposition = (navigationResponse.response as? HTTPURLResponse)?
+            .value(forHTTPHeaderField: "Content-Disposition")
+        let attached = disposition?.lowercased().hasPrefix("attachment") ?? false
+        return attached || !navigationResponse.canShowMIMEType ? .download : .allow
+    }
+
+    func webView(
+        _ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
+    ) {
+        download.delegate = downloads
+    }
+
+    func webView(
+        _ webView: WKWebView, navigationResponse: WKNavigationResponse,
+        didBecome download: WKDownload
+    ) {
+        download.delegate = downloads
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        onLoad()
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        self.webView.regions = ChromeRegions()
+        webView.reload()
+    }
+}

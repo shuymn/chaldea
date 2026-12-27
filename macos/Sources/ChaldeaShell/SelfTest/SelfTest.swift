@@ -1,0 +1,441 @@
+import AppKit
+
+@MainActor
+final class SelfTest {
+    nonisolated static let argument = "--self-test"
+
+    private static let sessionId = "self-test-session"
+    private static let toggle = ".sidebar-toggle:not([hidden] *, [inert] *)"
+    private static let approve = ".dock-actions button[data-variant=primary]"
+
+    private let driver: SelfTestDriver
+    private let workspace: SelfTestWorkspace
+    private let pasteboard: NSPasteboard
+    private let opened: () -> [URL]
+    private var failures = 0
+
+    static func run() -> Never {
+        guard let executable = Bundle.main.executableURL,
+            let workspace = try? SelfTestWorkspace(agent: executable)
+        else {
+            print("FAILED workspace")
+            exit(EXIT_FAILURE)
+        }
+        final class Links { var urls: [URL] = [] }
+        let links = Links()
+        let pasteboard = NSPasteboard.withUniqueName()
+        let window = SelfTestWindow(autosaveName: nil)
+        let controller = ShellController(
+            options: ShellOptions(
+                environment: workspace.environment,
+                makeWindow: { window },
+                downloads: .directory(workspace.downloads),
+                pasteboard: pasteboard,
+                notifies: false,
+                openExternally: { links.urls.append($0) },
+                retries: { error in
+                    print("FAILED daemon: \(error.localizedDescription)")
+                    workspace.remove()
+                    exit(EXIT_FAILURE)
+                }))
+        Task {
+            let test = SelfTest(
+                driver: SelfTestDriver(controller: controller, window: window),
+                workspace: workspace,
+                pasteboard: pasteboard, opened: { links.urls })
+            await test.checkEverything()
+            controller.supervisor?.stop()
+            pasteboard.releaseGlobally()
+            workspace.remove()
+            exit(test.failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE)
+        }
+        Shell.launch(controller)
+    }
+
+    private init(
+        driver: SelfTestDriver, workspace: SelfTestWorkspace, pasteboard: NSPasteboard,
+        opened: @escaping () -> [URL]
+    ) {
+        self.driver = driver
+        self.workspace = workspace
+        self.pasteboard = pasteboard
+        self.opened = opened
+    }
+
+    private func check(_ name: String, _ body: () async throws -> Void) async {
+        do {
+            try await body()
+            print("ok \(name)")
+        } catch {
+            failures += 1
+            print("FAILED \(name): \(error) [\(driver.state)]")
+        }
+        fflush(stdout)
+    }
+
+    private func checkEverything() async {
+        await check("the bundled daemon starts and serves the workspace", startsDaemon)
+        await check("traffic lights stay 18pt below the top edge", pinsTrafficLights)
+        await check("the menu runs each shortcut once", runsShortcutsOnce)
+        await check("a collapsed sidebar leaves room for the traffic lights", insetsWindowControls)
+        await check("a press on the top bar drags or zooms the window", dragsWindow)
+        await check("an inactive window keeps its actions from a first click", guardsActions)
+        await check("a closed window keeps counting waiting sessions", watchesWhileClosed)
+        await check("the terminal runs in its WebAssembly engine", runsTerminal)
+        await check("the worker highlights code", highlightsCode)
+        await check("a file is downloaded", downloadsFile)
+        await check("links and copied text leave the web view", leavesWebView)
+        await check("waking reconnects to the daemon", reconnectsAfterWake)
+        await check("full screen closes the gap of the traffic lights", fillsScreen)
+        await check("a running daemon is reused and left running", reusesDaemon)
+        await check("an owned daemon stops with the app", stopsDaemon)
+    }
+
+    private func startsDaemon() async throws {
+        try await driver.wait(for: "the daemon") { driver.controller.connection != nil }
+        try driver.expect(driver.controller.connection?.owned == true, "the daemon is not owned")
+        try await driver.appears(".band")
+        try await driver.takeKeyState()
+        try await driver.command(
+            "session.create", ["sessionId": Self.sessionId, "target": "self-test", "title": "Self test"])
+        driver.controller.page.send(.open(sessionId: Self.sessionId))
+        try await driver.wait(for: "the session") {
+            try await driver.text(".band-tab[data-active]") == "Chat"
+        }
+        let height: Double = try await driver.evaluate("return window.innerHeight")
+        try driver.expect(
+            height == driver.window.frame.height, "the page is \(height)pt high")
+    }
+
+    private func pinsTrafficLights() async throws {
+        let frame = driver.window.frame
+        try await expectPinnedLights("after launch")
+        driver.window.title = "Renamed"
+        try await expectPinnedLights("after a new title")
+        driver.window.title = "Chaldea"
+        driver.window.setContentSize(NSSize(width: 900, height: 600))
+        try await expectPinnedLights("after a resize")
+        driver.window.setFrame(frame, display: true)
+        try await expectPinnedLights("after another resize")
+    }
+
+    private func expectPinnedLights(_ when: String) async throws {
+        try await driver.settle()
+        let height = driver.window.frame.height
+        let frames = driver.window.trafficLights.frames
+        try driver.expect(
+            frames.count == 3 && frames.allSatisfy { height - $0.midY == TrafficLights.centerFromTop },
+            "\(when) the lights are at \(frames) in \(height)pt")
+        try driver.expect(
+            frames[0].minX == TrafficLights.leading && frames[2].maxX <= 72,
+            "\(when) the lights span \(frames[0].minX)...\(frames[2].maxX)")
+    }
+
+    private func runsShortcutsOnce() async throws {
+        let tabs = ".band-tab"
+        driver.key("w", .command, code: 13)
+        try await driver.settle()
+        try driver.expect(try await driver.count(tabs) == 1, "the root chat was closed")
+
+        driver.key("j", .command, code: 38)
+        try await driver.wait(for: "a terminal tab") { try await driver.count(tabs) == 2 }
+        try await driver.settle()
+        try driver.expect(try await driver.count(tabs) == 2, "⌘J ran more than once")
+
+        driver.key("w", .command, code: 13, repeats: true)
+        try await driver.settle()
+        try driver.expect(try await driver.count(tabs) == 2, "a repeated ⌘W closed a tab")
+        driver.key("w", .command, code: 13)
+        try await driver.wait(for: "the closed tab") { try await driver.count(tabs) == 1 }
+
+        driver.key("n", .command, code: 45)
+        try await driver.wait(for: "a new session") {
+            try await driver.text(".band-tab[data-active]") == "New session"
+        }
+        driver.controller.page.send(.open(sessionId: Self.sessionId))
+        try await driver.wait(for: "the session") {
+            try await driver.text(".band-tab[data-active]") == "Chat"
+        }
+        driver.key(",", .command, code: 43)
+        try await driver.appears(".settings-stage")
+        driver.key("w", .command, code: 13)
+        try await driver.wait(for: "closed settings") {
+            try await driver.count(".settings-stage") == 0
+        }
+    }
+
+    private func insetsWindowControls() async throws {
+        driver.key("b", .command, code: 11)
+        try await driver.appears(".band-chrome")
+        try await driver.settle()
+        let chrome = try await driver.rect(".band-chrome")
+        let toggle = try await driver.rect(Self.toggle)
+        try driver.expect(
+            chrome.minX == 0 && chrome.minY == 0 && toggle.minX == 78 && toggle.maxX + 4 == 106,
+            "the bar is \(chrome) and its button \(toggle)")
+        let lights = driver.window.trafficLights.frames
+        try driver.expect(
+            toggle.minX - lights[2].maxX >= 6, "the zoom button ends at \(lights[2].maxX)")
+        driver.press(at: CGPoint(x: toggle.midX, y: toggle.midY))
+        try await driver.appears(".sidebar")
+    }
+
+    private func dragsWindow() async throws {
+        var drags = 0
+        let drag = driver.webView.drag
+        driver.webView.drag = { _, _ in drags += 1 }
+        defer { driver.webView.drag = drag }
+        try await driver.wait(for: "regions of the sidebar") {
+            driver.webView.regions.dragRegions.count == 2
+        }
+        let frame = driver.window.frame
+        driver.window.setContentSize(NSSize(width: 900, height: 600))
+        defer { driver.window.setFrame(frame, display: true) }
+        try await driver.settle()
+        let rest = try await driver.center(".band-rest")
+        let tab = try await driver.center(".band-tab")
+        driver.press(at: rest)
+        try await driver.wait(for: "a drag") { drags == 1 }
+        driver.press(at: tab)
+        driver.press(at: try await driver.center(".composer"))
+        try await driver.settle()
+        try driver.expect(drags == 1, "\(drags) drags started")
+
+        let small = driver.window.frame
+        let action = WorkbenchWebView.DoubleClickAction(
+            preference: UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick"))
+        guard action == .zoom else { return }
+        driver.press(at: rest, clickCount: 2)
+        try await driver.wait(for: "a zoomed window") { driver.window.frame != small }
+        try await driver.settle()
+        try driver.expect(drags == 1, "a double click started a drag")
+    }
+
+    private func guardsActions() async throws {
+        try await ask()
+        let approve = try await driver.center(Self.approve)
+        try await driver.wait(for: "a guarded button") {
+            driver.webView.regions.press(at: approve, isKeyWindow: false) == .activation
+        }
+        try await driver.wait(for: "a badge") { NSApp.dockTile.badgeLabel == "1" }
+
+        let other = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 80, height: 60), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        other.isReleasedWhenClosed = false
+        defer { other.close() }
+        driver.giveKeyState(to: other)
+        try await driver.wait(for: "an inactive window") { !driver.window.isKeyWindow }
+        try await driver.wait(for: "the unfocused page") {
+            try await driver.count("[data-window-focused=false]") == 1
+        }
+        let row = try await driver.center(".row-open")
+        try driver.expect(
+            driver.webView.acceptsFirstMouse(for: driver.mouse(.leftMouseDown, at: row)),
+            "a session row refuses the first click")
+        try driver.expect(
+            !driver.webView.acceptsFirstMouse(for: driver.mouse(.leftMouseDown, at: approve)),
+            "an action takes the first click")
+        driver.press(at: approve)
+        try await driver.settle()
+        try await driver.regainKeyState()
+        try await driver.settle()
+        try driver.expect(
+            try await driver.count(Self.approve) == 1, "the first click approved a request")
+        try await driver.wait(for: "the focused page") {
+            try await driver.count("[data-window-focused=true]") == 1
+        }
+        try await driver.clickAction(Self.approve)
+        try await driver.wait(for: "the approval") { try await driver.count(Self.approve) == 0 }
+        try await driver.wait(for: "no badge") { NSApp.dockTile.badgeLabel == nil }
+    }
+
+    private func ask() async throws {
+        try await driver.command(
+            "session.prompt",
+            ["sessionId": Self.sessionId, "text": SelfTestAgent.permissionPrompt])
+        try await driver.appears(Self.approve)
+    }
+
+    private func watchesWhileClosed() async throws {
+        driver.perform(
+            #selector(NSWindow.performClose(_:)), by: "W", [.command, .shift], code: 13)
+        try await driver.wait(for: "a closed window") { !driver.window.isVisible }
+        try await driver.command(
+            "session.prompt",
+            ["sessionId": Self.sessionId, "text": SelfTestAgent.permissionPrompt])
+        try await driver.wait(for: "a badge") { NSApp.dockTile.badgeLabel == "1" }
+        let handled = NSApp.delegate?.applicationShouldHandleReopen?(NSApp, hasVisibleWindows: false)
+        try driver.expect(handled == false && driver.window.isVisible, "the window stays closed")
+        try await expectPinnedLights("after reopening")
+        try await driver.appears(Self.approve)
+        try await driver.click(Self.approve)
+        try await driver.wait(for: "no badge") { NSApp.dockTile.badgeLabel == nil }
+    }
+
+    private func runsTerminal() async throws {
+        driver.key("j", .command, code: 38)
+        try await driver.appears(".terminal-rows .terminal-run")
+        try await driver.wait(for: "terminal focus") {
+            try await driver.count(".terminal:focus-within") == 1
+        }
+        for character in #"printf '\033]2;renamed\007'; echo $((40+2))-wasm"# {
+            driver.key(String(character))
+        }
+        driver.key("\r", code: 36)
+        try await driver.wait(for: "terminal output") {
+            try await driver.text(".terminal").contains("42-wasm")
+        }
+        try await driver.appears(".terminal[aria-label=renamed]")
+        driver.key("w", .command, code: 13)
+        try await driver.wait(for: "the closed terminal") {
+            try await driver.count(".terminal") == 0
+        }
+    }
+
+    private func highlightsCode() async throws {
+        let code = workspace.files.appendingPathComponent("answer.ts")
+        try Data("const answer: number = 42;\n".utf8).write(to: code)
+        try archive.write(to: archiveSource)
+        try await driver.command(
+            "session.prompt",
+            [
+                "sessionId": Self.sessionId,
+                "text": """
+                [code](\(code.path)) [archive](<\(archiveSource.path)>) [site](\(Self.site))
+
+                ```typescript
+                const answer: number = 42;
+                ```
+                """,
+            ])
+        try await driver.appears(".answer .file-link")
+        let highlighted = """
+            return [...document.querySelectorAll(scope + " span")]
+              .some((e) => e.textContent === "const" && e.children.length === 0
+                && getComputedStyle(e).color !== getComputedStyle(e.closest(scope)).color);
+            """
+        try await driver.wait(for: "a highlighted answer") {
+            try await driver.evaluate(highlighted, ["scope": ".answer pre"])
+        }
+        try await openLink("code")
+        try await driver.wait(for: "a highlighted file") {
+            try await driver.evaluate(highlighted, ["scope": ".code-view"])
+        }
+    }
+
+    private static let site = "https://example.com/self-test"
+    private var archiveSource: URL { workspace.files.appendingPathComponent("app one.bin") }
+    private var archive: Data { Data((0..<4096).map { UInt8(truncatingIfNeeded: $0) }) }
+
+    private func openLink(_ name: String) async throws {
+        let _: Bool = try await driver.evaluate(
+            """
+            [...document.querySelectorAll(".answer a")].find((e) => e.textContent === name).click();
+            return true;
+            """, ["name": name])
+    }
+
+    private func downloadsFile() async throws {
+        try await openLink("archive")
+        try await driver.appears(".file-download")
+        driver.press(at: try await driver.center(".file-download"))
+        try await driver.wait(for: "a download") {
+            !driver.controller.page.downloads.finished.isEmpty
+        }
+        let saved = try Data(
+            contentsOf: workspace.downloads.appendingPathComponent(archiveSource.lastPathComponent))
+        try driver.expect(saved == archive, "\(saved.count) bytes were saved")
+        let page: String = try await driver.evaluate("return location.href.split('#')[0]")
+        try driver.expect(
+            page == driver.controller.connection?.url.absoluteString, "the page moved to \(page)")
+    }
+
+    private func leavesWebView() async throws {
+        try await openLink("site")
+        try await driver.wait(for: "an external link") { opened().count == 1 }
+        let _: Bool = try await driver.evaluate(
+            "window.open(url, '_blank', 'noopener,noreferrer'); return true;", ["url": Self.site])
+        try await driver.wait(for: "another external link") { opened().count == 2 }
+        try driver.expect(
+            opened().allSatisfy { $0.absoluteString == Self.site }, "\(opened()) were opened")
+        let _: Bool = try await driver.evaluate(
+            "await window.host.copyText('copied'); return true;")
+        try driver.expect(
+            pasteboard.string(forType: .string) == "copied", "the pasteboard is unchanged")
+    }
+
+    private func reconnectsAfterWake() async throws {
+        let _: Bool = try await driver.evaluate(
+            """
+            const original = window.WebSocket;
+            window.reconnections = 0;
+            window.WebSocket = class extends original {
+              constructor(...args) {
+                super(...args);
+                window.reconnections += 1;
+              }
+            };
+            return true;
+            """)
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.didWakeNotification, object: NSWorkspace.shared)
+        try await driver.wait(for: "a new connection") {
+            try await driver.evaluate("return window.reconnections") == 1
+        }
+        try await driver.command(
+            "session.prompt", ["sessionId": Self.sessionId, "text": "awake"])
+        try await driver.wait(for: "an answer") {
+            try await driver.evaluate(
+                "return [...document.querySelectorAll('.answer')].at(-1)?.textContent") == "awake"
+        }
+    }
+
+    private func fillsScreen() async throws {
+        driver.key("b", .command, code: 11)
+        try await driver.appears(".band-chrome")
+        driver.perform(
+            #selector(NSWindow.toggleFullScreen(_:)), by: "f", [.command, .control], code: 3)
+        try await driver.wait(for: "full screen") {
+            driver.window.styleMask.contains(.fullScreen)
+        }
+        try await driver.wait(for: "the full screen inset") {
+            try await driver.rect(".band-chrome").width == 36
+        }
+        let toggle = try await driver.rect(Self.toggle)
+        try driver.expect(
+            toggle.minX == 6 && toggle.width == 24, "the button of the sidebar is \(toggle)")
+        try await Task.sleep(for: .seconds(1))
+        driver.perform(
+            #selector(NSWindow.toggleFullScreen(_:)), by: "f", [.command, .control], code: 3)
+        try await driver.wait(for: "a window") {
+            !driver.window.styleMask.contains(.fullScreen)
+        }
+        try await driver.wait(for: "the window inset") {
+            try await driver.rect(Self.toggle).minX == 78
+        }
+        try await Task.sleep(for: .seconds(1))
+        try await expectPinnedLights("after full screen")
+    }
+
+    private func reusesDaemon() async throws {
+        let visitor = DaemonSupervisor(environment: workspace.environment)
+        let connection = try await visitor.connect()
+        try driver.expect(
+            connection == DaemonConnection(url: driver.controller.connection!.url, owned: false),
+            "the visitor connected to \(connection)")
+        visitor.stop()
+        try driver.expect(
+            await DaemonSupervisor.answers(connection.url), "the visitor stopped the daemon")
+    }
+
+    private func stopsDaemon() async throws {
+        let url = driver.controller.connection!.url
+        driver.controller.applicationWillTerminate(
+            Notification(name: NSApplication.willTerminateNotification))
+        try driver.expect(!(await DaemonSupervisor.answers(url)), "the daemon still answers")
+        let endpoint = workspace.data.appendingPathComponent("daemon.json")
+        try driver.expect(
+            !FileManager.default.fileExists(atPath: endpoint.path), "daemon.json remains")
+    }
+}
