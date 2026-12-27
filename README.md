@@ -18,7 +18,7 @@ CGO_ENABLED=0 go build ./cmd/chaldea
 
 | フラグ | 環境変数 | デフォルト |
 | --- | --- | --- |
-| `--listen` | — | `127.0.0.1:0` |
+| `--listen` | — | `server.json` の `listen`、なければ `127.0.0.1:0` |
 | `--data-dir` | `CHALDEA_DATA_DIR` | `~/.local/share/chaldea` |
 | `--config-dir` | `CHALDEA_CONFIG_DIR` | `~/.config/chaldea` |
 | `--device-token` | `CHALDEA_DEVICE_TOKEN` | なし（Bearer 認証を拒否） |
@@ -52,7 +52,7 @@ open dist/Chaldea.app
 
 ### 設定
 
-オペレータ設定は設定ディレクトリの次のファイルだけから読み込みます。どちらも省略できます。
+オペレータ設定は設定ディレクトリの次のファイルだけから読み込みます。いずれも省略できます。
 
 `targets.json` は ACP（Agent Client Protocol）v1 を標準入出力で話すエージェントを定義します。`env` はエージェントの環境変数に上書きで追加します。`CHALDEA_DEVICE_TOKEN` は、エージェント、`git`、`ssh`、ターミナルのシェルなどの子プロセスには引き継ぎません。
 
@@ -77,7 +77,45 @@ open dist/Chaldea.app
 
 `mcp.json` は、すべてのセッションに渡す MCP サーバを ACP の `mcpServers` と同じ形式の配列で定義します。HTTP と SSE の MCP サーバは、対応を宣言したエージェントにだけ渡します。サーバ名 `chaldea` は組み込みの MCP サーバが使うため、指定できません。
 
+`server.json` は、待ち受けるアドレスとスマートフォンからの接続を設定します。
+
+```json
+{
+  "listen": "127.0.0.1:7420",
+  "publicUrl": "https://chaldea.example.com",
+  "access": {
+    "teamDomain": "example-team",
+    "audience": "0123456789abcdef",
+    "clientId": "service-token-id.access",
+    "clientSecretAgeFile": "cf-access-secret.age"
+  }
+}
+```
+
+| 項目 | 用途 |
+| --- | --- |
+| `listen` | 待ち受けるアドレス。`--listen` を指定すると、そちらを優先する |
+| `publicUrl` | スマートフォンから接続する URL。クエリ、フラグメント、ユーザー情報は指定できない |
+| `access` | Cloudflare Access 経由の接続で、Bearer トークンに加えて検証する JWT の発行元。省略すると検証しない |
+| `access.teamDomain` | チーム名、または `https://` で始まる発行元の URL |
+| `access.audience` | Access アプリケーションの AUD タグ |
+| `access.clientId` | スマートフォンに渡すサービストークンの ID |
+| `access.clientSecretAgeFile`、`access.clientSecretAge` | [age](https://age-encryption.org) で暗号化したサービストークンのシークレット。前者はファイル、後者は ASCII アーマー形式の文字列で、どちらか一方を指定する。相対パスは設定ディレクトリを基準に解決する |
+| `access.ageKeyFile` | 復号に使う age の秘密鍵。デフォルトは `CHALDEA_AGE_KEY_FILE`、なければ `~/.config/age/key.txt` |
+
+シークレットは平文では指定できません。`clientSecret` を書くと、デーモンは起動しません。暗号化したシークレットは、ペアリングコードを表示するときにだけ復号します。
+
+### スマートフォンとのペアリング
+
+設定画面の General にある `Pair mobile` を押すと、ペアリングコード（QR コード）を表示します。コードは 10 分間有効で、1 回だけ使えます。コードを発行できるのは、デーモンが動くホストで開いた画面だけです。
+
+ペアリングできる端末は 1 台です。別の端末をペアリングするか `Unpair` を押すと、それまでの端末の接続をすぐに切断します。デーモンは端末のトークンを保存せず、SHA-256 のダイジェストだけを `chaldea.db` に保存します。
+
+スマートフォンのアプリは、コードのフラグメントにある `token` を `POST /api/pair` に Bearer トークンとして送り、応答の `deviceToken` を以降の Bearer トークンに使います。`access.clientId` を設定した場合は、フラグメントに `cfId` と `cfSecret` も含まれます。
+
 ### 画面
+
+幅が 1200px 未満のブラウザでは、折りたたみスマートフォン向けの画面に切り替わります。768px 未満ではセッションの一覧と会話を 1 画面ずつ、768px 以上では一覧と会話を並べて表示します。右上のボタンで開く `Workspace` に、チャット、ターミナル、サブエージェント、成果物をまとめます。ターミナルの下端には `Ctrl` や矢印などのキーが並び、`Ctrl` と `Alt` は次に押したキーに 1 回だけ適用されます。`Chaldea.app` では、ウィンドウの幅にかかわらずデスクトップ向けの画面を表示します。以下はデスクトップ向けの画面の説明です。
 
 左下の歯車ボタンか `⌘,` で開く設定画面は、ワークスペース全体を覆います。背後のターミナルとウィジェットは動き続けます。`⌘W` か歯車ボタンを押すか、サイドバーでセッションを選ぶと閉じます。
 
