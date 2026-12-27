@@ -90,10 +90,21 @@ func normalizedPublicURL(raw string) (string, error) {
 		return "", errors.New("the URL is malformed")
 	case parsed.Scheme != "http" && parsed.Scheme != "https", parsed.Hostname() == "":
 		return "", errors.New("an http:// or https:// URL is required")
+	case parsed.Scheme == "http" && !loopbackHost(parsed.Hostname()):
+		return "", errors.New("https:// is required except for a loopback address")
 	case parsed.User != nil, strings.ContainsAny(raw, "?#"):
 		return "", errors.New("user information, a query, and a fragment are not allowed")
 	}
 	return strings.TrimRight(raw, "/"), nil
+}
+
+func loopbackHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "127.0.0.1", "::1", "localhost":
+		return true
+	default:
+		return false
+	}
 }
 
 func (a *Access) resolve(configDir string) error {

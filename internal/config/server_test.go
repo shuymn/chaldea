@@ -114,6 +114,18 @@ func TestServerSettings(t *testing.T) {
 	}
 }
 
+func TestPublicURLsAreEncryptedBeyondLoopback(t *testing.T) {
+	for _, address := range []string{
+		"https://chaldea.example.com", "https://192.0.2.10:7420", "http://127.0.0.1:7420", "http://[::1]:7420", "http://localhost:7420",
+	} {
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, "server.json"), encoded(t, Server{PublicURL: address + "/"}))
+		if cfg, err := Load(dir); err != nil || cfg.Server.PublicURL != address {
+			t.Errorf("%s = %q, %v", address, cfg.Server.PublicURL, err)
+		}
+	}
+}
+
 func TestAccessPathsAndIssuers(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -164,6 +176,10 @@ func TestServerRejectsInvalidSettings(t *testing.T) {
 		"issuer with path":      `{"access":{"teamDomain":"https://access.example.com/x","audience":"a"}}`,
 		"issuer without scheme": `{"access":{"teamDomain":"access.example.com","audience":"a"}}`,
 		"other scheme":          `{"publicUrl":"ftp://example.com"}`,
+		"plain http":            `{"publicUrl":"http://chaldea.example.com"}`,
+		"plain http on a LAN":   `{"publicUrl":"http://192.0.2.10:7420"}`,
+		"emulator host":         `{"publicUrl":"http://10.0.2.2:7420"}`,
+		"loopback lookalike":    `{"publicUrl":"http://127.0.0.1.example.com"}`,
 		"no scheme":             `{"publicUrl":"chaldea.example.com"}`,
 		"no host":               `{"publicUrl":"https://"}`,
 		"query":                 `{"publicUrl":"https://example.com/?a=1"}`,
