@@ -32,7 +32,7 @@ export function sessionDrag(
   return {
     label,
     icon: session && createElement(HarnessGlyph, { target: session.target }),
-    among: { slots: true },
+    among: { slots: workspace.slotExtent },
     accepts: (placement) => takesSession(workspace.read(), sessionId, placement),
     drop: (placement) => workspace.place(sessionId, placement),
   };

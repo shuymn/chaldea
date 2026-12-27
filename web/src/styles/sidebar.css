@@ -59,7 +59,8 @@
   color: var(--text-info);
 }
 
-.new-session[aria-pressed="true"] {
+.new-session[aria-pressed="true"],
+.sidebar-footer .icon-button[aria-pressed="true"] {
   background: var(--ghost-active);
   color: var(--text-primary);
 }

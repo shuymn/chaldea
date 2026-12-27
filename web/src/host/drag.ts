@@ -7,13 +7,13 @@ import {
 } from "react";
 
 import { contains, dropAt, hasMoved, type DropCandidate } from "../state/drag";
-import type { Rect } from "../state/splits";
+import type { LeafExtent, Rect } from "../state/splits";
 import type { Placement } from "../state/workbench";
 
 export type DragItem = {
   label: string;
   icon: ReactNode;
-  among: { slots: true } | { panesOf: string | null };
+  among: { slots: LeafExtent } | { panesOf: string | null };
   accepts: (placement: Placement) => boolean;
   drop: (placement: Placement) => void;
 };
@@ -34,11 +34,13 @@ function candidatesFor({ among }: DragItem): DropCandidate[] {
     .filter((element) => !element.closest(covered))
     .map((element) => {
       const { slot, pane } = element.dataset;
+      const id = slot ?? pane ?? "";
       const band = pane === undefined ? null : element.querySelector(".band");
       return {
-        id: slot ?? pane ?? "",
+        id,
         rect: element.getBoundingClientRect(),
         centerAbove: band?.getBoundingClientRect().height ?? 0,
+        ...("slots" in among && { extent: (axis) => among.slots(id, axis) }),
       };
     });
 }

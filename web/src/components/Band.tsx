@@ -80,6 +80,8 @@ export function BandTab({ tab, active, controller, slotId, shared }: BandTabProp
   if (active && seen !== activity) {
     setSeen(activity);
   }
+  const unseen = !active && seen !== activity;
+  const closable = named || controller.isClosable(tab);
   const { Icon } = renderer;
   const icon = named && main ? <HarnessGlyph target={main.target} /> : Icon && <Icon tab={tab} />;
   const drag =
@@ -107,19 +109,21 @@ export function BandTab({ tab, active, controller, slotId, shared }: BandTabProp
           {label}
         </button>
       )}
-      {!active && seen !== activity && (
-        <span className="band-tab-unseen" role="img" aria-label="New activity" />
-      )}
-      {(named || controller.isClosable(tab)) && (
-        <button
-          type="button"
-          className="band-tab-close"
-          data-drag-exempt
-          aria-label={`Close ${title}`}
-          onClick={() => (named ? workspace.close(slotId) : void controller.close(id))}
-        >
-          <X size={12} aria-hidden />
-        </button>
+      {(unseen || closable) && (
+        <span className="band-tab-trailing">
+          {unseen && <span className="band-tab-unseen" role="img" aria-label="New activity" />}
+          {closable && (
+            <button
+              type="button"
+              className="band-tab-close"
+              data-drag-exempt
+              aria-label={`Close ${title}`}
+              onClick={() => (named ? workspace.close(slotId) : void controller.close(id))}
+            >
+              <X size={12} aria-hidden />
+            </button>
+          )}
+        </span>
       )}
     </h2>
   );

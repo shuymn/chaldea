@@ -4,7 +4,7 @@ import { PersistentSurfaceHost } from "../host/PersistentSurfaceHost";
 import { SlotRegistry } from "../host/slots";
 import { useWorkbenches } from "../host/workbench";
 import { useSettingsOpen, type WorkspaceController } from "../host/workspace";
-import { minimumExtent, placements, type Axis } from "../state/splits";
+import { placements } from "../state/splits";
 import { resizeSplit } from "../state/workbench";
 import { isSplit, resizeSlots, type WorkspaceLayout } from "../state/workspace";
 import { DropLayer } from "./DropLayer";
@@ -42,10 +42,6 @@ export function Workspace({ workspace, layout: stored, sidebarCollapsed }: Works
       focused: !covered && slot.id === layout.focusedSlotId,
     };
   });
-  const leafExtent = (id: string, axis: Axis) => {
-    const splits = open.find((slot) => slot.id === id)?.workbench.splits ?? "1";
-    return minimumExtent(splits, axis);
-  };
   const focus = (slotId: string) => workspace.focus(slotId);
   return (
     <main className="workspace">
@@ -75,7 +71,7 @@ export function Workspace({ workspace, layout: stored, sidebarCollapsed }: Works
               key={splitId}
               label="Resize sessions"
               placement={placement}
-              leafExtent={leafExtent}
+              leafExtent={workspace.slotExtent}
               onResize={(ratio) => setResizing({ slotId: null, splitId, ratio })}
               onCommit={(ratio) => {
                 setResizing(null);

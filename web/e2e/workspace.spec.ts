@@ -419,6 +419,13 @@ test("stops a running turn and reports a failed one", async ({ daemon, page }) =
   await expect(running).toHaveAttribute("data-selected", "true");
   await page.getByRole("button", { name: "New session" }).click();
   await expect(running).toHaveCount(0);
+  const search = page.getByRole("searchbox", { name: "Search sessions" });
+  await search.fill("wait");
+  await expect(shelf).toHaveAttribute("aria-expanded", "true");
+  await expect(running).toBeVisible();
+  await search.fill("");
+  await expect(shelf).toHaveAttribute("aria-expanded", "false");
+  await expect(running).toHaveCount(0);
   await shelf.click();
   await expect(running).toHaveCount(1);
   await running.getByRole("button", { name: "wait" }).click();

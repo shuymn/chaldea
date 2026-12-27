@@ -6,6 +6,7 @@ import { readMessage, sessionDraftKey } from "../state/message";
 import type { State } from "../state/reducer";
 import { descendantsOf, isUntouched } from "../state/sessions";
 import {
+  closePane,
   closeTab,
   openTab,
   openTabs,
@@ -131,16 +132,13 @@ export class WorkbenchController {
     const active = panes[focusedPaneId]?.activeTab;
     if (active) {
       void this.close(active);
+    } else {
+      this.edit((workbench) => closePane(workbench, focusedPaneId));
     }
   };
 
   isRoot(tab: Tab): boolean {
     return tab.kind === "chat" && tab.sessionId === this.mainId;
-  }
-
-  showsRoot(): boolean {
-    const { panes, focusedPaneId } = this.read();
-    return panes[focusedPaneId]?.activeTab === tabId({ kind: "chat", sessionId: this.mainId });
   }
 
   isClosable(tab: Tab): boolean {

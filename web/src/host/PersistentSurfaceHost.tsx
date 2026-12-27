@@ -5,6 +5,56 @@ import { paneRenderer } from "./panes";
 import type { SlotRegistry } from "./slots";
 import type { OpenWorkbench } from "./workbench";
 
+class SurfaceProjection {
+  readonly #container: HTMLElement;
+  readonly #slots: SlotRegistry;
+  readonly #observer = new ResizeObserver(() => this.#project());
+  #observed: ReadonlySet<HTMLElement> = new Set();
+
+  constructor(container: HTMLElement, slots: SlotRegistry) {
+    this.#container = container;
+    this.#slots = slots;
+    this.#observer.observe(container);
+  }
+
+  update(): void {
+    const shown = new Set(this.#visible().map(({ slot }) => slot));
+    for (const slot of this.#observed.difference(shown)) {
+      this.#observer.unobserve(slot);
+    }
+    for (const slot of shown.difference(this.#observed)) {
+      this.#observer.observe(slot);
+    }
+    this.#observed = shown;
+    this.#project();
+  }
+
+  disconnect(): void {
+    this.#observer.disconnect();
+  }
+
+  #visible(): { surface: HTMLElement; slot: HTMLElement }[] {
+    return [...this.#container.children].flatMap((element) => {
+      const surface = element as HTMLElement;
+      const slot = this.#slots.get(surface.dataset.surface ?? "");
+      return slot && surface.dataset.visible === "true" ? [{ surface, slot }] : [];
+    });
+  }
+
+  #project(): void {
+    const origin = this.#container.getBoundingClientRect();
+    for (const { surface, slot } of this.#visible()) {
+      const { x, y, width, height } = slot.getBoundingClientRect();
+      if (width > 0 && height > 0) {
+        surface.style.insetInlineStart = `${x - origin.x}px`;
+        surface.style.insetBlockStart = `${y - origin.y}px`;
+        surface.style.inlineSize = `${width}px`;
+        surface.style.blockSize = `${height}px`;
+      }
+    }
+  }
+}
+
 type PersistentSurfaceHostProps = {
   open: readonly (OpenWorkbench & { id: string; focused: boolean })[];
   slots: SlotRegistry;
@@ -14,6 +64,7 @@ type PersistentSurfaceHostProps = {
 export function PersistentSurfaceHost(props: PersistentSurfaceHostProps) {
   const { open, slots, onFocus } = props;
   const host = useRef<HTMLDivElement>(null);
+  const projected = useRef<SurfaceProjection>(null);
   const surfaces = open
     .flatMap((slot) =>
       openTabs(slot.workbench).map((tab) => ({
@@ -27,35 +78,14 @@ export function PersistentSurfaceHost(props: PersistentSurfaceHostProps) {
     .toSorted((a, b) => (a.id < b.id ? -1 : 1));
 
   useLayoutEffect(() => {
-    const container = host.current;
-    if (!container) {
-      return;
+    if (host.current) {
+      const projection = new SurfaceProjection(host.current, slots);
+      projected.current = projection;
+      return () => projection.disconnect();
     }
-    const projected = [...container.children].flatMap((element) => {
-      const surface = element as HTMLElement;
-      const slot = slots.get(surface.dataset.surface ?? "");
-      return slot && surface.dataset.visible === "true" ? [{ surface, slot }] : [];
-    });
-    const project = () => {
-      const origin = container.getBoundingClientRect();
-      for (const { surface, slot } of projected) {
-        const { x, y, width, height } = slot.getBoundingClientRect();
-        if (width > 0 && height > 0) {
-          surface.style.insetInlineStart = `${x - origin.x}px`;
-          surface.style.insetBlockStart = `${y - origin.y}px`;
-          surface.style.inlineSize = `${width}px`;
-          surface.style.blockSize = `${height}px`;
-        }
-      }
-    };
-    project();
-    const observer = new ResizeObserver(project);
-    observer.observe(container);
-    for (const { slot } of projected) {
-      observer.observe(slot);
-    }
-    return () => observer.disconnect();
-  });
+  }, [slots]);
+
+  useLayoutEffect(() => projected.current?.update());
 
   const focusSurface = (id: string) => {
     const slot = surfaces.find((surface) => surface.id === id)?.slot;

@@ -60,7 +60,7 @@
   font-size: var(--type-primary);
   font-weight: 400;
 
-  &:has(.band-tab-close) {
+  &:has(.band-tab-trailing) {
     padding-inline-end: var(--space-6);
   }
 
@@ -70,6 +70,10 @@
     background: var(--bg-canvas);
     color: var(--text-primary);
     font-weight: 500;
+  }
+
+  .pane[data-inset-top] & {
+    margin-block-start: -1px;
   }
 
   :root:not([data-window-focused="false"]) .pane[data-focused] &[data-active] {
@@ -91,22 +95,33 @@
   content: "";
 }
 
-.band-tab-unseen {
-  flex: none;
-  block-size: 6px;
-  inline-size: 6px;
-  margin-inline: var(--space-2);
-  border-radius: 50%;
-  background: var(--text-info);
-}
-
-.band-tab-close {
-  position: relative;
+.band-tab-trailing {
   display: grid;
   flex: none;
   place-items: center;
   block-size: var(--size-inline);
   inline-size: var(--size-inline);
+}
+
+.band-tab-unseen {
+  grid-area: 1 / 1;
+  block-size: 6px;
+  inline-size: 6px;
+  border-radius: 50%;
+  background: var(--text-info);
+
+  .band-tab:is(:hover, :focus-within) &:has(+ .band-tab-close) {
+    visibility: hidden;
+  }
+}
+
+.band-tab-close {
+  position: relative;
+  display: grid;
+  grid-area: 1 / 1;
+  place-items: center;
+  block-size: 100%;
+  inline-size: 100%;
   color: var(--text-secondary);
 
   &:hover {
@@ -116,10 +131,6 @@
 
   .band-tab:not([data-active], :hover, :focus-within) & {
     opacity: 0;
-  }
-
-  .band-tab:not([data-active], :hover, :focus-within):has(.band-tab-unseen) & {
-    display: none;
   }
 }
 

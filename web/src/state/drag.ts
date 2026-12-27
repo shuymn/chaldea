@@ -1,9 +1,11 @@
-import { axisOf, minimumPane, type Rect } from "./splits";
+import { axisOf, minimumPane, type Axis, type Rect } from "./splits";
 import type { Placement, Zone } from "./workbench";
 
-export type DropCandidate = { id: string; rect: Rect; centerAbove?: number };
+type Extent = (axis: Axis) => number;
+export type DropCandidate = { id: string; rect: Rect; centerAbove?: number; extent?: Extent };
 
 const edgeBand = 0.25;
+const paneExtent: Extent = (axis) => minimumPane[axis];
 export const dragThreshold = 6;
 
 export function hasMoved(from: { x: number; y: number }, to: { x: number; y: number }): boolean {
@@ -14,7 +16,11 @@ export function contains({ x, y, width, height }: Rect, point: { x: number; y: n
   return point.x >= x && point.x < x + width && point.y >= y && point.y < y + height;
 }
 
-export function zoneAt(rect: Rect, point: { x: number; y: number }): Zone {
+export function zoneAt(
+  rect: Rect,
+  point: { x: number; y: number },
+  extent: Extent = paneExtent,
+): Zone {
   const across = (point.x - rect.x) / rect.width;
   const down = (point.y - rect.y) / rect.height;
   const distances = [
@@ -28,7 +34,7 @@ export function zoneAt(rect: Rect, point: { x: number; y: number }): Zone {
   );
   const axis = axisOf(zone);
   const room = axis === "row" ? rect.width : rect.height;
-  return distance < edgeBand && room >= 2 * minimumPane[axis] ? zone : "center";
+  return distance < edgeBand && room >= 2 * extent(axis) ? zone : "center";
 }
 
 export function dropAt(
@@ -39,8 +45,8 @@ export function dropAt(
   if (!hit) {
     return null;
   }
-  const { id, rect, centerAbove = 0 } = hit;
-  const zone = point.y < rect.y + centerAbove ? "center" : zoneAt(rect, point);
+  const { id, rect, centerAbove = 0, extent } = hit;
+  const zone = point.y < rect.y + centerAbove ? "center" : zoneAt(rect, point, extent);
   return { id, rect, zone };
 }
 

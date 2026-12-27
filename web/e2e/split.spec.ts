@@ -137,6 +137,9 @@ test("splits sessions from the sidebar and keeps their panes", async ({
   expect(first.width).toBe(second.width);
   await expect(slot(page).nth(0).locator(".band-tab")).toHaveText("gamma work");
   await expect(slot(page).nth(1).locator(".band-tab").first()).toHaveText("alpha work");
+  const lower = await box(slot(page).nth(1).locator(".pane").first());
+  const lowerTab = await box(slot(page).nth(1).locator(".band-tab[data-active]").first());
+  expect(lowerTab.y).toBe(lower.y);
   const handle = page.getByRole("separator", { name: "Resize sessions" });
   await handle.press("ArrowDown");
   await expect.poll(async () => (await box(slot(page).nth(0))).height).not.toBe(first.height);
@@ -179,6 +182,59 @@ test("starts a session in its slot and closes the slot of an archived one", asyn
   await expect(slot(page)).toHaveCount(1);
   await expect(page.getByRole("heading", { name: "Chat" })).toBeVisible();
   await expect(row(page, "second")).toHaveAttribute("data-selected", "true");
+});
+
+test("keeps the sessions of a split workspace in place", async ({
+  isolatedDaemon: daemon,
+  page,
+}) => {
+  const waiting = await openSession(page, daemon, "wait");
+  await finished(page, "second", "third");
+  await drop(page, row(page, "second"), await within(slot(page), 0.05, 0.5), "left");
+  const right = slot(page).nth(1);
+  await right.getByRole("textbox", { name: "Message" }).click();
+  await page.keyboard.press("Meta+w");
+  await expect(slot(page)).toHaveCount(2);
+  await expect(right.locator(".band-tab")).toHaveText("third");
+
+  await right.getByRole("button", { name: "Pane layout" }).click();
+  await page.getByRole("menuitem", { name: "Split right" }).click();
+  await expect(right.locator(".pane")).toHaveCount(2);
+  await drop(
+    page,
+    row(page, "second"),
+    await within(right.locator(".pane").first(), 0.05, 0.5),
+    "center",
+  );
+  await expect(slot(page)).toHaveCount(1);
+  await expect(row(page, "second")).toHaveAttribute("data-selected", "true");
+  await drop(page, row(page, "third"), await within(slot(page), 0.95, 0.5), "right");
+  await expect(right.locator(".pane")).toHaveCount(2);
+  await right.getByRole("group", { name: "Open in this pane" }).click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Meta+w");
+  await expect(right.locator(".pane")).toHaveCount(1);
+  await page.keyboard.press("Meta+w");
+  await expect(slot(page)).toHaveCount(2);
+
+  const working = page.getByRole("button", { name: "Working" });
+  await working.click();
+  await drop(page, row(page, "wait"), await within(right, 0.5, 0.5), "center");
+  await working.click();
+  await expect(row(page, "wait")).toHaveAttribute("data-selected", "true");
+  await slot(page).nth(0).getByRole("textbox", { name: "Message" }).click();
+  await expect(row(page, "second")).toHaveAttribute("data-selected", "true");
+  await expect(working).toHaveAttribute("aria-expanded", "false");
+  await expect(row(page, "wait")).toBeVisible();
+  await expect(page.locator(".sidebar .session-row[data-selected]")).toHaveCount(1);
+
+  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await expect(row(page, "wait")).toBeVisible();
+  const fresh = slot(page).nth(0);
+  const viewport = await box(fresh);
+  const column = await box(fresh.locator(".hero-column"));
+  expect(column.width).toBeCloseTo(viewport.width - 32, 0);
+  expect(column.x - viewport.x).toBeCloseTo(16, 0);
+  await command(page, daemon, "session.cancel", { sessionId: waiting });
 });
 
 test("drags tabs, new tabs and subagents into panes", async ({ isolatedDaemon: daemon, page }) => {

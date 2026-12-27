@@ -110,7 +110,7 @@ export function placements(node: SplitNode): Placements {
   return placed;
 }
 
-type LeafExtent = (id: string, axis: Axis) => number;
+export type LeafExtent = (id: string, axis: Axis) => number;
 
 const paneExtent: LeafExtent = (_id, axis) => minimumPane[axis];
 

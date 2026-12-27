@@ -95,14 +95,18 @@ function Shelf(props: {
   title: string;
   sessions: Session[];
   selected: string | null;
+  openSessions: ReadonlySet<string | null>;
+  searching: boolean;
   onHold: HoldHandler;
 }) {
   const daemon = useDaemon();
   const shelves = useShelves();
-  const selected = props.sessions.filter(({ id }) => id === props.selected);
+  const expanded = props.searching || shelves[props.name];
+  const shown = props.sessions.filter(({ id }) => props.openSessions.has(id));
   return (
     <Collapsible.Root
-      open={shelves[props.name]}
+      open={expanded}
+      disabled={props.searching}
       onOpenChange={(open) =>
         daemon.savePreference(shelvesPreference, { ...shelves, [props.name]: open })
       }
@@ -113,11 +117,11 @@ function Shelf(props: {
         <span className="shelf-count">{props.sessions.length}</span>
         <ChevronRight size={12} className="chevron" aria-hidden />
       </Collapsible.Trigger>
-      {!shelves[props.name] && selected.length > 0 && (
+      {!expanded && shown.length > 0 && (
         <div className="shelf-panel">
           <Rows
             section={props.name}
-            sessions={selected}
+            sessions={shown}
             selected={props.selected}
             onHold={props.onHold}
           />
@@ -137,13 +141,15 @@ function Shelf(props: {
 
 type SidebarProps = {
   selected: string | null;
+  openSessions: ReadonlySet<string | null>;
   collapsed: boolean;
+  settingsOpen: boolean;
   onNewSession: () => void;
-  onOpenSettings: () => void;
+  onToggleSettings: () => void;
 };
 
 export function Sidebar(props: SidebarProps) {
-  const { selected, collapsed } = props;
+  const { selected, openSessions, collapsed } = props;
   const [query, setQuery] = useState("");
   const [held, setHeld] = useState<HeldSection | null>(null);
   const matches = useSearch(query);
@@ -216,6 +222,8 @@ export function Sidebar(props: SidebarProps) {
                 title="Working"
                 sessions={sections.working}
                 selected={selected}
+                openSessions={openSessions}
+                searching={matches !== null}
                 onHold={onHold}
               />
             )}
@@ -225,6 +233,8 @@ export function Sidebar(props: SidebarProps) {
                 title="Settled"
                 sessions={sections.settled}
                 selected={selected}
+                openSessions={openSessions}
+                searching={matches !== null}
                 onHold={onHold}
               />
             )}
@@ -236,7 +246,8 @@ export function Sidebar(props: SidebarProps) {
           type="button"
           className="icon-button"
           aria-label="Settings"
-          onClick={props.onOpenSettings}
+          aria-pressed={props.settingsOpen}
+          onClick={props.onToggleSettings}
         >
           <Settings size={16} aria-hidden />
         </button>

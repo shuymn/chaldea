@@ -4,6 +4,7 @@ import { useDaemonState } from "../client/context";
 import type { DaemonClient } from "../client/daemon";
 import { historyEntry, parseRoute, writeRoute } from "../client/route";
 import { lineageOf, rootOf, type SessionMap } from "../state/sessions";
+import { minimumExtent, type LeafExtent } from "../state/splits";
 import type { Placement } from "../state/workbench";
 import {
   closeSlot,
@@ -105,6 +106,8 @@ export class WorkspaceController {
 
   readonly closeSettings = (): void => this.#coverWithSettings(false);
 
+  readonly toggleSettings = (): void => this.#coverWithSettings(!this.#settingsOpen);
+
   #coverWithSettings(open: boolean): void {
     if (open !== this.#settingsOpen) {
       this.#settingsOpen = open;
@@ -145,6 +148,11 @@ export class WorkspaceController {
     this.edit((layout) => focusSlot(layout, slotId));
   };
 
+  readonly slotExtent: LeafExtent = (slotId, axis) => {
+    const { sessionId = null } = this.read().slots[slotId] ?? {};
+    return minimumExtent(this.workbench(sessionId).read().splits, axis);
+  };
+
   readonly close = (slotId: string): void => {
     this.edit((layout) => closeSlot(layout, slotId));
   };
@@ -154,12 +162,7 @@ export class WorkspaceController {
       this.closeSettings();
       return;
     }
-    const layout = this.read();
-    if (isSplit(layout) && this.focused().showsRoot()) {
-      this.close(layout.focusedSlotId);
-    } else {
-      this.focused().closeActiveTab();
-    }
+    this.focused().closeActiveTab();
   };
 
   readonly edit = (

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { dropAt, hasMoved, previewOf, zoneAt } from "./drag";
+import { minimumExtent, type Axis } from "./splits";
 
 const rect = { x: 100, y: 50, width: 800, height: 400 };
 
@@ -23,6 +24,16 @@ describe("drop zones", () => {
     expect(zoneAt(narrow, { x: 101, y: 250 })).toBe("center");
     expect(zoneAt(narrow, { x: 340, y: 51 })).toBe("top");
     expect(zoneAt({ ...rect, height: 239 }, { x: 500, y: 51 })).toBe("center");
+  });
+
+  test("a target keeps room for the panes it already holds", () => {
+    const splits = { id: "3", axis: "row", ratio: 0.5, first: "1", second: "2" } as const;
+    const extent = (axis: Axis) => minimumExtent(splits, axis);
+    const zone = (width: number, x: number, y: number) =>
+      dropAt([{ id: "1", rect: { ...rect, width }, extent }], { x, y })?.zone;
+    expect(zone(959, 110, 250)).toBe("center");
+    expect(zone(960, 110, 250)).toBe("left");
+    expect(zone(959, 500, 51)).toBe("top");
   });
 
   test("the band of a pane stands for its centre", () => {

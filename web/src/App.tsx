@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { Citations } from "./cite/citations";
 import { CitationsContext } from "./cite/context";
@@ -10,7 +10,12 @@ import { Sidebar, toggleSidebar } from "./components/Sidebar";
 import { Workspace } from "./components/Workspace";
 import { onMenuCommand } from "./host/bridge";
 import { DragContext, DragCoordinator } from "./host/drag";
-import { useWorkspace, WorkspaceContext, WorkspaceController } from "./host/workspace";
+import {
+  useSettingsOpen,
+  useWorkspace,
+  WorkspaceContext,
+  WorkspaceController,
+} from "./host/workspace";
 import { focusedSession } from "./state/workspace";
 
 function useRouteSync(workspace: WorkspaceController, focused: string | null): void {
@@ -36,6 +41,11 @@ function Shell() {
   const [drag] = useState(() => new DragCoordinator());
   const layout = useWorkspace(workspace);
   const selected = focusedSession(layout);
+  const settingsOpen = useSettingsOpen(workspace);
+  const openSessions = useMemo(
+    () => new Set(Object.values(layout.slots).map(({ sessionId }) => sessionId)),
+    [layout.slots],
+  );
   useRouteSync(workspace, selected);
   useEffect(() => {
     const commands = {
@@ -53,9 +63,11 @@ function Shell() {
           <div className="shell">
             <Sidebar
               selected={selected}
+              openSessions={openSessions}
               collapsed={collapsed}
+              settingsOpen={settingsOpen}
               onNewSession={workspace.newSession}
-              onOpenSettings={workspace.openSettings}
+              onToggleSettings={workspace.toggleSettings}
             />
             <Workspace workspace={workspace} layout={layout} sidebarCollapsed={collapsed} />
           </div>

@@ -4,8 +4,8 @@
 
 .hero {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: center;
-  justify-content: center;
   padding-block-end: 26dvh;
 }
 
@@ -13,7 +13,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-8);
-  inline-size: 720px;
+  inline-size: min(720px, calc(100% - 32px));
+  margin-inline: auto;
 }
 
 .scope-bar {
@@ -174,6 +175,7 @@
 }
 
 .agent-model {
+  color: var(--text-primary);
   font-weight: 500;
 }
 
