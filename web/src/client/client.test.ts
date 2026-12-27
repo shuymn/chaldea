@@ -131,6 +131,7 @@ function connect(drafts: Record<string, unknown>, onSave: (socket: FakeSocket) =
     preferences: {},
     terminals: [],
     queues: {},
+    artifacts: [],
   });
   return { client, socket, sent };
 }

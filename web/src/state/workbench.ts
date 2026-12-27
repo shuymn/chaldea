@@ -6,6 +6,7 @@ export type ChildKind = "subagents" | "side-chats";
 export type Tab =
   | { kind: "chat"; sessionId: string | null }
   | { kind: "terminal"; terminalId: string }
+  | { kind: "artifacts" }
   | { kind: ChildKind; openSessionId: string | null }
   | { kind: "file"; sessionId: string; path: string; line?: number }
   | ({ kind: "canvas" } & ArtifactSource)
@@ -19,7 +20,6 @@ export type Workbench = {
   splits: SplitNode;
   focusedPaneId: string;
   maximizedPaneId: string | null;
-  closedTabs: readonly Tab[];
 };
 
 export type Zone = Side | "center";
@@ -28,16 +28,15 @@ export type Destination = { paneId?: string; beside?: string };
 export type Inventory = {
   mainId: string | null;
   terminalIds: readonly string[];
-  sideIds: ReadonlySet<string>;
   sessionIds: ReadonlySet<string>;
 };
 
-const closedTabLimit = 20;
 const tabKinds: Readonly<Record<TabKind, true>> = {
   chat: true,
   terminal: true,
   subagents: true,
   "side-chats": true,
+  artifacts: true,
   canvas: true,
   markdown: true,
   file: true,
@@ -59,7 +58,10 @@ export function tabId(tab: Tab): string {
   }
 }
 
-export function artifactTab(sessionId: string, artifact: Omit<Artifact, "path">): Tab {
+export function artifactTab(
+  sessionId: string,
+  artifact: Omit<Artifact, "path" | "sessionId">,
+): Tab {
   const { artifactId, title, kind } = artifact;
   return { kind: kind === "widget" ? "canvas" : "markdown", sessionId, artifactId, title };
 }
@@ -71,7 +73,6 @@ export function initialWorkbench(mainId: string | null): Workbench {
     splits: "1",
     focusedPaneId: "1",
     maximizedPaneId: null,
-    closedTabs: [],
   };
 }
 
@@ -148,23 +149,21 @@ export function openTab(
   { paneId, beside }: Destination = {},
 ): Workbench {
   const id = tabId(tab);
-  const closedTabs = workbench.closedTabs.filter((closed) => tabId(closed) !== id);
-  const base = { ...workbench, closedTabs };
-  const current = paneOf(base, id);
+  const current = paneOf(workbench, id);
   if (current !== undefined && (paneId === undefined || paneId === current)) {
-    return activateTab(updateTab(base, tab), id);
+    return activateTab(updateTab(workbench, tab), id);
   }
   if (current !== undefined && paneId !== undefined) {
-    return activateTab(appendTab(detachTab(base, id), paneId, tab), id);
+    return activateTab(appendTab(detachTab(workbench, id), paneId, tab), id);
   }
   if (beside === undefined) {
-    return activateTab(appendTab(base, paneId ?? base.focusedPaneId, tab), id);
+    return activateTab(appendTab(workbench, paneId ?? workbench.focusedPaneId, tab), id);
   }
-  const other = leafIds(base.splits).findLast((candidate) => candidate !== beside);
+  const other = leafIds(workbench.splits).findLast((candidate) => candidate !== beside);
   if (other !== undefined) {
-    return activateTab(appendTab(base, other, tab), id);
+    return activateTab(appendTab(workbench, other, tab), id);
   }
-  const split = insertPane(base, beside, "right", { tabs: [], activeTab: null });
+  const split = insertPane(workbench, beside, "right", { tabs: [], activeTab: null });
   return activateTab(appendTab(split, split.focusedPaneId, tab), id);
 }
 
@@ -251,10 +250,7 @@ export function placeTab(workbench: Workbench, tab: Tab, placement: Placement): 
     return openTab(workbench, tab);
   }
   const source = paneOf(workbench, id);
-  const detached = {
-    ...detachTab(workbench, id),
-    closedTabs: workbench.closedTabs.filter((closed) => tabId(closed) !== id),
-  };
+  const detached = detachTab(workbench, id);
   const placed =
     zone === "center"
       ? activateTab(appendTab(detached, paneId, tab), id)
@@ -272,16 +268,9 @@ export function closePane(workbench: Workbench, paneId: string): Workbench {
       );
 }
 
-export function closeTab(workbench: Workbench, id: string, restorable: boolean): Workbench {
+export function closeTab(workbench: Workbench, id: string): Workbench {
   const paneId = paneOf(workbench, id);
-  const tab = openTabs(workbench).find((candidate) => tabId(candidate) === id);
-  if (paneId === undefined || !tab) {
-    return workbench;
-  }
-  const remaining = collapsed(detachTab(workbench, id), paneId);
-  return restorable
-    ? { ...remaining, closedTabs: [tab, ...remaining.closedTabs].slice(0, closedTabLimit) }
-    : remaining;
+  return paneId === undefined ? workbench : collapsed(detachTab(workbench, id), paneId);
 }
 
 export function resizeSplit(workbench: Workbench, splitId: string, ratio: number): Workbench {
@@ -308,23 +297,13 @@ function survives(tab: Tab, { mainId, terminalIds, sessionIds }: Inventory): boo
   }
 }
 
-export function isRestorable(tab: Tab, { mainId, sideIds, sessionIds }: Inventory): boolean {
-  switch (tab.kind) {
-    case "chat":
-      return tab.sessionId !== null && sideIds.has(tab.sessionId);
-    case "canvas":
-    case "markdown":
-      return tab.sessionId === mainId || sessionIds.has(tab.sessionId);
-    default:
-      return false;
-  }
-}
-
 export function reconcile(stored: Workbench | undefined, inventory: Inventory): Workbench {
-  let workbench = stored ?? initialWorkbench(inventory.mainId);
+  const { panes, splits, focusedPaneId, maximizedPaneId } =
+    stored ?? initialWorkbench(inventory.mainId);
+  let workbench: Workbench = { panes, splits, focusedPaneId, maximizedPaneId };
   for (const tab of openTabs(workbench)) {
     if (!survives(tab, inventory)) {
-      workbench = closeTab(workbench, tabId(tab), false);
+      workbench = closeTab(workbench, tabId(tab));
     }
   }
   const [firstPane = workbench.focusedPaneId] = leafIds(workbench.splits);
@@ -333,8 +312,5 @@ export function reconcile(stored: Workbench | undefined, inventory: Inventory): 
       workbench = appendTab(workbench, firstPane, { kind: "terminal", terminalId });
     }
   }
-  return {
-    ...workbench,
-    closedTabs: workbench.closedTabs.filter((tab) => isRestorable(tab, inventory)),
-  };
+  return workbench;
 }

@@ -56,7 +56,7 @@ func (d *Dispatcher) snapshotArtifact(ctx context.Context, requestID string, p a
 	if err != nil {
 		return store.Artifact{}, err
 	}
-	artifact := store.Artifact{Kind: p.Kind, Title: strings.TrimSpace(p.Title), Path: hostrunner.ResolvePath(session.Cwd, p.Path)}
+	artifact := store.Artifact{SessionID: session.ID, Kind: p.Kind, Title: strings.TrimSpace(p.Title), Path: hostrunner.ResolvePath(session.Cwd, p.Path)}
 	if artifact.Title == "" {
 		return store.Artifact{}, fmt.Errorf("%w: title is required", ErrInvalidCommand)
 	}

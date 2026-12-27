@@ -250,6 +250,7 @@ test("fills an empty pane and closes it with a clean exit", async ({
     "New side chat",
     "Side chats",
     "Subagents",
+    "Artifacts",
   ]);
   await capture(page, "pane-launcher.png");
   await launcher.getByRole("button", { name: "New terminal" }).click();
@@ -306,17 +307,9 @@ test("discards an untouched side chat and briefs a used one", async ({
   await expect(page.locator(".band-tab")).toHaveText(["Chat", "Side chats"]);
   await page.getByRole("button", { name: "Close Side chats" }).click();
   await expect(page.locator(".band-tab")).toHaveText(["Chat"]);
-  const closed = async (count: number) => {
-    await page.getByRole("button", { name: "New tab" }).click();
-    await expect(page.getByRole("menuitem", { name: "New terminal" })).toBeVisible();
-    await expect(page.getByText("Closed tabs")).toHaveCount(count);
-    await page.keyboard.press("Escape");
-    await expect(page.getByRole("menu")).toHaveCount(0);
-  };
-  await closed(0);
   await page.reload();
   await expect(page.getByRole("heading", { name: "Chat" })).toBeVisible();
-  await closed(0);
+  await expect(page.locator(".band-tab")).toHaveText(["Chat"]);
 
   await add("New side chat");
   await expect(page.locator(".handoff-armed")).toBeVisible();
@@ -331,7 +324,9 @@ test("discards an untouched side chat and briefs a used one", async ({
   await page.locator(".rail-list .row-open").click();
   await header.getByRole("button", { name: "Open in a tab" }).click();
   await page.getByRole("button", { name: "Close what animal?" }).click();
-  await closed(1);
+  await page.getByRole("button", { name: "New tab" }).click();
+  await expect(page.getByRole("menuitem", { name: "Side chats" })).toHaveText("Side chats1");
+  await expect(page.getByRole("menuitem", { name: "what animal?" })).toHaveCount(0);
 });
 
 test("opens a linked subagent inside the slot of its main session", async ({

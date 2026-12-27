@@ -785,7 +785,7 @@ func TestArtifacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	read := d.query("artifact.read", object{"sessionId": id, "artifactId": markdown.ID})
-	if want := fmt.Sprintf(`{"artifactId":%q,"kind":"markdown","title":"notes.md","path":%q,"revision":1,"content":"# Notes"}`, markdown.ID, notes); string(read.Data) != want {
+	if want := fmt.Sprintf(`{"artifactId":%q,"sessionId":%q,"kind":"markdown","title":"notes.md","path":%q,"revision":1,"content":"# Notes"}`, markdown.ID, id, notes); string(read.Data) != want {
 		t.Errorf("read = %s %s, want %s", read.Data, read.Error, want)
 	}
 	if status, _ := d.ask("artifact.read", object{"sessionId": "other", "artifactId": markdown.ID}); status != http.StatusNotFound {

@@ -183,6 +183,9 @@ export function applyBootstrap(state: State, frame: BootstrapFrame, unsaved: Uns
     hosts: frame.hosts,
     terminals: Object.fromEntries(frame.terminals.map((terminal) => [terminal.id, terminal])),
     queues: frame.queues,
+    artifacts: Object.fromEntries(
+      frame.artifacts.map((artifact) => [artifact.artifactId, artifact]),
+    ),
     scratchDir: frame.scratchDir,
     defaultScratchDir: frame.defaultScratchDir,
   };
@@ -368,8 +371,12 @@ export function applyEvent(state: State, event: DaemonEvent, unsaved: Unsaved): 
     next = applyUpdate(next, event);
   }
   if (event.kind === "artifact/registered") {
-    const artifact = event.payload;
-    next = { ...next, artifacts: { ...next.artifacts, [artifact.artifactId]: artifact } };
+    const artifact = { ...event.payload, sessionId: event.sessionId };
+    const { artifactId } = artifact;
+    next = {
+      ...next,
+      artifacts: { ...without(next.artifacts, artifactId), [artifactId]: artifact },
+    };
   }
   if (event.seq > state.bootstrapSeq) {
     next = applyMetadata(next, event, unsaved);

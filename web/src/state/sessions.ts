@@ -77,6 +77,10 @@ export function descendantsOf(sessions: SessionMap, ancestorId: string | null): 
   return descendants;
 }
 
+export function familyOf(sessions: SessionMap, mainId: string | null): ReadonlySet<string | null> {
+  return new Set([mainId, ...descendantsOf(sessions, mainId).map(({ id }) => id)]);
+}
+
 export function lineageOf(sessions: SessionMap, sessionId: string): string[] {
   const lineage = [sessionId];
   let parentId = sessions[sessionId]?.parentId;

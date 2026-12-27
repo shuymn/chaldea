@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -237,6 +238,52 @@ func TestHandoffPreviewSummarizesHandoffEvents(t *testing.T) {
 	}
 	if recent := preview("session-1", 430); recent.Turns != 1 || !recent.Truncated || strings.Contains(recent.Summary, "first question") {
 		t.Errorf("recent = %+v", recent)
+	}
+}
+
+func TestSnapshotsHoldTheLatestArtifactsOfEverySession(t *testing.T) {
+	s := open(t, nil)
+	register := func(sessionID, id string, revision int) NewEvent {
+		return NewEvent{SessionID: sessionID, Kind: ArtifactRegistered, Payload: map[string]any{"artifactId": id, "kind": "widget", "title": id, "revision": revision}}
+	}
+	record(t, s, register("one", "a", 1), register("two", "a", 1), register("one", "b", 1), NewEvent{SessionID: "one", Kind: TurnStarted}, register("one", "a", 2))
+	describe := func(artifacts []Artifact) string {
+		var found []string
+		for _, artifact := range artifacts {
+			found = append(found, fmt.Sprintf("%s/%s@%d", artifact.SessionID, artifact.ID, artifact.Revision))
+		}
+		return strings.Join(found, " ")
+	}
+	snapshot, err := s.Snapshot(t.Context())
+	if err != nil || describe(snapshot.Artifacts) != "two/a@1 one/b@1 one/a@2" {
+		t.Errorf("snapshot = %s, %v", describe(snapshot.Artifacts), err)
+	}
+	own, err := s.Artifacts(t.Context(), "one")
+	if err != nil || describe(own) != "one/a@2 one/b@1" {
+		t.Errorf("own = %s, %v", describe(own), err)
+	}
+	if artifact, err := s.Artifact(t.Context(), "two", "a"); err != nil || artifact.Revision != 1 || artifact.SessionID != "two" {
+		t.Errorf("artifact = %+v, %v", artifact, err)
+	}
+	if _, err := s.Artifact(t.Context(), "two", "b"); !errors.Is(err, ErrArtifactNotFound) {
+		t.Errorf("missing = %v", err)
+	}
+	rows, err := s.reader.QueryContext(t.Context(), `EXPLAIN QUERY PLAN `+latestArtifacts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if !strings.Contains(strings.Join(plan, "\n"), "events_of_artifacts") {
+		t.Errorf("plan = %q", plan)
 	}
 }
 

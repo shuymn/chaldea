@@ -14,6 +14,7 @@ type Snapshot struct {
 	Queues      map[string][]QueueItem     `json:"queues"`
 	Drafts      map[string]json.RawMessage `json:"drafts"`
 	Preferences map[string]json.RawMessage `json:"preferences"`
+	Artifacts   []Artifact                 `json:"artifacts"`
 }
 
 func (t *Tx) SaveDraft(key string, payload json.RawMessage) error {
@@ -70,6 +71,9 @@ func (s *Store) Snapshot(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	if snapshot.Preferences, err = keyedJSON(ctx, tx, `SELECT key, value_json FROM preferences`); err != nil {
+		return Snapshot{}, err
+	}
+	if snapshot.Artifacts, err = listArtifacts(ctx, tx, latestArtifacts+` ORDER BY seq`); err != nil {
 		return Snapshot{}, err
 	}
 	return snapshot, nil

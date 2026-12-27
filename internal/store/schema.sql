@@ -50,6 +50,8 @@ CREATE INDEX IF NOT EXISTS events_by_session ON events (session_id, turn_id, kin
 
 CREATE INDEX IF NOT EXISTS events_by_session_seq ON events (session_id, seq);
 
+CREATE INDEX IF NOT EXISTS events_of_artifacts ON events (session_id) WHERE kind = 'artifact/registered';
+
 CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
   search_text, content='events', content_rowid='seq', tokenize='trigram'
 );

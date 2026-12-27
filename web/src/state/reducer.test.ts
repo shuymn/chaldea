@@ -74,6 +74,7 @@ function bootstrap(changes: Partial<BootstrapFrame> = {}): BootstrapFrame {
     targetCatalog: [],
     hosts: [host("", "Local")],
     terminals: [],
+    artifacts: [],
     queues: {},
     scratchDir: "/data/scratch",
     defaultScratchDir: "/data/scratch",

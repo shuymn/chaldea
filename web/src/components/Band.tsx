@@ -1,6 +1,7 @@
 import { Menu } from "@base-ui/react/menu";
 import {
   Ellipsis,
+  Layers,
   Maximize2,
   MessagesSquare,
   Minimize2,
@@ -36,6 +37,7 @@ import {
 import { sessionDrag, tabDrag } from "./drag-items";
 import { HarnessGlyph } from "./HarnessGlyph";
 import { ScrollPane } from "./ScrollPane";
+import { useArtifacts } from "./ArtifactsPane";
 import { activeSubagents, unsettled, useSideChats, useSubagents } from "./children";
 
 export function BandStatus() {
@@ -213,25 +215,6 @@ function AddItem({ label, icon, note, disabled = false, ...props }: AddItemProps
   );
 }
 
-type ClosedTabProps = Pick<AddItemProps, "dismiss" | "onClick"> & {
-  tab: Tab;
-  controller: WorkbenchController;
-};
-
-function ClosedTab({ tab, controller, ...props }: ClosedTabProps) {
-  const { title, Icon } = paneRenderer(tab.kind);
-  const name = useDaemonState((state) => title(tab, state, controller.mainId));
-  const icon = Icon && <Icon tab={tab} />;
-  return (
-    <AddItem
-      label={name}
-      icon={icon}
-      describe={() => tabDrag(controller, tab, name, icon)}
-      {...props}
-    />
-  );
-}
-
 export type PaneMenuProps = {
   paneId: string;
   workbench: Workbench;
@@ -252,6 +235,7 @@ function useOpenings(controller: WorkbenchController): Opening[] {
   const { mainId } = controller;
   const sideChats = unsettled(useSideChats(mainId)).length;
   const subagents = activeSubagents(useSubagents(mainId)).length;
+  const artifacts = useArtifacts(mainId).length;
   const creation = (
     label: string,
     icon: ReactNode,
@@ -285,10 +269,11 @@ function useOpenings(controller: WorkbenchController): Opening[] {
       kind: "subagents",
       openSessionId: null,
     }),
+    view("Artifacts", <Layers size={14} aria-hidden />, artifacts, { kind: "artifacts" }),
   ];
 }
 
-export function AddTabMenu({ paneId, workbench, controller }: PaneMenuProps) {
+export function AddTabMenu({ paneId, controller }: Omit<PaneMenuProps, "workbench">) {
   const focus = useFocusReturn();
   const openings = useOpenings(controller);
   const disabled = controller.mainId === null;
@@ -312,21 +297,6 @@ export function AddTabMenu({ paneId, workbench, controller }: PaneMenuProps) {
               onClick={opening.tab ? open(opening.tab) : create(opening.create)}
             />
           ))}
-          {workbench.closedTabs.length > 0 && (
-            <Menu.Group>
-              <Menu.Separator className="menu-separator" />
-              <Menu.GroupLabel className="menu-heading">Closed tabs</Menu.GroupLabel>
-              {workbench.closedTabs.map((tab) => (
-                <ClosedTab
-                  key={tabId(tab)}
-                  tab={tab}
-                  controller={controller}
-                  dismiss={dismiss}
-                  onClick={open(tab)}
-                />
-              ))}
-            </Menu.Group>
-          )}
         </>
       )}
     </BandMenu>

@@ -408,9 +408,8 @@ test("keeps live surfaces through every layout change", async ({
 
   await page.getByRole("button", { name: "Close Latency Widget" }).click();
   await expect(page.locator("iframe")).toHaveCount(0);
-  await page.getByRole("button", { name: "New tab" }).click();
-  await expect(page.getByRole("menu")).toContainText("Closed tabs");
-  await page.getByRole("menuitem", { name: "Latency Widget" }).click();
+  await choose(page, "Chat", "New tab", "Artifacts");
+  await page.getByRole("button", { name: "Latency Widget" }).click();
   await expect(frame.locator("#count")).toHaveText("7");
   expect(problems).toEqual([]);
 });

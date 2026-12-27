@@ -99,6 +99,7 @@ export type QuestionOutcome = {
 };
 export type Artifact = {
   artifactId: string;
+  sessionId: string;
   kind: "widget" | "markdown";
   title: string;
   path: string;
@@ -294,6 +295,7 @@ export type BootstrapFrame = {
   hosts: Host[];
   terminals: Terminal[];
   queues: Record<string, QueueItem[]>;
+  artifacts: Artifact[];
   scratchDir: string;
   defaultScratchDir: string;
   initialTranscript?: TranscriptPage;

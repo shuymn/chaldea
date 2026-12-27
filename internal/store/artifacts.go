@@ -2,9 +2,9 @@ package store
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 )
 
 var ErrArtifactNotFound = errors.New("artifact not found")
@@ -17,49 +17,54 @@ const (
 )
 
 type Artifact struct {
-	ID    string       `json:"artifactId"`
-	Kind  ArtifactKind `json:"kind"`
-	Title string       `json:"title"`
-	Path  string       `json:"path"`
+	ID        string       `json:"artifactId"`
+	SessionID string       `json:"sessionId"`
+	Kind      ArtifactKind `json:"kind"`
+	Title     string       `json:"title"`
+	Path      string       `json:"path"`
 
 	Revision int `json:"revision"`
 }
 
+const latestArtifacts = `
+	SELECT session_id, payload_json FROM events WHERE seq IN (
+		SELECT max(seq) FROM events WHERE kind = '` + string(ArtifactRegistered) + `'
+		GROUP BY session_id, payload_json ->> '$.artifactId'
+	)`
+
 func (s *Store) Artifact(ctx context.Context, sessionID, id string) (Artifact, error) {
-	var artifact Artifact
-	var payload string
-	err := s.reader.QueryRowContext(ctx, `
-		SELECT payload_json FROM events WHERE session_id = ? AND kind = ? AND payload_json ->> '$.artifactId' = ?
-		ORDER BY seq DESC LIMIT 1`,
-		sessionID, ArtifactRegistered, id).Scan(&payload)
-	if errors.Is(err, sql.ErrNoRows) {
-		return Artifact{}, ErrArtifactNotFound
-	}
+	artifacts, err := s.Artifacts(ctx, sessionID)
 	if err != nil {
 		return Artifact{}, err
 	}
-	return artifact, json.Unmarshal([]byte(payload), &artifact)
+	index := slices.IndexFunc(artifacts, func(artifact Artifact) bool { return artifact.ID == id })
+	if index < 0 {
+		return Artifact{}, ErrArtifactNotFound
+	}
+	return artifacts[index], nil
 }
 
 func (s *Store) Artifacts(ctx context.Context, sessionID string) ([]Artifact, error) {
-	rows, err := s.reader.QueryContext(ctx, `
-		SELECT payload_json FROM events WHERE seq IN (
-			SELECT max(seq) FROM events WHERE session_id = ? AND kind = ? GROUP BY payload_json ->> '$.artifactId'
-		) ORDER BY seq DESC`, sessionID, ArtifactRegistered)
+	return listArtifacts(ctx, s.reader, latestArtifacts+` AND session_id = ? ORDER BY seq DESC`, sessionID)
+}
+
+func listArtifacts(ctx context.Context, db querier, query string, arguments ...any) ([]Artifact, error) {
+	rows, err := db.QueryContext(ctx, query, arguments...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var artifacts []Artifact
+	artifacts := []Artifact{}
 	for rows.Next() {
-		var payload string
-		if err := rows.Scan(&payload); err != nil {
+		var sessionID, payload string
+		if err := rows.Scan(&sessionID, &payload); err != nil {
 			return nil, err
 		}
 		var artifact Artifact
 		if err := json.Unmarshal([]byte(payload), &artifact); err != nil {
 			return nil, err
 		}
+		artifact.SessionID = sessionID
 		artifacts = append(artifacts, artifact)
 	}
 	return artifacts, rows.Err()

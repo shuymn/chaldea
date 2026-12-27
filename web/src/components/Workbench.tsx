@@ -79,7 +79,7 @@ function PaneView(props: PaneViewProps) {
           ))}
         </div>
         <div className="band-actions">
-          <AddTabMenu paneId={paneId} workbench={workbench} controller={controller} />
+          <AddTabMenu paneId={paneId} controller={controller} />
         </div>
         <div className="band-rest">{edges.top && edges.right && <BandStatus />}</div>
         <div className="band-actions">

@@ -156,8 +156,8 @@ test("watches and stops a subagent that its parent runs", async ({
     "New side chat",
     "Side chats",
     "Subagents",
+    "Artifacts",
   ]);
-  await expect(page.getByText("Closed tabs")).toHaveCount(0);
   expect(problems).toEqual([]);
 });
 
@@ -328,7 +328,7 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
   expect(downloads).toBe(1);
 });
 
-test("collects side chats in one tab, settles them and reopens closed ones", async ({
+test("collects side chats in one tab, settles them and reopens them", async ({
   isolatedDaemon: daemon,
   page,
 }) => {
@@ -405,24 +405,11 @@ test("collects side chats in one tab, settles them and reopens closed ones", asy
   await expect(row("pick a flag")).toHaveCount(1);
 
   await page.getByRole("button", { name: "Close compare caches" }).click();
-  await page.getByRole("button", { name: "New tab" }).first().click();
-  const closed = page.getByRole("group", { name: "Closed tabs" }).getByRole("menuitem");
-  await expect(closed).toHaveText(["compare caches"]);
-  await expect(page.getByRole("menuitem", { name: "Side chats" })).toHaveText("Side chats2");
-  await capture(page, "closed-tabs.png");
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("menu")).toHaveCount(0);
-
   await row("compare caches").hover();
   await row("compare caches").getByRole("button", { name: "Settle" }).click();
   await expect(tab).toHaveText("Side chats · 1");
   const shelf = page.getByRole("button", { name: "Settled" });
   await expect(shelf).toHaveText("Settled1");
-  await page.getByRole("button", { name: "New tab" }).first().click();
-  await expect(page.getByRole("menuitem", { name: "New terminal" })).toBeVisible();
-  await expect(closed).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("menu")).toHaveCount(0);
   await shelf.click();
   await row("compare caches").hover();
   await row("compare caches").getByRole("button", { name: "Unsettle" }).click();
@@ -438,6 +425,64 @@ test("collects side chats in one tab, settles them and reopens closed ones", asy
   await expect(page.locator(".band-tab[data-active]")).toHaveText("compare caches");
   await expect(header).toHaveCount(0);
   expect(problems).toEqual([]);
+});
+
+test("lists the artifacts of a session and its side chats", async ({
+  isolatedDaemon: daemon,
+  page,
+}) => {
+  const main = await openSession(page, daemon, "main work");
+  const side = crypto.randomUUID();
+  await command(page, daemon, "session.create", { sessionId: side, kind: "side", parentId: main });
+  const register = (sessionId: string, kind: string, title: string, path?: string) =>
+    command(page, daemon, "artifact.register", {
+      sessionId,
+      kind,
+      title,
+      content: `<p>${title}</p>`,
+      ...(path !== undefined && { path }),
+    });
+  const add = async (item: string) => {
+    await page.getByRole("button", { name: "New tab" }).first().click();
+    const entry = page.getByRole("menuitem", { name: item });
+    const text = await entry.textContent();
+    await entry.click();
+    return text;
+  };
+  expect(await add("Artifacts")).toBe("Artifacts");
+  const tab = page.locator('.band-tab[data-tab="artifacts"]');
+  await expect(tab).toHaveText("Artifacts");
+  await expect(page.getByText("No artifacts")).toBeVisible();
+  await register(main, "widget", "Latency");
+  await register(side, "markdown", "Notes", "docs/notes.md");
+  const rows = page.locator(".rail-list .session-row");
+  await expect(rows).toHaveText(["NotesMarkdown · notes.md", "LatencyWidget · Revision 1"]);
+  await register(main, "widget", "Latency");
+  const listed = async () => {
+    await expect(rows).toHaveText(["LatencyWidget · Revision 2", "NotesMarkdown · notes.md"]);
+    await expect(tab).toHaveText("Artifacts · 2");
+  };
+  await listed();
+  expect((await box(rows.first())).height).toBe(48);
+  await capture(page, "artifacts.png");
+  await page.reload();
+  await listed();
+
+  const pane = await box(page.locator(".pane"));
+  const row = await box(rows.first());
+  await page.mouse.move(row.x + 40, row.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(pane.x + pane.width * 0.95, pane.y + pane.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator(".pane")).toHaveCount(2);
+  await expect(page.locator(".pane").last().locator(".band-tab")).toHaveText(["Latency"]);
+  await page.locator(".rail-list").getByRole("button", { name: "Latency", exact: true }).click();
+  await expect(page.locator('.band-tab[data-tab^="canvas:"]')).toHaveCount(1);
+  await rows.last().hover();
+  await rows.last().getByRole("button", { name: "Open in a tab" }).click();
+  await expect(page.getByRole("article", { name: "Notes" })).toBeVisible();
+  await page.getByRole("button", { name: "Close Notes" }).click();
+  expect(await add("Artifacts")).toBe("Artifacts2");
 });
 
 test("drags a side chat out of its list and a view out of the menus", async ({

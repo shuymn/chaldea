@@ -7,7 +7,6 @@ import type { State } from "../state/reducer";
 import { descendantsOf, isUntouched } from "../state/sessions";
 import {
   closeTab,
-  isRestorable,
   openTab,
   openTabs,
   placeTab,
@@ -43,11 +42,6 @@ function inventory({ sessions, terminals }: Sources, mainId: string | null): Inv
       .filter(({ id, sessionId }) => family.has(sessionId) && !closingTerminals.has(id))
       .toSorted((a, b) => (a.createdAt < b.createdAt ? -1 : 1))
       .map(({ id }) => id),
-    sideIds: new Set(
-      descendants
-        .filter(({ kind, lifecycle }) => kind === "side" && lifecycle === "active")
-        .map(({ id }) => id),
-    ),
     sessionIds: new Set(descendants.map(({ id }) => id)),
   };
 }
@@ -92,18 +86,17 @@ export class WorkbenchController {
     const shown = shownSession(tab);
     const shownOnce = tabs.filter((other) => shownSession(other) === shown).length === 1;
     if (shown !== null && shownOnce && (await this.#isUntouched(shown))) {
-      this.edit((workbench) => closeTab(workbench, id, false));
+      this.edit((workbench) => closeTab(workbench, id));
       if (!(await this.#discard(shown))) {
         this.open(tab);
       }
       return;
     }
     const { close } = paneRenderer(tab.kind);
-    const restorable = isRestorable(tab, inventory(this.daemon.getState(), this.mainId));
     if (tab.kind === "terminal") {
       closingTerminals.add(tab.terminalId);
     }
-    this.edit((workbench) => closeTab(workbench, id, restorable));
+    this.edit((workbench) => closeTab(workbench, id));
     if (close && !(await close(this.daemon, tab)) && tab.kind === "terminal") {
       closingTerminals.delete(tab.terminalId);
       this.open(tab);

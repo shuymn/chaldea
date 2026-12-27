@@ -1,7 +1,8 @@
-import { ChartColumn, FileText, MessagesSquare, Terminal, Workflow } from "lucide-react";
+import { ChartColumn, FileText, Layers, MessagesSquare, Terminal, Workflow } from "lucide-react";
 
 import { useDaemonState } from "./client/context";
 import { CanvasSurface, MarkdownPane } from "./components/ArtifactPane";
+import { ArtifactsPane } from "./components/ArtifactsPane";
 import { ChatPane } from "./components/ChatPane";
 import { FileIcon } from "./components/FileIcon";
 import { FilePane } from "./components/FilePane";
@@ -11,6 +12,7 @@ import { SideChatsPane } from "./components/SideChatsPane";
 import { SubagentsPane } from "./components/SubagentsPane";
 import { registerPane } from "./host/panes";
 import type { Session } from "./state/protocol";
+import { artifactsOf } from "./state/artifacts";
 import { fileName } from "./state/files";
 import type { State } from "./state/reducer";
 import { sessionTitle } from "./state/sessions";
@@ -28,7 +30,7 @@ function chatTitle({ sessionId }: TabOf<"chat">, state: State): string {
 const artifactTitle = ({ artifactId, title }: TabOf<"canvas" | "markdown">, state: State) =>
   state.artifacts[artifactId]?.title ?? title;
 
-const counted = (title: string, { length }: readonly Session[]) =>
+const counted = (title: string, { length }: readonly unknown[]) =>
   length === 0 ? title : `${title} · ${length}`;
 
 const statuses = (sessions: readonly Session[]) =>
@@ -69,6 +71,15 @@ export function registerPanes(): void {
     Icon: () => <MessagesSquare size={14} aria-hidden />,
     activity: (_tab, { sessions }, mainId) => statuses(sideChatsOf(sessions, mainId)),
     Pane: SideChatsPane,
+  });
+  registerPane("artifacts", {
+    title: (_tab, state, mainId) => counted("Artifacts", artifactsOf(state, mainId)),
+    Icon: () => <Layers size={14} aria-hidden />,
+    activity: (_tab, state, mainId) =>
+      artifactsOf(state, mainId)
+        .map(({ artifactId, revision }) => `${artifactId}:${revision}`)
+        .join(),
+    Pane: ArtifactsPane,
   });
   registerPane("file", {
     title: ({ path }) => fileName(path),

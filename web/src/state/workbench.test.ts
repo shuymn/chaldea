@@ -5,7 +5,6 @@ import {
   closePane,
   closeTab,
   initialWorkbench,
-  isRestorable,
   isVisible,
   openTab,
   openTabs,
@@ -32,7 +31,6 @@ const canvas: Tab = { kind: "canvas", sessionId: main, artifactId: "a", title: "
 const inventory = (changes: Partial<Inventory> = {}): Inventory => ({
   mainId: main,
   terminalIds: [],
-  sideIds: new Set(),
   sessionIds: new Set(),
   ...changes,
 });
@@ -58,18 +56,16 @@ describe("tabs", () => {
     expect(layout(again)).toEqual([[primary], ["canvas:a", "subagents"]]);
   });
 
-  test("activates the neighbour of a closed tab and remembers only restorable ones", () => {
+  test("activates the neighbour of a closed tab", () => {
     const workbench = activateTab(open(terminal("1"), canvas), "terminal:1");
-    const closed = closeTab(closeTab(workbench, "terminal:1", false), "canvas:a", true);
+    const closed = closeTab(closeTab(workbench, "terminal:1"), "canvas:a");
     expect(layout(closed)).toEqual([[primary]]);
     expect(isVisible(closed, primary)).toBe(true);
-    expect(closed.closedTabs).toEqual([canvas]);
-    expect(openTab(closed, canvas).closedTabs).toEqual([]);
   });
 
   test("collapses a pane when its last tab closes", () => {
     const workbench = openTab(initialWorkbench(main), canvas, { beside: "1" });
-    const closed = closeTab(workbench, "canvas:a", true);
+    const closed = closeTab(workbench, "canvas:a");
     expect(closed.splits).toBe("1");
     expect(closed.focusedPaneId).toBe("1");
     expect(Object.keys(closed.panes)).toEqual(["1"]);
@@ -173,10 +169,9 @@ describe("placing tabs", () => {
   });
 
   test("opens a new or closed tab where it is dropped", () => {
-    const closed = closeTab(beside, "canvas:a", true);
+    const closed = closeTab(beside, "canvas:a");
     const reopened = placeTab(closed, canvas, { id: "1", zone: "left" });
     expect(layout(reopened)).toEqual([["canvas:a"], [primary, "terminal:1"]]);
-    expect(reopened.closedTabs).toEqual([]);
   });
 
   test("ignores drops that change nothing and panes that are gone", () => {
@@ -204,7 +199,6 @@ test("a file has one tab that follows the linked line", () => {
   expect(openTabs(again)[1]).toEqual(file(9));
   expect(isVisible(again, "file:side:/srv/a.ts")).toBe(true);
   const known = inventory({ sessionIds: new Set(["side"]) });
-  expect(isRestorable(file(), known)).toBe(false);
   expect(layout(reconcile(again, known))).toHaveLength(2);
   expect(layout(reconcile(again, inventory()))).toEqual([[primary]]);
 });
@@ -219,17 +213,18 @@ describe("reconciliation", () => {
     const stored = openTab(open(chat("child"), terminal("1")), terminal("2"), { beside: "1" });
     const reconciled = reconcile(stored, inventory({ terminalIds: ["1"] }));
     expect(layout(reconciled)).toEqual([[primary, "terminal:1"]]);
-    expect(reconciled.closedTabs).toEqual([]);
   });
 
   test("drops tabs of a kind that no longer exists", () => {
     const settings = { kind: "settings" } as unknown as Tab;
     const stored = openTab(open(settings, canvas), settings, { beside: "1" });
-    const closed = { ...activateTab(stored, "settings"), closedTabs: [settings, canvas] };
-    const reconciled = reconcile(closed, inventory());
+    const reconciled = reconcile(
+      { ...activateTab(stored, "settings"), closedTabs: [canvas] } as Workbench,
+      inventory(),
+    );
+    expect(reconciled).not.toHaveProperty("closedTabs");
     expect(layout(reconciled)).toEqual([[primary, "canvas:a"]]);
     expect(isVisible(reconciled, "canvas:a")).toBe(true);
-    expect(reconciled.closedTabs).toEqual([canvas]);
     const alone = splitPane(open(settings), "1", "right", primary);
     expect(layout(alone)).toHaveLength(2);
     expect(layout(reconcile(alone, inventory()))).toEqual([[primary]]);
@@ -239,27 +234,5 @@ describe("reconciliation", () => {
     const reconciled = reconcile(undefined, inventory({ terminalIds: ["1", "2"] }));
     expect(layout(reconciled)).toEqual([[primary, "terminal:1", "terminal:2"]]);
     expect(isVisible(reconciled, primary)).toBe(true);
-  });
-
-  test("remembers closed side chats and artifacts only while they can be reopened", () => {
-    const beside: Tab = { ...canvas, sessionId: "side", artifactId: "b" };
-    const gone: Tab = { ...canvas, sessionId: "gone", artifactId: "c" };
-    const tabs = [chat("side"), chat("settled"), chat("agent"), canvas, beside, gone];
-    const closed = { ...initialWorkbench(main), closedTabs: tabs };
-    const known = inventory({
-      sideIds: new Set(["side"]),
-      sessionIds: new Set(["side", "settled", "agent"]),
-    });
-    expect(reconcile(undefined, known).closedTabs).toEqual([]);
-    expect(reconcile(closed, known).closedTabs).toEqual([chat("side"), canvas, beside]);
-    expect(tabs.map((tab) => isRestorable(tab, known))).toEqual([
-      true,
-      false,
-      false,
-      true,
-      true,
-      false,
-    ]);
-    expect(isRestorable({ kind: "side-chats", openSessionId: null }, known)).toBe(false);
   });
 });
