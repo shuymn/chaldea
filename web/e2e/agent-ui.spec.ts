@@ -269,6 +269,8 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
   await expect(shown.locator(".file-foot")).toContainText(/^2\.0 KB · .*\/dist\/app one\.zip$/);
   expect((await box(shown.locator(".file-foot"))).height).toBe(36);
   expect(downloads).toBe(0);
+  expect(await box(shown.locator(".file-summary-icon"))).toMatchObject({ width: 24, height: 24 });
+  await expect(shown.locator(".file-download")).toHaveCSS("border-color", "rgb(70, 70, 70)");
   await capture(page, "file-binary.png");
   const pending = page.waitForEvent("download");
   await shown.getByRole("link", { name: "Download app one.zip" }).click();
@@ -321,6 +323,7 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
 
   await link("Gone").click();
   await expect(shown.getByRole("alert")).toContainText("file not found");
+  await expect(page.locator(".band-status")).toHaveText("");
   await expect(shown.locator(".file-foot")).toContainText("/missing.txt");
   expect(downloads).toBe(1);
 });

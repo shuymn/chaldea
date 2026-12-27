@@ -123,6 +123,11 @@
   font-size: var(--type-tertiary);
 }
 
+.file-summary-icon {
+  block-size: 24px;
+  inline-size: 24px;
+}
+
 .file-summary-name {
   color: var(--text-primary);
   font: var(--type-primary) / 1.43 var(--font-mono);
@@ -132,6 +137,7 @@
 .file-download {
   display: flex;
   align-items: center;
+  gap: var(--space-6);
   font-size: var(--type-primary);
   text-decoration: none;
 }

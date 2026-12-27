@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/store"
 )
 
@@ -55,15 +56,12 @@ func (d *Dispatcher) snapshotArtifact(ctx context.Context, requestID string, p a
 	if err != nil {
 		return store.Artifact{}, err
 	}
-	artifact := store.Artifact{Kind: p.Kind, Title: strings.TrimSpace(p.Title), Path: p.Path}
+	artifact := store.Artifact{Kind: p.Kind, Title: strings.TrimSpace(p.Title), Path: hostrunner.ResolvePath(session.Cwd, p.Path)}
 	if artifact.Title == "" {
 		return store.Artifact{}, fmt.Errorf("%w: title is required", ErrInvalidCommand)
 	}
 	if _, err := d.snapshotPath(artifact); err != nil {
 		return store.Artifact{}, err
-	}
-	if p.Path != "" && !filepath.IsAbs(p.Path) {
-		artifact.Path = filepath.Join(session.Cwd, p.Path)
 	}
 	content, err := d.artifactContent(ctx, session, artifact.Path, p.Content)
 	if err != nil {

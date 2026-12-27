@@ -85,14 +85,17 @@ export function linkedFile(href: string): FileReference | null {
 
 export function resolvePath(directory: string, path: string): string {
   const segments: string[] = [];
-  for (const segment of (path.startsWith("/") ? path : `${directory}/${path}`).split("/")) {
+  const home = path === "~" || path.startsWith("~/");
+  const rooted = home ? path.slice(1) : path.startsWith("/") ? path : `${directory}/${path}`;
+  for (const segment of rooted.split("/")) {
     if (segment === "..") {
       segments.pop();
     } else if (segment !== "" && segment !== ".") {
       segments.push(segment);
     }
   }
-  return `/${segments.join("/")}`;
+  const resolved = `/${segments.join("/")}`;
+  return home ? `~${resolved === "/" ? "" : resolved}` : resolved;
 }
 
 export function fileUrl(sessionId: string, path: string, download = false): string {

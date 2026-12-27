@@ -16,6 +16,7 @@ import (
 
 func TestFilesOpenTheSameWayOnEveryHost(t *testing.T) {
 	ssh := sshtest.Install(t)
+	t.Setenv("HOME", ssh.Home)
 	r := New(Options{DataDir: t.TempDir(), SSHBinary: ssh.Binary, Hosts: func(_ context.Context, id string) (store.Host, error) {
 		if id == "" {
 			return store.LocalHost, nil
@@ -23,6 +24,9 @@ func TestFilesOpenTheSameWayOnEveryHost(t *testing.T) {
 		return store.Host{ID: id, Name: id, Address: id}, nil
 	}})
 	directory := filepath.Join(ssh.Home, "it's a \"dir\"")
+	if err := os.Mkdir(filepath.Join(ssh.Home, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Mkdir(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -48,6 +52,18 @@ func TestFilesOpenTheSameWayOnEveryHost(t *testing.T) {
 				t.Errorf("%s on %q = %d bytes of %d, %v", name, id, len(got), file.Size, err)
 			}
 		}
+		for path, want := range map[string]string{
+			"~/" + filepath.Base(directory) + "/-n.txt": filepath.Join(directory, "-n.txt"),
+			"~/x/../" + filepath.Base(directory):        directory,
+			"~":                                         ssh.Home,
+		} {
+			file, err := host.OpenFile(t.Context(), path, WholeFile)
+			if err != nil {
+				t.Errorf("%s on %q: %v", path, id, err)
+			} else if file.Path != want || file.Directory != (want != filepath.Join(directory, "-n.txt")) || file.Close() != nil {
+				t.Errorf("%s on %q = %+v", path, id, file)
+			}
+		}
 		inspected, err := host.OpenFile(t.Context(), filepath.Join(directory, "日本 語.zip"), 1024)
 		if err != nil {
 			t.Fatal(err)
@@ -67,7 +83,7 @@ func TestFilesOpenTheSameWayOnEveryHost(t *testing.T) {
 			t.Errorf("a directory on %q = %+v, %v", id, folder, err)
 		}
 		for path, want := range map[string]error{
-			filepath.Join(directory, "missing"): ErrFileNotFound, "relative": ErrInvalidWorkspace, "/dev/null": ErrInvalidWorkspace,
+			filepath.Join(directory, "missing"): ErrFileNotFound, "relative": ErrInvalidWorkspace, "~other/x": ErrInvalidWorkspace, "~/missing": ErrFileNotFound, "/dev/null": ErrInvalidWorkspace,
 		} {
 			if _, err := host.OpenFile(t.Context(), path, WholeFile); !errors.Is(err, want) {
 				t.Errorf("%s on %q = %v", path, id, err)

@@ -118,7 +118,7 @@ function FileBody({ file, tab }: { file: FileContent; tab: TabOf<"file"> }) {
     case "binary":
       return (
         <div className="file-summary">
-          <FileIcon path={path} />
+          <FileIcon path={path} className="file-summary-icon" />
           <span className="file-summary-name">{name}</span>
           <span>
             {formatSize(size)} —{" "}
@@ -128,10 +128,11 @@ function FileBody({ file, tab }: { file: FileContent; tab: TabOf<"file"> }) {
           </span>
           <a
             className="button file-download"
-            data-variant="tertiary"
+            data-variant="secondary"
             href={fileUrl(sessionId, path, true)}
             download={name}
           >
+            <Download size={14} aria-hidden />
             Download
           </a>
         </div>
@@ -179,7 +180,7 @@ function FileFoot({ sessionId, path, file }: FileFootProps) {
 
 export function FilePane({ tab }: PaneProps<TabOf<"file">>) {
   const { sessionId, path } = tab;
-  const { data: file, error } = useQueryStatus("file.read", { sessionId, path });
+  const { data: file, error } = useQueryStatus("file.read", { sessionId, path }, { report: false });
   const settled = file !== null || error !== null;
   return (
     <div className="file-pane" aria-busy={!settled}>

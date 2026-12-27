@@ -120,6 +120,16 @@
     }
   }
 
+  &[data-variant="secondary"] {
+    border-color: var(--border-secondary);
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+
+    &:hover {
+      background: var(--fill-secondary-hover);
+    }
+  }
+
   &[data-variant="tertiary"] {
     color: var(--text-secondary);
 

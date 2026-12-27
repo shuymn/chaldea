@@ -16,7 +16,7 @@ type Answer<T> = { key: string; revision: unknown; data: T | null; error: string
 export function useQueryStatus<K extends keyof QueryResults>(
   type: K,
   payload: Record<string, unknown> | null,
-  revision?: unknown,
+  { revision, report = true }: { revision?: unknown; report?: boolean } = {},
 ): QueryStatus<QueryResults[K]> {
   const daemon = useDaemon();
   const connected = useDaemonState((state) => state.connection === "open");
@@ -38,14 +38,16 @@ export function useQueryStatus<K extends keyof QueryResults>(
             data: previous?.key === key ? previous.data : null,
             error: messageOf(error),
           }));
-          daemon.report(error);
+          if (report) {
+            daemon.report(error);
+          }
         }
       },
     );
     return () => {
       current = false;
     };
-  }, [daemon, connected, type, key, revision]);
+  }, [daemon, connected, type, key, revision, report]);
 
   const answered = result !== null && result.key === key;
   return {

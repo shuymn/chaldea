@@ -39,11 +39,9 @@ export function useTargetProjection(
     data: configured,
     latest,
     pending,
-  } = useQueryStatus(
-    "target.probe",
-    configurable ? { host, target, configOptions } : null,
-    baseline,
-  );
+  } = useQueryStatus("target.probe", configurable ? { host, target, configOptions } : null, {
+    revision: baseline,
+  });
   if (!configurable) {
     return { projection: baseline, settled: hasProjection(baseline), loading: probing };
   }

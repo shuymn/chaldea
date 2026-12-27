@@ -56,6 +56,9 @@ test("paths resolve like POSIX paths", () => {
   expect(resolvePath("/srv/app", "src/./a/../b.ts")).toBe("/srv/app/src/b.ts");
   expect(resolvePath("/srv/app", "../../../x")).toBe("/x");
   expect(resolvePath("/srv/app", "/etc//hosts")).toBe("/etc/hosts");
+  expect(resolvePath("/srv/app", "~/.config/./x/../targets.json")).toBe("~/.config/targets.json");
+  expect(["~", "~/", "~/../x"].map((path) => resolvePath("/srv", path))).toEqual(["~", "~", "~/x"]);
+  expect(resolvePath("/srv", "~other/x")).toBe("/srv/~other/x");
   expect([directoryOf("/a/b.ts"), directoryOf("/b.ts")]).toEqual(["/a", "/"]);
   expect([fileName("/a/b.ts"), fileName("/")]).toEqual(["b.ts", "/"]);
 });

@@ -70,10 +70,7 @@ func (d *Dispatcher) openFile(ctx context.Context, sessionID, path string, limit
 	if err != nil {
 		return nil, err
 	}
-	if path != "" && !filepath.IsAbs(path) {
-		path = filepath.Join(session.Cwd, path)
-	}
-	return host.OpenFile(ctx, path, limit)
+	return host.OpenFile(ctx, hostrunner.ResolvePath(session.Cwd, path), limit)
 }
 
 func (d *Dispatcher) previewFile(ctx context.Context, sessionID, path string) (filePreview, error) {

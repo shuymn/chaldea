@@ -18,6 +18,8 @@ import (
 const (
 	WholeFile = -1
 
+	homeDirectory = "~"
+
 	remoteDirectory = "directory"
 	remoteMissing   = "missing"
 	remoteIrregular = "irregular"
@@ -45,11 +47,22 @@ func (f *File) Content() ([]byte, error) {
 	return content, err
 }
 
+func rooted(path string) bool {
+	return filepath.IsAbs(path) || path == homeDirectory || strings.HasPrefix(path, homeDirectory+"/")
+}
+
+func ResolvePath(directory, path string) string {
+	if path == "" || rooted(path) {
+		return path
+	}
+	return filepath.Join(directory, path)
+}
+
 func (h *HostRunner) OpenFile(ctx context.Context, path string, limit int64) (*File, error) {
-	if !filepath.IsAbs(path) {
+	if !rooted(path) {
 		return nil, fmt.Errorf("%w: file must be an absolute path", ErrInvalidWorkspace)
 	}
-	file, err := h.open(ctx, filepath.Clean(path), limit)
+	file, err := h.open(ctx, path, limit)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, fmt.Errorf("%w: %s", ErrFileNotFound, path)
@@ -58,13 +71,20 @@ func (h *HostRunner) OpenFile(ctx context.Context, path string, limit int64) (*F
 	case err != nil:
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	file.Path = filepath.Clean(path)
 	return file, nil
 }
 
 func withholds(size, limit int64) bool { return limit != WholeFile && size > limit }
 
 func (local) open(_ context.Context, path string, limit int64) (*File, error) {
+	if !filepath.IsAbs(path) {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
+		}
+		path = filepath.Join(home, strings.TrimPrefix(path, homeDirectory))
+	}
+	path = filepath.Clean(path)
 	info, err := os.Stat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fs.ErrNotExist
@@ -74,23 +94,24 @@ func (local) open(_ context.Context, path string, limit int64) (*File, error) {
 	}
 	switch {
 	case info.IsDir():
-		return &File{ReadCloser: io.NopCloser(strings.NewReader("")), Directory: true}, nil
+		return &File{ReadCloser: io.NopCloser(strings.NewReader("")), Path: path, Directory: true}, nil
 	case !info.Mode().IsRegular():
 		return nil, errIrregularFile
 	case withholds(info.Size(), limit):
-		return &File{ReadCloser: io.NopCloser(strings.NewReader("")), Size: info.Size()}, nil
+		return &File{ReadCloser: io.NopCloser(strings.NewReader("")), Path: path, Size: info.Size()}, nil
 	}
 	content, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	return &File{ReadCloser: content, Size: info.Size()}, nil
+	return &File{ReadCloser: content, Path: path, Size: info.Size()}, nil
 }
 
 func (r remote) open(ctx context.Context, path string, limit int64) (*File, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	script := fmt.Sprintf(`f=%s limit=%d
-report() { printf '\036%%s\n' "$1"; }
+case "$f" in "~") f=$HOME ;; "~/"*) f=$HOME/${f#"~/"} ;; esac
+report() { printf '\036%%s\n%%s\000' "$1" "$f"; }
 if test -d "$f"; then report %s; exit; fi
 if test ! -e "$f"; then report %s; exit; fi
 if test ! -f "$f"; then report %s; exit; fi
@@ -118,9 +139,14 @@ if test "$limit" -lt 0 || test "$size" -le "$limit"; then exec cat -- "$f"; fi`,
 	if err != nil {
 		return nil, content.failure(err)
 	}
+	resolved, err := content.ReadString(0)
+	if err != nil {
+		return nil, content.failure(err)
+	}
+	resolved = filepath.Clean(strings.TrimSuffix(resolved, "\x00"))
 	switch report = strings.TrimSpace(report); report {
 	case remoteDirectory:
-		return &File{ReadCloser: content, Directory: true}, nil
+		return &File{ReadCloser: content, Path: resolved, Directory: true}, nil
 	case remoteMissing:
 		return nil, content.failure(fs.ErrNotExist)
 	case remoteIrregular:
@@ -130,7 +156,7 @@ if test "$limit" -lt 0 || test "$size" -le "$limit"; then exec cat -- "$f"; fi`,
 	if err != nil {
 		return nil, content.failure(err)
 	}
-	return &File{ReadCloser: content, Size: size}, nil
+	return &File{ReadCloser: content, Path: resolved, Size: size}, nil
 }
 
 type remoteContent struct {

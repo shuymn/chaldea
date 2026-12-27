@@ -69,14 +69,27 @@ export function CanvasSurface({ tab }: SurfaceProps<TabOf<"canvas">>) {
 export function MarkdownPane({ tab }: PaneProps<TabOf<"markdown">>) {
   const { sessionId, artifactId, title } = tab;
   const revision = useRevision(artifactId);
-  const { data: artifact } = useQueryStatus("artifact.read", { sessionId, artifactId }, revision);
+  const { data: artifact, error } = useQueryStatus(
+    "artifact.read",
+    { sessionId, artifactId },
+    { revision, report: false },
+  );
   const origin = useMemo(
     () => ({ sourceId: artifactId, kind: "markdown" as const, title, sessionId }),
     [artifactId, title, sessionId],
   );
   return (
     <ScrollPane className="document-scroll">
-      <article className="reading-column" aria-label={title} aria-busy={artifact === null}>
+      <article
+        className="reading-column"
+        aria-label={title}
+        aria-busy={artifact === null && error === null}
+      >
+        {error !== null && artifact === null && (
+          <p className="file-message" role="alert">
+            {error}
+          </p>
+        )}
         {artifact && (
           <AnswerMarkdown
             text={artifact.content}

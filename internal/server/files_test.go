@@ -32,6 +32,10 @@ func TestFilesAreReadOnTheHostOfTheirSession(t *testing.T) {
 	ssh := sshtest.Install(t)
 	d := startDaemon(t, daemonOptions{ssh: ssh.Binary})
 	s := d.connect(0)
+	t.Setenv("HOME", ssh.Home)
+	if err := os.WriteFile(filepath.Join(ssh.Home, "targets.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	workspace := filepath.Join(t.TempDir(), "workspace")
 	d.command("host.save", object{"id": "", "scratchDir": workspace})
 	d.command("host.save", object{"id": "devbox", "name": "Devbox", "address": sshtest.Address, "scratchDir": workspace})
@@ -72,6 +76,10 @@ func TestFilesAreReadOnTheHostOfTheirSession(t *testing.T) {
 				t.Errorf("%s on %q = %d %.300s, want %.300s", path, host, status, body, expected)
 			}
 		}
+		if status, body := d.ask("file.read", object{"sessionId": session, "path": "~/targets.json"}); status != http.StatusOK || !strings.Contains(body, `"content":"{}"`) || !strings.Contains(body, ssh.Home+"/targets.json") {
+			t.Errorf("a file at home on %q = %d %s", host, status, body)
+		}
+		d.command("artifact.register", object{"sessionId": session, "kind": "markdown", "title": "Targets", "path": "~/targets.json"})
 		for path, want := range map[string]int{"missing.txt": 404, "": 400} {
 			if status, body := d.ask("file.read", object{"sessionId": session, "path": path}); status != want {
 				t.Errorf("%q on %q = %d %s", path, host, status, body)
