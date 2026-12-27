@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 import { reduceAll, sequence } from "../__tests__/traces";
 import type { QueueItem, Session } from "./protocol";
-import { descendantsOf, isUntouched, lineageOf, rootOf } from "./sessions";
+import { descendantsOf, isUntouched, lineageOf, rootOf, writableSessionId } from "./sessions";
 import { emptyTranscript } from "./transcript";
 
 const side: Session = {
@@ -60,6 +60,17 @@ const tree = (parents: Record<string, string>) =>
   Object.fromEntries(
     Object.entries(parents).map(([id, parentId]) => [id, { ...side, id, parentId }]),
   );
+
+test("a read-only session writes to its nearest writable ancestor", () => {
+  const sessions = tree({ main: "", spawned: "main", native: "spawned", nested: "native" });
+  for (const id of ["native", "nested"]) {
+    sessions[id] = { ...sessions[id]!, readOnly: true };
+  }
+  expect(writableSessionId(sessions, "nested")).toBe("spawned");
+  expect(writableSessionId(sessions, "spawned")).toBe("spawned");
+  expect(writableSessionId({ native: sessions.native! }, "native")).toBe("native");
+  expect(writableSessionId(sessions, "missing")).toBe("missing");
+});
 
 test("a family reaches every generation and survives cycles", () => {
   const sessions = tree({ main: "", side: "main", l1: "side", l2: "l1", other: "", o1: "other" });

@@ -91,6 +91,10 @@ export function rootOf(sessions: SessionMap, sessionId: string): string {
   return lineageOf(sessions, sessionId).at(-1) ?? sessionId;
 }
 
+export function writableSessionId(sessions: SessionMap, sessionId: string): string {
+  return lineageOf(sessions, sessionId).find((id) => !sessions[id]?.readOnly) ?? sessionId;
+}
+
 export function isRunning({ status }: Session): boolean {
   return status === "working" || status === "approval" || status === "input";
 }

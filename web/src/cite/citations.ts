@@ -12,11 +12,19 @@ import {
   type Message,
 } from "../state/message";
 import type { Quote, QuoteChip } from "../state/protocol";
-import { artifactTab, focusPane, openBeside } from "../state/workbench";
+import {
+  artifactTab,
+  focusPane,
+  openBeside,
+  openTabs,
+  tabId,
+  type Tab,
+  type Workbench,
+} from "../state/workbench";
 import { painterOf, rangeOf, repaint } from "./highlight";
 import { excerptOf, pieceOf, spanOf, textNodes, type Span } from "./text";
 
-export type CiteKind = "message" | "markdown" | "widget";
+export type CiteKind = "message" | "subagent" | "markdown" | "widget";
 export type CiteOrigin = { sourceId: string; kind: CiteKind; title: string; sessionId: string };
 export type CiteSource = CiteOrigin & { root: HTMLElement };
 
@@ -41,6 +49,24 @@ function quoteOf(source: CiteSource, span: Span, nodes: readonly Text[]): Quote 
     excerpt: excerptOf(nodes.map(pieceOf), span),
     comment: "",
   };
+}
+
+function tabShowing(workbench: Workbench, sessionId: string, quote: Quote): Tab | null {
+  const { kind, title, sourceId } = quote;
+  switch (kind) {
+    case "markdown":
+    case "widget":
+      return artifactTab(sessionId, { artifactId: sourceId, kind, title });
+    case "subagent": {
+      const [subagentId = ""] = sourceId.split(":", 1);
+      const chat: Tab = { kind: "chat", sessionId: subagentId };
+      return openTabs(workbench).some((tab) => tabId(tab) === tabId(chat))
+        ? chat
+        : { kind: "subagents", openSessionId: subagentId };
+    }
+    default:
+      return null;
+  }
 }
 
 export function quoteAnchor({ root }: CiteSource, quote: Quote) {
@@ -206,15 +232,12 @@ export class Citations {
   }
 
   reveal(sessionId: string, quote: Quote): void {
-    const { kind, title, sourceId: artifactId } = quote;
-    if (kind === "markdown" || kind === "widget") {
-      const tab = artifactTab(sessionId, { artifactId, kind, title });
-      this.#workspace
-        .showing(sessionId)
-        .edit((workbench) =>
-          focusPane(openBeside(workbench, sessionId, tab), workbench.focusedPaneId),
-        );
-    }
+    this.#workspace.showing(sessionId).edit((workbench) => {
+      const tab = tabShowing(workbench, sessionId, quote);
+      return tab
+        ? focusPane(openBeside(workbench, sessionId, tab), workbench.focusedPaneId)
+        : workbench;
+    });
     this.#awaited = quote;
     requestAnimationFrame(this.#scroll);
   }

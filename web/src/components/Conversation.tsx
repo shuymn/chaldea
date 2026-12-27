@@ -19,7 +19,7 @@ import { formatElapsed } from "../state/format";
 import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
 import { isCompactCommand, proseOf } from "../state/prompt";
 import type { Prompt, QuoteChip, Session } from "../state/protocol";
-import { isRunning, sessionTitle } from "../state/sessions";
+import { isRunning, sessionTitle, writableSessionId } from "../state/sessions";
 import { compactionLabel, finalMessage, type Turn, type TurnSegment } from "../state/transcript";
 import { AgentConfig, AgentSummary } from "./AgentConfig";
 import { AnswerMarkdown } from "./AnswerMarkdown";
@@ -41,18 +41,27 @@ import { SubagentBar } from "./SubagentBar";
 import { groupByTurn, statusLabel, useSubagents } from "./children";
 import { TurnNotice } from "./TurnNotice";
 
-type Place = { sessionId: string; title: string; cwd: string };
+type Place = {
+  sessionId: string;
+  title: string;
+  cwd: string;
+  writableId: string;
+};
 
 const noTurns: readonly string[] = [];
 const pinnedDistance = 48;
 const questionOutcomes = { answered: "Answered", declined: "Skipped question" } as const;
 
-const messageOrigin = ({ sessionId, title }: Place, turnId: string, id: string): CiteOrigin => ({
-  sourceId: `${turnId}:${id}`,
-  kind: "message",
-  title,
-  sessionId,
-});
+const messageOrigin = (place: Place, turnId: string, id: string): CiteOrigin => {
+  const { sessionId, title, writableId } = place;
+  const own = writableId === sessionId;
+  return {
+    sourceId: own ? `${turnId}:${id}` : `${sessionId}:${turnId}:${id}`,
+    kind: own ? "message" : "subagent",
+    title,
+    sessionId: writableId,
+  };
+};
 
 function Answer(props: {
   text: string;
@@ -494,9 +503,10 @@ export function Conversation({ session, focused, origin }: ConversationProps) {
   const title = useDaemonState((state) =>
     session.kind === "main" ? "Chat" : sessionTitle(session, state.transcripts[session.id]),
   );
+  const writableId = useDaemonState((state) => writableSessionId(state.sessions, session.id));
   const place = useMemo(
-    () => ({ sessionId: session.id, title, cwd: session.cwd }),
-    [session.id, title, session.cwd],
+    () => ({ sessionId: session.id, title, cwd: session.cwd, writableId }),
+    [session.id, title, session.cwd, writableId],
   );
   const viewport = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
