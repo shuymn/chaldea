@@ -89,7 +89,7 @@ struct HostBridgeTests {
             await window.host.reportAttention({ count: 2 });
             await window.host.reportAttention({
               count: 1,
-              alert: { sessionId: "a", mainSessionId: "b", title: "Title", status: "failed" },
+              alert: { sessionId: "a", title: "Title", status: "failed" },
             });
             await window.host.copyText("copied");
             await window.host.daemonDisconnected();
@@ -104,10 +104,29 @@ struct HostBridgeTests {
                     Attention(
                         count: 1,
                         alert: .init(
-                            sessionId: "a", mainSessionId: "b", title: "Title", status: .failed))),
+                            sessionId: "a", title: "Title", status: .failed))),
                 .copyText("copied"),
                 .daemonDisconnected,
             ])
+    }
+
+    @Test func aRequestedSessionWaitsForItsListener() async throws {
+        _ = try await evaluate(
+            """
+            window.host.receive.open("first");
+            window.host.receive.open("second");
+            window.opened = [];
+            const stop = window.host.onOpenSession((id) => window.opened.push(id));
+            stop();
+            window.host.onOpenSession((id) => window.opened.push(id));
+            """)
+        page.send(.open(sessionId: "third"))
+        var opened: [String]?
+        try await wait(for: "every session") {
+            opened = try await evaluate("return window.opened") as? [String]
+            return opened?.last == "third"
+        }
+        #expect(opened == ["second", "third"])
     }
 
     @Test func aNewDocumentForgetsTheRegionsOfThePrevious() async throws {
@@ -215,7 +234,7 @@ struct AttentionCenterTests {
         let center = AttentionCenter(poster: poster, isWatched: { watched })
         let attention = Attention(
             count: 3,
-            alert: .init(sessionId: "a", mainSessionId: "a", title: "Title", status: .approval))
+            alert: .init(sessionId: "a", title: "Title", status: .approval))
         center.update(attention)
         #expect(poster.titles.isEmpty)
         #expect(NSApp.dockTile.badgeLabel == "3")

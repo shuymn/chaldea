@@ -15,7 +15,6 @@ struct Attention: Decodable, Equatable {
         }
 
         var sessionId: String
-        var mainSessionId: String
         var title: String
         var status: Status
     }
@@ -102,12 +101,24 @@ enum HostScript {
           const announce = (name) => window.dispatchEvent(new Event(`chaldea:${name}`));
           const listeners = new Set();
           let focused;
+          let openSession;
+          let requestedSession;
           window.host = Object.freeze({
             nativeShell: true,
             copyText: (text) => post("copyText")({ text }),
             onMenuCommand(listener) {
               listeners.add(listener);
               return () => listeners.delete(listener);
+            },
+            onOpenSession(listener) {
+              openSession = listener;
+              if (requestedSession !== undefined) {
+                listener(requestedSession);
+                requestedSession = undefined;
+              }
+              return () => {
+                openSession = undefined;
+              };
             },
             isWindowFocused: () => focused ?? document.hasFocus(),
             setMenuState: post("menuState"),
@@ -128,7 +139,11 @@ enum HostScript {
                 document.documentElement.dataset.fullscreen = String(value);
               },
               open(sessionId) {
-                window.location.hash = `#/sessions/${encodeURIComponent(sessionId)}`;
+                if (openSession) {
+                  openSession(sessionId);
+                } else {
+                  requestedSession = sessionId;
+                }
               },
               wake: () => announce("wake"),
             }),

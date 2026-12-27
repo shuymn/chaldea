@@ -5,7 +5,7 @@ import type { ChromeRegions } from "../src/host/chrome-regions";
 import type { Attention } from "../src/state/attention";
 import type { Rect } from "../src/state/splits";
 import { test } from "./daemon";
-import { box, openSession, pane, paneWith, prompt } from "./page";
+import { box, openSession, pane, paneWith, prompt, spawn } from "./page";
 
 type Reports = {
   regions: ChromeRegions;
@@ -13,6 +13,7 @@ type Reports = {
   attention: Attention[];
   focused: boolean;
   command: (command: string) => void;
+  openSession: (sessionId: string) => void;
 };
 type ReportingWindow = Window & { reports: Reports };
 
@@ -23,6 +24,10 @@ async function installHost(page: Page): Promise<void> {
       nativeShell: true,
       onMenuCommand: (listener) => {
         reports.command = listener as (command: string) => void;
+        return () => {};
+      },
+      onOpenSession: (listener) => {
+        reports.openSession = listener;
         return () => {};
       },
       setMenuState: ({ canCloseTab }) => {
@@ -134,13 +139,43 @@ test("the shell learns whether a tab can be closed", async ({ page, isolatedDaem
   await expect(page.getByRole("heading", { name: "New session" })).toBeVisible();
 });
 
+test("the shell opens a session over the settings", async ({ page, isolatedDaemon }) => {
+  const parentId = await openSession(page, isolatedDaemon, "hello");
+  const childId = await spawn(page, isolatedDaemon, parentId, {
+    title: "Nested audit",
+    prompt: "permit make",
+  });
+  await expect
+    .poll(async () => (await read(page, "attention")).at(-1)?.alert)
+    .toMatchObject({ sessionId: childId, status: "approval" });
+  const open = (sessionId: string) =>
+    page.evaluate(
+      (id) => (window as unknown as ReportingWindow).reports.openSession(id),
+      sessionId,
+    );
+  const settings = page.getByRole("region", { name: "Settings", exact: true });
+  const route = page.url();
+  await invoke(page, "open-settings");
+  await expect(settings).toBeVisible();
+  await open(parentId);
+  await expect(settings).toHaveCount(0);
+  expect(page.url()).toBe(route);
+
+  await invoke(page, "new-session");
+  await invoke(page, "open-settings");
+  await open(childId);
+  await expect(settings).toHaveCount(0);
+  await expect(page).toHaveURL(route);
+  await expect(page.locator(".band-tab[data-active]")).toHaveText("Nested audit");
+});
+
 test("the shell learns which sessions wait", async ({ page, isolatedDaemon }) => {
   const sessionId = await openSession(page, isolatedDaemon, "permit make install");
   await expect
     .poll(async () => (await read(page, "attention")).at(-1))
     .toMatchObject({
       count: 1,
-      alert: { sessionId, mainSessionId: sessionId, status: "approval" },
+      alert: { sessionId, status: "approval" },
     });
   await page.getByRole("button", { name: "Approve" }).click();
   await expect.poll(async () => (await read(page, "attention")).at(-1)).toEqual({ count: 0 });

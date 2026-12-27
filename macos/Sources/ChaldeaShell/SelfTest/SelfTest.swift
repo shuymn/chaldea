@@ -98,7 +98,8 @@ final class SelfTest {
         try await driver.takeKeyState()
         try await driver.command(
             "session.create", ["sessionId": Self.sessionId, "target": "self-test", "title": "Self test"])
-        driver.controller.page.send(.open(sessionId: Self.sessionId))
+        try await driver.appears(".row-open")
+        driver.controller.open(sessionId: Self.sessionId)
         try await driver.wait(for: "the session") {
             try await driver.text(".band-tab[data-active]") == "Chat"
         }

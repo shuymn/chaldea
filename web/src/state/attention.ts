@@ -1,11 +1,10 @@
 import { awaitsOperator } from "./interactions";
 import type { Status } from "./protocol";
 import type { State } from "./reducer";
-import { rootOf, sessionTitle, type SessionMap } from "./sessions";
+import { sessionTitle, type SessionMap } from "./sessions";
 
 export type AttentionAlert = {
   sessionId: string;
-  mainSessionId: string;
   title: string;
   status: Extract<Status, "approval" | "input" | "failed">;
 };
@@ -26,7 +25,6 @@ export function newAlerts(
       ? [
           {
             sessionId: id,
-            mainSessionId: rootOf(sessions, id),
             title: sessionTitle(session, transcripts[id]),
             status,
           },

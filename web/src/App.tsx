@@ -8,7 +8,7 @@ import { CitationLayer } from "./components/CitationLayer";
 import { useSidebarCollapsed } from "./components/preferences";
 import { Sidebar, toggleSidebar } from "./components/Sidebar";
 import { Workspace } from "./components/Workspace";
-import { onMenuCommand } from "./host/bridge";
+import { onMenuCommand, onOpenSession } from "./host/bridge";
 import { DragContext, DragCoordinator } from "./host/drag";
 import { trackMenuState } from "./host/native-shell";
 import {
@@ -59,6 +59,7 @@ function Shell() {
     return onMenuCommand((command) => commands[command]());
   }, [daemon, workspace]);
   useEffect(() => trackMenuState(workspace), [workspace]);
+  useEffect(() => onOpenSession(workspace.show), [workspace]);
   return (
     <WorkspaceContext value={workspace}>
       <CitationsContext value={citations}>

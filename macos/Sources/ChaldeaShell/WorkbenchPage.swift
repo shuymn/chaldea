@@ -13,6 +13,7 @@ final class WorkbenchPage: NSObject {
     var onLoad: () -> Void = {}
     private let openExternally: (URL) -> Void
     private var home: URL?
+    private(set) var isReady = false
 
     init(
         window: NSWindow,
@@ -40,6 +41,7 @@ final class WorkbenchPage: NSObject {
 
     func load(_ url: URL) {
         home = url
+        isReady = false
         webView.load(URLRequest(url: url))
     }
 
@@ -166,11 +168,13 @@ extension WorkbenchPage: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        isReady = true
         onLoad()
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         self.webView.regions = ChromeRegions()
+        isReady = false
         webView.reload()
     }
 }

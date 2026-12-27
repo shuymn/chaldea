@@ -37,6 +37,7 @@ final class ShellController: NSObject {
     private(set) var connection: DaemonConnection?
     private var recovery: Task<Void, Never>?
     private var needsDaemonCheck = false
+    private var requestedSession: String?
 
     init(options: ShellOptions) {
         self.options = options
@@ -51,7 +52,10 @@ final class ShellController: NSObject {
         window.delegate = self
         window.initialFirstResponder = page.webView
         page.onMessage = { [weak self] in self?.receive($0) }
-        page.onLoad = { [weak self] in self?.describeWindow() }
+        page.onLoad = { [weak self] in
+            self?.describeWindow()
+            self?.openRequestedSession()
+        }
         attention = AttentionCenter(
             poster: options.notifies
                 ? UserNotificationPoster { [weak self] in self?.open(sessionId: $0) } : nil,
@@ -124,8 +128,15 @@ final class ShellController: NSObject {
         window.makeKeyAndOrderFront(nil)
     }
 
-    private func open(sessionId: String) {
+    func open(sessionId: String) {
         showWindow()
+        requestedSession = sessionId
+        openRequestedSession()
+    }
+
+    private func openRequestedSession() {
+        guard page.isReady, let sessionId = requestedSession else { return }
+        requestedSession = nil
         page.send(.open(sessionId: sessionId))
     }
 

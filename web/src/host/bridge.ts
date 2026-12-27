@@ -14,6 +14,7 @@ export type HostBridge = {
 export type NativeShell = {
   nativeShell: true;
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;
+  onOpenSession(listener: (sessionId: string) => void): () => void;
   setMenuState(state: MenuState): void;
   isWindowFocused(): boolean;
   updateChromeRegions(regions: ChromeRegions): void;
@@ -45,6 +46,10 @@ export function hostBridge(): HostBridge {
 
 export function onHostEvent(event: HostEvent, listener: () => void): void {
   window.addEventListener(`chaldea:${event}`, listener);
+}
+
+export function onOpenSession(listener: (sessionId: string) => void): (() => void) | undefined {
+  return window.host?.onOpenSession?.(listener);
 }
 
 export function onMenuCommand(listener: (command: MenuCommand) => void): () => void {

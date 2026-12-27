@@ -36,7 +36,7 @@ const sessions = (...all: Session[]) => ({
   sessions: Object.fromEntries(all.map((each) => [each.id, each])),
 });
 
-test("a session that starts to wait is reported once with its main session", () => {
+test("a session that starts to wait is reported once", () => {
   const daemon = store(initialState);
   const reports: Attention[] = [];
   trackAttention(daemon, (attention) => reports.push(attention));
@@ -56,7 +56,7 @@ test("a session that starts to wait is reported once with its main session", () 
   expect(reports.splice(0)).toEqual([
     {
       count: 2,
-      alert: { sessionId: "child", mainSessionId: "main", title: "Title child", status: "input" },
+      alert: { sessionId: "child", title: "Title child", status: "input" },
     },
   ]);
 
@@ -64,11 +64,11 @@ test("a session that starts to wait is reported once with its main session", () 
   expect(reports.splice(0)).toEqual([
     {
       count: 1,
-      alert: { sessionId: "old", mainSessionId: "old", title: "Title old", status: "failed" },
+      alert: { sessionId: "old", title: "Title old", status: "failed" },
     },
     {
       count: 1,
-      alert: { sessionId: "main", mainSessionId: "main", title: "Title main", status: "approval" },
+      alert: { sessionId: "main", title: "Title main", status: "approval" },
     },
   ]);
 

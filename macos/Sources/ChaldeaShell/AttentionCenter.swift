@@ -30,7 +30,7 @@ final class AttentionCenter {
 
 @MainActor
 final class UserNotificationPoster: NSObject, AlertPoster, UNUserNotificationCenterDelegate {
-    private nonisolated static let sessionKey = "mainSessionId"
+    private nonisolated static let sessionKey = "sessionId"
     private let center: UNUserNotificationCenter
     private let onOpen: (String) -> Void
 
@@ -58,7 +58,7 @@ final class UserNotificationPoster: NSObject, AlertPoster, UNUserNotificationCen
         content.title = alert.title
         content.body = Self.body(for: alert.status)
         content.sound = .default
-        content.userInfo = [Self.sessionKey: alert.mainSessionId]
+        content.userInfo = [Self.sessionKey: alert.sessionId]
         let request = UNNotificationRequest(
             identifier: alert.sessionId, content: content, trigger: nil)
         Task {
