@@ -19,11 +19,14 @@ import { useDaemon, useDaemonState } from "../client/context";
 import { FindBar } from "../components/FindBar";
 import { nothingFound } from "../find/finder";
 import { findCommandOf } from "../host/platform";
+import { useCoarsePointer, useMobile } from "../host/posture";
 import { useImeGuard } from "../input/useImeGuard";
 import type { SurfaceProps } from "../host/panes";
 import type { TabOf } from "../state/workbench";
 import type { CellStyle, Cursor, Rgb, Row, Run, Underline } from "./frame";
 import { fitGrid, type CellSize } from "./geometry";
+import { KeyBar } from "./KeyBar";
+import { ModifierLatch } from "./latch";
 import { loadGhosttyVt } from "./load";
 import { joinRows, selectedRows } from "./selection";
 import type { CellSpan } from "./search";
@@ -186,8 +189,17 @@ function useFittedGrid(session: TerminalSession, visible: boolean) {
   return { screen, probe, cell };
 }
 
-function useTerminalInput(session: TerminalSession, input: RefObject<HTMLElement | null>) {
+function useTerminalInput(
+  session: TerminalSession,
+  latch: ModifierLatch,
+  input: RefObject<HTMLElement | null>,
+) {
   const composing = useRef(false);
+  const consumed = useRef("");
+  const pressLatched = (text: string): boolean => {
+    const modified = latch.typed(text);
+    return modified !== null && session.pressKey(modified);
+  };
   const guard = useImeGuard((event: KeyboardEvent<HTMLElement>) => {
     if (
       event.metaKey ||
@@ -197,7 +209,7 @@ function useTerminalInput(session: TerminalSession, input: RefObject<HTMLElement
     ) {
       return;
     }
-    if (session.pressKey(event.nativeEvent)) {
+    if (session.pressKey(latch.apply(event.nativeEvent))) {
       event.preventDefault();
       input.current?.focus({ preventScroll: true });
     }
@@ -206,26 +218,42 @@ function useTerminalInput(session: TerminalSession, input: RefObject<HTMLElement
     onKeyDown: guard.onKeyDown,
     onCompositionStart: (event: CompositionEvent<HTMLElement>) => {
       composing.current = true;
+      consumed.current = "";
       event.currentTarget.dataset.composing = "true";
     },
     onCompositionEnd: (event: CompositionEvent<HTMLTextAreaElement>) => {
       composing.current = false;
       delete event.currentTarget.dataset.composing;
       guard.onCompositionEnd(event);
-      session.insertText(event.data);
+      const { data } = event;
+      const { current: sent } = consumed;
+      session.insertText(data.startsWith(sent) ? data.slice(sent.length) : data);
       event.currentTarget.value = "";
     },
     onInput: (event: FormEvent<HTMLTextAreaElement>) => {
-      if (!composing.current) {
-        session.insertText(event.currentTarget.value);
-        event.currentTarget.value = "";
+      const { value } = event.currentTarget;
+      if (composing.current) {
+        const typed = value.slice(consumed.current.length);
+        if (pressLatched(typed)) {
+          consumed.current = value;
+        }
+        return;
       }
+      if (!pressLatched(value)) {
+        session.insertText(value);
+      }
+      event.currentTarget.value = "";
     },
     onPaste: (event: ClipboardEvent<HTMLElement>) => {
       event.preventDefault();
       session.paste(event.clipboardData.getData("text/plain"));
     },
   };
+}
+
+function useKeyBar(): boolean {
+  const coarse = useCoarsePointer();
+  return useMobile() || coarse;
 }
 
 function CursorView({ cursor }: { cursor: Cursor }) {
@@ -274,7 +302,9 @@ function TerminalScreen({ session, label, visible, focused }: ScreenProps) {
   );
   const { screen, probe, cell } = useFittedGrid(session, visible);
   const input = useRef<HTMLTextAreaElement>(null);
-  const { onKeyDown, onPaste, ...textInput } = useTerminalInput(session, input);
+  const [latch] = useState(() => new ModifierLatch());
+  const keyed = useKeyBar();
+  const { onKeyDown, onPaste, ...textInput } = useTerminalInput(session, latch, input);
   const wheel = useRef(0);
 
   useEffect(() => session.setVisible(visible), [session, visible]);
@@ -357,6 +387,7 @@ function TerminalScreen({ session, label, visible, focused }: ScreenProps) {
         />
       </div>
       {exitCode !== null && <p className="terminal-exit">Process exited with code {exitCode}</p>}
+      {keyed && exitCode === null && <KeyBar session={session} latch={latch} />}
     </div>
   );
 }

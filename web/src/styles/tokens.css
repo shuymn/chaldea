@@ -51,6 +51,7 @@
   --scrollbar-thumb-hover: #f6f6f652;
   --qr-light: #ffffff;
   --qr-dark: #000000;
+  --scrim: rgb(0 0 0 / 0.64);
   --shadow-popup: 2px 4px 16px rgb(0 0 0 / 0.5);
 
   --font-ui:
@@ -69,6 +70,8 @@
 
   --radius-none: 0px;
   --radius-small: 3px;
+  --radius-medium: 3px;
+  --radius-large: 3px;
 
   --space-2: 2px;
   --space-4: 4px;
@@ -85,7 +88,11 @@
   --size-medium: 32px;
   --size-chrome: 36px;
   --size-large: 40px;
+  --size-bar: 44px;
   --size-x-large: 48px;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --bottom-dock-inset: 0px;
 
   --semantic-font-family-ui: var(--font-ui);
   --semantic-font-family-prose: var(--font-ui);
@@ -98,4 +105,16 @@
   --semantic-typography-ui-tertiary-font-size: 12px;
   --semantic-typography-code-primary-font-size: 13px;
   --semantic-typography-code-secondary-font-size: 13px;
+}
+
+:root[data-mobile] {
+  --type-brand: 16px;
+
+  --radius-small: 5px;
+  --radius-medium: 8px;
+  --radius-large: 12px;
+
+  --size-rail-start: 264px;
+  --size-rail-end: 256px;
+  --size-drawer: 304px;
 }

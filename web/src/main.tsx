@@ -7,6 +7,7 @@ import { App } from "./App";
 import { DaemonContext } from "./client/context";
 import { DaemonClient } from "./client/daemon";
 import { connectNativeShell } from "./host/native-shell";
+import { onPosture, reflectPosture } from "./host/posture";
 import { reflectWindowFocus, trackWindowFocus } from "./host/window-focus";
 import { registerPanes } from "./register-panes";
 import "./styles/index.css";
@@ -20,6 +21,8 @@ if (!root) {
 registerPanes();
 reflectWindowFocus();
 trackWindowFocus();
+reflectPosture();
+onPosture(reflectPosture);
 
 const daemon = new DaemonClient();
 daemon.start();
