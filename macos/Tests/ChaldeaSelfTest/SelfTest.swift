@@ -228,9 +228,6 @@ final class SelfTest {
     private func guardsActions() async throws {
         try await ask()
         let approve = try await driver.center(Self.approve)
-        try await driver.wait(for: "a guarded button") {
-            driver.webView.regions.press(at: approve, isKeyWindow: false) == .activation
-        }
         try await driver.wait(for: "a badge") { NSApp.dockTile.badgeLabel == "1" }
 
         let other = NSPanel(
@@ -243,6 +240,7 @@ final class SelfTest {
         try await driver.wait(for: "the unfocused page") {
             try await driver.count("[data-window-focused=false]") == 1
         }
+        try await driver.wait(for: "measured actions") { driver.webView.regions.guardsMeasured }
         let row = try await driver.center(".row-open")
         try driver.expect(
             driver.webView.acceptsFirstMouse(for: driver.mouse(.leftMouseDown, at: row)),

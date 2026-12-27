@@ -56,12 +56,22 @@ const holds = ({ x, y, width, height }: Rect, inner: Rect, margin = 0) =>
   inner.x + inner.width + margin <= x + width &&
   inner.y + inner.height + margin <= y + height;
 
+const loseFocus = (page: Page) =>
+  page.evaluate(() => {
+    (window as unknown as ReportingWindow).reports.focused = false;
+    window.dispatchEvent(new Event("chaldea:window-focus"));
+  });
+
 test.beforeEach(({ page }) => installHost(page));
 
 test("the shell learns where its window can be dragged", async ({ page, isolatedDaemon }) => {
   await openSession(page, isolatedDaemon, "hello");
   const regions = () => read(page, "regions");
-  const covers = (kind: keyof ChromeRegions, locator: Locator, margin = 0) =>
+  const covers = (
+    kind: Exclude<keyof ChromeRegions, "guardsMeasured">,
+    locator: Locator,
+    margin = 0,
+  ) =>
     expect(async () => {
       const wanted = await box(locator);
       expect((await regions())[kind].some((region) => holds(region, wanted, margin))).toBe(true);
@@ -70,7 +80,7 @@ test("the shell learns where its window can be dragged", async ({ page, isolated
   await covers("dragRegions", page.locator(".band"));
   await covers("interactiveRegions", page.locator(".band-tab"), 1);
   await covers("interactiveRegions", page.getByRole("button", { name: "Hide sidebar" }), 1);
-  await covers("guardedRegions", page.getByRole("button", { name: "Settle" }));
+  expect(await regions()).toMatchObject({ guardedRegions: [], guardsMeasured: false });
 
   for (const side of ["Split right", "Split down"]) {
     await page.getByRole("button", { name: "Pane layout" }).last().click();
@@ -121,10 +131,7 @@ test("scrolling is measured only when it rests", async ({ page, isolatedDaemon }
   expect(focused.scrolls).toBeGreaterThan(5);
   expect(focused.queries).toBe(0);
 
-  await page.evaluate(() => {
-    (window as unknown as ReportingWindow).reports.focused = false;
-    window.dispatchEvent(new Event("chaldea:window-focus"));
-  });
+  await loseFocus(page);
   const transcript = await box(viewport);
   const guarded = async () =>
     (await read(page, "regions")).guardedRegions.some((region) => holds(region, transcript));
@@ -200,6 +207,7 @@ test("the shell learns which buttons act", async ({ page, isolatedDaemon }) => {
       const { guardedRegions } = await read(page, "regions");
       expect(guardedRegions.some((region) => holds(region, wanted))).toBe(expected);
     }).toPass();
+  await loseFocus(page);
   const composer = page.locator(".composer");
   await guards(composer.getByRole("button", { name: "Stop" }), true);
   await prompt(page).fill("later");
@@ -273,9 +281,6 @@ test("the shell learns which sessions wait", async ({ page, isolatedDaemon }) =>
   await page.locator(".composer").getByRole("button", { name: "Stop" }).click();
   await expect(page.locator(".composer").getByRole("button", { name: "Stop" })).toHaveCount(0);
 
-  await page.evaluate(() => {
-    (window as unknown as ReportingWindow).reports.focused = false;
-    window.dispatchEvent(new Event("chaldea:window-focus"));
-  });
+  await loseFocus(page);
   await expect(page.locator("html")).toHaveAttribute("data-window-focused", "false");
 });

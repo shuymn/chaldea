@@ -15,14 +15,14 @@ package struct ChromeRegions: Equatable {
         case activation
     }
 
-    var isLoaded = false
+    package var guardsMeasured = false
     package var dragRegions: [Box] = []
     var interactiveRegions: [Box] = []
     var guardedRegions: [Box] = []
 
     package func press(at point: CGPoint, isKeyWindow: Bool) -> Press {
         let within = { (boxes: [Box]) in boxes.contains { $0.contains(point) } }
-        if !isKeyWindow, !isLoaded || within(guardedRegions) {
+        if !isKeyWindow, !guardsMeasured || within(guardedRegions) {
             return .activation
         }
         return within(dragRegions) && !within(interactiveRegions) ? .drag : .content
@@ -31,12 +31,12 @@ package struct ChromeRegions: Equatable {
 
 extension ChromeRegions: Decodable {
     private enum Keys: CodingKey {
-        case dragRegions, interactiveRegions, guardedRegions
+        case dragRegions, interactiveRegions, guardedRegions, guardsMeasured
     }
 
     package init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
-        isLoaded = true
+        guardsMeasured = try container.decode(Bool.self, forKey: .guardsMeasured)
         dragRegions = try container.decode([Box].self, forKey: .dragRegions)
         interactiveRegions = try container.decode([Box].self, forKey: .interactiveRegions)
         guardedRegions = try container.decode([Box].self, forKey: .guardedRegions)

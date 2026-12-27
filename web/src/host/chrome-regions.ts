@@ -5,11 +5,12 @@ export type ChromeRegions = {
   dragRegions: Rect[];
   interactiveRegions: Rect[];
   guardedRegions: Rect[];
+  guardsMeasured: boolean;
 };
 export type ChromeSurvey = {
   bars: Rect[];
   controls: Rect[];
-  actions: { rect: Rect; clips: Rect[] }[];
+  actions: { rect: Rect; clips: Rect[] }[] | null;
   popupOpen: boolean;
 };
 
@@ -18,6 +19,10 @@ const barControls = '.band-tab, .band-status, button, a, input, [role="button"]'
 const controlSelector = `:is(${barSelector}) :is(${barControls}), .splitter`;
 const actionSelector = "[data-click-guard]";
 const popupSelector = '.floating :is([role="menu"], [role="dialog"], [role="listbox"])';
+const chromeSelector = `${barSelector}, .splitter`;
+const popupLayerSelector = ".floating, .floating > *";
+const layoutSelector =
+  "html, body, body > *, .shell, .sidebar, .sidebar-header, .workspace, .workspace-layout, .slot, .pane";
 const topEdge = 1;
 const controlMargin = 1;
 const restDelay = 150;
@@ -47,7 +52,8 @@ export function chromeRegions({ bars, controls, actions, popupOpen }: ChromeSurv
       .filter(hasArea)
       .map((control) => grown(control, controlMargin))
       .filter((control) => dragRegions.some((bar) => overlap(bar, control))),
-    guardedRegions: actions.flatMap(({ rect, clips }) => {
+    guardsMeasured: actions !== null,
+    guardedRegions: (actions ?? []).flatMap(({ rect, clips }) => {
       const shown = clips.reduce<Rect | null>((part, clip) => part && overlap(part, clip), rect);
       return shown && hasArea(shown) ? [shown] : [];
     }),
@@ -76,14 +82,16 @@ function scrollClips(element: Element): Rect[] {
   return clips;
 }
 
-function survey(): ChromeSurvey {
+function survey(guards: boolean): ChromeSurvey {
   return {
     bars: visible(barSelector).map(rectOf),
     controls: visible(controlSelector).map(rectOf),
-    actions: visible(actionSelector).map((element) => ({
-      rect: rectOf(element),
-      clips: scrollClips(element),
-    })),
+    actions: guards
+      ? visible(actionSelector).map((element) => ({
+          rect: rectOf(element),
+          clips: scrollClips(element),
+        }))
+      : null,
     popupOpen: visible(popupSelector).length > 0,
   };
 }
@@ -94,40 +102,83 @@ function listen(type: string, listener: (event: Event) => void): void {
   document.addEventListener(type, listener, { capture: true, passive: true });
 }
 
+const holdsChrome = (node: Node): boolean =>
+  node instanceof Element && node.matches(`${chromeSelector}, .floating`);
+
+function shapesChrome(target: EventTarget | null): boolean {
+  const element = target instanceof Text ? target.parentElement : target;
+  return (
+    element instanceof Element &&
+    (element.matches(`${layoutSelector}, ${popupLayerSelector}`) ||
+      element.closest(chromeSelector) !== null)
+  );
+}
+
+const changesChrome = ({ target, addedNodes, removedNodes }: MutationRecord): boolean =>
+  shapesChrome(target) || [...addedNodes, ...removedNodes].some(holdsChrome);
+
+const wholeWindow = (): Rect => rectOf(document.documentElement);
+
 export function trackChromeRegions(report: (regions: ChromeRegions) => void): void {
   let scheduled = false;
-  let reported = "";
+  let deferred = false;
+  let reported: ChromeRegions | undefined;
   let rest: ReturnType<typeof setTimeout> | undefined;
+  let lastInput = Number.NEGATIVE_INFINITY;
   const scrolling = new Set<Element>();
-  const measure = () => {
-    scheduled = false;
-    const regions = chromeRegions(survey());
-    if (inactive()) {
-      regions.guardedRegions.push(...[...scrolling].map(rectOf));
-    }
-    const encoded = JSON.stringify(regions);
-    if (encoded !== reported) {
-      reported = encoded;
+  const send = (regions: ChromeRegions) => {
+    if (JSON.stringify(regions) !== JSON.stringify(reported)) {
+      reported = regions;
       report(regions);
     }
   };
-  const schedule = () => {
-    if (scheduled) {
-      return;
+  const measure = () => {
+    deferred = false;
+    const regions = chromeRegions(survey(inactive()));
+    if (inactive()) {
+      regions.guardedRegions.push(...[...scrolling].map(rectOf));
     }
-    scheduled = true;
-    if (document.hidden) {
-      setTimeout(measure);
+    send(regions);
+  };
+  const defer = () => {
+    if (!deferred && inactive() && reported) {
+      send({ ...reported, guardedRegions: [wholeWindow()] });
+    }
+    deferred = true;
+  };
+  const flush = () => {
+    scheduled = false;
+    if (scrolling.size > 0) {
+      defer();
     } else {
-      requestAnimationFrame(measure);
+      measure();
+    }
+  };
+  const schedule = () => {
+    if (scrolling.size > 0) {
+      defer();
+    } else if (!scheduled) {
+      scheduled = true;
+      if (document.hidden) {
+        setTimeout(flush);
+      } else {
+        requestAnimationFrame(flush);
+      }
     }
   };
   const settle = () => {
     clearTimeout(rest);
-    scrolling.clear();
-    measure();
+    if (scrolling.size > 0) {
+      scrolling.clear();
+      if (deferred || inactive()) {
+        measure();
+      }
+    }
   };
-  const scroll = ({ target }: Event) => {
+  const scroll = ({ target, timeStamp }: Event) => {
+    if (!inactive() && timeStamp - lastInput > restDelay) {
+      return;
+    }
     const viewport = target instanceof Element ? target : document.documentElement;
     const starts = !scrolling.has(viewport);
     scrolling.add(viewport);
@@ -137,17 +188,32 @@ export function trackChromeRegions(report: (regions: ChromeRegions) => void): vo
       measure();
     }
   };
+  const input = ({ timeStamp }: Event) => {
+    lastInput = timeStamp;
+  };
+  const finish = ({ target }: Event) => {
+    if (inactive() || shapesChrome(target)) {
+      schedule();
+    }
+  };
   new ResizeObserver(schedule).observe(document.documentElement);
-  new MutationObserver(schedule).observe(document.documentElement, {
+  new MutationObserver((records) => {
+    if (inactive() || records.some(changesChrome)) {
+      schedule();
+    }
+  }).observe(document.documentElement, {
     attributes: true,
     characterData: true,
     childList: true,
     subtree: true,
   });
+  for (const type of ["wheel", "touchmove"]) {
+    listen(type, input);
+  }
   listen("scroll", scroll);
   listen("scrollend", settle);
-  listen("transitionend", schedule);
-  listen("animationend", schedule);
+  listen("transitionend", finish);
+  listen("animationend", finish);
   listen("visibilitychange", measure);
   onHostEvent("window-focus", () => {
     if (inactive()) {

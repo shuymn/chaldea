@@ -5,7 +5,7 @@ import Testing
 
 struct ChromeRegionsTests {
     private let regions = ChromeRegions(
-        isLoaded: true,
+        guardsMeasured: true,
         dragRegions: [.init(x: 0, y: 0, width: 600, height: 36)],
         interactiveRegions: [.init(x: 99, y: -1, width: 82, height: 38)],
         guardedRegions: [.init(x: 500, y: 700, width: 80, height: 24)])
@@ -69,7 +69,7 @@ struct MainWindowTests {
             window: window, inspectable: false, downloads: .savePanel, openExternally: { _ in })
         window.contentView = page.webView
         page.webView.regions = ChromeRegions(
-            isLoaded: true,
+            guardsMeasured: true,
             dragRegions: [.init(x: 0, y: 0, width: 600, height: 36)],
             interactiveRegions: [.init(x: 99, y: -1, width: 82, height: 38)],
             guardedRegions: [.init(x: 500, y: 700, width: 80, height: 24)])

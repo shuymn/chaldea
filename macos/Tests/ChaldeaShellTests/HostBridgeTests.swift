@@ -86,6 +86,8 @@ struct HostBridgeTests {
             await window.host.setMenuState({ canCloseTab: true });
             await window.host.updateChromeRegions({
               dragRegions: [box], interactiveRegions: [], guardedRegions: [box],
+              guardsMeasured: true,
+              guardsMeasured: true,
             });
             await window.host.reportAttention({ count: 2 });
             await window.host.reportAttention({
@@ -99,7 +101,7 @@ struct HostBridgeTests {
         #expect(
             messages == [
                 .menuState(canCloseTab: true),
-                .chromeRegions(ChromeRegions(isLoaded: true, dragRegions: [box], guardedRegions: [box])),
+                .chromeRegions(ChromeRegions(guardsMeasured: true, dragRegions: [box], guardedRegions: [box])),
                 .attention(Attention(count: 2)),
                 .attention(
                     Attention(
@@ -131,12 +133,12 @@ struct HostBridgeTests {
     }
 
     @Test func aNewDocumentForgetsTheRegionsOfThePrevious() async throws {
-        page.webView.regions = ChromeRegions(isLoaded: true)
+        page.webView.regions = ChromeRegions(guardsMeasured: true)
         var isLoaded = false
         page.onLoad = { isLoaded = true }
         page.webView.loadHTMLString("", baseURL: URL(string: "http://127.0.0.1:1/")!)
         try await wait(for: "another page") { isLoaded }
-        #expect(!page.webView.regions.isLoaded)
+        #expect(!page.webView.regions.guardsMeasured)
     }
 
     @Test func anUnknownMessageIsRejected() async {
