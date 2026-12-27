@@ -11,15 +11,20 @@ final class TrafficLights {
     private static let beforeCommit = 1_999_999
 
     private weak var window: NSWindow?
+    private nonisolated(unsafe) var observer: CFRunLoopObserver?
 
     init(window: NSWindow) {
         self.window = window
-        let observer = CFRunLoopObserverCreateWithHandler(
+        observer = CFRunLoopObserverCreateWithHandler(
             nil, CFRunLoopActivity.beforeWaiting.rawValue, true, Self.beforeCommit
         ) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.pin() }
         }
         CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+
+    deinit {
+        observer.map(CFRunLoopObserverInvalidate)
     }
 
     static func pitch(buttonWidth: CGFloat) -> CGFloat {
