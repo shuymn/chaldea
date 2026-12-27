@@ -34,7 +34,7 @@ function HostInput({ label, saved, prose, onCommit }: HostInputProps) {
     if (edited !== null && edited.trim() !== saved) {
       await onCommit(edited.trim());
     }
-    setEdited(null);
+    setEdited((current) => (current === edited ? null : current));
   };
   const ime = useImeGuard((event) => {
     if (event.key === "Enter") {
