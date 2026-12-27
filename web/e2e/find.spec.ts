@@ -194,6 +194,24 @@ test("finds text in a file and its rendered view", async ({ page, isolatedDaemon
   await expect(count(page)).toHaveText(/^\d\/4$/);
   await field(page).press("Shift+Enter");
   expect(await current(page)).toEqual([{ text: "**resize**", visible: true }]);
+  await page.evaluate(async () => {
+    const active = [...(CSS.highlights.get("find-current") ?? [])][0];
+    const line = active?.startContainer.parentElement?.closest(".code-line");
+    if (!line) {
+      throw new Error("missing matched code line");
+    }
+    const plain = Object.assign(document.createElement("span"), {
+      textContent: "The **resize** path 350",
+    });
+    line.replaceChildren(plain);
+    await Promise.resolve();
+    (plain.firstChild as Text).data = "The ";
+    line.append(
+      Object.assign(document.createElement("span"), { textContent: "**resize**" }),
+      Object.assign(document.createElement("span"), { textContent: " path 350" }),
+    );
+  });
+  expect(await current(page)).toEqual([{ text: "**resize**", visible: true }]);
   await field(page).press("Escape");
   await expect(find(page)).toHaveCount(0);
 

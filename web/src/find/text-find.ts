@@ -3,7 +3,6 @@ import type { Direction, FindEngine, FindResult } from "./finder";
 import type { FindHighlights } from "./highlights";
 import { findSpans, joinPassages, stepIndex } from "./matches";
 
-const refreshDelay = 60;
 const paintedAround = 1000;
 const barClearance = 48;
 
@@ -60,12 +59,12 @@ function startsAtOrAfter(origin: AbstractRange): (match: StaticRange) => boolean
 
 export class TextFind implements FindEngine {
   readonly #options: TextFindOptions;
-  readonly #observer = new MutationObserver(() => this.changed());
+  readonly #observer = new MutationObserver(() => this.#refresh());
   #scope: TextScope = { root: null, viewport: null };
   #query = "";
   #matches: readonly StaticRange[] = [];
   #index = 0;
-  #timer: ReturnType<typeof setTimeout> | undefined;
+  #refreshing = false;
 
   constructor(options: TextFindOptions) {
     this.#options = options;
@@ -102,9 +101,6 @@ export class TextFind implements FindEngine {
   }
 
   step(direction: Direction): void {
-    if (this.#timer !== undefined) {
-      this.#refresh();
-    }
     if (this.active) {
       this.#index = stepIndex(this.#index, this.#matches.length, direction);
       this.#publish();
@@ -113,41 +109,36 @@ export class TextFind implements FindEngine {
   }
 
   changed(): void {
-    if (this.active) {
-      this.#cancel();
-      this.#timer = setTimeout(() => this.#refresh(), refreshDelay);
-    }
+    this.#refresh();
   }
 
   #refresh(): void {
-    this.#cancel();
     const { root, prepare } = this.#scope;
-    if (!this.active || !root) {
+    if (!this.active || !root || this.#refreshing) {
       return;
     }
-    const current = this.#matches[this.#index - 1];
-    prepare?.(this.#query);
-    this.#matches = rangesOf(root, this.#query);
-    const kept = current ? this.#matches.findIndex((match) => samePlace(match, current)) + 1 : 0;
-    this.#index =
-      kept ||
-      Math.min(Math.max(this.#index, Number(this.#matches.length > 0)), this.#matches.length);
-    this.#publish();
+    this.#refreshing = true;
+    try {
+      const current = this.#matches[this.#index - 1];
+      prepare?.(this.#query);
+      this.#matches = rangesOf(root, this.#query);
+      const kept = current ? this.#matches.findIndex((match) => samePlace(match, current)) + 1 : 0;
+      this.#index =
+        kept ||
+        Math.min(Math.max(this.#index, Number(this.#matches.length > 0)), this.#matches.length);
+      this.#publish();
+    } finally {
+      this.#refreshing = false;
+    }
   }
 
   close(): void {
-    this.#cancel();
     this.#observer.disconnect();
     this.#query = "";
     this.#matches = [];
     this.#index = 0;
     this.#options.highlights.clear(this);
     this.#options.onChange({ count: 0, index: 0 });
-  }
-
-  #cancel(): void {
-    clearTimeout(this.#timer);
-    this.#timer = undefined;
   }
 
   #publish(): void {
