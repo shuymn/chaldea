@@ -1,3 +1,6 @@
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
 import { expect, type Locator } from "@playwright/test";
 
 import { test } from "./daemon";
@@ -156,6 +159,170 @@ test("watches and stops a subagent that its parent runs", async ({
   ]);
   await expect(page.getByText("Closed tabs")).toHaveCount(0);
   expect(problems).toEqual([]);
+});
+
+test("shows only the compaction of a silent command", async ({ isolatedDaemon: daemon, page }) => {
+  await openSession(page, daemon, "main work");
+  await expect(page.locator(".answer")).toContainText("echo: main work");
+  await prompt(page).fill("/compact");
+  await prompt(page).press("Enter");
+  const turn = page.locator(".turn").last();
+  await expect(turn.locator(".fold-status")).toContainText("Compacting context…");
+  const settled = async () => {
+    await expect(turn.locator(".assistant-message")).toHaveText(/^Context compacted\d\d:\d\d$/);
+    await expect(turn.locator(".fold-status")).toHaveCount(0);
+    await expect(turn.locator(".assistant-message .message-footer")).toHaveCount(0);
+  };
+  await settled();
+  await page.reload();
+  await settled();
+});
+
+test("cites a subagent that its parent runs", async ({ isolatedDaemon: daemon, page }) => {
+  await openSession(page, daemon, "native");
+  await page.locator(".subagent-bar").filter({ hasText: "Counter" }).click();
+  const subagents = paneWith(page, "Subagents");
+  await subagents.getByRole("button", { name: "Approve" }).click();
+  const counting = subagents.locator(".answer").getByText("Counting");
+  await counting.dblclick({ position: { x: 12, y: 10 } });
+  await page.getByRole("button", { name: "Cite", exact: true }).click();
+  const citation = page.getByRole("dialog", { name: "Citation" });
+  await expect(citation.locator(".quote-summary")).toHaveText("Counter · Counting");
+  await citation.getByRole("textbox", { name: "Comment" }).fill("How many?");
+  await page.keyboard.press("Enter");
+  await expect(composer(page).locator(".quote-chip")).toHaveText("How many?");
+  await expect(prompt(page)).toBeFocused();
+  await subagents.locator(".subagent-header").getByRole("button", { name: "Stop" }).click();
+  await expect(composer(page).getByRole("button", { name: "Send" })).toBeVisible();
+  await prompt(page).press("Enter");
+  const quote = page.locator(".user-bubble .message-quote");
+  await expect(quote).toContainText("Counter · Counting");
+  await expect(page.locator(".answer").filter({ hasText: "Quote 1 from" })).toContainText(
+    'from subagent "Counter"',
+  );
+  await subagents.getByRole("button", { name: "Subagents", exact: true }).click();
+  await expect(counting).toHaveCount(0);
+  await quote.click();
+  await expect(counting).toBeVisible();
+  await page.getByRole("button", { name: "Close Subagents" }).click();
+  await quote.click();
+  await expect(counting).toBeVisible();
+  await subagents.getByRole("button", { name: "Open in a tab" }).click();
+  await expect(page.locator('.band-tab[data-active][data-tab^="chat:"]')).toHaveCount(2);
+  await quote.click();
+  await expect(page.locator(".band-tab[data-active]").last()).toHaveText("Counter");
+  await expect(counting).toBeVisible();
+});
+
+test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page }) => {
+  const problems = await observeProblems(page);
+  const root = daemon.repositories.app;
+  const archive = Buffer.concat([Buffer.from("PK\u0003\u0004"), Buffer.alloc(2048, 0xff)]);
+  const files = {
+    "dist/app one.zip": archive,
+    "src/parser.ts": Array.from({ length: 80 }, (_, index) => `const line${index + 1} = 1;`).join(
+      "\n",
+    ),
+    "docs/notes.md": "# Notes\n\nSee [the parser](../src/parser.ts:70).\n",
+    "logo.svg":
+      '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20"><rect width="20" height="20" fill="red"/></svg>',
+  };
+  for (const [name, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, name)), { recursive: true });
+    writeFileSync(join(root, name), content);
+  }
+  await page.goto(daemon.url);
+  await command(page, daemon, "session.create", {
+    sessionId: "files",
+    repository: root,
+    title: "file work",
+  });
+  await command(page, daemon, "session.prompt", { sessionId: "files", text: "links" });
+  await page.locator(".sidebar .row-open").click();
+  await expect(page.locator(".answer code")).toHaveText("src/parser.ts");
+  await page.locator(".fold-trigger").click();
+  const thought = page.locator(".step-row");
+  await expect(thought).toContainText("Choosing the files");
+  await expect(thought).not.toContainText("**");
+  await thought.click();
+  await expect(page.locator(".step-thought")).toContainText("**Choosing the `files`**");
+
+  const link = (name: string) => page.locator(".file-link").filter({ hasText: name });
+  await expect(page.locator(".file-link")).toHaveCount(6);
+  const zip = link("配布用の書庫");
+  const located = `${realpathSync(root)}/dist/app one.zip`;
+  await expect(zip).toHaveAttribute("title", /\/dist\/app one\.zip$/);
+  await expect(zip).toHaveCSS("text-decoration-line", "none");
+  await expect(zip).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await zip.hover();
+  await expect(zip).toHaveCSS("text-decoration-line", "underline");
+  await capture(page, "file-links.png");
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  await zip.click();
+  await expect(page.locator(".pane")).toHaveCount(2);
+  const shown = page.locator(".file-pane");
+  await expect(page.locator(".band-tab[data-active]").last()).toHaveText("app one.zip");
+  await expect(shown.locator(".file-summary")).toContainText(
+    "2.0 KB — Binary file cannot be previewed as text",
+  );
+  await expect(shown.locator(".file-foot")).toContainText(/^2\.0 KB · .*\/dist\/app one\.zip$/);
+  expect((await box(shown.locator(".file-foot"))).height).toBe(36);
+  expect(downloads).toBe(0);
+  await capture(page, "file-binary.png");
+  const pending = page.waitForEvent("download");
+  await shown.getByRole("link", { name: "Download app one.zip" }).click();
+  const download = await pending;
+  expect(download.suggestedFilename()).toBe("app one.zip");
+  expect(readFileSync(await download.path()).equals(archive)).toBe(true);
+  const served = await page.request.get(
+    `${daemon.url}files/files?download=1&path=${encodeURIComponent(located)}`,
+  );
+  expect(served.headers()["content-disposition"]).toBe('attachment; filename="app one.zip"');
+
+  await link("the parser").click();
+  await expect(page.locator(".pane")).toHaveCount(2);
+  const line = shown.locator(".code-line");
+  await expect(line).toHaveCount(80);
+  await expect(line.nth(2)).toHaveAttribute("data-current", "true");
+  await expect(line.nth(2)).toHaveCSS("background-color", "rgb(30, 49, 59)");
+  await expect(line.nth(2).locator("span").nth(1)).toBeVisible();
+  await line.nth(2).getByText("line3").dblclick();
+  await page.getByRole("button", { name: "Cite", exact: true }).click();
+  await expect(page.locator(".quote-summary")).toHaveText("parser.ts · line3");
+  await page.keyboard.press("Enter");
+  await expect(composer(page).locator(".quote-chip")).toHaveText("line3");
+  await capture(page, "file-code.png");
+
+  await link("the notes").click();
+  await expect(shown.getByRole("heading", { name: "Notes" })).toBeVisible();
+  await shown.locator(".file-link").click();
+  await expect(line.nth(69)).toHaveAttribute("data-current", "true");
+  await expect(line.nth(69)).toBeInViewport();
+  await expect(page.locator('.band-tab[data-tab$="/src/parser.ts"]')).toHaveCount(1);
+
+  await link("the logo").click();
+  const image = shown.getByRole("img", { name: "logo.svg" });
+  await expect
+    .poll(() => image.evaluate((element: HTMLImageElement) => element.naturalWidth))
+    .toBe(20);
+  await link("docs").last().click();
+  await expect(shown).toContainText("This path is a directory");
+  await expect(shown.getByRole("link")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Close parser.ts" }).click();
+  await prompt(page).press("Enter");
+  const quote = page.locator(".user-bubble .message-quote");
+  await expect(quote).toHaveText("parser.ts · line3");
+  await quote.click();
+  await expect(page.locator(".band-tab[data-active]").last()).toHaveText("parser.ts");
+  await expect(line.nth(2)).toBeInViewport();
+  expect(problems).toEqual([]);
+
+  await link("Gone").click();
+  await expect(shown.getByRole("alert")).toContainText("file not found");
+  await expect(shown.locator(".file-foot")).toContainText("/missing.txt");
+  expect(downloads).toBe(1);
 });
 
 test("collects side chats in one tab, settles them and reopens closed ones", async ({

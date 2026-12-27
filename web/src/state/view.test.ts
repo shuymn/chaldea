@@ -11,9 +11,20 @@ import {
   offeredSelections,
   select,
 } from "./agent-config";
-import { foldSummary, formatDuration, formatElapsed } from "./format";
+import { foldSummary, formatDuration, formatElapsed, formatSize } from "./format";
 import type { Session } from "./protocol";
 import { defaultFilter, sectionSessions } from "./sessions";
+
+test.each([
+  [0, "0 B"],
+  [1023, "1023 B"],
+  [2055, "2.0 KB"],
+  [1 << 20, "1.0 MB"],
+  [300 * 1024, "300 KB"],
+  [3 * 1024 ** 5, "3072 TB"],
+])("%d bytes read %s", (bytes, text) => {
+  expect(formatSize(bytes)).toBe(text);
+});
 
 describe("fold summary", () => {
   test.each([

@@ -32,6 +32,14 @@ export function formatElapsed(since: string, now: number): string {
   return elapsed < day ? `${Math.floor(elapsed / hour)}h` : `${Math.floor(elapsed / day)}d`;
 }
 
+const sizeUnits = ["B", "KB", "MB", "GB", "TB"];
+
+export function formatSize(bytes: number): string {
+  const power = Math.min(bytes < 1 ? 0 : Math.floor(Math.log2(bytes) / 10), sizeUnits.length - 1);
+  const value = bytes / 1024 ** power;
+  return `${power === 0 || value >= 100 ? Math.round(value) : value.toFixed(1)} ${sizeUnits[power]}`;
+}
+
 const pad = (value: number) => String(value).padStart(2, "0");
 
 export function formatClock(timestamp: string): string {

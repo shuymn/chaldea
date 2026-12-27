@@ -72,7 +72,9 @@ function Answer(props: {
 }) {
   const { text, writing, place, turnId, id } = props;
   const origin = useMemo(() => messageOrigin(place, turnId, id), [place, turnId, id]);
-  return <AnswerMarkdown text={text} writing={writing} origin={origin} />;
+  return (
+    <AnswerMarkdown text={text} writing={writing} origin={origin} sessionId={place.sessionId} />
+  );
 }
 
 function Segment(props: { turn: Turn; segment: TurnSegment; place: Place }) {
@@ -163,6 +165,7 @@ function AssistantMessage({ turn, place }: { turn: Turn; place: Place }) {
       ))}
       {turn.plans.map((plan) => (
         <PlanView
+          sessionId={place.sessionId}
           key={plan.id}
           plan={plan}
           running={running}

@@ -48,6 +48,12 @@ const aliases: Record<string, Grammar> = {
   md: "markdown",
   htm: "html",
   patch: "diff",
+  ndjson: "json",
+  svg: "html",
+  xml: "html",
+  vue: "html",
+  scss: "css",
+  markdown: "markdown",
 };
 
 const warmupDelay = 150;

@@ -1,4 +1,4 @@
-import { ChartColumn, FileText, Quote as QuoteMark, Workflow } from "lucide-react";
+import { ChartColumn, FileCode, FileText, Quote as QuoteMark, Workflow } from "lucide-react";
 
 import type { Quote } from "../state/protocol";
 
@@ -6,6 +6,7 @@ const icons: Record<string, typeof QuoteMark> = {
   markdown: FileText,
   widget: ChartColumn,
   subagent: Workflow,
+  file: FileCode,
 };
 
 export function QuoteIcon({ kind }: { kind: string }) {

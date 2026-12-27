@@ -3,12 +3,15 @@ import { ChartColumn, FileText, MessagesSquare, Terminal, Workflow } from "lucid
 import { useDaemonState } from "./client/context";
 import { CanvasSurface, MarkdownPane } from "./components/ArtifactPane";
 import { ChatPane } from "./components/ChatPane";
+import { FileIcon } from "./components/FileIcon";
+import { FilePane } from "./components/FilePane";
 import { HarnessGlyph } from "./components/HarnessGlyph";
 import { activeSubagents, sideChatsOf, subagentsOf, unsettled } from "./components/children";
 import { SideChatsPane } from "./components/SideChatsPane";
 import { SubagentsPane } from "./components/SubagentsPane";
 import { registerPane } from "./host/panes";
 import type { Session } from "./state/protocol";
+import { fileName } from "./state/files";
 import type { State } from "./state/reducer";
 import { sessionTitle } from "./state/sessions";
 import type { TabOf } from "./state/workbench";
@@ -66,6 +69,11 @@ export function registerPanes(): void {
     Icon: () => <MessagesSquare size={14} aria-hidden />,
     activity: (_tab, { sessions }, mainId) => statuses(sideChatsOf(sessions, mainId)),
     Pane: SideChatsPane,
+  });
+  registerPane("file", {
+    title: ({ path }) => fileName(path),
+    Icon: ({ tab }) => <FileIcon path={tab.path} className="tab-icon" />,
+    Pane: FilePane,
   });
   registerPane("canvas", {
     title: artifactTitle,

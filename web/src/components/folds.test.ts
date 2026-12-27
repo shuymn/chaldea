@@ -20,7 +20,9 @@ const plan: Plan = {
 
 describe("plans", () => {
   test("a running plan lists every entry with its state", () => {
-    const markup = renderToStaticMarkup(createElement(PlanView, { plan, running: true, origin }));
+    const markup = renderToStaticMarkup(
+      createElement(PlanView, { plan, running: true, origin, sessionId: "s1" }),
+    );
     expect(markup).toContain("1/3");
     expect([...markup.matchAll(/data-status="(\w+)"/g)].map(([, status]) => status)).toEqual([
       "completed",
@@ -33,7 +35,9 @@ describe("plans", () => {
   });
 
   test("a finished plan keeps only its progress", () => {
-    const markup = renderToStaticMarkup(createElement(PlanView, { plan, running: false, origin }));
+    const markup = renderToStaticMarkup(
+      createElement(PlanView, { plan, running: false, origin, sessionId: "s1" }),
+    );
     expect(markup).toContain("1/3");
     expect(markup).not.toContain("Fix the parser");
   });

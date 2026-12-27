@@ -77,7 +77,14 @@ export function MarkdownPane({ tab }: PaneProps<TabOf<"markdown">>) {
   return (
     <ScrollPane className="document-scroll">
       <article className="reading-column" aria-label={title} aria-busy={artifact === null}>
-        {artifact && <AnswerMarkdown text={artifact.content} writing={false} origin={origin} />}
+        {artifact && (
+          <AnswerMarkdown
+            text={artifact.content}
+            writing={false}
+            origin={origin}
+            sessionId={sessionId}
+          />
+        )}
       </article>
     </ScrollPane>
   );

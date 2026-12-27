@@ -7,6 +7,7 @@ export type Tab =
   | { kind: "chat"; sessionId: string | null }
   | { kind: "terminal"; terminalId: string }
   | { kind: ChildKind; openSessionId: string | null }
+  | { kind: "file"; sessionId: string; path: string; line?: number }
   | ({ kind: "canvas" } & ArtifactSource)
   | ({ kind: "markdown" } & ArtifactSource);
 export type TabKind = Tab["kind"];
@@ -39,6 +40,7 @@ const tabKinds: Readonly<Record<TabKind, true>> = {
   "side-chats": true,
   canvas: true,
   markdown: true,
+  file: true,
 };
 
 export function tabId(tab: Tab): string {
@@ -50,6 +52,8 @@ export function tabId(tab: Tab): string {
     case "canvas":
     case "markdown":
       return `${tab.kind}:${tab.artifactId}`;
+    case "file":
+      return `file:${tab.sessionId}:${tab.path}`;
     default:
       return tab.kind;
   }
@@ -297,6 +301,7 @@ function survives(tab: Tab, { mainId, terminalIds, sessionIds }: Inventory): boo
     case "terminal":
       return terminalIds.includes(tab.terminalId);
     case "chat":
+    case "file":
       return tab.sessionId === mainId || sessionIds.has(tab.sessionId ?? "");
     default:
       return Object.hasOwn(tabKinds, tab.kind);

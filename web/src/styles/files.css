@@ -1,0 +1,137 @@
+.file-link {
+  color: var(--text-info);
+  cursor: pointer;
+  font-weight: 500;
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    border-radius: var(--radius-small);
+    outline: 2px solid var(--semantic-color-focus-halo);
+  }
+}
+
+.file-link-icon {
+  display: inline-block;
+  block-size: 1em;
+  inline-size: 1em;
+  margin-inline-end: 0.25em;
+  vertical-align: -0.15em;
+}
+
+.tab-icon {
+  block-size: 14px;
+  inline-size: 14px;
+}
+
+.file-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.file-scroll {
+  flex: 1;
+}
+
+.file-viewport {
+  container-type: size;
+}
+
+.file-foot {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-4);
+  block-size: var(--size-chrome);
+  padding-inline: 12px;
+  border-block-start: 1px solid var(--border-secondary);
+  background: var(--bg-surface);
+}
+
+.file-place {
+  margin-inline-end: auto;
+  color: var(--text-secondary);
+  font: var(--type-tertiary) / 1.33 var(--font-mono);
+  user-select: text;
+}
+
+.code-view {
+  inline-size: max-content;
+  min-inline-size: 100%;
+  padding-block: var(--space-8);
+  color: var(--text-code);
+  font: var(--type-code) / 1.5 var(--font-mono);
+  tab-size: 2;
+  user-select: text;
+  white-space: pre;
+}
+
+.code-line {
+  min-block-size: 1lh;
+  padding-inline-end: var(--space-16);
+
+  &::before {
+    position: sticky;
+    display: inline-block;
+    box-sizing: content-box;
+    inline-size: var(--gutter);
+    inset-inline-start: 0;
+    margin-inline-end: var(--space-12);
+    padding-inline: var(--space-12) var(--space-8);
+    background: var(--bg-canvas);
+    color: var(--text-secondary);
+    content: attr(data-line);
+    font-size: var(--type-tertiary);
+    text-align: end;
+    user-select: none;
+  }
+
+  &[data-current],
+  &[data-current]::before {
+    background: var(--tint-info);
+  }
+}
+
+.file-image,
+.file-summary,
+.file-message {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 100cqb;
+  margin: 0;
+  padding: var(--space-16);
+  color: var(--text-secondary);
+}
+
+.file-image {
+  max-block-size: 100cqb;
+  max-inline-size: 100%;
+  min-block-size: 0;
+  margin: auto;
+  object-fit: contain;
+}
+
+.file-summary {
+  flex-direction: column;
+  gap: var(--space-8);
+  font-size: var(--type-tertiary);
+}
+
+.file-summary-name {
+  color: var(--text-primary);
+  font: var(--type-primary) / 1.43 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.file-download {
+  display: flex;
+  align-items: center;
+  font-size: var(--type-primary);
+  text-decoration: none;
+}

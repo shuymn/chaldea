@@ -1,0 +1,101 @@
+export type FileReference = { path: string; line?: number };
+export type FileCategory = "archive" | "image" | "text" | "code" | "file";
+
+const sentinel = "/__chaldea_file__";
+const extensions: Readonly<Record<Exclude<FileCategory, "file">, ReadonlySet<string>>> = {
+  archive: new Set(["zip", "tar", "gz", "tgz", "bz2", "xz", "7z", "zst"]),
+  image: new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "ico"]),
+  text: new Set(["md", "markdown", "txt", "rst", "adoc", "pdf"]),
+  code: new Set(
+    (
+      "ts mts cts tsx js mjs cjs jsx json jsonc ndjson go rs py rb java kt kts swift c h cc cpp hpp " +
+      "cs php sh bash zsh fish lua sql html htm css scss xml yaml yml toml ini conf env diff patch " +
+      "proto graphql tf nix vue svelte zig dart ex exs erl hs ml scala clj r jl pl ps1 mod sum lock"
+    ).split(" "),
+  ),
+};
+const categories = Object.keys(extensions) as (keyof typeof extensions)[];
+
+const scheme = /^[a-z][a-z\d+.-]*:/i;
+const lineFragment = /^L(\d+)(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/;
+const lineSuffix = /:(\d+)(?::\d+)?$/;
+
+export const fileName = (path: string): string => path.split("/").findLast(Boolean) ?? path;
+
+export const directoryOf = (path: string): string => path.slice(0, path.lastIndexOf("/")) || "/";
+
+export function extensionOf(path: string): string {
+  const name = fileName(path);
+  const dot = name.lastIndexOf(".");
+  return dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
+}
+
+export function fileCategory(path: string): FileCategory {
+  const extension = extensionOf(path);
+  return categories.find((category) => extensions[category].has(extension)) ?? "file";
+}
+
+function decoded(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+function localPath(destination: string): string | null {
+  if (/^file:/i.test(destination)) {
+    const url = URL.parse(destination);
+    return url && (url.host === "" || url.host === "localhost") ? url.pathname + url.hash : null;
+  }
+  if (destination.startsWith("//")) {
+    return null;
+  }
+  const [path = ""] = destination.split(/[?#]/, 1);
+  const named = lineSuffix.test(path) && fileCategory(path.replace(lineSuffix, "")) !== "file";
+  return path !== "" && (named || !scheme.test(path)) ? destination : null;
+}
+
+export function fileReference(destination: string): FileReference | null {
+  const local = localPath(destination.trim());
+  if (local === null) {
+    return null;
+  }
+  const hash = local.indexOf("#");
+  const fragment = hash < 0 ? "" : local.slice(hash + 1);
+  const [raw = ""] = local.split(/[?#]/, 1);
+  const line = lineFragment.exec(fragment)?.[1] ?? lineSuffix.exec(raw)?.[1];
+  const path = decoded(raw.replace(lineSuffix, ""));
+  return path === "" ? null : { path, ...(line !== undefined && { line: Number(line) }) };
+}
+
+export function fileLink({ path, line }: FileReference): string {
+  const query = `path=${encodeURIComponent(path)}`;
+  return `${sentinel}?${query}${line === undefined ? "" : `&line=${line}`}`;
+}
+
+export function linkedFile(href: string): FileReference | null {
+  if (!href.startsWith(`${sentinel}?`)) {
+    return null;
+  }
+  const query = new URLSearchParams(href.slice(sentinel.length));
+  const line = query.get("line");
+  return { path: query.get("path") ?? "", ...(line !== null && { line: Number(line) }) };
+}
+
+export function resolvePath(directory: string, path: string): string {
+  const segments: string[] = [];
+  for (const segment of (path.startsWith("/") ? path : `${directory}/${path}`).split("/")) {
+    if (segment === "..") {
+      segments.pop();
+    } else if (segment !== "" && segment !== ".") {
+      segments.push(segment);
+    }
+  }
+  return `/${segments.join("/")}`;
+}
+
+export function fileUrl(sessionId: string, path: string, download = false): string {
+  const url = `./files/${encodeURIComponent(sessionId)}?path=${encodeURIComponent(path)}`;
+  return download ? `${url}&download=1` : url;
+}

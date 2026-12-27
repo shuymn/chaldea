@@ -309,6 +309,15 @@ export type QueryResultFrame = {
 };
 export type ServerFrame = BootstrapFrame | EventFrame | EventsFrame | LiveFrame | QueryResultFrame;
 
+export type FileContent = {
+  path: string;
+  name: string;
+  size: number;
+  kind: "markdown" | "code" | "image" | "binary" | "directory";
+  truncated?: boolean;
+  content?: string;
+};
+
 export type Repository = { path: string; name: string };
 export type Worktree = { path: string; branch: string; isMain: boolean };
 export type QueryResults = {
@@ -327,6 +336,7 @@ export type QueryResults = {
     summary: string;
   };
   "artifact.read": Artifact & { content: string };
+  "file.read": FileContent;
   "terminal.list": { terminals: Terminal[] };
   "pairing.info": { listenUrl: string; deviceTokenConfigured: boolean; hostName: string };
 };

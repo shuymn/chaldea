@@ -26,7 +26,13 @@ function workerHighlighter(worker: Worker) {
     });
 }
 
-export function createHighlighterEngine() {
-  const worker = new Worker(new URL("./highlight.worker.ts", import.meta.url), { type: "module" });
-  return highlighterEngine(workerHighlighter(worker));
-}
+let shared: ReturnType<typeof workerHighlighter> | undefined;
+
+export const highlightCode: ReturnType<typeof workerHighlighter> = (code, language) => {
+  shared ??= workerHighlighter(
+    new Worker(new URL("./highlight.worker.ts", import.meta.url), { type: "module" }),
+  );
+  return shared(code, language);
+};
+
+export const createHighlighterEngine = () => highlighterEngine(highlightCode);

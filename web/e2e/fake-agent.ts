@@ -335,6 +335,25 @@ async function prompt(text: string): Promise<string> {
     update("agent_message_chunk", { content: { type: "text", text: JSON.stringify(result) } });
     return "end_turn";
   }
+  if (text === "/compact") {
+    await delay(300);
+    return "end_turn";
+  }
+  if (text === "links") {
+    update("agent_thought_chunk", {
+      content: { type: "text", text: "**Choosing the `files`**\n\nThe **archive** comes first." },
+    });
+    update("agent_message_chunk", {
+      content: {
+        type: "text",
+        text:
+          "Built [配布用の書庫](dist/app%20one.zip), changed [the parser](src/../src/parser.ts#L3), " +
+          "drew [the logo](logo.svg), wrote [the notes](docs/notes.md) and read " +
+          "[the site](https://example.com) and `src/parser.ts`. [Gone](missing.txt) and [docs](docs).",
+      },
+    });
+    return "end_turn";
+  }
   if (text === "plan") {
     return plan();
   }

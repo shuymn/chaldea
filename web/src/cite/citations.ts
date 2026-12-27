@@ -24,7 +24,7 @@ import {
 import { painterOf, rangeOf, repaint } from "./highlight";
 import { excerptOf, pieceOf, spanOf, textNodes, type Span } from "./text";
 
-export type CiteKind = "message" | "subagent" | "markdown" | "widget";
+export type CiteKind = "message" | "subagent" | "markdown" | "widget" | "file";
 export type CiteOrigin = { sourceId: string; kind: CiteKind; title: string; sessionId: string };
 export type CiteSource = CiteOrigin & { root: HTMLElement };
 
@@ -63,6 +63,10 @@ function tabShowing(workbench: Workbench, sessionId: string, quote: Quote): Tab 
       return openTabs(workbench).some((tab) => tabId(tab) === tabId(chat))
         ? chat
         : { kind: "subagents", openSessionId: subagentId };
+    }
+    case "file": {
+      const open = openTabs(workbench).find((tab) => tab.kind === "file" && tab.path === sourceId);
+      return open ?? { kind: "file", sessionId, path: sourceId };
     }
     default:
       return null;

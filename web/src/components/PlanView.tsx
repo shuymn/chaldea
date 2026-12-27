@@ -19,9 +19,9 @@ function PlanItem({ entry: { content, status } }: { entry: PlanEntry }) {
   );
 }
 
-type PlanViewProps = { plan: Plan; running: boolean; origin: CiteOrigin };
+type PlanViewProps = { plan: Plan; running: boolean; origin: CiteOrigin; sessionId: string };
 
-export function PlanView({ plan, running, origin }: PlanViewProps) {
+export function PlanView({ plan, running, origin, sessionId }: PlanViewProps) {
   const { entries, markdown } = plan;
   const progress = planProgress(plan);
   return (
@@ -44,7 +44,7 @@ export function PlanView({ plan, running, origin }: PlanViewProps) {
             ))}
           </ul>
         ) : (
-          <AnswerMarkdown text={markdown} writing={false} origin={origin} />
+          <AnswerMarkdown text={markdown} writing={false} origin={origin} sessionId={sessionId} />
         )}
       </Collapsible.Panel>
     </Collapsible.Root>

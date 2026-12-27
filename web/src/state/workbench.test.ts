@@ -190,6 +190,25 @@ describe("placing tabs", () => {
   });
 });
 
+const file = (line?: number): Tab => ({
+  kind: "file",
+  sessionId: "side",
+  path: "/srv/a.ts",
+  ...(line !== undefined && { line }),
+});
+
+test("a file has one tab that follows the linked line", () => {
+  const first = openTab(initialWorkbench(main), file(3), { beside: "1" });
+  const again = openTab(activateTab(first, primary), file(9), { beside: "1" });
+  expect(layout(again)).toEqual([[primary], ["file:side:/srv/a.ts"]]);
+  expect(openTabs(again)[1]).toEqual(file(9));
+  expect(isVisible(again, "file:side:/srv/a.ts")).toBe(true);
+  const known = inventory({ sessionIds: new Set(["side"]) });
+  expect(isRestorable(file(), known)).toBe(false);
+  expect(layout(reconcile(again, known))).toHaveLength(2);
+  expect(layout(reconcile(again, inventory()))).toEqual([[primary]]);
+});
+
 describe("reconciliation", () => {
   test("starts with the primary chat", () => {
     expect(layout(reconcile(undefined, inventory()))).toEqual([[primary]]);

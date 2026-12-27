@@ -6,10 +6,12 @@ import {
   type MarkdownHeadingProps,
 } from "@earendil-works/elanor-markdown/react";
 import { Heading } from "@earendil-works/elanor-react";
-import { memo } from "react";
+import { memo, useMemo } from "react";
 
 import type { CiteOrigin } from "../cite/citations";
 import { useCiteSource } from "../cite/context";
+import { fileLink, fileReference } from "../state/files";
+import { AnswerLink, FileScopeContext, type FileScope } from "./FileLink";
 
 function ChatHeading({ depth, align, children }: MarkdownHeadingProps) {
   return (
@@ -25,7 +27,12 @@ function ChatHeading({ depth, align, children }: MarkdownHeadingProps) {
   );
 }
 
-const components = { ...imageLinks, heading: ChatHeading };
+const components = { ...imageLinks, heading: ChatHeading, link: AnswerLink };
+
+function linkFiles(url: string, kind: "link" | "image", defaultUrl: string | null) {
+  const file = kind === "link" && defaultUrl === null ? fileReference(url) : null;
+  return file ? fileLink(file) : defaultUrl;
+}
 
 type AnswerMarkdownProps = { text: string; writing: boolean };
 
@@ -37,14 +44,21 @@ function AnswerBlocks({ text, writing }: AnswerMarkdownProps) {
 }
 
 export const AnswerMarkdown = memo(function AnswerMarkdown(
-  props: AnswerMarkdownProps & { origin: CiteOrigin },
+  props: AnswerMarkdownProps & FileScope & { origin: CiteOrigin },
 ) {
+  const { sessionId, directory } = props;
+  const scope = useMemo(
+    () => ({ sessionId, ...(directory !== undefined && { directory }) }),
+    [sessionId, directory],
+  );
   const source = useCiteSource(props.origin);
   return (
     <div className="answer" {...source}>
-      <MarkdownRoot components={components}>
-        <AnswerBlocks text={props.text} writing={props.writing} />
-      </MarkdownRoot>
+      <FileScopeContext value={scope}>
+        <MarkdownRoot components={components} urlTransform={linkFiles}>
+          <AnswerBlocks text={props.text} writing={props.writing} />
+        </MarkdownRoot>
+      </FileScopeContext>
     </div>
   );
 });
