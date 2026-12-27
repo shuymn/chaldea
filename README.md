@@ -66,7 +66,7 @@ mise exec -- gradle -p android assembleDebug
 "$ANDROID_HOME/platform-tools/adb" install -r android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
-初回の起動時にペアリング画面を表示します。`Scan code` でデスクトップのペアリングコードを読み取るか、コードの内容（`https://…/#token=…`）を入力欄に貼り付けて `Pair` を押します。接続先は HTTPS に限ります。エミュレータで試す場合に限り、`http://127.0.0.1`、`http://localhost`、`http://10.0.2.2` も使えます。
+初回の起動時にペアリング画面を表示します。`Scan code` でデスクトップのペアリングコードを読み取るか、コードの内容（`https://…/#token=…`）を入力欄に貼り付けて `Pair` を押します。接続先は HTTPS に限ります。ただし、ループバックの `http://` は使えます。開発中のデーモンにエミュレータや USB 接続の端末から接続するには、`publicUrl` に `http://127.0.0.1:7420` を指定し、`adb reverse tcp:7420 tcp:7420` を実行します。
 
 接続先の URL、端末のトークン、Cloudflare Access のサービストークンは、Android Keystore の鍵を使って AES-256-GCM で暗号化し、アプリ専用の領域に保存します。クラウドへのバックアップと端末間の移行の対象には含めません。設定画面の `Disconnect` を押すと、保存した内容と鍵を削除します。
 
@@ -117,7 +117,7 @@ WebView は、アプリ内のプロキシを経由してデーモンに接続し
 | 項目 | 用途 |
 | --- | --- |
 | `listen` | 待ち受けるアドレス。`--listen` を指定すると、そちらを優先する |
-| `publicUrl` | スマートフォンから接続する URL。クエリ、フラグメント、ユーザー情報は指定できない |
+| `publicUrl` | スマートフォンから接続する URL。`https://` で始める。ループバック（`127.0.0.1`、`[::1]`、`localhost`）に限り `http://` も使える。クエリ、フラグメント、ユーザー情報は指定できない |
 | `access` | Cloudflare Access 経由の接続で、Bearer トークンに加えて検証する JWT の発行元。省略すると検証しない |
 | `access.teamDomain` | チーム名、または `https://` で始まる発行元の URL |
 | `access.audience` | Access アプリケーションの AUD タグ |
