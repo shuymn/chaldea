@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/shuymn/chaldea/internal/acp"
+	"github.com/shuymn/chaldea/internal/auth"
 	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/pty"
 	"github.com/shuymn/chaldea/internal/store"
@@ -79,6 +80,10 @@ func (h commandHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(command.RequestID) == "" || command.Type == "" {
 		writeError(w, http.StatusBadRequest, "requestId and type are required")
+		return
+	}
+	if err := context.Cause(r.Context()); errors.Is(err, auth.ErrRevoked) {
+		writeError(w, http.StatusUnauthorized, err.Error())
 		return
 	}
 	if err := h.sink.Submit(r.Context(), command); err != nil {

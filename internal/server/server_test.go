@@ -3,11 +3,15 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/store"
@@ -129,6 +133,37 @@ func TestCommands(t *testing.T) {
 				t.Errorf("command = %+v", sink.commands[0])
 			}
 		})
+	}
+}
+
+type countingSink struct{ submitted atomic.Int32 }
+
+func (s *countingSink) Submit(context.Context, Command) error {
+	s.submitted.Add(1)
+	return nil
+}
+
+func TestCompleteCommandsOutliveTheirConnection(t *testing.T) {
+	sink := &countingSink{}
+	server := httptest.NewServer(newHandler(sink))
+	body := `{"requestId":"request-1","type":"example","payload":"` + strings.Repeat("x", 200_000) + `"}`
+	const commands = 50
+	for range commands {
+		connection, err := net.Dial("tcp", server.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, writeErr := fmt.Fprintf(connection, "POST /api/commands HTTP/1.1\r\nHost: example\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+		if err := errors.Join(writeErr, connection.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for deadline := time.Now().Add(waitTimeout); sink.submitted.Load() < commands && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	server.Close()
+	if submitted := sink.submitted.Load(); submitted != commands {
+		t.Errorf("submitted %d of %d commands", submitted, commands)
 	}
 }
 

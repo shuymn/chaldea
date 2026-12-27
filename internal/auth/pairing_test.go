@@ -201,7 +201,7 @@ func TestUnpairingEvictsAdmittedRequests(t *testing.T) {
 	if err := pairing.Revoke(t.Context(), "request-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := <-ended; !errors.Is(err, context.Canceled) {
+	if err := <-ended; !errors.Is(err, ErrRevoked) {
 		t.Errorf("the stream ended with %v", err)
 	}
 	for _, revoked := range []call{{"GET", "/", token, ""}, {"POST", pairPath, pending, ""}} {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto"
@@ -11,7 +12,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -279,6 +282,74 @@ func TestAPairedDeviceSurvivesARestart(t *testing.T) {
 	}
 	if status, _ := (remote{t: t, origin: d.origin(), token: unused.Get("token")}).post("/api/pair", nil); status != http.StatusUnauthorized {
 		t.Errorf("an offer survived the restart: %d", status)
+	}
+}
+
+func TestRevocationReachesRequestsInFlight(t *testing.T) {
+	dataDir, configDir := t.TempDir(), t.TempDir()
+	writeConfig(t, configDir, "server.json", object{"publicUrl": "https://chaldea.example.com"})
+	d := startConfiguredDaemon(t, dataDir, configDir, "")
+	d.command("session.create", object{"sessionId": "main-1", "target": "example"})
+	const size = 256 << 20
+	file, err := os.Create(filepath.Join(d.sessions()[0].Cwd, "large.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(file.Truncate(size), file.Close()); err != nil {
+		t.Fatal(err)
+	}
+	_, fragment := d.issue()
+	phone := remote{t: t, origin: d.origin(), token: fragment.Get("token")}
+	phone.token = phone.pair()
+
+	download, err := http.NewRequest(http.MethodGet, d.origin()+"/files/main-1?path=large.bin&download=1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	download.Header = phone.headers()
+	response, err := http.DefaultClient.Do(download)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if _, err := io.ReadFull(response.Body, make([]byte, 1<<10)); err != nil || response.ContentLength != size {
+		t.Fatalf("download = %d with %d bytes, %v", response.StatusCode, response.ContentLength, err)
+	}
+
+	const command = `{"requestId":"late","type":"session.rename","payload":{"sessionId":"main-1","title":"Renamed late"}}`
+	connection, err := net.Dial("tcp", strings.TrimPrefix(d.origin(), "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	if _, err := fmt.Fprintf(connection, "POST /api/commands HTTP/1.1\r\nHost: example\r\nAuthorization: Bearer %s\r\nExpect: 100-continue\r\nContent-Length: %d\r\n\r\n", phone.token, len(command)); err != nil {
+		t.Fatal(err)
+	}
+	answers := bufio.NewReader(connection)
+	if line, err := answers.ReadString('\n'); err != nil || !strings.Contains(line, "100 Continue") {
+		t.Fatalf("the command was not admitted: %q, %v", line, err)
+	}
+	if _, err := answers.ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+
+	d.command("pairing.revoke", object{})
+	if _, err := io.WriteString(connection, command); err != nil {
+		t.Fatal(err)
+	}
+	late, err := http.ReadResponse(answers, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	late.Body.Close()
+	if late.StatusCode != http.StatusUnauthorized {
+		t.Errorf("a command finished after the revocation = %d", late.StatusCode)
+	}
+	if title := d.sessions()[0].Title; title == "Renamed late" {
+		t.Error("a revoked device renamed the session")
+	}
+	if received, err := io.Copy(io.Discard, response.Body); err == nil {
+		t.Errorf("a revoked device downloaded %d more bytes", received)
 	}
 }
 

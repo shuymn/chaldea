@@ -17,7 +17,11 @@ const (
 	bootstrapLifetime = 10 * time.Minute
 )
 
-var errBootstrapToken = errors.New("the bootstrap token is invalid")
+var (
+	ErrRevoked = errors.New("the device is no longer paired")
+
+	errBootstrapToken = errors.New("the bootstrap token is invalid")
+)
 
 type DeviceStore interface {
 	PairedDevice(ctx context.Context) (tokenHash []byte, err error)
@@ -40,11 +44,11 @@ type Pairing struct {
 	pending   *bootstrap
 	paired    *digest
 	admission uint64
-	admitted  map[uint64]context.CancelFunc
+	admitted  map[uint64]context.CancelCauseFunc
 }
 
 func NewPairing(ctx context.Context, store DeviceStore) (*Pairing, error) {
-	p := &Pairing{store: store, now: time.Now, admitted: map[uint64]context.CancelFunc{}}
+	p := &Pairing{store: store, now: time.Now, admitted: map[uint64]context.CancelCauseFunc{}}
 	saved, err := store.PairedDevice(ctx)
 	if err != nil || saved == nil {
 		return p, err
@@ -116,12 +120,12 @@ func (p *Pairing) admit(ctx context.Context, token string) (admitted context.Con
 	if p.paired == nil || !hashesTo(token, *p.paired) {
 		return nil, nil, false
 	}
-	admitted, cancel := context.WithCancel(ctx)
+	admitted, cancel := context.WithCancelCause(ctx)
 	p.admission++
 	id := p.admission
 	p.admitted[id] = cancel
 	return admitted, func() {
-		cancel()
+		cancel(nil)
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		delete(p.admitted, id)
@@ -130,7 +134,7 @@ func (p *Pairing) admit(ctx context.Context, token string) (admitted context.Con
 
 func (p *Pairing) disconnect() {
 	for id, cancel := range p.admitted {
-		cancel()
+		cancel(ErrRevoked)
 		delete(p.admitted, id)
 	}
 }
