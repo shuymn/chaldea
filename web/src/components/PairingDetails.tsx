@@ -7,21 +7,42 @@ import { encodeQr, qrPath } from "../state/qr";
 const nothing = {};
 const quietZone = 4;
 
-function QrCode({ text }: { text: string }) {
-  const { path, size } = useMemo(() => {
+function drawingOf(text: string): { path: string; size: number } | null {
+  try {
     const matrix = encodeQr(text);
     return { path: qrPath(matrix), size: matrix.length + 2 * quietZone };
-  }, [text]);
+  } catch (error) {
+    if (error instanceof RangeError) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+export function QrCode({ text }: { text: string }) {
+  const drawing = useMemo(() => drawingOf(text), [text]);
+  if (!drawing) {
+    return (
+      <p className="settings-error-text" role="alert">
+        The pairing link is too long for a QR code. Shorten the public URL or the Access client
+        secret.
+      </p>
+    );
+  }
+  const { path, size } = drawing;
   return (
-    <svg
-      className="pairing-code"
-      viewBox={`${-quietZone} ${-quietZone} ${size} ${size}`}
-      shapeRendering="crispEdges"
-      role="img"
-      aria-label="Pairing code"
-    >
-      <path d={path} />
-    </svg>
+    <>
+      <svg
+        className="pairing-code"
+        viewBox={`${-quietZone} ${-quietZone} ${size} ${size}`}
+        shapeRendering="crispEdges"
+        role="img"
+        aria-label="Pairing code"
+      >
+        <path d={path} />
+      </svg>
+      <p className="pairing-note">Scan this code with Chaldea on your phone. It works once.</p>
+    </>
   );
 }
 
@@ -47,10 +68,7 @@ function PairingCode({ revision }: { revision: number }) {
     );
   }
   return data && !pending ? (
-    <>
-      <QrCode text={data.pairingUrl} />
-      <p className="pairing-note">Scan this code with Chaldea on your phone. It works once.</p>
-    </>
+    <QrCode text={data.pairingUrl} />
   ) : (
     <div className="pairing-code" aria-busy />
   );
