@@ -8,6 +8,7 @@ import { CitationLayer } from "./components/CitationLayer";
 import { useSidebarCollapsed } from "./components/preferences";
 import { Sidebar, toggleSidebar } from "./components/Sidebar";
 import { Workspace } from "./components/Workspace";
+import { Finder, FinderContext } from "./find/finder";
 import { onMenuCommand, onOpenSession } from "./host/bridge";
 import { DragContext, DragCoordinator } from "./host/drag";
 import { trackMenuState } from "./host/native-shell";
@@ -40,6 +41,7 @@ function Shell() {
   const [workspace] = useState(() => new WorkspaceController(daemon));
   const [citations] = useState(() => new Citations(workspace));
   const [drag] = useState(() => new DragCoordinator());
+  const [finder] = useState(() => new Finder());
   const layout = useWorkspace(workspace);
   const selected = focusedSession(layout);
   const settingsOpen = useSettingsOpen(workspace);
@@ -55,27 +57,33 @@ function Shell() {
       "new-terminal": workspace.newTerminal,
       "open-settings": workspace.openSettings,
       "close-tab": workspace.closeActiveTab,
+      find: () => finder.run("find"),
+      "find-next": () => finder.run("find-next"),
+      "find-previous": () => finder.run("find-previous"),
+      "use-selection-for-find": () => finder.run("use-selection-for-find"),
     };
     return onMenuCommand((command) => commands[command]());
-  }, [daemon, workspace]);
+  }, [daemon, workspace, finder]);
   useEffect(() => trackMenuState(workspace), [workspace]);
   useEffect(() => onOpenSession(workspace.show), [workspace]);
   return (
     <WorkspaceContext value={workspace}>
       <CitationsContext value={citations}>
-        <DragContext value={drag}>
-          <div className="shell">
-            <Sidebar
-              selected={selected}
-              openSessions={openSessions}
-              collapsed={collapsed}
-              settingsOpen={settingsOpen}
-              onNewSession={workspace.newSession}
-              onToggleSettings={workspace.toggleSettings}
-            />
-            <Workspace workspace={workspace} layout={layout} sidebarCollapsed={collapsed} />
-          </div>
-        </DragContext>
+        <FinderContext value={finder}>
+          <DragContext value={drag}>
+            <div className="shell">
+              <Sidebar
+                selected={selected}
+                openSessions={openSessions}
+                collapsed={collapsed}
+                settingsOpen={settingsOpen}
+                onNewSession={workspace.newSession}
+                onToggleSettings={workspace.toggleSettings}
+              />
+              <Workspace workspace={workspace} layout={layout} sidebarCollapsed={collapsed} />
+            </div>
+          </DragContext>
+        </FinderContext>
         <CitationLayer />
       </CitationsContext>
     </WorkspaceContext>

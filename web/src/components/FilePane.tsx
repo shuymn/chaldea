@@ -6,6 +6,7 @@ import type { CiteOrigin } from "../cite/citations";
 import { useCiteSource } from "../cite/context";
 import { useDaemon, useDaemonState } from "../client/context";
 import { useQueryStatus } from "../client/useQuery";
+import { useTextFind } from "../find/useTextFind";
 import { hostBridge } from "../host/bridge";
 import { useWorkbenchController } from "../host/workbench";
 import type { PaneProps } from "../host/panes";
@@ -17,6 +18,7 @@ import { updateTab, type TabOf } from "../state/workbench";
 import { highlightCode } from "../workers/highlighter";
 import { AnswerMarkdown } from "./AnswerMarkdown";
 import { FileIcon } from "./FileIcon";
+import { FindBar } from "./FindBar";
 import { ScrollPane } from "./ScrollPane";
 import { TooltipPopup } from "./TooltipPopup";
 
@@ -278,11 +280,14 @@ function FileHeader({ sessionId, path, file, settled, view, onView }: FileHeader
   );
 }
 
-export function FilePane({ tab }: PaneProps<TabOf<"file">>) {
+export function FilePane({ tab, focused }: PaneProps<TabOf<"file">>) {
   const { sessionId, path, line } = tab;
   const controller = useWorkbenchController();
   const { data: file, error } = useQueryStatus("file.read", { sessionId, path }, { report: false });
   const settled = file !== null || error !== null;
+  const viewport = useRef<HTMLDivElement>(null);
+  const { engine, result } = useTextFind({ root: viewport, viewport });
+  const searchable = file?.kind === "code" || file?.kind === "markdown";
   const [preferred, setPreferred] = useState<FileView>("rendered");
   const view = line === undefined ? preferred : "source";
   const show = (next: FileView) => {
@@ -301,7 +306,13 @@ export function FilePane({ tab }: PaneProps<TabOf<"file">>) {
         view={view}
         onView={show}
       />
-      <ScrollPane axes="both" className="file-scroll" viewportClassName="file-viewport">
+      <FindBar focused={focused} engine={searchable ? engine : null} result={result} />
+      <ScrollPane
+        axes="both"
+        className="file-scroll"
+        viewportClassName="file-viewport"
+        viewportRef={viewport}
+      >
         {file && <FileBody file={file} tab={tab} view={view} />}
         {error !== null && file === null && (
           <p className="file-message" role="alert">

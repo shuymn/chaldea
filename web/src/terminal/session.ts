@@ -1,8 +1,15 @@
+import type { FindEngine } from "../find/finder";
 import type { Frame } from "./frame";
 import type { GhosttyVt, Grid } from "./ghostty-vt";
+import type { SearchView } from "./search";
 import { GhosttyTerminal, type Effects, type KeyInput, type TerminalColors } from "./terminal";
 
-export type TerminalView = { frame: Frame; title: string; exitCode: number | null };
+export type TerminalView = {
+  frame: Frame;
+  found: SearchView | null;
+  title: string;
+  exitCode: number | null;
+};
 export type TerminalSessionOptions = {
   grid: Grid;
   colors: TerminalColors;
@@ -49,9 +56,26 @@ export class TerminalSession {
     this.#onUnseenOutput = onUnseenOutput;
     this.#terminalId = terminalId;
     this.#terminal = new GhosttyTerminal(vt, grid, colors);
-    this.#view = { frame: this.#terminal.frame(), title: "", exitCode: null };
+    this.#view = { frame: this.#terminal.frame(), found: null, title: "", exitCode: null };
     this.#connect();
   }
+
+  readonly find: FindEngine = {
+    search: (query) => {
+      this.#terminal.find(query);
+      this.#show();
+    },
+    step: (direction) => {
+      this.#terminal.stepFind(direction);
+      this.#show();
+    },
+    close: () => {
+      if (!this.#disposed) {
+        this.#terminal.find("");
+        this.#show();
+      }
+    },
+  };
 
   readonly getView = (): TerminalView => this.#view;
 
@@ -194,9 +218,13 @@ export class TerminalSession {
     if (this.#visible) {
       this.#drawing ??= requestAnimationFrame(() => {
         this.#drawing = undefined;
-        this.#update({ frame: this.#terminal.frame() });
+        this.#show();
       });
     }
+  }
+
+  #show(): void {
+    this.#update({ frame: this.#terminal.frame(), found: this.#terminal.found() });
   }
 
   #update(changes: Partial<TerminalView>): void {

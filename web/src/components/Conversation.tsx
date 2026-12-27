@@ -5,6 +5,7 @@ import type { CiteOrigin, ComposerHandle } from "../cite/citations";
 import { useCitations, useCiteSource } from "../cite/context";
 import { useNow } from "../client/clock";
 import { useDaemon, useDaemonState } from "../client/context";
+import { useTextFind } from "../find/useTextFind";
 import { formatElapsed } from "../state/format";
 import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
 import { isCompactCommand, proseOf } from "../state/prompt";
@@ -18,12 +19,14 @@ import {
   type Turn,
   type TurnSegment,
 } from "../state/transcript";
+import { firstMention } from "../state/turn-window";
 import { AgentConfig, AgentSummary } from "./AgentConfig";
 import { AnswerMarkdown } from "./AnswerMarkdown";
 import { CompactionFold } from "./CompactionFold";
 import { ComposerSurface } from "./ComposerSurface";
 import { ContextRing } from "./ContextRing";
 import { FileCard } from "./FileCard";
+import { FindBar } from "./FindBar";
 import { HandoffDivider } from "./HandoffDivider";
 import { HarnessGlyph } from "./HarnessGlyph";
 import { InteractionDock } from "./InteractionDock";
@@ -470,10 +473,22 @@ export function Conversation({ session, focused, origin }: ConversationProps) {
     () => ({ order, hasEarlier, beforeSeq }),
     [order, hasEarlier, beforeSeq],
   );
+  const { engine, result } = useTextFind({
+    root: column,
+    viewport,
+    prepare: (query) => {
+      const mentioned = firstMention(shape(daemon.getState()), query);
+      if (mentioned !== undefined) {
+        view.show(mentioned);
+      }
+    },
+    beforeReveal: () => view.release(),
+  });
   const isHeld = (turn: HTMLElement) => {
     const selection = window.getSelection();
     return (
       (selection?.isCollapsed === false && selection.containsNode(turn, true)) ||
+      engine.matches.some(({ startContainer }) => turn.contains(startContainer)) ||
       [...turn.querySelectorAll<HTMLElement>("[data-cite-source]")].some(({ dataset }) =>
         citations.holds(dataset.citeSource ?? ""),
       )
@@ -489,6 +504,12 @@ export function Conversation({ session, focused, origin }: ConversationProps) {
       }),
     [citations, order, place, show],
   );
+  useEffect(() => {
+    if (order.length > 0) {
+      engine.changed();
+    }
+  }, [engine, order]);
+
   useEffect(() => {
     if (connected && !loaded) {
       void daemon.ensureTranscript(session.id);
@@ -506,6 +527,7 @@ export function Conversation({ session, focused, origin }: ConversationProps) {
       {(origin || session.readOnly) && (
         <ChildHeader session={session} {...(origin && { origin })} />
       )}
+      <FindBar focused={focused} engine={engine} result={result} />
       <ScrollPane
         className="conversation-scroll"
         viewportClassName="conversation-viewport"

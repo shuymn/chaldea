@@ -1,12 +1,15 @@
 import type { Attention } from "../state/attention";
+import type { FindCommand } from "../find/finder";
 import type { ChromeRegions } from "./chrome-regions";
+import { findCommandOf } from "./platform";
 
 export type MenuCommand =
   | "new-session"
   | "toggle-sidebar"
   | "new-terminal"
   | "open-settings"
-  | "close-tab";
+  | "close-tab"
+  | FindCommand;
 export type MenuState = { canCloseTab: boolean };
 export type HostBridge = {
   copyText(text: string): Promise<void>;
@@ -56,6 +59,13 @@ export function onMenuCommand(listener: (command: MenuCommand) => void): () => v
   if (window.host?.onMenuCommand) {
     return window.host.onMenuCommand(listener);
   }
+  const find = (event: KeyboardEvent) => {
+    const command = findCommandOf(event);
+    if (command !== undefined) {
+      event.preventDefault();
+      listener(command);
+    }
+  };
   const press = (event: KeyboardEvent) => {
     const { metaKey, ctrlKey, altKey, shiftKey, repeat } = event;
     const command = shortcuts[event.key.toLowerCase()];
@@ -67,6 +77,10 @@ export function onMenuCommand(listener: (command: MenuCommand) => void): () => v
       listener(command);
     }
   };
+  window.addEventListener("keydown", find);
   window.addEventListener("keydown", press);
-  return () => window.removeEventListener("keydown", press);
+  return () => {
+    window.removeEventListener("keydown", find);
+    window.removeEventListener("keydown", press);
+  };
 }

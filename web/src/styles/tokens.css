@@ -43,6 +43,10 @@
   --terminal-ansi-13: #d6b5e4;
   --terminal-ansi-14: #93d5d5;
   --terminal-ansi-15: #f6f6f6;
+  --find-match: #d6a22f47;
+  --find-selected: #d6a22f8f;
+  --find-current: #d6a22f;
+  --text-on-find-current: #1b1b1b;
   --scrollbar-thumb: #f6f6f62e;
   --scrollbar-thumb-hover: #f6f6f652;
   --shadow-popup: 2px 4px 16px rgb(0 0 0 / 0.5);

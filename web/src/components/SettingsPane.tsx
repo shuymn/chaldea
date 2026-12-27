@@ -6,9 +6,11 @@ import {
   Settings as SettingsIcon,
   SlidersHorizontal,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 
 import { useDaemon, useDaemonState } from "../client/context";
+import { useFinder } from "../find/finder";
 import { useImeGuard } from "../input/useImeGuard";
 import { BandStatus, TabFrame } from "./Band";
 import { GhostSelect } from "./GhostSelect";
@@ -42,6 +44,7 @@ const nativeShortcuts = [["New session", "⌘N"]] as const;
 const shortcuts = [
   ...(globalThis.window?.host?.nativeShell ? nativeShortcuts : []),
   ["New terminal", "⌘J"],
+  ["Find", "⌘F"],
   ["Toggle sidebar", "⌘B"],
   ["Settings", "⌘,"],
   ["Close tab", "⌘W"],
@@ -167,6 +170,23 @@ function matching(pages: readonly Page[], text: string): Section[] {
 function Settings() {
   const [selected, setSelected] = useState("general");
   const [query, setQuery] = useState("");
+  const finder = useFinder();
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(
+    () =>
+      finder.activate({
+        open: (wanted) => {
+          if (wanted !== undefined) {
+            flushSync(() => setQuery(wanted));
+          }
+          search.current?.focus();
+          search.current?.select();
+        },
+        step: () => {},
+        selectedText: () => window.getSelection()?.toString() ?? "",
+      }),
+    [finder],
+  );
   const text = query.trim().toLowerCase();
   const ime = useImeGuard((event) => {
     if (event.key === "Escape") {
@@ -191,6 +211,7 @@ function Settings() {
           <input
             autoComplete="off"
             data-1p-ignore
+            ref={search}
             type="search"
             className="search-input"
             placeholder="Search settings"

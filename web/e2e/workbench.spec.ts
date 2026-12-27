@@ -578,6 +578,7 @@ test.describe("settings", () => {
     await open("Shortcuts");
     await expect(page.locator(".settings-row")).toHaveText([
       "New terminal⌘J",
+      "Find⌘F",
       "Toggle sidebar⌘B",
       "Settings⌘,",
       "Close tab⌘W",

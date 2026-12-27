@@ -1,6 +1,7 @@
 import { writeInteger } from "./abi";
 import { FrameReader, type Frame, type Rgb } from "./frame";
 import type { GhosttyVt, Grid, Host } from "./ghostty-vt";
+import { GhosttySearch, type SearchView } from "./search";
 
 export type TerminalColors = {
   foreground: Rgb;
@@ -44,6 +45,8 @@ export class GhosttyTerminal {
   readonly #keyEvent: number;
   readonly #reader: FrameReader;
   readonly #host: Host;
+  #search: GhosttySearch | null = null;
+  #searched = false;
 
   constructor(vt: GhosttyVt, grid: Grid, colors: TerminalColors) {
     this.#vt = vt;
@@ -80,6 +83,7 @@ export class GhosttyTerminal {
     this.#vt.withBytes(bytes, (pointer, length) =>
       this.#vt.call("ghostty_terminal_vt_write", this.#handle, pointer, length),
     );
+    this.#searched = false;
     return this.#takeEffects();
   }
 
@@ -94,11 +98,13 @@ export class GhosttyTerminal {
       Math.round(cellWidth),
       Math.round(cellHeight),
     );
+    this.#searched = false;
     return this.#takeEffects();
   }
 
   reset(): void {
     this.#vt.call("ghostty_terminal_reset", this.#handle);
+    this.#searched = false;
     this.#takeEffects();
   }
 
@@ -108,6 +114,39 @@ export class GhosttyTerminal {
 
   scrollToEnd(): void {
     this.#scroll("BOTTOM", 0);
+  }
+
+  find(needle: string): void {
+    if (needle === "") {
+      this.#search?.dispose();
+      this.#search = null;
+      return;
+    }
+    this.#search ??= new GhosttySearch(this.#vt, this.#handle);
+    this.#search.find(needle);
+    this.#searched = false;
+  }
+
+  stepFind(direction: 1 | -1): void {
+    this.#refreshSearch();
+    if (direction === 1) {
+      this.#search?.newer();
+    } else {
+      this.#search?.older();
+    }
+    this.#searched = false;
+  }
+
+  found(): SearchView | null {
+    this.#refreshSearch();
+    return this.#search?.view(this.grid.cols, this.grid.rows) ?? null;
+  }
+
+  #refreshSearch(): void {
+    if (this.#search && !this.#searched) {
+      this.#search.update();
+      this.#searched = true;
+    }
   }
 
   frame(): Frame {
@@ -170,6 +209,7 @@ export class GhosttyTerminal {
 
   dispose(): void {
     const vt = this.#vt;
+    this.#search?.dispose();
     vt.hosts.delete(this.#handle);
     this.#reader.dispose();
     vt.call("ghostty_key_event_free", this.#keyEvent);
@@ -254,5 +294,6 @@ export class GhosttyTerminal {
     const union = scratch + abi.field(struct, "value").offset;
     this.#vt.writeField(`${struct}Value`, "delta", union, delta);
     this.#vt.call("ghostty_terminal_scroll_viewport", this.#handle, scratch);
+    this.#searched = false;
   }
 }

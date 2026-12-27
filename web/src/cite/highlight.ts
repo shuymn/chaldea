@@ -19,12 +19,22 @@ export function repaint<R extends { readonly collapsed: boolean }>(
   }
 }
 
-export function painterOf(document: Document): Painter<Range> {
+export function painterOf(
+  document: Document,
+  name = citeHighlight,
+  priority = 0,
+): Painter<AbstractRange> {
   const view = document.defaultView;
   const registry = view?.CSS.highlights;
   return {
-    set: (ranges) => view && registry?.set(citeHighlight, new view.Highlight(...ranges)),
-    delete: () => registry?.delete(citeHighlight),
+    set: (ranges) => {
+      if (view && registry) {
+        const highlight = new view.Highlight(...ranges);
+        highlight.priority = priority;
+        registry.set(name, highlight);
+      }
+    },
+    delete: () => registry?.delete(name),
   };
 }
 
