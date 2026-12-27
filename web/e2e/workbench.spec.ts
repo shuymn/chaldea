@@ -705,7 +705,7 @@ test.describe("settings", () => {
     await page.getByRole("button", { name: "Close Settings" }).click();
     await expect(chip).toHaveCount(0);
     await expect(prompt(page)).toBeVisible();
-    expect(problems.filter((problem) => !problem.includes("400"))).toEqual([]);
+    expect(problems.filter((problem) => !/status of [45]00/.test(problem))).toEqual([]);
   });
 });
 

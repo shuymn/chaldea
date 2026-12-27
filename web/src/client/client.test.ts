@@ -9,6 +9,34 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+test("slow hosts leave room for other requests", async () => {
+  const answers: (() => void)[] = [];
+  const posts: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((_url: string, init: RequestInit) => {
+      const { type, payload } = JSON.parse(String(init.body));
+      posts.push(`${type} ${payload.host ?? ""}`);
+      return new Promise((resolve) => {
+        answers.push(() => resolve(new Response(JSON.stringify({ data: { id: posts.length } }))));
+      });
+    }),
+  );
+  try {
+    const client = new DaemonClient();
+    const probes = ["a", "b", "c", "d"].map((host) => client.query("target.probe", { host }));
+    const search = client.query("search.query", { query: "x" });
+    expect(posts).toEqual(["target.probe a", "target.probe b", "target.probe c", "search.query "]);
+    answers[3]?.();
+    await expect(search).resolves.toEqual({ id: 4 });
+    answers[0]?.();
+    await probes[0];
+    await vi.waitFor(() => expect(posts.at(-1)).toBe("target.probe d"));
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("DaemonClient notices", () => {
   test("auto-dismisses notices after the duration and resets when re-reported", () => {
     vi.useFakeTimers();

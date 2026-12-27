@@ -593,6 +593,20 @@ func TestQuestions(t *testing.T) {
 	}
 }
 
+type answered struct {
+	Data  json.RawMessage `json:"data"`
+	Error string          `json:"error"`
+}
+
+func (d *daemon) query(kind string, payload any) (result answered) {
+	d.t.Helper()
+	_, body := d.ask(kind, payload)
+	if err := json.Unmarshal([]byte(body), &result); err != nil {
+		d.t.Fatal(err)
+	}
+	return result
+}
+
 func (d *daemon) ask(kind string, payload any) (int, string) {
 	d.t.Helper()
 	body, err := json.Marshal(object{"type": kind, "payload": payload})
@@ -770,7 +784,7 @@ func TestArtifacts(t *testing.T) {
 	if err := os.Remove(notes); err != nil {
 		t.Fatal(err)
 	}
-	read := s.result(d.command("artifact.read", object{"sessionId": id, "artifactId": markdown.ID}))
+	read := d.query("artifact.read", object{"sessionId": id, "artifactId": markdown.ID})
 	if want := fmt.Sprintf(`{"artifactId":%q,"kind":"markdown","title":"notes.md","path":%q,"revision":1,"content":"# Notes"}`, markdown.ID, notes); string(read.Data) != want {
 		t.Errorf("read = %s %s, want %s", read.Data, read.Error, want)
 	}
@@ -1290,7 +1304,7 @@ func TestTerminalsOutliveTheirClients(t *testing.T) {
 	if status, _ := d.post("again", "terminal.close", object{"terminalId": opened.ID}); status != http.StatusNotFound {
 		t.Errorf("closing twice = %d", status)
 	}
-	if transcript := s.result(d.command("session.transcript", object{"sessionId": session.ID})); strings.Contains(string(transcript.Data), "terminal/") {
+	if transcript := d.query("session.transcript", object{"sessionId": session.ID}); strings.Contains(string(transcript.Data), "terminal/") {
 		t.Errorf("transcript = %s", transcript.Data)
 	}
 }

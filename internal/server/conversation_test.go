@@ -88,7 +88,7 @@ func startDaemon(t *testing.T, options daemonOptions) *daemon {
 	}
 	terminals := NewTerminals(st)
 	d.dispatcher = NewDispatcher(DispatcherOptions{
-		Store: st, Manager: manager, Runner: runner, Hub: d.hub, Terminals: terminals,
+		Store: st, Manager: manager, Runner: runner, Terminals: terminals,
 		Pairing: Pairing{ListenURL: "http://127.0.0.1:0", DeviceTokenConfigured: true, HostName: "workstation"},
 	})
 	served := make(chan error, 1)
@@ -174,10 +174,6 @@ type frame struct {
 	InitialTranscript *acp.Transcript `json:"initialTranscript"`
 	Events            []store.Event   `json:"events"`
 	acp.LiveFrame
-
-	RequestID string          `json:"requestId"`
-	Data      json.RawMessage `json:"data"`
-	Error     string          `json:"error"`
 }
 
 type stream struct {
@@ -264,15 +260,6 @@ func (s *stream) untilMatch(match func(store.Event) bool) store.Event {
 			}
 		}
 		s.read()
-	}
-}
-
-func (s *stream) result(requestID string) frame {
-	s.t.Helper()
-	for {
-		if f := s.read(); f.Type == "query.result" && f.RequestID == requestID {
-			return f
-		}
 	}
 }
 
@@ -444,8 +431,8 @@ func TestConversationStreamsAndResumes(t *testing.T) {
 	resumed.until(store.TurnCompleted)
 
 	for _, query := range []string{"ストリーミング描画", "描画", "echo: again"} {
-		found := resumed.result(d.command("search.query", map[string]string{"query": query}))
-		if string(found.Data) != fmt.Sprintf(`{"sessionIds":[%q]}`, session.ID) || found.LiveFrame.Kind != "search.query" {
+		found := d.query("search.query", map[string]string{"query": query})
+		if string(found.Data) != fmt.Sprintf(`{"sessionIds":[%q]}`, session.ID) {
 			t.Errorf("search %q = %+v", query, found)
 		}
 	}
@@ -892,26 +879,26 @@ func TestSettingsAndQueries(t *testing.T) {
 		t.Errorf("bootstrap = %+v", b)
 	}
 
-	repositories := s.result(d.command("discovery.repos", map[string]string{}))
+	repositories := d.query("discovery.repos", map[string]string{})
 	if string(repositories.Data) != `{"repositories":[{"path":"/workspace/example/demo-app","name":"example/demo-app"}]}` {
 		t.Errorf("repositories = %+v", repositories)
 	}
-	if failed := s.result(d.command("discovery.worktrees", map[string]string{"repository": "demo-app"})); failed.Error == "" {
+	if failed := d.query("discovery.worktrees", map[string]string{"repository": "demo-app"}); failed.Error == "" {
 		t.Errorf("worktrees = %+v", failed)
 	}
-	probed := s.result(d.command("target.probe", map[string]string{"target": "example"}))
+	probed := d.query("target.probe", map[string]string{"target": "example"})
 	var target acp.TargetInfo
 	if err := json.Unmarshal(probed.Data, &target); err != nil || target.ID != "example" || len(target.ConfigOptions) != 3 || target.Modes == nil {
 		t.Errorf("probe = %+v, %v", probed, err)
 	}
-	configured := s.result(d.command("target.probe", map[string]any{"target": "example", "configOptions": map[string]string{"model": "large"}}))
+	configured := d.query("target.probe", map[string]any{"target": "example", "configOptions": map[string]string{"model": "large"}})
 	if err := json.Unmarshal(configured.Data, &target); err != nil || strings.Contains(string(target.ConfigOptions[1]), "persistent") {
 		t.Errorf("configured probe = %+v, %v", configured, err)
 	}
-	if invalid := s.result(d.command("target.probe", map[string]any{"target": "example", "configOptions": map[string]int{"model": 1}})); invalid.Error == "" {
+	if invalid := d.query("target.probe", map[string]any{"target": "example", "configOptions": map[string]int{"model": 1}}); invalid.Error == "" {
 		t.Errorf("invalid probe = %+v", invalid)
 	}
-	if announced := s.events[len(s.events)-1]; announced.Seq != 5 || announced.Kind != store.TargetUpdated || announced.SessionID != "" {
+	if announced := s.until(store.TargetUpdated); announced.Seq != 5 || announced.Kind != store.TargetUpdated || announced.SessionID != "" {
 		t.Errorf("announced = %+v", announced)
 	} else if updated := field[acp.TargetInfo](t, announced); updated.ID != "example" || len(updated.ConfigOptions) != 3 || updated.Modes == nil {
 		t.Errorf("updated target = %+v", updated)

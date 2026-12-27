@@ -30,6 +30,15 @@ const frameInterval = 16;
 const shortestRetry = 250;
 const longestRetry = 5000;
 const keepaliveLimit = 60_000;
+const commandPath = "./api/commands";
+const queryPath = "./api/queries";
+const hostQueries: ReadonlySet<keyof QueryResults> = new Set([
+  "target.probe",
+  "discovery.repos",
+  "discovery.worktrees",
+  "file.read",
+] as const);
+const hostQuerySlots = 3;
 export const noticeDuration = 8000;
 
 export const messageOf = (error: unknown): string =>
@@ -47,19 +56,52 @@ export function socketUrl(since: number, page: string): string {
   return url.href;
 }
 
-async function post(type: string, payload: unknown, requestId: string): Promise<void> {
-  const body = JSON.stringify({ requestId, type, payload });
-  const response = await fetch("./api/commands", {
+async function post(path: string, message: object): Promise<unknown> {
+  const body = JSON.stringify(message);
+  const response = await fetch(path, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body,
-    keepalive: body.length * 3 < keepaliveLimit,
+    keepalive: path === commandPath && body.length * 3 < keepaliveLimit,
   });
-  if (!response.ok) {
-    const failure: unknown = await response.json().catch(() => null);
-    const detail =
-      typeof failure === "object" && failure !== null && "error" in failure ? failure.error : null;
-    throw new Error(typeof detail === "string" ? detail : `Request failed (${response.status})`);
+  const answer: unknown = await response.json().catch(() => null);
+  if (response.ok) {
+    return answer;
+  }
+  const detail =
+    typeof answer === "object" && answer !== null && "error" in answer ? answer.error : null;
+  throw new Error(typeof detail === "string" ? detail : `Request failed (${response.status})`);
+}
+
+const send = (type: string, payload: unknown, requestId: string): Promise<unknown> =>
+  post(commandPath, { requestId, type, payload });
+
+class Slots {
+  #free: number;
+  readonly #waiting: (() => void)[] = [];
+
+  constructor(size: number) {
+    this.#free = size;
+  }
+
+  async use<T>(run: () => Promise<T>): Promise<T> {
+    if (this.#free > 0) {
+      this.#free--;
+    } else {
+      await new Promise<void>((resolve) => {
+        this.#waiting.push(resolve);
+      });
+    }
+    try {
+      return await run();
+    } finally {
+      const next = this.#waiting.shift();
+      if (next) {
+        next();
+      } else {
+        this.#free++;
+      }
+    }
   }
 }
 
@@ -70,19 +112,18 @@ export class DaemonClient {
   #flushTimer: ReturnType<typeof setTimeout> | undefined;
   #noticeTimer: ReturnType<typeof setTimeout> | undefined;
   #retryDelay = shortestRetry;
-  readonly #queries = new Map<string, Waiter<unknown>>();
+  readonly #hostQueries = new Slots(hostQuerySlots);
   readonly #inFlight = new Map<string, Promise<unknown>>();
   readonly #loading = new Map<string, Promise<void>>();
   readonly #creations = new Map<string, Waiter<Session>>();
   readonly #terminals = new Map<string, Waiter<Terminal>>();
   readonly #drafts = new WriteBehind(async (key, payload) => {
-    await post("draft.save", { key, payload }, crypto.randomUUID());
+    await send("draft.save", { key, payload }, crypto.randomUUID());
     this.#flush();
   }, 300);
-  readonly #preferences = new WriteBehind(
-    (key, value) => post("preferences.save", { key, value }, crypto.randomUUID()),
-    0,
-  );
+  readonly #preferences = new WriteBehind(async (key, value) => {
+    await send("preferences.save", { key, value }, crypto.randomUUID());
+  }, 0);
   readonly #unsaved: Unsaved = { drafts: this.#drafts, preferences: this.#preferences };
 
   readonly getState = (): State => this.#state;
@@ -101,7 +142,7 @@ export class DaemonClient {
   }
 
   async command(type: string, payload: unknown): Promise<void> {
-    await post(type, payload, crypto.randomUUID());
+    await send(type, payload, crypto.randomUUID());
   }
 
   async attempt(type: string, payload: unknown): Promise<boolean> {
@@ -133,11 +174,14 @@ export class DaemonClient {
     if (existing) {
       return existing;
     }
-    const promise = this.#request(
-      this.#queries as Map<string, Waiter<QueryResults[K]>>,
-      type,
-      payload,
-    ).finally(() => this.#inFlight.delete(key));
+    const ask = async () => {
+      const answer = (await post(queryPath, { type, payload })) as { data: QueryResults[K] };
+      this.#flush();
+      return answer.data;
+    };
+    const promise = (hostQueries.has(type) ? this.#hostQueries.use(ask) : ask()).finally(() =>
+      this.#inFlight.delete(key),
+    );
     this.#inFlight.set(key, promise);
     return promise;
   }
@@ -239,7 +283,7 @@ export class DaemonClient {
     const requestId = crypto.randomUUID();
     const { promise, resolve, reject } = Promise.withResolvers<T>();
     waiters.set(requestId, { resolve, reject });
-    post(type, payload, requestId).catch((error: unknown) => {
+    send(type, payload, requestId).catch((error: unknown) => {
       waiters.delete(requestId);
       reject(error instanceof Error ? error : new Error("The request failed"));
     });
@@ -271,10 +315,6 @@ export class DaemonClient {
     socket.addEventListener("close", () => {
       this.#flush();
       this.#update({ ...this.#state, connection: "lost" });
-      for (const { reject } of this.#queries.values()) {
-        reject(new Error("The connection was lost"));
-      }
-      this.#queries.clear();
       setTimeout(() => this.#connect(), this.#retryDelay);
       this.#retryDelay = Math.min(this.#retryDelay * 2, longestRetry);
     });
@@ -297,16 +337,6 @@ export class DaemonClient {
       case "live":
         this.#enqueue([frame]);
         return;
-      case "query.result": {
-        this.#flush();
-        const waiter = this.#queries.get(frame.requestId);
-        this.#queries.delete(frame.requestId);
-        if (frame.error) {
-          waiter?.reject(new Error(frame.error));
-        } else {
-          waiter?.resolve(frame.data);
-        }
-      }
     }
   }
 

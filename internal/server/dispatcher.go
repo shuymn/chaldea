@@ -23,7 +23,6 @@ type DispatcherOptions struct {
 	Store     *store.Store
 	Manager   *acp.Manager
 	Runner    *hostrunner.Runner
-	Hub       *Hub
 	Terminals *Terminals
 	Pairing   Pairing
 }
@@ -194,7 +193,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, command Command) error {
 	case "preferences.save":
 		return decoded(command, func(p preferencePayload) error { return d.savePreference(ctx, command.RequestID, p) })
 	default:
-		return d.publishAnswer(ctx, command)
+		return fmt.Errorf("%w: unknown type %q", ErrInvalidCommand, command.Type)
 	}
 }
 

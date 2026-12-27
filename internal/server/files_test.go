@@ -90,7 +90,7 @@ func TestFilesAreReadOnTheHostOfTheirSession(t *testing.T) {
 		response, content := d.file(session, "download=1&path="+zip)
 		if header := response.Header; response.StatusCode != 200 || !bytes.Equal(content, archive) || response.ContentLength != int64(len(archive)) ||
 			!strings.HasPrefix(header.Get("Content-Disposition"), "attachment; filename*=utf-8''%E3%82%A2") || header.Get("X-Content-Type-Options") != "nosniff" ||
-			header.Get("Content-Security-Policy") != fileContentSecurityPolicy || header.Get("Content-Type") != "application/octet-stream" {
+			!strings.HasPrefix(header.Get("Content-Security-Policy"), "sandbox; default-src 'none';") || header.Get("Content-Type") != "application/octet-stream" {
 			t.Errorf("archive on %q = %d with %d bytes and %v", host, response.StatusCode, len(content), header)
 		}
 		for query, want := range map[string]string{

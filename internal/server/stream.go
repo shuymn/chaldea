@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -22,8 +21,6 @@ const (
 	heartbeatInterval = 20 * time.Second
 	heartbeatTimeout  = 30 * time.Second
 )
-
-var errOverrun = errors.New("client fell too far behind")
 
 type Stream struct {
 	Hub        *Hub
@@ -71,11 +68,8 @@ func (s *Stream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	c := s.Hub.join(since > 0)
 	defer s.Hub.leave(c)
-	switch err := s.pump(ctx, socket, c, since, r.URL.Query().Get("session")); {
-	case err == nil:
+	if s.pump(ctx, socket, c, since, r.URL.Query().Get("session")) == nil {
 		socket.Close(websocket.StatusGoingAway, "daemon stopped")
-	case errors.Is(err, errOverrun):
-		socket.Close(websocket.StatusTryAgainLater, err.Error())
 	}
 }
 
@@ -172,9 +166,6 @@ func (s *Stream) pump(ctx context.Context, socket *websocket.Conn, c *client, si
 			if err != nil {
 				return err
 			}
-		}
-		if pending.overrun {
-			return errOverrun
 		}
 	}
 }

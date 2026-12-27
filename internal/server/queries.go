@@ -18,30 +18,6 @@ type Pairing struct {
 	HostName              string `json:"hostName"`
 }
 
-type queryResult struct {
-	Type      string `json:"type"`
-	RequestID string `json:"requestId"`
-	Kind      string `json:"kind"`
-	Data      any    `json:"data"`
-	Error     string `json:"error,omitempty"`
-}
-
-func (d *Dispatcher) publishAnswer(ctx context.Context, command Command) error {
-	run, err := d.answer(ctx, command)
-	if err != nil {
-		return err
-	}
-	return d.track(func(ctx context.Context) {
-		result := queryResult{Type: "query.result", RequestID: command.RequestID, Kind: command.Type}
-		if data, err := run(ctx); err != nil {
-			result.Error = err.Error()
-		} else {
-			result.Data = data
-		}
-		d.Hub.PublishFrame(result)
-	})
-}
-
 func (d *Dispatcher) Query(ctx context.Context, command Command) (any, error) {
 	run, err := d.answer(ctx, command)
 	if err != nil {

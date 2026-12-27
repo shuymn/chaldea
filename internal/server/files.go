@@ -20,7 +20,7 @@ const (
 	maxPreviewBytes = 1 << 20
 	previewTimeout  = 2 * time.Minute
 
-	fileContentSecurityPolicy = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"
+	fileContentSecurityPolicy = "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'"
 )
 
 type fileKind string

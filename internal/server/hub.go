@@ -1,17 +1,13 @@
 package server
 
 import (
-	"slices"
 	"sync"
 
 	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/store"
 )
 
-const (
-	clientEventBuffer = 1024
-	clientFrameBuffer = 64
-)
+const clientEventBuffer = 1024
 
 type Hub struct {
 	mu          sync.Mutex
@@ -30,17 +26,14 @@ type client struct {
 	limit    int
 	queue    []any
 	streamed int
-	results  int
 	resyncs  int
 	lagging  bool
-	overrun  bool
 	incoming chan struct{}
 }
 
 type delivery struct {
 	queue   []any
 	lagging bool
-	overrun bool
 }
 
 func (h *Hub) join(behind bool) *client {
@@ -68,10 +61,6 @@ func (h *Hub) PublishLive(frame acp.LiveFrame) {
 	h.each(func(c *client) { c.offerLive(frame) })
 }
 
-func (h *Hub) PublishFrame(frame any) {
-	h.each(func(c *client) { c.offerFrame(frame) })
-}
-
 func (h *Hub) each(offer func(*client)) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -97,33 +86,11 @@ func (c *client) stream(item any, size int) {
 		return
 	}
 	if c.streamed+size > c.limit {
-		c.queue = slices.DeleteFunc(c.queue, isStreamed)
-		c.streamed, c.lagging = 0, true
+		c.queue, c.streamed, c.lagging = nil, 0, true
 		c.resyncs++
 	} else {
 		c.queue = append(c.queue, item)
 		c.streamed += size
-	}
-	c.wake()
-}
-
-func isStreamed(item any) bool {
-	switch item.(type) {
-	case []store.Event, acp.LiveFrame:
-		return true
-	default:
-		return false
-	}
-}
-
-func (c *client) offerFrame(frame any) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.results >= clientFrameBuffer {
-		c.overrun = true
-	} else {
-		c.queue = append(c.queue, frame)
-		c.results++
 	}
 	c.wake()
 }
@@ -138,7 +105,7 @@ func (c *client) wake() {
 func (c *client) take() delivery {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	taken := delivery{queue: c.queue, lagging: c.lagging, overrun: c.overrun}
-	c.queue, c.streamed, c.results, c.lagging = nil, 0, 0, false
+	taken := delivery{queue: c.queue, lagging: c.lagging}
+	c.queue, c.streamed, c.lagging = nil, 0, false
 	return taken
 }

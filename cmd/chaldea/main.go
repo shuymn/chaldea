@@ -162,7 +162,7 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 	}
 
 	dispatcher := server.NewDispatcher(server.DispatcherOptions{
-		Store: st, Manager: manager, Runner: runner, Hub: hub, Terminals: terminals,
+		Store: st, Manager: manager, Runner: runner, Terminals: terminals,
 		Pairing: pairing(address, opts.deviceToken),
 	})
 	defer dispatcher.Close()

@@ -194,26 +194,6 @@ func TestSearch(t *testing.T) {
 	}
 }
 
-func TestTurnTextJoinsChunksInOrder(t *testing.T) {
-	s := open(t, nil)
-	var text string
-	if err := s.Update(t.Context(), func(tx *Tx) error {
-		for _, chunk := range []string{"ストリー", "ミング", "描画"} {
-			if err := tx.Append(NewEvent{SessionID: "s", TurnID: "t", Kind: AgentMessageChunk, Payload: map[string]any{"content": map[string]string{"text": chunk}}}); err != nil {
-				return err
-			}
-		}
-		if err := tx.Append(NewEvent{SessionID: "s", TurnID: "t", Kind: AgentMessageChunk, Payload: map[string]any{"content": map[string]string{"type": "image"}}}); err != nil {
-			return err
-		}
-		var err error
-		text, err = tx.TurnText("s", "t")
-		return err
-	}); err != nil || text != "ストリーミング描画" {
-		t.Errorf("text = %q, %v", text, err)
-	}
-}
-
 func TestSettingsSurviveReopen(t *testing.T) {
 	dir := t.TempDir()
 	first, err := Open(t.Context(), dir, nil)

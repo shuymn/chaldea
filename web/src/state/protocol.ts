@@ -300,14 +300,7 @@ export type BootstrapFrame = {
 };
 export type EventFrame = { type: "event"; event: DaemonEvent };
 export type EventsFrame = { type: "events"; events: DaemonEvent[] };
-export type QueryResultFrame = {
-  type: "query.result";
-  requestId: string;
-  kind: string;
-  data: unknown;
-  error?: string;
-};
-export type ServerFrame = BootstrapFrame | EventFrame | EventsFrame | LiveFrame | QueryResultFrame;
+export type ServerFrame = BootstrapFrame | EventFrame | EventsFrame | LiveFrame;
 
 export type FileContent = {
   path: string;

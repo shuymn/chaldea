@@ -98,15 +98,6 @@ func (t *Tx) Append(event NewEvent) error {
 	return nil
 }
 
-func (t *Tx) TurnText(sessionID, turnID string) (string, error) {
-	var text string
-	err := t.tx.QueryRowContext(t.ctx, `
-		SELECT coalesce(group_concat(payload_json ->> '$.content.text', '' ORDER BY seq), '')
-		FROM events WHERE session_id = ? AND turn_id = ? AND kind = ?`,
-		sessionID, turnID, AgentMessageChunk).Scan(&text)
-	return text, err
-}
-
 func (s *Store) LastMessage(ctx context.Context, sessionID, turnID string) (string, error) {
 	var text string
 	err := s.reader.QueryRowContext(ctx, `
