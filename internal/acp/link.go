@@ -457,7 +457,10 @@ func (l *link) update(c *conversation, raw json.RawMessage) error {
 	}
 	root := c == l.conversation
 	switch update.SessionUpdate {
+	case "compaction_update", "compaction_summary_chunk":
+		l.answered(c)
 	case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "plan_update", "plan_removed":
+		l.answered(c)
 		if root && !l.forwarded(update.ID) {
 			c.active()
 		}
@@ -509,6 +512,12 @@ func (l *link) update(c *conversation, raw json.RawMessage) error {
 		})
 	default:
 		return nil
+	}
+}
+
+func (l *link) answered(c *conversation) {
+	if c.turn != nil && !l.silent(c) {
+		c.turn.answered = true
 	}
 }
 

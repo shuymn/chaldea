@@ -3,6 +3,11 @@ import type { Prompt, PromptPart, Quote } from "./protocol";
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 
+export function isCompactCommand({ parts }: Prompt): boolean {
+  const text = parts.map((part) => ("text" in part ? part.text : "")).join("");
+  return parts.every((part) => "text" in part) && /^\/compact(?:\s|$)/.test(text.trim());
+}
+
 export function isQuote(value: unknown): value is Quote {
   return (
     isRecord(value) &&

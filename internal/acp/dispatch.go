@@ -11,7 +11,20 @@ import (
 	"github.com/shuymn/chaldea/internal/store"
 )
 
-const handoffCommand = "/handoff"
+const (
+	handoffCommand = "/handoff"
+	compactCommand = "/compact"
+
+	endTurn = "end_turn"
+)
+
+func compacts(prompt store.Prompt) bool {
+	if slices.ContainsFunc(prompt.Parts, func(part store.PromptPart) bool { return part.Quote != nil }) {
+		return false
+	}
+	command, _ := prompt.SplitCommand()
+	return command == compactCommand
+}
 
 type continuation struct {
 	turn    *turn

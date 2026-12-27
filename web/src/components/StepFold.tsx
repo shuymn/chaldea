@@ -21,13 +21,18 @@ function LiveSummary({ startedAt, activity }: { startedAt: string; activity: str
   );
 }
 
-type StepStatusProps = { running: boolean; startedAt: string; result: TurnResult };
+type StepStatusProps = {
+  running: boolean;
+  startedAt: string;
+  result: TurnResult;
+  activity?: string;
+};
 
-export function StepStatus({ running, startedAt, result }: StepStatusProps) {
+export function StepStatus({ running, startedAt, result, activity = "Working…" }: StepStatusProps) {
   return (
     <div className="fold fold-status" data-running={running || undefined}>
       {running ? (
-        <LiveSummary startedAt={startedAt} activity="Working…" />
+        <LiveSummary startedAt={startedAt} activity={activity} />
       ) : (
         <span className="truncate">{foldSummary(result)}</span>
       )}

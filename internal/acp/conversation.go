@@ -47,6 +47,7 @@ type turn struct {
 	superseded bool
 
 	active     bool
+	answered   bool
 	inflight   int
 	steers     []*steer
 	stopReason string
@@ -198,6 +199,13 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 		if err := e.requeue(t, items(t.withheld())...); err != nil {
 			return err
 		}
+		if t.compactedSilently(kind) {
+			if err := e.append(store.CompactionUpdated, t.id, "", map[string]string{
+				"sessionUpdate": "compaction_update", "compactionId": "turn-" + t.id, "status": "completed",
+			}); err != nil {
+				return err
+			}
+		}
 		e.session.Status = remaining
 		if err := e.cancelRequests(open); err != nil {
 			return err
@@ -219,6 +227,10 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 	c.proceed(next)
 	c.vacate()
 	return nil
+}
+
+func (t *turn) compactedSilently(kind store.Kind) bool {
+	return kind == store.TurnCompleted && !t.cancelled && t.stopReason == endTurn && !t.answered && compacts(t.prompt)
 }
 
 func (c *conversation) vacate() {

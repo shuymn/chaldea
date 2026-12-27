@@ -17,10 +17,10 @@ import { useNow } from "../client/clock";
 import { useDaemon, useDaemonState } from "../client/context";
 import { formatElapsed } from "../state/format";
 import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
-import { proseOf } from "../state/prompt";
+import { isCompactCommand, proseOf } from "../state/prompt";
 import type { Prompt, QuoteChip, Session } from "../state/protocol";
 import { isRunning, sessionTitle } from "../state/sessions";
-import { finalMessage, type Turn, type TurnSegment } from "../state/transcript";
+import { compactionLabel, finalMessage, type Turn, type TurnSegment } from "../state/transcript";
 import { AgentConfig, AgentSummary } from "./AgentConfig";
 import { AnswerMarkdown } from "./AnswerMarkdown";
 import { CompactionFold } from "./CompactionFold";
@@ -134,6 +134,15 @@ function AssistantMessage({ turn, place }: { turn: Turn; place: Place }) {
   const running = phase === "running";
   const answer = running ? undefined : finalMessage(turn);
   const text = answer?.text ?? "";
+  const worked = segments.some(({ type }) => type === "activity");
+  const compacting = turn.prompt !== null && isCompactCommand(turn.prompt) && segments.length === 0;
+  const compacted =
+    !running &&
+    !worked &&
+    text === "" &&
+    turn.plans.length === 0 &&
+    turn.artifacts.length === 0 &&
+    segments.some(({ type }) => type === "compaction");
   const status = running
     ? segments.at(-1)?.type !== "activity"
     : phase !== "detached" &&
@@ -158,13 +167,20 @@ function AssistantMessage({ turn, place }: { turn: Turn; place: Place }) {
           ))}
         </div>
       )}
-      {status && <StepStatus running={running} startedAt={turn.startedAt} result={result} />}
+      {status && !compacted && (
+        <StepStatus
+          running={running}
+          startedAt={turn.startedAt}
+          result={result}
+          {...(compacting && { activity: compactionLabel({ status: "in_progress" }) })}
+        />
+      )}
       {phase === "failed" && (
         <p className="turn-error" role="alert">
           {result.error ?? "The turn failed"}
         </p>
       )}
-      {!running && (phase !== "detached" || text !== "") && (
+      {!running && !compacted && (phase !== "detached" || text !== "") && (
         <MessageFooter
           text={text}
           time={turn.endedAt}

@@ -326,6 +326,8 @@ func (a *agent) prompt(m Message) error {
 		}
 	case text == "slow tool":
 		stopReason, err = a.runSlowTool()
+	case strings.HasPrefix(text, "/compact"):
+		err = a.compact(strings.TrimSpace(strings.TrimPrefix(text, "/compact")))
 	case text == "hold steering":
 		err = a.holdSteering()
 	case text == "native":

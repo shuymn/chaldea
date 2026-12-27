@@ -197,6 +197,17 @@ func (a *agent) runSlowTool() (stopReason string, err error) {
 	}
 }
 
+func (a *agent) compact(instructions string) error {
+	switch instructions {
+	case "reply":
+		return a.say("nothing to compact")
+	case "announce":
+		return a.update("compaction_update", object{"compactionId": "native", "status": "completed"})
+	default:
+		return a.update("usage_update", object{"used": 1, "size": 100})
+	}
+}
+
 func (a *agent) holdSteering() error {
 	if err := a.say("before"); err != nil {
 		return err
