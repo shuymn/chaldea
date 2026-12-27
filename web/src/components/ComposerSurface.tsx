@@ -18,13 +18,15 @@ import { flushSync } from "react-dom";
 
 import type { ComposerHandle } from "../cite/citations";
 import { holdsMod } from "../host/platform";
+import { useMobile } from "../host/posture";
+import { useHold } from "../input/useHold";
 import { useImeGuard } from "../input/useImeGuard";
 import { chipsOf, isSubmittable, layoutOf, messageText, type Message } from "../state/message";
 import type { QuoteChip } from "../state/protocol";
 import { useEnterWhileRunning, type EnterWhileRunning } from "./preferences";
 import { QuoteChipView } from "./QuoteChip";
+import { Sheet, SheetAction } from "./Sheet";
 
-const holdDuration = 450;
 const dispatches = [
   { dispatch: "steer", label: "Steer" },
   { dispatch: "queue", label: "Queue" },
@@ -40,6 +42,7 @@ type ComposerSurfaceProps = {
   disabled?: boolean;
   composerRef?: RefObject<ComposerHandle | null>;
   controls: ReactNode;
+  add?: ReactNode;
   onChange: (value: Message) => void;
   onSubmit: (message: Message, dispatch?: EnterWhileRunning) => void;
   onStop?: () => void;
@@ -55,11 +58,9 @@ type SendButtonProps = {
 
 function SendButton({ busy, disabled, onSend, onDispatch }: SendButtonProps) {
   const button = useRef<HTMLButtonElement>(null);
-  const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const held = useRef(false);
   const [open, setOpen] = useState(false);
-  const release = () => clearTimeout(hold.current);
-  useEffect(() => () => clearTimeout(hold.current), []);
+  const mobile = useMobile();
+  const hold = useHold(busy, () => setOpen(true));
   return (
     <>
       <button
@@ -70,70 +71,81 @@ function SendButton({ busy, disabled, onSend, onDispatch }: SendButtonProps) {
         aria-label="Send"
         disabled={disabled}
         data-popup-open={open || undefined}
-        onPointerDown={({ button: pressed }) => {
-          held.current = false;
-          release();
-          if (busy && pressed === 0) {
-            hold.current = setTimeout(() => {
-              held.current = true;
-              setOpen(true);
-            }, holdDuration);
-          }
-        }}
-        onPointerUp={release}
-        onPointerLeave={release}
-        onPointerCancel={release}
-        onContextMenu={(event) => {
-          if (busy) {
-            event.preventDefault();
-            release();
-            setOpen(true);
-          }
-        }}
-        onClick={(event) => {
-          if (held.current) {
-            held.current = false;
-          } else {
-            onSend(event.nativeEvent);
-          }
-        }}
+        {...hold}
+        onClick={(event) => onSend(event.nativeEvent)}
       >
-        <ArrowUp size={14} aria-hidden />
+        <ArrowUp size={mobile ? 16 : 14} aria-hidden />
       </button>
-      <Menu.Root
-        open={open && busy}
-        onOpenChange={(next, { event }) => {
-          const onButton = event.target instanceof Node && button.current?.contains(event.target);
-          if (next || !onButton) {
-            setOpen(next);
-          }
-        }}
-      >
-        <Menu.Portal>
-          <Menu.Positioner
-            className="floating"
-            anchor={button}
-            side="top"
-            align="end"
-            sideOffset={6}
-          >
-            <Menu.Popup className="menu" aria-label="Send while running">
-              {dispatches.map(({ dispatch, label }) => (
-                <Menu.Item
-                  key={dispatch}
-                  className="menu-item"
-                  data-click-guard
-                  onClick={() => onDispatch(dispatch)}
-                >
-                  {label}
-                </Menu.Item>
-              ))}
-            </Menu.Popup>
-          </Menu.Positioner>
-        </Menu.Portal>
-      </Menu.Root>
+      {mobile ? (
+        <Sheet label="Send while running" open={open && busy} onOpenChange={setOpen}>
+          <div className="sheet-rows">
+            {dispatches.map(({ dispatch, label }) => (
+              <SheetAction key={dispatch} onSelect={() => onDispatch(dispatch)}>
+                {label}
+              </SheetAction>
+            ))}
+          </div>
+        </Sheet>
+      ) : (
+        <Menu.Root
+          open={open && busy}
+          onOpenChange={(next, { event }) => {
+            const onButton = event.target instanceof Node && button.current?.contains(event.target);
+            if (next || !onButton) {
+              setOpen(next);
+            }
+          }}
+        >
+          <Menu.Portal>
+            <Menu.Positioner
+              className="floating"
+              anchor={button}
+              side="top"
+              align="end"
+              sideOffset={6}
+            >
+              <Menu.Popup className="menu" aria-label="Send while running">
+                {dispatches.map(({ dispatch, label }) => (
+                  <Menu.Item
+                    key={dispatch}
+                    className="menu-item"
+                    data-click-guard
+                    onClick={() => onDispatch(dispatch)}
+                  >
+                    {label}
+                  </Menu.Item>
+                ))}
+              </Menu.Popup>
+            </Menu.Positioner>
+          </Menu.Portal>
+        </Menu.Root>
+      )}
     </>
   );
+}
+
+function useExpanded(value: Message, input: RefObject<HTMLElement | null>): boolean {
+  const mobile = useMobile();
+  const [wrapped, setWrapped] = useState(false);
+  const empty = value.length === 0;
+  if (empty && wrapped) {
+    setWrapped(false);
+  }
+  useEffect(() => {
+    const element = input.current;
+    if (!mobile || empty || !element) {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      const line = Number.parseFloat(getComputedStyle(element).lineHeight);
+      if (element.clientHeight > line * 1.5) {
+        setWrapped(true);
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [mobile, empty, input]);
+  return wrapped || chipsOf(value).length > 0 || messageText(value).includes("\n");
 }
 
 const reportSelection = () => document.dispatchEvent(new Event("selectionchange"));
@@ -231,6 +243,9 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
       actionsRef.current?.focus();
     }
   }, [actionsRef, autoFocus]);
+  const mobile = useMobile();
+  const input = useRef<HTMLDivElement>(null);
+  const expanded = useExpanded(value, input);
   return (
     <Composer.Root
       value={value}
@@ -243,8 +258,12 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
       onAttach={onAttach}
       onSubmit={(message) => submit(message)}
     >
-      <div className="composer" data-variant={props.variant}>
-        <div className="composer-input">
+      <div
+        className="composer"
+        data-variant={props.variant}
+        data-expanded={(mobile && expanded) || undefined}
+      >
+        <div className="composer-input" ref={input}>
           <Composer.Prompt
             data-1p-ignore
             aria-label="Message"
@@ -256,14 +275,16 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
           />
         </div>
         <div className="composer-controls">
-          <button
-            type="button"
-            className="icon-button composer-button"
-            aria-label="Attach"
-            disabled
-          >
-            <Plus size={14} aria-hidden />
-          </button>
+          {(mobile && props.add) || (
+            <button
+              type="button"
+              className="icon-button composer-button"
+              aria-label="Attach"
+              disabled
+            >
+              <Plus size={14} aria-hidden />
+            </button>
+          )}
           <div className="composer-cluster">
             {props.controls}
             {busy && !isSubmittable(value) ? (
@@ -274,7 +295,7 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
                 aria-label="Stop"
                 onClick={props.onStop}
               >
-                <Square size={14} fill="currentColor" aria-hidden />
+                <Square size={mobile ? 12 : 14} fill="currentColor" aria-hidden />
               </button>
             ) : (
               <SendButton

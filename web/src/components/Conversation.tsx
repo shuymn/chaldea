@@ -6,6 +6,7 @@ import { useCitations, useCiteSource } from "../cite/context";
 import { useNow } from "../client/clock";
 import { useDaemon, useDaemonState } from "../client/context";
 import { useTextFind } from "../find/useTextFind";
+import { useMobile } from "../host/posture";
 import { formatElapsed } from "../state/format";
 import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
 import { isCompactCommand, proseOf } from "../state/prompt";
@@ -20,7 +21,8 @@ import {
   type TurnSegment,
 } from "../state/transcript";
 import { firstMention } from "../state/turn-window";
-import { AgentConfig, AgentSummary } from "./AgentConfig";
+import { SessionAddSheet } from "./AddSheet";
+import { AgentSummary } from "./AgentConfig";
 import { AnswerMarkdown } from "./AnswerMarkdown";
 import { CompactionFold } from "./CompactionFold";
 import { ComposerSurface } from "./ComposerSurface";
@@ -36,6 +38,7 @@ import { PlanView } from "./PlanView";
 import { useEnterWhileRunning, type EnterWhileRunning } from "./preferences";
 import { QueueStack } from "./QueueStack";
 import { ScrollPane } from "./ScrollPane";
+import { SessionControls } from "./SessionControls";
 import { StepFold, StepStatus } from "./StepFold";
 import { SubagentBar } from "./SubagentBar";
 import { groupByTurn, statusLabel, useSpawned } from "./children";
@@ -283,6 +286,7 @@ function SessionComposer({ session, focused, onSend }: SessionComposerProps) {
   const { id: sessionId } = session;
   const daemon = useDaemon();
   const citations = useCitations();
+  const mobile = useMobile();
   const enterWhileRunning = useEnterWhileRunning();
   const composer = useRef<ComposerHandle>(null);
   const draftKey = sessionDraftKey(sessionId);
@@ -334,7 +338,13 @@ function SessionComposer({ session, focused, onSend }: SessionComposerProps) {
         variant="session"
         autoFocus={focused}
         historyKey={draftKey}
-        placeholder={`Message ${session.target}…`}
+        placeholder={
+          !mobile
+            ? `Message ${session.target}…`
+            : session.kind === "side"
+              ? "Ask in side chat…"
+              : "Message…"
+        }
         value={message}
         busy={running}
         composerRef={composer}
@@ -342,12 +352,8 @@ function SessionComposer({ session, focused, onSend }: SessionComposerProps) {
         onSubmit={(submitted, dispatch) => void submit(submitted, dispatch)}
         onStop={() => void stop()}
         onEditQuote={editQuote}
-        controls={
-          <>
-            <ContextRing usage={session.config.usage} />
-            <AgentConfig side="top" scope={{ kind: "session", session }} />
-          </>
-        }
+        add={<SessionAddSheet />}
+        controls={<SessionControls session={session} />}
       />
     </>
   );
@@ -355,11 +361,39 @@ function SessionComposer({ session, focused, onSend }: SessionComposerProps) {
 
 export type ConversationOrigin = { title: string; onReturn: () => void; onPopOut: () => void };
 
-function ChildHeader({ session, origin }: { session: Session; origin?: ConversationOrigin }) {
+function ChildStatus({ session }: { session: Session }) {
   const daemon = useDaemon();
   const now = useNow(30_000);
   const { id: sessionId, readOnly, canCancel, config } = session;
-  const title = useDaemonState((state) => sessionTitle(session, state.transcripts[sessionId]));
+  return (
+    <>
+      {readOnly && (
+        <>
+          <ContextRing usage={config.usage} />
+          <AgentSummary session={session} />
+          <span className="subagent-state">{statusLabel(session)}</span>
+        </>
+      )}
+      {session.kind === "subagent" && (
+        <span className="subagent-elapsed">{formatElapsed(session.createdAt, now)}</span>
+      )}
+      {readOnly && isRunning(session) && canCancel && (
+        <button
+          type="button"
+          className="button"
+          data-click-guard
+          data-variant="tertiary"
+          onClick={() => void daemon.attempt("session.cancel", { sessionId })}
+        >
+          Stop
+        </button>
+      )}
+    </>
+  );
+}
+
+function ChildHeader({ session, origin }: { session: Session; origin?: ConversationOrigin }) {
+  const title = useDaemonState((state) => sessionTitle(session, state.transcripts[session.id]));
   return (
     <header className="subagent-header">
       {origin && (
@@ -374,27 +408,7 @@ function ChildHeader({ session, origin }: { session: Session; origin?: Conversat
         </>
       )}
       <div className="subagent-status">
-        {readOnly && (
-          <>
-            <ContextRing usage={config.usage} />
-            <AgentSummary session={session} />
-            <span className="subagent-state">{statusLabel(session)}</span>
-          </>
-        )}
-        {session.kind === "subagent" && (
-          <span className="subagent-elapsed">{formatElapsed(session.createdAt, now)}</span>
-        )}
-        {readOnly && isRunning(session) && canCancel && (
-          <button
-            type="button"
-            className="button"
-            data-click-guard
-            data-variant="tertiary"
-            onClick={() => void daemon.attempt("session.cancel", { sessionId })}
-          >
-            Stop
-          </button>
-        )}
+        <ChildStatus session={session} />
         {origin && (
           <button
             type="button"
@@ -441,6 +455,7 @@ type ConversationProps = { session: Session; focused: boolean; origin?: Conversa
 export function Conversation({ session, focused, origin }: ConversationProps) {
   const daemon = useDaemon();
   const citations = useCitations();
+  const mobile = useMobile();
   const shape = (state: State) => state.transcripts[session.id] ?? emptyTranscript;
   const order = useDaemonState((state) => shape(state).order);
   const loaded = useDaemonState((state) => shape(state).loaded);
@@ -524,7 +539,7 @@ export function Conversation({ session, focused, origin }: ConversationProps) {
 
   return (
     <div className="conversation">
-      {(origin || session.readOnly) && (
+      {!mobile && (origin || session.readOnly) && (
         <ChildHeader session={session} {...(origin && { origin })} />
       )}
       <FindBar focused={focused} engine={engine} result={result} />
@@ -554,6 +569,11 @@ export function Conversation({ session, focused, origin }: ConversationProps) {
         <InteractionDock session={session} />
         {!session.readOnly && (
           <SessionComposer session={session} focused={focused} onSend={view.pin} />
+        )}
+        {mobile && session.readOnly && (
+          <div className="subagent-status">
+            <ChildStatus session={session} />
+          </div>
         )}
       </div>
     </div>

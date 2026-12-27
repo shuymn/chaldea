@@ -632,6 +632,7 @@
 }
 
 .question-form,
+.question-fields,
 .question-field {
   display: flex;
   flex-direction: column;

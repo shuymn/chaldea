@@ -21,6 +21,11 @@ export function formatDuration(milliseconds: number): string {
     : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+export function formatRunning(since: string, now: number): string {
+  const seconds = Math.max(0, Math.floor((now - Date.parse(since)) / 1000));
+  return seconds < 60 ? `${seconds}s` : formatDuration(seconds * 1000);
+}
+
 export function formatElapsed(since: string, now: number): string {
   const elapsed = now - Date.parse(since);
   if (elapsed < minute) {

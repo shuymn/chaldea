@@ -1,25 +1,13 @@
-import { Collapsible } from "@base-ui/react/collapsible";
-import { ChevronRight, PanelLeft, Search, Settings, SquarePen } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { PanelLeft, Search, Settings, SquarePen } from "lucide-react";
+import { useState } from "react";
 import { flushSync } from "react-dom";
 
-import { useDaemon, useDaemonState } from "../client/context";
+import { useDaemon } from "../client/context";
 import type { DaemonClient } from "../client/daemon";
 import { useImeGuard } from "../input/useImeGuard";
-import type { Session } from "../state/protocol";
-import { sectionSessions, type HeldSection, type SectionName } from "../state/sessions";
 import { FilterPopover } from "./FilterPopover";
-import {
-  collapsedPreference,
-  shelvesPreference,
-  useFilter,
-  useShelves,
-  type Shelves,
-} from "./preferences";
-import { ScrollPane } from "./ScrollPane";
-import { SessionRow } from "./SessionRow";
-
-const searchDelay = 120;
+import { collapsedPreference } from "./preferences";
+import { SessionList } from "./SessionList";
 
 export function toggleSidebar(daemon: DaemonClient): void {
   const collapsed = daemon.getState().preferences[collapsedPreference] === true;
@@ -46,103 +34,12 @@ export function SidebarToggle({ collapsed }: { collapsed: boolean }) {
   );
 }
 
-function useSearch(query: string): ReadonlySet<string> | null {
-  const daemon = useDaemon();
-  const text = query.trim();
-  const [matches, setMatches] = useState<ReadonlySet<string> | null>(null);
-
-  useEffect(() => {
-    if (text === "") {
-      return;
-    }
-    let current = true;
-    const timer = setTimeout(() => {
-      daemon.query("search.query", { query: text }).then(
-        ({ sessionIds }) => current && setMatches(new Set(sessionIds)),
-        (error: unknown) => current && daemon.report(error),
-      );
-    }, searchDelay);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [daemon, text]);
-
-  return text === "" ? null : matches;
-}
-
-type HoldHandler = (id: string, section: SectionName, held: boolean) => void;
-
-function Rows(props: {
-  section: SectionName;
-  sessions: Session[];
-  selected: string | null;
-  onHold: HoldHandler;
-}) {
-  return props.sessions.map((session) => (
-    <SessionRow
-      key={session.id}
-      session={session}
-      selected={session.id === props.selected}
-      section={props.section}
-      onHold={props.onHold}
-    />
-  ));
-}
-
-function Shelf(props: {
-  name: keyof Shelves;
-  title: string;
-  sessions: Session[];
-  selected: string | null;
-  openSessions: ReadonlySet<string | null>;
-  searching: boolean;
-  onHold: HoldHandler;
-}) {
-  const daemon = useDaemon();
-  const shelves = useShelves();
-  const expanded = props.searching || shelves[props.name];
-  const shown = props.sessions.filter(({ id }) => props.openSessions.has(id));
-  return (
-    <Collapsible.Root
-      open={expanded}
-      disabled={props.searching}
-      onOpenChange={(open) =>
-        daemon.savePreference(shelvesPreference, { ...shelves, [props.name]: open })
-      }
-    >
-      <Collapsible.Trigger className="shelf-trigger">
-        <span>{props.title}</span>
-        <span className="shelf-count">{props.sessions.length}</span>
-        <ChevronRight size={12} className="chevron" aria-hidden />
-      </Collapsible.Trigger>
-      {!expanded && shown.length > 0 && (
-        <div className="shelf-panel">
-          <Rows
-            section={props.name}
-            sessions={shown}
-            selected={props.selected}
-            onHold={props.onHold}
-          />
-        </div>
-      )}
-      <Collapsible.Panel className="shelf-panel">
-        <Rows
-          section={props.name}
-          sessions={props.sessions}
-          selected={props.selected}
-          onHold={props.onHold}
-        />
-      </Collapsible.Panel>
-    </Collapsible.Root>
-  );
-}
-
 type SidebarProps = {
   selected: string | null;
   openSessions: ReadonlySet<string | null>;
   collapsed: boolean;
   settingsOpen: boolean;
+  onOpenSession: (sessionId: string) => void;
   onNewSession: () => void;
   onToggleSettings: () => void;
 };
@@ -150,30 +47,11 @@ type SidebarProps = {
 export function Sidebar(props: SidebarProps) {
   const { selected, openSessions, collapsed } = props;
   const [query, setQuery] = useState("");
-  const [held, setHeld] = useState<HeldSection | null>(null);
-  const matches = useSearch(query);
-  const filter = useFilter();
-  const sessions = useDaemonState((state) => state.sessions);
-  const onHold = useCallback<HoldHandler>((id, section, active) => {
-    setHeld((current) => {
-      if (active) {
-        return current?.id === id && current.section === section ? current : { id, section };
-      }
-      return current?.id === id ? null : current;
-    });
-  }, []);
-  const sections = useMemo(
-    () => sectionSessions(Object.values(sessions), filter, matches, held),
-    [sessions, filter, matches, held],
-  );
   const ime = useImeGuard((event) => {
     if (event.key === "Escape") {
       setQuery("");
     }
   });
-  const showWorking = sections.working.length > 0;
-  const showSettled =
-    (!filter.includeSettled || held?.section === "settled") && sections.settled.length > 0;
 
   return (
     <nav className="sidebar" aria-label="Sessions" hidden={collapsed} inert={collapsed}>
@@ -207,37 +85,12 @@ export function Sidebar(props: SidebarProps) {
           </button>
         </div>
       </header>
-      <ScrollPane className="session-scroll">
-        <div className="session-list" role="group" aria-label="Active sessions">
-          <Rows section="main" sessions={sections.main} selected={selected} onHold={onHold} />
-        </div>
-        {(showWorking || showSettled) && (
-          <div className="shelves">
-            {showWorking && (
-              <Shelf
-                name="working"
-                title="Working"
-                sessions={sections.working}
-                selected={selected}
-                openSessions={openSessions}
-                searching={matches !== null}
-                onHold={onHold}
-              />
-            )}
-            {showSettled && (
-              <Shelf
-                name="settled"
-                title="Settled"
-                sessions={sections.settled}
-                selected={selected}
-                openSessions={openSessions}
-                searching={matches !== null}
-                onHold={onHold}
-              />
-            )}
-          </div>
-        )}
-      </ScrollPane>
+      <SessionList
+        query={query}
+        selected={selected}
+        openSessions={openSessions}
+        onOpen={props.onOpenSession}
+      />
       <footer className="sidebar-footer">
         <button
           type="button"

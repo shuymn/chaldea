@@ -12,6 +12,8 @@ import {
   openTabs,
   placeTab,
   reconcile,
+  shownSession,
+  stageTab,
   tabId,
   updateTab,
   type ChildKind,
@@ -22,10 +24,6 @@ import {
   type Workbench,
 } from "../state/workbench";
 import { paneRenderer } from "./panes";
-
-function shownSession(tab: Tab): string | null {
-  return tab.kind === "chat" ? tab.sessionId : tab.kind === "side-chats" ? tab.openSessionId : null;
-}
 
 type Sources = Pick<State, "sessions" | "terminals">;
 
@@ -60,6 +58,14 @@ export class WorkbenchController {
     this.mainId = mainId;
   }
 
+  get root(): Tab {
+    return { kind: "chat", sessionId: this.mainId };
+  }
+
+  stage(): Tab {
+    return stageTab(this.read(), inventory(this.daemon.getState(), this.mainId));
+  }
+
   read(): Workbench {
     const state = this.daemon.getState();
     const stored = state.preferences[preferenceKey(this.mainId)] as Workbench | undefined;
@@ -76,6 +82,13 @@ export class WorkbenchController {
 
   readonly open = (tab: Tab, destination?: Destination): void => {
     this.edit((workbench) => openTab(workbench, tab, destination));
+  };
+
+  readonly openChat = (sessionId: string): void => {
+    const side = this.daemon.getState().sessions[sessionId]?.kind === "side";
+    this.open(
+      side ? { kind: "side-chats", openSessionId: sessionId } : { kind: "chat", sessionId },
+    );
   };
 
   readonly close = async (id: string): Promise<void> => {
@@ -187,6 +200,20 @@ export class WorkbenchController {
     );
   };
 
+  async visit(move: () => unknown): Promise<void> {
+    const left = shownSession(this.stage());
+    const isShown = () => shownSession(this.stage()) === left;
+    await move();
+    if (left !== null && !isShown() && (await this.#isUntouched(left)) && !isShown()) {
+      this.edit((workbench) =>
+        openTabs(workbench)
+          .filter((tab) => shownSession(tab) === left)
+          .reduce((kept, tab) => closeTab(kept, tabId(tab)), workbench),
+      );
+      await this.#discard(left);
+    }
+  }
+
   async #leaving(move: () => void): Promise<void> {
     const shown = () => new Set(openTabs(this.read()).map(shownSession));
     const left = shown();
@@ -213,7 +240,11 @@ export class WorkbenchController {
   }
 }
 
-export type OpenWorkbench = { controller: WorkbenchController; workbench: Workbench };
+export type OpenWorkbench = {
+  controller: WorkbenchController;
+  workbench: Workbench;
+  stage: Tab;
+};
 
 export function useWorkbenches(controllers: readonly WorkbenchController[]): OpenWorkbench[] {
   const preferences = useDaemonState((state) => state.preferences);
@@ -224,10 +255,9 @@ export function useWorkbenches(controllers: readonly WorkbenchController[]): Ope
       controllers.map((controller) => {
         const { mainId } = controller;
         const stored = preferences[preferenceKey(mainId)] as Workbench | undefined;
-        return {
-          controller,
-          workbench: reconcile(stored, inventory({ sessions, terminals }, mainId)),
-        };
+        const present = inventory({ sessions, terminals }, mainId);
+        const workbench = reconcile(stored, present);
+        return { controller, workbench, stage: stageTab(workbench, present) };
       }),
     [controllers, preferences, sessions, terminals],
   );

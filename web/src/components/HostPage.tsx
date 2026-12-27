@@ -124,6 +124,26 @@ function useProviderDefaults({ id, updatedAt }: Host, target: string) {
   return { selections: edited?.since === updatedAt ? edited.selections : saved, save };
 }
 
+export function useHostAgent(id: string) {
+  const daemon = useDaemon();
+  const updatedAt = useDaemonState(
+    (state) => state.hosts.find((host) => host.id === id)?.updatedAt,
+  );
+  const saved = useDefaultAgent(id);
+  const [edited, setEdited] = useState<{ since: typeof updatedAt; agent: AgentChoice } | null>(
+    null,
+  );
+  const save = (agent: AgentChoice) => {
+    setEdited({ since: updatedAt, agent });
+    const { target: defaultTarget, selections } = agent;
+    const defaultConfig = { targets: { [defaultTarget]: selections } };
+    void daemon
+      .attempt("host.save", { id, defaultTarget, defaultConfig })
+      .then((done) => !done && setEdited(null));
+  };
+  return { agent: edited?.since === updatedAt && edited ? edited.agent : saved, save };
+}
+
 function ProviderError({ host, target }: { host: string; target: string }) {
   const daemon = useDaemon();
   const error = useDaemonState((state) => state.probeErrors[host]?.[target]);

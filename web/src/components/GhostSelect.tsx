@@ -3,8 +3,10 @@ import { Check, ChevronDown } from "lucide-react";
 
 import type { ReactNode } from "react";
 
+import { useMobile } from "../host/posture";
 import type { Choice } from "../state/agent-config";
 import { ScrollPane } from "./ScrollPane";
+import { SelectSheet } from "./Sheet";
 
 type GhostSelectProps = {
   label: string;
@@ -15,18 +17,31 @@ type GhostSelectProps = {
 };
 
 export function GhostSelect({ label, choices, value, chip, onChange }: GhostSelectProps) {
+  const mobile = useMobile();
   const selected = choices.find((choice) => choice.value === value);
+  const shape = {
+    className: chip === undefined ? "ghost-trigger ghost-select" : "host-chip",
+    "aria-label": label,
+    disabled: choices.length === 0,
+  };
+  const content = (
+    <>
+      {chip}
+      <span className="truncate">{selected?.name ?? "—"}</span>
+      {chip === undefined && <ChevronDown size={12} aria-hidden />}
+    </>
+  );
+  if (mobile) {
+    const trigger = (
+      <button type="button" {...shape}>
+        {content}
+      </button>
+    );
+    return <SelectSheet {...{ label, choices, value, onChange, trigger }} />;
+  }
   return (
     <Menu.Root>
-      <Menu.Trigger
-        className={chip === undefined ? "ghost-trigger ghost-select" : "host-chip"}
-        aria-label={label}
-        disabled={choices.length === 0}
-      >
-        {chip}
-        <span className="truncate">{selected?.name ?? "—"}</span>
-        {chip === undefined && <ChevronDown size={12} aria-hidden />}
-      </Menu.Trigger>
+      <Menu.Trigger {...shape}>{content}</Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner
           className="floating"

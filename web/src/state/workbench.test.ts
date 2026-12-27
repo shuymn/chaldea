@@ -14,6 +14,7 @@ import {
   reconcile,
   resizeSplit,
   splitPane,
+  stageTab,
   tabId,
   toggleMaximized,
   updateTab,
@@ -234,5 +235,26 @@ describe("reconciliation", () => {
     const reconciled = reconcile(undefined, inventory({ terminalIds: ["1", "2"] }));
     expect(layout(reconciled)).toEqual([[primary, "terminal:1", "terminal:2"]]);
     expect(isVisible(reconciled, primary)).toBe(true);
+  });
+});
+
+const stage = (workbench: Workbench, ...sessionIds: string[]) =>
+  tabId(stageTab(workbench, { mainId: main, sessionIds: new Set(sessionIds) }));
+const child = (openSessionId: string | null): Tab => ({ kind: "side-chats", openSessionId });
+
+describe("the single mobile stage", () => {
+  test("shows the active tab of the focused pane", () => {
+    expect(stage(open())).toBe(primary);
+    expect(stage(open(terminal("t")))).toBe("terminal:t");
+    const beside = openTab(open(), canvas, { beside: "1" });
+    expect(stage(beside)).toBe(tabId(canvas));
+  });
+
+  test("shows the main chat instead of a list or an empty pane", () => {
+    expect(stage(open({ kind: "artifacts" }))).toBe(primary);
+    expect(stage(open(child(null)))).toBe(primary);
+    expect(stage(open(child("gone")))).toBe(primary);
+    expect(stage(open(child("side")), "side")).toBe("side-chats");
+    expect(stage(splitPane(open(), "1", "right", primary))).toBe(primary);
   });
 });

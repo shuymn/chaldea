@@ -1,0 +1,731 @@
+import { expect, type Locator, type Page } from "@playwright/test";
+
+import { test, type Daemon } from "./daemon";
+import { box, capture, command, prompt, spawn } from "./page";
+import { observeProblems } from "./problems";
+
+const cover = { width: 416, height: 657 };
+const unfolded = { width: 816, height: 616 };
+const desktop = { width: 1440, height: 900 };
+
+type Reports = { canGoBack: boolean[]; disconnected: boolean; clipboard: string };
+type ReportingWindow = Window & { reports: Reports };
+
+test.use({ viewport: cover, hasTouch: true, isMobile: true });
+
+const back = (page: Page) => page.getByRole("button", { name: "Back" });
+const title = (page: Page) => page.locator(".topbar-title");
+const home = (page: Page) => page.getByRole("navigation", { name: "Sessions" });
+const workspaceButton = (page: Page) => page.getByRole("button", { name: /^Workspace/ });
+const drawer = (page: Page) => page.getByRole("dialog", { name: "Workspace" });
+const rail = (page: Page) => page.getByRole("complementary", { name: "Workspace" });
+const sheet = (page: Page, name: string) => page.getByRole("dialog", { name });
+const composer = (page: Page) => page.locator(".composer");
+const log = (page: Page) => page.getByRole("log");
+const send = (page: Page) => page.getByRole("button", { name: "Send" });
+const stop = (page: Page) => page.getByRole("button", { name: "Stop" });
+const keys = (page: Page) => page.getByRole("toolbar", { name: "Terminal keys" });
+const terminalInput = (page: Page) => page.getByRole("textbox", { name: "Terminal input" });
+const citation = (page: Page) => page.getByRole("region", { name: "Citation" });
+const comment = (page: Page) => page.getByRole("textbox", { name: "Comment" });
+const passage = (page: Page) => page.locator(".answer li").first();
+const highlighted = (page: Page) =>
+  page.evaluate(() => [...(CSS.highlights.get("cite") ?? [])].map(String));
+const hold = (locator: Locator) => locator.click({ delay: 600 });
+
+async function installHost(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const reports: Reports = { canGoBack: [], disconnected: false, clipboard: "" };
+    const host: Window["host"] = {
+      androidShell: true,
+      pairedHost: "workstation",
+      disconnect: () => {
+        reports.disconnected = true;
+      },
+      setCanGoBack: (canGoBack) => reports.canGoBack.push(canGoBack),
+      readClipboardText: () => Promise.resolve(reports.clipboard),
+    };
+    Object.assign(window, { host, reports });
+  });
+}
+
+const pressBack = (page: Page) => page.evaluate(() => window.host?.receive?.back?.());
+const canGoBack = (page: Page) =>
+  page.evaluate(() => (window as unknown as ReportingWindow).reports.canGoBack.at(-1));
+
+async function start(page: Page, daemon: Daemon, text: string): Promise<string> {
+  await page.goto(daemon.url);
+  await home(page).getByRole("button", { name: "New session" }).click();
+  await prompt(page).fill(text);
+  await prompt(page).press("Enter");
+  await expect(workspaceButton(page)).toBeVisible();
+  return decodeURIComponent(new URL(page.url()).hash.split("/").at(-1) ?? "");
+}
+
+async function startFinished(page: Page, daemon: Daemon, text = "hello"): Promise<string> {
+  const id = await start(page, daemon, text);
+  await expect(log(page)).toContainText(`echo: ${text}`);
+  await expect(send(page)).toBeVisible();
+  return id;
+}
+
+const terminal = (page: Page) => page.locator(".surface[data-visible=true] .terminal-rows");
+
+async function openTerminal(page: Page): Promise<void> {
+  await workspaceButton(page).click();
+  await page.getByRole("button", { name: "New terminal" }).click();
+  await expect(terminalInput(page)).toBeFocused();
+  await expect(terminal(page)).toHaveText(/\S/);
+}
+
+test.describe("cover", () => {
+  test("starts at home and keeps one 44px bar over a full-width stage", async ({
+    page,
+    isolatedDaemon: daemon,
+  }) => {
+    const problems = await observeProblems(page);
+    await startFinished(page, daemon, "Isolate the vhosts");
+    await expect(page.locator(".band, .sidebar, .splitter")).toHaveCount(0);
+    const bar = await box(page.locator(".topbar"));
+    expect([bar.height, bar.width]).toEqual([44, cover.width]);
+    const stage = await box(page.locator(".workspace-layout"));
+    expect([stage.x, stage.y, stage.width]).toEqual([0, 44, cover.width]);
+    await expect(title(page)).toHaveText("Isolate the vhosts");
+    await capture(page, "cover-chat.png");
+
+    await back(page).click();
+    await expect(home(page)).toBeVisible();
+    await expect(home(page).getByRole("heading", { name: "Chaldea" })).toBeVisible();
+    expect((await box(home(page))).width).toBe(cover.width);
+    const row = home(page).locator(".session-row");
+    expect((await box(row)).height).toBe(48);
+    await expect(row).toHaveCSS("background-color", "rgb(34, 34, 34)");
+    await expect(row).toHaveCSS("border-radius", "8px");
+    expect((await box(home(page).getByRole("button", { name: "New session" }))).width).toBe(36);
+    await capture(page, "cover-home.png");
+
+    await home(page).getByRole("button", { name: "Isolate the vhosts" }).click();
+    await expect(home(page)).toBeHidden();
+    await expect(log(page)).toContainText("echo: Isolate the vhosts");
+    expect(problems).toEqual([]);
+  });
+
+  test("searches in the footer", async ({ page, isolatedDaemon: daemon }) => {
+    await startFinished(page, daemon, "alpha subject");
+    await back(page).click();
+    await home(page).getByRole("button", { name: "New session" }).click();
+    await prompt(page).fill("beta subject");
+    await prompt(page).press("Enter");
+    await expect(log(page)).toContainText("echo: beta subject");
+    await back(page).click();
+    await expect(home(page).locator(".session-row")).toHaveCount(2);
+
+    await home(page).getByRole("button", { name: "Search", exact: true }).click();
+    const input = home(page).getByRole("searchbox", { name: "Search sessions" });
+    await expect(input).toBeFocused();
+    await expect(home(page).getByRole("button", { name: "Settings" })).toHaveCount(0);
+    expect((await box(page.locator(".rail-search"))).height).toBe(36);
+    await input.fill("alpha");
+    await expect(home(page).locator(".session-row")).toHaveCount(1);
+    await capture(page, "cover-search.png");
+    await home(page).getByRole("button", { name: "Clear search" }).click();
+    await expect(input).toHaveValue("");
+    await expect(home(page).locator(".session-row")).toHaveCount(2);
+    await home(page).getByRole("button", { name: "Cancel search" }).click();
+    await expect(input).toHaveCount(0);
+    await expect(home(page).getByRole("button", { name: "Settings" })).toBeVisible();
+  });
+
+  test("acts on a session from a sheet", async ({ page, isolatedDaemon: daemon }) => {
+    await startFinished(page, daemon, "quarterly report");
+    await back(page).click();
+    const row = home(page).locator(".session-row");
+    await hold(row);
+    const actions = sheet(page, "Session actions");
+    await expect(actions.getByRole("button")).toHaveText(["", "Settle", "Rename", "Archive"]);
+    await expect(actions).toHaveCSS("border-radius", "12px 12px 0px 0px");
+    await actions.getByRole("button", { name: "Rename" }).click();
+    await page.getByRole("textbox", { name: "Session title" }).fill("annual report");
+    await page.keyboard.press("Enter");
+    await expect(home(page).getByRole("button", { name: "annual report" })).toBeVisible();
+
+    await hold(row);
+    await actions.getByRole("button", { name: "Settle" }).click();
+    await home(page)
+      .getByRole("button", { name: /^Settled/ })
+      .click();
+    await hold(row);
+    await actions.getByRole("button", { name: "Unsettle" }).click();
+    await expect(home(page).getByRole("button", { name: /^Settled/ })).toHaveCount(0);
+
+    await home(page).getByRole("button", { name: "Filter" }).click();
+    await sheet(page, "Filter sessions").getByText("Include Archived").click();
+    await expect(sheet(page, "Filter sessions").getByRole("checkbox").last()).toBeChecked();
+  });
+
+  test("gathers a session in the workspace drawer", async ({ page, isolatedDaemon: daemon }) => {
+    const id = await startFinished(page, daemon);
+    await command(page, daemon, "artifact.register", {
+      sessionId: id,
+      kind: "markdown",
+      title: "Findings",
+      content: "# Findings\n\nThe divider is stable.",
+    });
+    await spawn(page, daemon, id, { title: "Finished child", prompt: "hi" });
+    await expect(log(page).getByRole("button", { name: /Finished child/ })).toContainText("Worked");
+    await expect(page.locator(".workspace-dot")).toHaveCount(0);
+    await spawn(page, daemon, id, { title: "Running child", prompt: "hold" });
+    await expect(page.locator(".workspace-dot")).toHaveCSS(
+      "background-color",
+      "rgb(120, 181, 212)",
+    );
+    await spawn(page, daemon, id, { title: "Waiting child", prompt: "permit deploy" });
+    await expect(page.locator(".workspace-dot")).toHaveCSS("background-color", "rgb(214, 162, 47)");
+
+    await workspaceButton(page).click();
+    expect((await box(drawer(page))).width).toBe(304);
+    await expect(drawer(page).locator(".rail-section-title")).toHaveText([
+      "Chats",
+      "Terminals",
+      "Subagents",
+      "Artifacts",
+    ]);
+    const subagents = drawer(page).getByRole("region", { name: "Subagents" });
+    await expect(subagents.locator(".rail-item-title")).toHaveText([
+      "Running child",
+      "Waiting child",
+    ]);
+    await expect(subagents.locator(".row-status")).toHaveText("Approval");
+    await capture(page, "cover-drawer.png");
+    await subagents.getByRole("button", { name: /^Completed/ }).click();
+    await expect(subagents.locator(".rail-item-title")).toHaveText([
+      "Running child",
+      "Waiting child",
+      "Finished child",
+    ]);
+
+    await subagents.getByRole("button", { name: "Finished child" }).click();
+    await expect(drawer(page)).toHaveCount(0);
+    await expect(title(page)).toHaveText("Finished child");
+    await workspaceButton(page).click();
+    await drawer(page).getByRole("button", { name: "Findings" }).click();
+    await expect(page.getByRole("article", { name: "Findings" })).toContainText(
+      "divider is stable",
+    );
+    await expect(title(page)).toHaveText("Findings");
+
+    await workspaceButton(page).click();
+    await drawer(page).getByRole("button", { name: "New side chat" }).click();
+    await expect(title(page)).toHaveText("Side chat");
+    await expect(prompt(page)).toBeVisible();
+    await workspaceButton(page).click();
+    await expect(
+      drawer(page).getByRole("button", { name: "Side chat", exact: true }),
+    ).toBeVisible();
+    await drawer(page).getByRole("button", { name: "Main chat" }).click();
+    await expect(title(page)).toHaveText("hello");
+    await workspaceButton(page).click();
+    await expect(drawer(page).getByRole("button", { name: "Side chat", exact: true })).toHaveCount(
+      0,
+    );
+    await page.locator(".scrim").click({ position: { x: 20, y: 300 } });
+    await expect(drawer(page)).toHaveCount(0);
+  });
+
+  test("opens linked files on the stage", async ({ page, isolatedDaemon: daemon }) => {
+    await start(page, daemon, "links");
+    const link = page.locator(".file-link").first();
+    await link.click();
+    await expect(page.locator(".file-pane")).toBeVisible();
+    await expect(log(page)).toHaveCount(0);
+    await back(page).click();
+    await expect(log(page)).toBeVisible();
+  });
+});
+
+test.describe("composer", () => {
+  test("stays on one line until the text needs more", async ({ page, isolatedDaemon: daemon }) => {
+    await start(page, daemon, "tour");
+    await expect(page.locator(".answer")).toContainText("最後のサイズだけを送信します。");
+    await expect(send(page)).toBeVisible();
+    await expect(composer(page)).toHaveCSS("border-radius", "8px");
+    expect((await box(composer(page))).height).toBe(44);
+    const placeholderRow = await Promise.all(
+      [page.getByRole("button", { name: "Add" }), prompt(page), send(page)].map(box),
+    );
+    expect(placeholderRow.every(({ y }) => y >= 600 && y < 645)).toBe(true);
+    await expect(composer(page).getByRole("img", { name: "Context 24%" })).toBeVisible();
+
+    await prompt(page).fill("short");
+    expect((await box(composer(page))).height).toBe(44);
+    await prompt(page).fill("a much longer message that has to wrap onto a second line of text");
+    await expect.poll(async () => (await box(composer(page))).height).toBeGreaterThan(70);
+    await capture(page, "composer-expanded.png");
+    await prompt(page).fill("");
+    await expect.poll(async () => (await box(composer(page))).height).toBe(44);
+
+    await page.evaluate(() => {
+      document.documentElement.style.setProperty("--bottom-dock-inset", "240px");
+      document.documentElement.style.setProperty("--safe-top", "24px");
+    });
+    const raised = await box(composer(page));
+    expect(raised.y + raised.height).toBe(cover.height - 240 - 12);
+    expect((await box(page.locator(".topbar"))).y).toBe(24);
+  });
+
+  test("adds a side chat or a terminal", async ({ page, isolatedDaemon: daemon }) => {
+    await startFinished(page, daemon);
+    await page.getByRole("button", { name: "Add" }).click();
+    await sheet(page, "Add").getByRole("button", { name: "New terminal" }).click();
+    await expect(keys(page)).toBeVisible();
+    await back(page).click();
+    await page.getByRole("button", { name: "Add" }).click();
+    await sheet(page, "Add").getByRole("button", { name: "New side chat" }).click();
+    await expect(title(page)).toHaveText("Side chat");
+  });
+
+  test("chooses the scope and the agent of a new session in sheets", async ({
+    page,
+    isolatedDaemon: daemon,
+  }) => {
+    await page.goto(daemon.url);
+    await home(page).getByRole("button", { name: "New session" }).click();
+    await expect(title(page)).toHaveText("New session");
+    await expect(workspaceButton(page)).toHaveCount(0);
+    const project = page.getByRole("button", { name: /^Project/ });
+    await expect(project).toHaveText("No project");
+    expect((await box(page.locator(".scope-chip"))).height).toBe(28);
+    await project.click();
+    const scope = sheet(page, "Project");
+    await scope.getByRole("searchbox").fill("demo-app");
+    await scope.getByRole("radio", { name: "repositories/demo-app" }).click();
+    await expect(scope.getByRole("radio", { name: "main (Local)" })).toBeChecked();
+    await capture(page, "cover-scope.png");
+    await scope.getByRole("radio", { name: "feature/divider" }).click();
+    await expect(scope).toHaveCount(0);
+    await expect(project).toHaveText("demo-app · feature/divider");
+    await project.click();
+    await scope.getByRole("radio", { name: "New worktree" }).click();
+    await expect(project).toHaveText("demo-app · New worktree");
+
+    await page.getByRole("button", { name: "Add directory" }).click();
+    const directories = sheet(page, "Add directory");
+    await directories.getByRole("checkbox", { name: "repositories/demo-library" }).click();
+    await page.keyboard.press("Escape");
+    await expect(project).toHaveText("demo-app +1 · New worktree");
+    await capture(page, "cover-new-session.png");
+
+    await page.getByRole("button", { name: "Agent configuration" }).click();
+    const agent = sheet(page, "Agent configuration");
+    await agent.getByRole("radio", { name: "Deep 2" }).click();
+    await agent.getByRole("radio", { name: "High" }).click();
+    await expect(agent.getByRole("radio", { name: "Deep 2" })).toBeChecked();
+    await agent.getByRole("button", { name: "Permission" }).click();
+    await sheet(page, "Permission").getByRole("radio", { name: "Auto-accept edits" }).click();
+    await expect(agent.getByRole("button", { name: "Permission" })).toHaveText("Auto-accept edits");
+    await capture(page, "cover-agent.png");
+    await agent.getByRole("button", { name: "Close" }).click();
+
+    await page.getByRole("button", { name: "Work without a project" }).click();
+    await expect(project).toHaveText("No project");
+  });
+
+  test("offers steering or queueing after a long press", async ({
+    page,
+    isolatedDaemon: daemon,
+  }) => {
+    await start(page, daemon, "hold");
+    await expect(stop(page)).toBeVisible();
+    await prompt(page).fill("queued follow-up");
+    await expect(stop(page)).toHaveCount(0);
+    await hold(send(page));
+    const choices = sheet(page, "Send while running");
+    await expect(choices.locator(".sheet-row")).toHaveText(["Steer", "Queue"]);
+    await expect(composer(page)).toContainText("queued follow-up");
+    await choices.getByRole("button", { name: "Queue" }).click();
+    await expect(page.locator(".queue-text")).toHaveText("queued follow-up");
+    await expect(stop(page)).toBeVisible();
+    await capture(page, "cover-queue.png");
+    await stop(page).click();
+    await expect(prompt(page)).toHaveText("queued follow-up");
+  });
+
+  test("answers a question from the composer slot", async ({ page, isolatedDaemon: daemon }) => {
+    await start(page, daemon, "question");
+    const question = page.getByRole("region", { name: "Question" });
+    await expect(question).toBeVisible();
+    await expect(composer(page)).toBeHidden();
+    const answer = question.getByRole("button", { name: "Answer" });
+    await expect(answer).toBeDisabled();
+    await question.getByRole("radio", { name: /SQLite/ }).click();
+    await capture(page, "cover-question.png");
+    await answer.click();
+    await expect(composer(page)).toBeVisible();
+    await expect(log(page)).toContainText("sqlite");
+  });
+});
+
+async function cite(page: Page, text: string): Promise<void> {
+  await passage(page).selectText();
+  await page.getByRole("region", { name: "Selection" }).getByRole("button").click();
+  await expect(comment(page)).toBeFocused();
+  await comment(page).fill(text);
+}
+
+test.describe("citations", () => {
+  test("are edited in the composer slot and saved on every way out", async ({
+    page,
+    isolatedDaemon: daemon,
+  }) => {
+    await installHost(page);
+    await start(page, daemon, "tour");
+    await expect(page.locator(".answer")).toContainText("最後のサイズだけを送信します。");
+    await expect(send(page)).toBeVisible();
+    await prompt(page).fill("keep this draft");
+    const place = await box(composer(page));
+
+    await cite(page, "first");
+    await expect(page.locator(".floating, .cite-popover")).toHaveCount(0);
+    await expect(composer(page)).toBeHidden();
+    const slot = await box(page.locator(".cite-editor"));
+    expect(slot.y + slot.height).toBeCloseTo(place.y + place.height, 0);
+    await expect.poll(() => highlighted(page)).toEqual(["First size is sent at once."]);
+    await capture(page, "cover-cite.png");
+    await comment(page).press("Enter");
+    await expect(citation(page)).toHaveCount(0);
+    const chip = page.locator(".quote-chip");
+    await expect(chip).toHaveText("first");
+    await expect(prompt(page)).toContainText("keep this draft");
+    await expect(prompt(page)).toBeFocused();
+
+    await chip.click();
+    await expect(comment(page)).toHaveValue("first");
+    await comment(page).fill("second");
+    await citation(page).getByRole("button", { name: "Save citation" }).click();
+    await expect(chip).toHaveText("second");
+
+    await chip.click();
+    await comment(page).fill("third");
+    await page.locator(".conversation-viewport").click({ position: { x: 200, y: 20 } });
+    await expect(citation(page)).toHaveCount(0);
+    await expect(chip).toHaveText("third");
+
+    await chip.click();
+    await comment(page).fill("fourth");
+    expect(await pressBack(page)).toBe(true);
+    await expect(citation(page)).toHaveCount(0);
+    await expect(chip).toHaveText("fourth");
+    await expect(title(page)).not.toHaveText("");
+    await expect(prompt(page)).toContainText("keep this draft");
+
+    await chip.click();
+    await citation(page).getByRole("button", { name: "Remove citation" }).click();
+    await expect(chip).toHaveCount(0);
+    await expect(prompt(page)).toHaveText("keep this draft");
+    await expect.poll(() => highlighted(page)).toEqual([]);
+  });
+
+  test("of a document return to the chat", async ({ page, isolatedDaemon: daemon }) => {
+    const id = await startFinished(page, daemon);
+    await command(page, daemon, "artifact.register", {
+      sessionId: id,
+      kind: "markdown",
+      title: "Findings",
+      content: "- The divider is stable.",
+    });
+    await page.getByRole("button", { name: "Findings" }).click();
+    await cite(page, "prove it");
+    await comment(page).press("Enter");
+    await expect(title(page)).toHaveText("hello");
+    await page.locator(".quote-chip", { hasText: "prove it" }).click();
+    await expect(title(page)).toHaveText("Findings");
+    await expect(comment(page)).toHaveValue("prove it");
+  });
+});
+
+test.describe("terminal", () => {
+  test("sends latched keys without losing the keyboard", async ({
+    page,
+    isolatedDaemon: daemon,
+  }) => {
+    await installHost(page);
+    await startFinished(page, daemon);
+    await openTerminal(page);
+    const bar = await box(keys(page));
+    expect([bar.height, bar.width]).toEqual([36, cover.width]);
+    expect(bar.y + bar.height).toBe(cover.height);
+    await expect(keys(page).getByRole("button")).toHaveText([
+      "Esc",
+      "Ctrl",
+      "Alt",
+      "Tab",
+      "←",
+      "↓",
+      "↑",
+      "→",
+      "Paste",
+    ]);
+    const widths = await keys(page)
+      .getByRole("button")
+      .evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().width));
+    expect(Math.max(...widths) - Math.min(...widths)).toBeLessThan(0.1);
+
+    await page.keyboard.insertText(
+      `sh -c 'trap "printf cau%s ght; exit" INT; printf rea%s dy; while :; do sleep 0.05; done'`,
+    );
+    await page.keyboard.press("Enter");
+    await expect(terminal(page)).toContainText("ready");
+    const control = keys(page).getByRole("button", { name: "Ctrl" });
+    await control.tap();
+    await expect(control).toHaveAttribute("aria-pressed", "true");
+    await expect(control).toHaveCSS("color", "rgb(120, 181, 212)");
+    await expect(terminalInput(page)).toBeFocused();
+    await capture(page, "cover-terminal.png");
+    await control.tap();
+    await expect(control).toHaveAttribute("aria-pressed", "false");
+    await control.tap();
+    await page.keyboard.insertText("c");
+    await expect(terminal(page)).toContainText("caught");
+    await expect(control).toHaveAttribute("aria-pressed", "false");
+    await expect(terminalInput(page)).toBeFocused();
+
+    await page.evaluate(() => {
+      (window as unknown as ReportingWindow).reports.clipboard = "printf 'pas%s\\n' ted";
+    });
+    await keys(page).getByRole("button", { name: "Paste" }).tap();
+    await expect(terminal(page)).toContainText("printf 'pas%s");
+    await page.keyboard.press("Enter");
+    await expect(terminal(page)).toContainText("pasted");
+    await keys(page).getByRole("button", { name: "Up" }).tap();
+    await expect(terminalInput(page)).toBeFocused();
+  });
+
+  test("sends a latched key while an input method composes", async ({
+    page,
+    isolatedDaemon: daemon,
+  }) => {
+    await startFinished(page, daemon);
+    await openTerminal(page);
+    await page.keyboard.insertText("cat -v");
+    await page.keyboard.press("Enter");
+    const control = keys(page).getByRole("button", { name: "Ctrl" });
+    await control.tap();
+    const devtools = await page.context().newCDPSession(page);
+    const compose = (text: string) =>
+      devtools.send("Input.imeSetComposition", {
+        text,
+        selectionStart: text.length,
+        selectionEnd: text.length,
+      });
+    await compose("b");
+    await expect(control).toHaveAttribute("aria-pressed", "false");
+    await compose("bo");
+    await devtools.send("Input.insertText", { text: "bones" });
+    await page.keyboard.press("Enter");
+    await expect(terminal(page)).toContainText("^Bones");
+    await expect(terminal(page)).not.toContainText("^Bbones");
+  });
+
+  test("returns to the main chat when its shell ends", async ({ page, isolatedDaemon: daemon }) => {
+    await startFinished(page, daemon);
+    await openTerminal(page);
+    await openTerminal(page);
+    await workspaceButton(page).click();
+    await expect(
+      drawer(page).getByRole("region", { name: "Terminals" }).locator(".rail-item"),
+    ).toHaveCount(2);
+    await page.keyboard.press("Escape");
+    await terminalInput(page).last().focus();
+    await page.keyboard.insertText("exit 0");
+    await page.keyboard.press("Enter");
+    await expect(title(page)).toHaveText("hello");
+
+    await workspaceButton(page).click();
+    const remaining = drawer(page).getByRole("region", { name: "Terminals" }).locator(".rail-item");
+    await expect(remaining).toHaveCount(1);
+    await hold(remaining);
+    await sheet(page, "Terminal actions").getByRole("button", { name: "Close terminal" }).click();
+    await expect(remaining).toHaveCount(0);
+  });
+});
+
+test.describe("unfolded", () => {
+  test.use({ viewport: unfolded });
+
+  test("opens one rail at a time beside a floating stage", async ({
+    page,
+    isolatedDaemon: daemon,
+  }) => {
+    await page.goto(daemon.url);
+    await expect(home(page)).toBeVisible();
+    await startFinished(page, daemon);
+    expect((await box(home(page))).width).toBe(264);
+    const layout = page.locator(".workspace-layout");
+    await expect(layout).toHaveCSS("border-radius", "12px");
+    const stage = await box(layout);
+    expect([stage.x, stage.y]).toEqual([264, 44]);
+    expect(stage.x + stage.width).toBe(unfolded.width - 8);
+    expect(stage.y + stage.height).toBe(unfolded.height - 12);
+    await expect(back(page)).toHaveCount(0);
+    await capture(page, "unfolded-sessions.png");
+
+    await workspaceButton(page).click();
+    await expect(home(page)).toBeHidden();
+    expect((await box(rail(page))).width).toBe(256);
+    const narrowed = await box(layout);
+    expect([narrowed.x, narrowed.width]).toEqual([8, 552]);
+    await capture(page, "unfolded-workspace.png");
+
+    await page.getByRole("button", { name: "Sessions" }).click();
+    await expect(rail(page)).toHaveCount(0);
+    await expect(home(page)).toBeVisible();
+    await page.getByRole("button", { name: "Sessions" }).click();
+    await expect(home(page)).toBeHidden();
+    expect((await box(layout)).width).toBe(unfolded.width - 16);
+  });
+});
+
+test("folding keeps widgets and terminals alive", async ({ page, isolatedDaemon: daemon }) => {
+  const streams: string[] = [];
+  const sizes: { cols: number; rows: number }[] = [];
+  page.on("websocket", (socket) => {
+    if (socket.url().includes("/ws/pty")) {
+      streams.push(socket.url());
+      socket.on("framesent", ({ payload }) => {
+        if (typeof payload === "string" && payload.includes('"resize"')) {
+          sizes.push(JSON.parse(payload) as { cols: number; rows: number });
+        }
+      });
+    }
+  });
+  let loads = 0;
+  page.on("framenavigated", (frame) => {
+    loads += frame.url().includes("/widgets/") ? 1 : 0;
+  });
+  const id = await startFinished(page, daemon);
+  await command(page, daemon, "artifact.register", {
+    sessionId: id,
+    kind: "widget",
+    title: "Latency Widget",
+    content: "<!doctype html><p>p99 1.48 ms</p>",
+  });
+  await page.getByRole("button", { name: "Latency Widget" }).click();
+  const frame = page.locator('iframe[title="Latency Widget"]');
+  await expect(frame.contentFrame().locator("p")).toHaveText("p99 1.48 ms");
+  await openTerminal(page);
+  await page.evaluate(() => {
+    const [widget, terminals] = [
+      document.querySelector("iframe"),
+      document.querySelector(".terminal"),
+    ];
+    Object.assign(window, { widget, terminals });
+    Object.assign(widget?.contentWindow ?? {}, { marked: true });
+  });
+  const kept = () =>
+    page.evaluate(() => {
+      const { widget, terminals } = window as unknown as {
+        widget: HTMLIFrameElement;
+        terminals: Element;
+      };
+      return (
+        widget === document.querySelector("iframe") &&
+        terminals === document.querySelector(".terminal") &&
+        Reflect.get(widget.contentWindow ?? {}, "marked") === true
+      );
+    });
+
+  for (const posture of [unfolded, desktop, cover, unfolded, cover]) {
+    await page.setViewportSize(posture);
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-posture",
+      posture === cover ? "compact" : posture === unfolded ? "unfolded" : "desktop",
+    );
+    await expect(page.locator(".terminal")).toBeVisible();
+    const slot = page.locator(".surface-slot");
+    await expect(async () => {
+      expect(await box(page.locator(".surface[data-visible=true]").last())).toEqual(
+        await box(slot.last()),
+      );
+    }).toPass();
+    expect(await kept()).toBe(true);
+  }
+  await terminalInput(page).focus();
+  await page.keyboard.insertText("printf 'sti%s\\n' ll");
+  await page.keyboard.press("Enter");
+  await expect(terminal(page)).toContainText("still");
+  expect(loads).toBe(1);
+  expect(streams).toHaveLength(1);
+  expect(sizes.length).toBeGreaterThan(1);
+  expect(sizes.every(({ cols, rows }) => cols > 0 && rows > 0)).toBe(true);
+});
+
+test("the Android shell goes back in four steps", async ({ page, isolatedDaemon: daemon }) => {
+  await installHost(page);
+  await startFinished(page, daemon);
+  await openTerminal(page);
+  await workspaceButton(page).click();
+  await expect(drawer(page)).toBeVisible();
+  expect(await pressBack(page)).toBe(true);
+  await expect(drawer(page)).toHaveCount(0);
+  await expect(keys(page)).toBeVisible();
+
+  expect(await pressBack(page)).toBe(true);
+  await expect(title(page)).toHaveText("hello");
+  await page.getByRole("button", { name: "Agent configuration" }).click();
+  const agent = sheet(page, "Agent configuration");
+  await agent.getByRole("button", { name: "Permission" }).click();
+  expect(await pressBack(page)).toBe(true);
+  await expect(sheet(page, "Permission")).toHaveCount(0);
+  await expect(agent).toBeVisible();
+  expect(await pressBack(page)).toBe(true);
+  await expect(agent).toHaveCount(0);
+
+  expect(await canGoBack(page)).toBe(true);
+  expect(await pressBack(page)).toBe(true);
+  await expect(home(page)).toBeVisible();
+  expect(await canGoBack(page)).toBe(false);
+  expect(await pressBack(page)).toBe(false);
+
+  await home(page).getByRole("button", { name: "Settings" }).click();
+  await expect(title(page)).toHaveText("Settings");
+  expect(await canGoBack(page)).toBe(true);
+  expect(await pressBack(page)).toBe(true);
+  await expect(title(page)).toHaveText("hello");
+  await page.setViewportSize(unfolded);
+  await expect.poll(() => canGoBack(page)).toBe(false);
+  expect(await pressBack(page)).toBe(false);
+});
+
+test("settings show the paired desktop and its defaults", async ({
+  page,
+  isolatedDaemon: daemon,
+}) => {
+  await installHost(page);
+  await page.goto(daemon.url);
+  await home(page).getByRole("button", { name: "Settings" }).click();
+  const paired = page.getByRole("region", { name: "Paired Desktop" });
+  await expect(paired).toContainText("workstation");
+  await expect(paired.getByRole("status")).toHaveText("Connected");
+  const general = page.getByRole("region", { name: "General" });
+  const model = general.getByRole("button", { name: "Agent configuration" });
+  await expect(model).toContainText("Swift 1 · Medium");
+  expect((await box(model)).height).toBe(44);
+
+  await model.click();
+  const agent = sheet(page, "Agent configuration");
+  await agent.getByRole("radio", { name: "Deep 2" }).click();
+  await agent.getByRole("button", { name: "Close" }).click();
+  await expect(model).toContainText("Deep 2 · Medium");
+  await general.getByRole("button", { name: /^Default permission/ }).click();
+  await sheet(page, "Default permission").getByRole("radio", { name: "Auto-accept edits" }).click();
+  await expect(general).toContainText("Auto-accept edits");
+  await general.getByRole("button", { name: /^When busy/ }).click();
+  await sheet(page, "When busy").getByRole("radio", { name: "Queue" }).click();
+  await expect(general.getByRole("button", { name: /^When busy/ })).toContainText("Queue");
+  await capture(page, "cover-settings.png");
+
+  await paired.getByRole("button", { name: "Disconnect" }).click();
+  await expect
+    .poll(() => page.evaluate(() => (window as unknown as ReportingWindow).reports.disconnected))
+    .toBe(true);
+});

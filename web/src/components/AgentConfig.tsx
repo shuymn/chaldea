@@ -1,6 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
 import { Check, ChevronRight } from "lucide-react";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 
 import { useDaemon } from "../client/context";
 import { useEnabledTargets, useTargetProjection } from "../client/useTargetProjection";
@@ -15,6 +15,7 @@ import {
   select,
   sessionSelections,
   type AgentChoice,
+  type AgentColumns,
   type Column,
   type Selections,
   type Setting,
@@ -25,6 +26,7 @@ import { isRunning } from "../state/sessions";
 import { GhostSelect } from "./GhostSelect";
 import { HarnessGlyph } from "./HarnessGlyph";
 import { ScrollPane } from "./ScrollPane";
+import { Sheet } from "./Sheet";
 
 export type AgentConfigScope =
   | {
@@ -198,6 +200,27 @@ function Choices(props: {
   );
 }
 
+function ProviderTabs({ target, targets, onTarget }: Configuration) {
+  return (
+    <div className="sheet-tabs" role="radiogroup" aria-label="Provider">
+      {targets.map((id) => (
+        <button
+          key={id}
+          type="button"
+          role="radio"
+          aria-checked={id === target}
+          className="sheet-tab"
+          disabled={onTarget === undefined && id !== target}
+          onClick={() => onTarget?.(id)}
+        >
+          <HarnessGlyph target={id} />
+          <span className="truncate">{id}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function PermissionSelect({ column, onSelect }: { column: Column; onSelect: OnSelect }) {
   return (
     <GhostSelect
@@ -209,25 +232,29 @@ function PermissionSelect({ column, onSelect }: { column: Column; onSelect: OnSe
   );
 }
 
-type DefaultPermissionProps = {
+export type DefaultPermissionProps = {
   host: string;
   agent: AgentChoice;
   onChange: (agent: AgentChoice) => void;
 };
 
-export function DefaultPermission({ host, agent, onChange }: DefaultPermissionProps) {
+export function usePermission({ host, agent, onChange }: DefaultPermissionProps) {
   const { target, selections } = agent;
   const { projection } = useTargetProjection(host, target, selections.configOptions);
-  const permission = projection && agentColumns(projection, selections).permission;
+  const column = projection && agentColumns(projection, selections).permission;
+  const choose = (value: string) =>
+    column && onChange({ target, selections: select(selections, column.setting, value) });
+  return { column, choose };
+}
+
+export function DefaultPermission(props: DefaultPermissionProps) {
+  const { column, choose } = usePermission(props);
   return (
     <GhostSelect
       label="Permission"
-      choices={permission?.choices ?? []}
-      value={permission?.current ?? ""}
-      onChange={(value) =>
-        permission &&
-        onChange({ target, selections: select(selections, permission.setting, value) })
-      }
+      choices={column?.choices ?? []}
+      value={column?.current ?? ""}
+      onChange={choose}
     />
   );
 }
@@ -243,12 +270,89 @@ export function AgentSummary({ session }: { session: Session }) {
   );
 }
 
+export function ComposerAgent({ scope }: { scope: AgentConfigScope }) {
+  return (
+    <AgentSheet scope={scope} className="icon-button composer-button" Trigger={HarnessGlyph} />
+  );
+}
+
 type AgentConfigProps = {
   scope: AgentConfigScope;
   side: "top" | "bottom";
   locked?: boolean;
   indicator?: ReactNode;
 };
+
+function NoAgents() {
+  return (
+    <p className="agent-empty">
+      No agents configured. Add one to <code>targets.json</code> in the configuration directory.
+    </p>
+  );
+}
+
+function AgentFooter({ columns, onSelect }: { columns: AgentColumns; onSelect: OnSelect }) {
+  return (
+    <div className="agent-footer">
+      <span>Permission</span>
+      {columns.permission ? (
+        <PermissionSelect column={columns.permission} onSelect={onSelect} />
+      ) : (
+        <span className="agent-unset">—</span>
+      )}
+    </div>
+  );
+}
+
+export type AgentTriggerProps = { target: string; model: string; effort: string };
+type AgentSheetProps = {
+  scope: AgentConfigScope;
+  className: string;
+  Trigger: ComponentType<AgentTriggerProps>;
+};
+
+export function AgentSheet({ scope, className, Trigger }: AgentSheetProps) {
+  const [open, setOpen] = useState(false);
+  const configuration = useConfiguration(scope);
+  const { target, probe, projection, selections, loading, onSelect } = configuration;
+  const columns = projection ? agentColumns(projection, selections) : {};
+  const show = () => {
+    if (target !== "" && !hasProjection(projection)) {
+      probe(target);
+    }
+    setOpen(true);
+  };
+  return (
+    <>
+      <button type="button" className={className} aria-label="Agent configuration" onClick={show}>
+        <Trigger
+          target={target}
+          model={choiceName(columns.model)}
+          effort={choiceName(columns.effort)}
+        />
+      </button>
+      <Sheet label="Agent configuration" open={open} onOpenChange={setOpen}>
+        {target === "" ? (
+          <NoAgents />
+        ) : (
+          <>
+            <ProviderTabs {...configuration} />
+            <div className="agent-columns">
+              <Choices title="Model" column={columns.model} loading={loading} onSelect={onSelect} />
+              <Choices
+                title="Effort"
+                column={columns.effort}
+                loading={loading}
+                onSelect={onSelect}
+              />
+            </div>
+            <AgentFooter columns={columns} onSelect={onSelect} />
+          </>
+        )}
+      </Sheet>
+    </>
+  );
+}
 
 export function AgentConfig({ scope, side, locked = false, indicator }: AgentConfigProps) {
   const { target, probe, targets, projection, selections, loading, onTarget, onSelect } =
@@ -317,22 +421,10 @@ export function AgentConfig({ scope, side, locked = false, indicator }: AgentCon
                     onSelect={onSelect}
                   />
                 </div>
-                {!locked && (
-                  <div className="agent-footer">
-                    <span>Permission</span>
-                    {columns.permission ? (
-                      <PermissionSelect column={columns.permission} onSelect={onSelect} />
-                    ) : (
-                      <span className="agent-unset">—</span>
-                    )}
-                  </div>
-                )}
+                {!locked && <AgentFooter columns={columns} onSelect={onSelect} />}
               </>
             ) : (
-              <p className="agent-empty">
-                No agents configured. Add one to <code>targets.json</code> in the configuration
-                directory.
-              </p>
+              <NoAgents />
             )}
           </Popover.Popup>
         </Popover.Positioner>

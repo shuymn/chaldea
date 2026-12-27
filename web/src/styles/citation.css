@@ -26,10 +26,13 @@
   min-inline-size: 0;
 }
 
-.cite-popover {
+.cite-editor {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+
+.cite-popover {
   inline-size: min(360px, calc(100vw - 32px));
   padding: var(--space-6);
   border: 1px solid var(--border-edge);

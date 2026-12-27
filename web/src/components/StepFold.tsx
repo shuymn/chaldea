@@ -3,7 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { memo } from "react";
 
 import { useNow } from "../client/clock";
-import { activitySummary, foldSummary, formatDuration, liveActivity } from "../state/format";
+import { activitySummary, foldSummary, formatRunning, liveActivity } from "../state/format";
 import type { TurnResult } from "../state/protocol";
 import { isSettled } from "../state/steps";
 import type { ActivitySegment } from "../state/transcript";
@@ -11,12 +11,10 @@ import { StepItem } from "./StepItem";
 
 function LiveSummary({ startedAt, activity }: { startedAt: string; activity: string }) {
   const now = useNow(1000);
-  const seconds = Math.max(0, Math.floor((now - Date.parse(startedAt)) / 1000));
-  const elapsed = seconds < 60 ? `${seconds}s` : formatDuration(seconds * 1000);
   return (
     <>
       <span className="truncate">{activity}</span>
-      <span className="fold-elapsed">{elapsed}</span>
+      <span className="fold-elapsed">{formatRunning(startedAt, now)}</span>
     </>
   );
 }

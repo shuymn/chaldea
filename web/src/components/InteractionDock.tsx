@@ -2,6 +2,7 @@ import { ChevronRight, MessageSquare, ShieldAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
+import { useMobile } from "../host/posture";
 import { useImeGuard } from "../input/useImeGuard";
 import { awaitsOperator, needsTargets, waitingTargets } from "../state/interactions";
 import type { PermissionOption, Question, QuestionAnswers, Session } from "../state/protocol";
@@ -15,9 +16,11 @@ import {
 import { sessionTitle } from "../state/sessions";
 import { permissionWarnings, presentStep } from "../state/steps";
 import type { PendingPermission, PendingQuestion } from "../state/transcript";
+import { SessionAddSheet } from "./AddSheet";
 import { useOpenBeside } from "./FileCard";
 import { HarnessGlyph } from "./HarnessGlyph";
 import { ScrollPane } from "./ScrollPane";
+import { SessionControls } from "./SessionControls";
 import { useSubagents } from "./children";
 
 const choices = [
@@ -96,16 +99,39 @@ function Approval({ session, permission, headed }: ApprovalProps) {
   );
 }
 
+type CustomAnswerProps = {
+  question: Question;
+  answers: QuestionAnswers;
+  placeholder: string;
+  onChange: (answers: QuestionAnswers) => void;
+};
+
+function CustomAnswer({ question, answers, placeholder, onChange }: CustomAnswerProps) {
+  return (
+    <input
+      autoComplete="off"
+      data-1p-ignore
+      className="question-custom"
+      type={question.secret ? "password" : "text"}
+      aria-label="Custom answer"
+      placeholder={placeholder}
+      value={answerOf(answers, question).customText}
+      onChange={(event) => onChange(writeAnswer(answers, question, event.target.value))}
+    />
+  );
+}
+
 type QuestionFieldProps = {
   question: Question;
   answers: QuestionAnswers;
   headed: boolean;
+  custom: boolean;
   onChange: (answers: QuestionAnswers) => void;
 };
 
-function QuestionField({ question, answers, headed, onChange }: QuestionFieldProps) {
-  const { id: questionId, options, multiSelect, allowCustom, secret } = question;
-  const { selectedIds, customText } = answerOf(answers, question);
+function QuestionField({ question, answers, headed, custom, onChange }: QuestionFieldProps) {
+  const { id: questionId, options, multiSelect, allowCustom } = question;
+  const { selectedIds } = answerOf(answers, question);
   return (
     <div className="question-field" data-question={questionId}>
       <header className="question-header">
@@ -138,25 +164,26 @@ function QuestionField({ question, answers, headed, onChange }: QuestionFieldPro
           </div>
         </ScrollPane>
       )}
-      {allowCustom && (
-        <input
-          autoComplete="off"
-          data-1p-ignore
-          className="question-custom"
-          type={secret ? "password" : "text"}
-          aria-label="Custom answer"
+      {allowCustom && custom && (
+        <CustomAnswer
+          question={question}
+          answers={answers}
           placeholder={options.length > 0 ? "Or type your own answer…" : "Type an answer…"}
-          value={customText}
-          onChange={(event) => onChange(writeAnswer(answers, question, event.target.value))}
+          onChange={onChange}
         />
       )}
     </div>
   );
 }
 
-type QuestionFormProps = { session: Session; question: PendingQuestion; headed: boolean };
+type QuestionFormProps = {
+  session: Session;
+  question: PendingQuestion;
+  headed: boolean;
+  docked: boolean;
+};
 
-function QuestionForm({ session, question: pending, headed }: QuestionFormProps) {
+function QuestionForm({ session, question: pending, headed, docked }: QuestionFormProps) {
   const { questionId, questions } = pending;
   const daemon = useDaemon();
   const [answering, setAnswering] = useState(false);
@@ -198,18 +225,33 @@ function QuestionForm({ session, question: pending, headed }: QuestionFormProps)
     }
   });
 
+  const [only] = questions;
+  const noted = docked && questions.length === 1 && only?.allowCustom === true;
   return (
     <div className="question-form" role="group" aria-label={pending.message} tabIndex={-1} {...ime}>
-      {questions.map((question, index) => (
-        <QuestionField
-          key={question.id}
-          question={question}
-          answers={answers}
-          headed={headed && index === 0}
-          onChange={setAnswers}
-        />
-      ))}
+      <div className="question-fields">
+        {questions.map((question, index) => (
+          <QuestionField
+            key={question.id}
+            question={question}
+            answers={answers}
+            headed={headed && index === 0}
+            custom={!noted}
+            onChange={setAnswers}
+          />
+        ))}
+      </div>
       <div className="dock-actions">
+        {docked && <SessionAddSheet />}
+        {noted && only && (
+          <CustomAnswer
+            question={only}
+            answers={answers}
+            placeholder={only.options.length > 0 ? "Add your own answer…" : "Type an answer…"}
+            onChange={setAnswers}
+          />
+        )}
+        {docked && <SessionControls session={session} />}
         <button
           type="button"
           className="button"
@@ -253,6 +295,7 @@ export function InteractionDock({ session }: { session: Session }) {
   const transcripts = useDaemonState((state) => state.transcripts);
   const connected = useDaemonState((state) => state.connection === "open");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const mobile = useMobile();
   const waiting = useMemo(
     () => waitingTargets([session, ...subagents], transcripts),
     [session, subagents, transcripts],
@@ -273,9 +316,14 @@ export function InteractionDock({ session }: { session: Session }) {
   const { session: owner, interaction } = selected;
   const approving = interaction.kind === "approval";
   const targeted = needsTargets(waiting, session.id);
+  const docked = mobile && !approving && !targeted;
   const StatusIcon = approving ? ShieldAlert : MessageSquare;
   return (
-    <section className="dock-card" aria-label={approving ? "Approval request" : "Question"}>
+    <section
+      className="dock-card"
+      data-docked={docked || undefined}
+      aria-label={approving ? "Approval request" : "Question"}
+    >
       {targeted && (
         <header className={`dock-targets ${approving ? "approval-header" : "question-header"}`}>
           <StatusIcon size={14} className="dock-status" aria-hidden />
@@ -314,6 +362,7 @@ export function InteractionDock({ session }: { session: Session }) {
           session={owner}
           question={interaction.question}
           headed={!targeted}
+          docked={docked}
         />
       )}
     </section>

@@ -58,11 +58,12 @@ class SurfaceProjection {
 type PersistentSurfaceHostProps = {
   open: readonly (OpenWorkbench & { id: string; focused: boolean })[];
   slots: SlotRegistry;
+  stage?: { slotId: string; tabId: string | null };
   onFocus: (slotId: string) => void;
 };
 
 export function PersistentSurfaceHost(props: PersistentSurfaceHostProps) {
-  const { open, slots, onFocus } = props;
+  const { open, slots, stage, onFocus } = props;
   const host = useRef<HTMLDivElement>(null);
   const projected = useRef<SurfaceProjection>(null);
   const surfaces = open
@@ -111,9 +112,12 @@ export function PersistentSurfaceHost(props: PersistentSurfaceHostProps) {
 
   return (
     <div className="surface-host" ref={host}>
-      {surfaces.map(({ id, tab, slot: { workbench, focused: slotFocused }, Surface }) => {
-        const visible = isVisible(workbench, id);
-        const focused = slotFocused && visible && paneOf(workbench, id) === workbench.focusedPaneId;
+      {surfaces.map(({ id, tab, slot: { id: slotId, workbench, ...slot }, Surface }) => {
+        const visible = stage
+          ? stage.slotId === slotId && stage.tabId === id
+          : isVisible(workbench, id);
+        const focused =
+          slot.focused && visible && paneOf(workbench, id) === workbench.focusedPaneId;
         return (
           <div
             key={id}

@@ -19,6 +19,8 @@
 @import "./files.css";
 @import "./terminal.css";
 @import "./settings.css";
+@import "./sheet.css";
+@import "./mobile.css";
 
 @layer reset {
   *,
