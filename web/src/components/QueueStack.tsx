@@ -222,7 +222,7 @@ export function QueueStack({ sessionId }: { sessionId: string }) {
 
   return (
     <section className="queue" aria-label="Queued messages">
-      <ScrollPane fade className="queue-scroll">
+      <ScrollPane className="queue-scroll">
         <ol ref={rows} className="queue-rows">
           {shown.map((item, index) => (
             <QueueRow

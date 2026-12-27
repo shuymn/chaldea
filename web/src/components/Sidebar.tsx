@@ -208,13 +208,13 @@ export function Sidebar(props: SidebarProps) {
           </button>
         </div>
       </header>
-      <ScrollPane fade className="session-scroll" role="group" aria-label="Active sessions">
+      <ScrollPane className="session-scroll" role="group" aria-label="Active sessions">
         <div className="session-list">
           <Rows section="main" sessions={sections.main} selected={selected} onHold={onHold} />
         </div>
       </ScrollPane>
       {(showWorking || showSettled) && (
-        <ScrollPane fade className="shelves">
+        <ScrollPane className="shelves">
           <div className="shelf-list">
             {showWorking && (
               <Shelf

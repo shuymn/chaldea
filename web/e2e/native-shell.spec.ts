@@ -91,6 +91,58 @@ test("the shell learns where its window can be dragged", async ({ page, isolated
   await covers("dragRegions", page.locator(".settings-stage > .band"));
 });
 
+test("scrolling is measured only when it rests", async ({ page, isolatedDaemon }) => {
+  await page.setViewportSize({ width: 1440, height: 300 });
+  await openSession(page, isolatedDaemon, "tour");
+  await expect(page.locator(".assistant-message .message-footer")).toHaveCount(1);
+  const viewport = page.locator(".conversation-viewport");
+  const queriesWhileScrolling = (top: number) =>
+    viewport.evaluate(
+      (element, target) =>
+        new Promise<{ scrolls: number; queries: number }>((resolve) => {
+          const seen = { scrolls: 0, queries: 0 };
+          const query = document.querySelectorAll.bind(document);
+          document.querySelectorAll = ((selector: string) => {
+            seen.queries += seen.scrolls > 0 ? 1 : 0;
+            return query(selector);
+          }) as typeof document.querySelectorAll;
+          element.addEventListener("scroll", () => seen.scrolls++);
+          const finish = () => {
+            document.querySelectorAll = query;
+            resolve(seen);
+          };
+          window.addEventListener("scrollend", finish, { capture: true, once: true });
+          element.scrollTo({ top: target, behavior: "smooth" });
+        }),
+      top,
+    );
+  await page.waitForTimeout(300);
+  const focused = await queriesWhileScrolling(0);
+  expect(focused.scrolls).toBeGreaterThan(5);
+  expect(focused.queries).toBe(0);
+
+  await page.evaluate(() => {
+    (window as unknown as ReportingWindow).reports.focused = false;
+    window.dispatchEvent(new Event("chaldea:window-focus"));
+  });
+  const transcript = await box(viewport);
+  const guarded = async () =>
+    (await read(page, "regions")).guardedRegions.some((region) => holds(region, transcript));
+  expect(await guarded()).toBe(false);
+  const whileScrolling = await viewport.evaluate(
+    (element) =>
+      new Promise<Rect[]>((resolve) => {
+        const { reports } = window as unknown as ReportingWindow;
+        element.addEventListener("scroll", () => resolve(reports.regions.guardedRegions), {
+          once: true,
+        });
+        element.scrollTo({ top: 1000, behavior: "smooth" });
+      }),
+  );
+  expect(whileScrolling.some((region) => holds(region, transcript))).toBe(true);
+  await expect.poll(guarded).toBe(false);
+});
+
 test("full screen closes the gap of the window controls", async ({ page, isolatedDaemon }) => {
   await openSession(page, isolatedDaemon, "hello");
   await invoke(page, "toggle-sidebar");

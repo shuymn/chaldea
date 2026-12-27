@@ -194,7 +194,7 @@ export function SessionItem(props: SessionItemProps) {
             className="menu"
             finalFocus={() => !document.querySelector(".row-rename")}
           >
-            <ScrollPane fade>
+            <ScrollPane>
               <ContextMenu.Item className="menu-item" onClick={startRename}>
                 <Pencil size={14} aria-hidden />
                 Rename

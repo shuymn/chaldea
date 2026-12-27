@@ -161,7 +161,7 @@ function AgentColumn({ title, children }: { title: string; children: ReactNode }
   return (
     <div className="agent-column" role="radiogroup" aria-label={title}>
       <span className="agent-column-title">{title}</span>
-      <ScrollPane fade>
+      <ScrollPane>
         <div className="agent-options">{children}</div>
       </ScrollPane>
     </div>

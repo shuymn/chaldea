@@ -1,4 +1,3 @@
-import { ScrollArea } from "@earendil-works/elanor-react";
 import type { ReactNode, Ref } from "react";
 
 type ScrollPaneProps = {
@@ -6,40 +5,25 @@ type ScrollPaneProps = {
   className?: string;
   viewportClassName?: string;
   viewportRef?: Ref<HTMLDivElement>;
-  fade?: boolean;
   axes?: "y" | "x" | "both";
   role?: "group";
   "aria-label"?: string;
 };
 
+const classes = (own: string, added: string | undefined) => (added ? `${own} ${added}` : own);
+
 export function ScrollPane(props: ScrollPaneProps) {
-  const { className, fade = false, axes = "y" } = props;
   return (
-    <ScrollArea.Root className={className ? `scroll-pane ${className}` : "scroll-pane"}>
-      <ScrollArea.Viewport
+    <div className={classes("scroll-pane", props.className)}>
+      <div
         ref={props.viewportRef}
-        className={props.viewportClassName}
-        fade={fade}
+        className={classes("scroll-viewport", props.viewportClassName)}
+        data-axes={props.axes ?? "y"}
         role={props.role}
         aria-label={props["aria-label"]}
       >
-        <ScrollArea.Content
-          className="scroll-content"
-          style={axes === "y" ? { minWidth: 0 } : undefined}
-        >
-          {props.children}
-        </ScrollArea.Content>
-      </ScrollArea.Viewport>
-      {axes !== "x" && (
-        <ScrollArea.Scrollbar visibility="scrolling">
-          <ScrollArea.Thumb />
-        </ScrollArea.Scrollbar>
-      )}
-      {axes !== "y" && (
-        <ScrollArea.Scrollbar orientation="horizontal" visibility="scrolling">
-          <ScrollArea.Thumb />
-        </ScrollArea.Scrollbar>
-      )}
-    </ScrollArea.Root>
+        <div className="scroll-content">{props.children}</div>
+      </div>
+    </div>
   );
 }

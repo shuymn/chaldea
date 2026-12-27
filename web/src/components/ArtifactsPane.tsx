@@ -66,7 +66,7 @@ export function ArtifactsPane() {
   const artifacts = useArtifacts(useWorkbenchController().mainId);
   return (
     <div className="rail-list">
-      <ScrollPane fade className="session-scroll" role="group" aria-label="Artifacts">
+      <ScrollPane className="session-scroll" role="group" aria-label="Artifacts">
         <div className="session-list">
           {artifacts.length === 0 ? (
             <p className="menu-empty">No artifacts</p>

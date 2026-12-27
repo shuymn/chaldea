@@ -152,12 +152,40 @@
 }
 
 .scroll-pane {
+  position: relative;
+  display: grid;
   flex: 0 1 auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   min-block-size: 0;
+  min-inline-size: 0;
 }
 
-.scroll-content {
-  padding: 0;
+.scroll-viewport {
+  min-block-size: 0;
+  min-inline-size: 0;
+  overscroll-behavior: contain;
+
+  &[data-axes="y"] {
+    overflow: hidden auto;
+  }
+
+  &[data-axes="x"] {
+    overflow: auto hidden;
+  }
+
+  &[data-axes="both"] {
+    overflow: auto;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--semantic-color-focus-halo);
+    outline-offset: -2px;
+  }
+}
+
+.scroll-viewport:not([data-axes="y"]) > .scroll-content {
+  min-inline-size: fit-content;
 }
 
 .floating {

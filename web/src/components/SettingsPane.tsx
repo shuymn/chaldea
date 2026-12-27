@@ -201,7 +201,7 @@ function Settings() {
             onKeyDown={ime.onKeyDown}
           />
         </div>
-        <ScrollPane fade className="settings-categories">
+        <ScrollPane className="settings-categories">
           <PageGroup title="Workspace" pages={workspacePages} {...group} />
           <PageGroup
             title="Hosts"

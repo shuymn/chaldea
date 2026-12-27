@@ -20,7 +20,7 @@ export function cssViolations({ path, text }: Source): string[] {
     if (/^font-kerning\s*:\s*none\b/i.test(value) || /^descent-override\s*:/i.test(value)) {
       violations.push(value);
     }
-    if (rawScroll.test(value)) {
+    if (rawScroll.test(value) && !scrollsPane(path, scopes)) {
       violations.push(value);
     }
     if (definesTokens || value.startsWith("@")) {
@@ -60,6 +60,14 @@ export function cssViolations({ path, text }: Source): string[] {
     }
   }
   return violations;
+}
+
+function scrollsPane(path: string, scopes: readonly string[]): boolean {
+  const attributes = String.raw`(?:\[[^\]]*\])*`;
+  return (
+    path.endsWith("/controls.css") &&
+    new RegExp(`^\\.scroll-viewport${attributes}(?: &${attributes})*$`).test(scopes.join(" "))
+  );
 }
 
 function targetsBlockingStatus(scope: string): boolean {

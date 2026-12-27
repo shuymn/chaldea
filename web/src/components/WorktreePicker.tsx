@@ -34,7 +34,7 @@ export function WorktreePicker({ worktrees, choice, onChange }: WorktreePickerPr
       <Menu.Portal>
         <Menu.Positioner className="floating" align="start" sideOffset={4}>
           <Menu.Popup className="menu" aria-label="Worktree">
-            <ScrollPane fade>
+            <ScrollPane>
               <Menu.RadioGroup
                 value={choice.newWorktree ? createValue : (selected?.path ?? choice.worktree)}
                 onValueChange={(path: string) =>

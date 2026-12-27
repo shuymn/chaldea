@@ -1,4 +1,5 @@
 import type { Rect } from "../state/splits";
+import { onHostEvent } from "./bridge";
 
 export type ChromeRegions = {
   dragRegions: Rect[];
@@ -13,19 +14,13 @@ export type ChromeSurvey = {
 };
 
 const barSelector = ".sidebar-chrome, .band";
-const controlSelector = [
-  ".band-tab",
-  ".band-status",
-  ".splitter",
-  "button",
-  "a",
-  "input",
-  '[role="button"]',
-].join();
+const barControls = '.band-tab, .band-status, button, a, input, [role="button"]';
+const controlSelector = `:is(${barSelector}) :is(${barControls}), .splitter`;
 const actionSelector = "[data-click-guard]";
 const popupSelector = '.floating :is([role="menu"], [role="dialog"], [role="listbox"])';
 const topEdge = 1;
 const controlMargin = 1;
+const restDelay = 150;
 
 function overlap(a: Rect, b: Rect): Rect | null {
   const x = Math.max(a.x, b.x);
@@ -93,12 +88,23 @@ function survey(): ChromeSurvey {
   };
 }
 
+const inactive = () => window.host?.isWindowFocused?.() === false;
+
+function listen(type: string, listener: (event: Event) => void): void {
+  document.addEventListener(type, listener, { capture: true, passive: true });
+}
+
 export function trackChromeRegions(report: (regions: ChromeRegions) => void): void {
   let scheduled = false;
   let reported = "";
+  let rest: ReturnType<typeof setTimeout> | undefined;
+  const scrolling = new Set<Element>();
   const measure = () => {
     scheduled = false;
     const regions = chromeRegions(survey());
+    if (inactive()) {
+      regions.guardedRegions.push(...[...scrolling].map(rectOf));
+    }
     const encoded = JSON.stringify(regions);
     if (encoded !== reported) {
       reported = encoded;
@@ -116,6 +122,21 @@ export function trackChromeRegions(report: (regions: ChromeRegions) => void): vo
       requestAnimationFrame(measure);
     }
   };
+  const settle = () => {
+    clearTimeout(rest);
+    scrolling.clear();
+    measure();
+  };
+  const scroll = ({ target }: Event) => {
+    const viewport = target instanceof Element ? target : document.documentElement;
+    const starts = !scrolling.has(viewport);
+    scrolling.add(viewport);
+    clearTimeout(rest);
+    rest = setTimeout(settle, restDelay);
+    if (starts && inactive()) {
+      measure();
+    }
+  };
   new ResizeObserver(schedule).observe(document.documentElement);
   new MutationObserver(schedule).observe(document.documentElement, {
     attributes: true,
@@ -123,9 +144,15 @@ export function trackChromeRegions(report: (regions: ChromeRegions) => void): vo
     childList: true,
     subtree: true,
   });
-  for (const type of ["scroll", "transitionend", "animationend"]) {
-    document.addEventListener(type, schedule, { capture: true, passive: true });
-  }
-  document.addEventListener("visibilitychange", measure);
+  listen("scroll", scroll);
+  listen("scrollend", settle);
+  listen("transitionend", schedule);
+  listen("animationend", schedule);
+  listen("visibilitychange", measure);
+  onHostEvent("window-focus", () => {
+    if (inactive()) {
+      measure();
+    }
+  });
   void document.fonts.ready.then(schedule);
 }

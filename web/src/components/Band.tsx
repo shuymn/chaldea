@@ -199,7 +199,7 @@ function BandMenu({ label, icon, align, focus, onOpen, children }: BandMenuProps
       <Menu.Portal>
         <Menu.Positioner className="floating" align={align} sideOffset={6}>
           <Menu.Popup className="menu" aria-label={label} finalFocus={focus.finalFocus}>
-            <ScrollPane fade>{children(focus.act(() => setOpen(false)))}</ScrollPane>
+            <ScrollPane>{children(focus.act(() => setOpen(false)))}</ScrollPane>
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

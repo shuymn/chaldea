@@ -34,7 +34,7 @@ export function GhostSelect({ label, choices, value, chip, onChange }: GhostSele
           sideOffset={4}
         >
           <Menu.Popup className="menu" aria-label={label}>
-            <ScrollPane fade>
+            <ScrollPane>
               <Menu.RadioGroup value={value} onValueChange={(next: string) => onChange(next)}>
                 {choices.map((choice) => (
                   <Menu.RadioItem
