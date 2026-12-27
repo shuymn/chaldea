@@ -1,8 +1,7 @@
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 
 import type { Posture } from "./posture";
 
-beforeEach(() => vi.resetModules());
 afterEach(() => vi.unstubAllGlobals());
 
 async function postureAt(width: number, host?: Window["host"]): Promise<Posture> {
@@ -12,6 +11,7 @@ async function postureAt(width: number, host?: Window["host"]): Promise<Posture>
       matches: width >= Number(/min-width: (\d+)px/.exec(query)?.[1] ?? Number.POSITIVE_INFINITY),
     }),
   });
+  vi.resetModules();
   const { currentPosture } = await import("./posture");
   return currentPosture();
 }
