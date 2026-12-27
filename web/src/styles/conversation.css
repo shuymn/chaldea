@@ -40,6 +40,12 @@
   }
 }
 
+/* WebKit composites every mask of a scroller through its own offscreen buffer. */
+.answer [data-fade] {
+  animation: none;
+  mask: none;
+}
+
 .composer-dock {
   flex: none;
   inline-size: 100%;

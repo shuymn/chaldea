@@ -82,3 +82,15 @@ test("a handoff note leaves the end of the conversation in view", async ({
   expect(Math.max(...remaining)).toBeLessThanOrEqual(1);
   await expect(prompt(page)).toBeVisible();
 });
+
+test("scrollers in an answer are drawn without a mask", async ({ page, isolatedDaemon }) => {
+  await openSession(page, isolatedDaemon, "tour");
+  const scroller = page.locator(".answer [data-fade]").first();
+  await expect(scroller).toBeAttached();
+  await expect(scroller).toHaveCSS("mask-image", "none");
+  await expect(scroller).toHaveCSS("animation-name", "none");
+  const backdrop = page.locator('.answer [class*="code-snippet-module_actions"]').first();
+  expect(
+    await backdrop.evaluate((element) => getComputedStyle(element, "::before").content),
+  ).not.toBe("none");
+});
