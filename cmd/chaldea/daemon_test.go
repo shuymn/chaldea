@@ -5,9 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
-	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -190,10 +188,8 @@ func TestTheEndpointIsPublishedWhileTheDaemonRuns(t *testing.T) {
 			dataDir := t.TempDir()
 			path := filepath.Join(dataDir, endpointName)
 			stale := []byte(`{"pid":1,"url":"http://127.0.0.1:1/_cap_stale/"}`)
-			for _, name := range []string{path, path + ".pending"} {
-				if err := os.WriteFile(name, stale, 0o644); err != nil {
-					t.Fatal(err)
-				}
+			if err := os.WriteFile(path, stale, 0o644); err != nil {
+				t.Fatal(err)
 			}
 			d := startDaemonOn(t, dataDir, listen)
 			info, err := os.Stat(path)
@@ -223,12 +219,23 @@ func TestTheEndpointIsPublishedWhileTheDaemonRuns(t *testing.T) {
 				t.Errorf("status = %d", response.StatusCode)
 			}
 			d.stop()
-			for _, name := range []string{path, path + ".pending"} {
-				if _, err := os.Stat(name); !errors.Is(err, fs.ErrNotExist) {
-					t.Errorf("%s = %v", name, err)
-				}
+			if remaining, err := filepath.Glob(filepath.Join(dataDir, "*daemon*")); err != nil || len(remaining) != 0 {
+				t.Errorf("remaining = %q, %v", remaining, err)
 			}
 		})
+	}
+}
+
+func TestAFailedEndpointLeavesNoFile(t *testing.T) {
+	dataDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dataDir, endpointName, "occupied"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publishEndpoint(dataDir, "http://127.0.0.1:1/"); err == nil {
+		t.Fatal("a directory was replaced")
+	}
+	if entries, err := os.ReadDir(dataDir); err != nil || len(entries) != 1 {
+		t.Errorf("entries = %v, %v", entries, err)
 	}
 }
 

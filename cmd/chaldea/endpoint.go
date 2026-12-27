@@ -22,14 +22,7 @@ func publishEndpoint(dataDir, url string) (withdraw func() error, err error) {
 		return nil, err
 	}
 	path := filepath.Join(dataDir, endpointName)
-	pending := path + ".pending"
-	if err := os.Remove(pending); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
-	}
-	if err := os.WriteFile(pending, content, 0o600); err != nil {
-		return nil, err
-	}
-	if err := os.Rename(pending, path); err != nil {
+	if err := replaceFile(path, content); err != nil {
 		return nil, err
 	}
 	return func() error {
@@ -42,4 +35,21 @@ func publishEndpoint(dataDir, url string) (withdraw func() error, err error) {
 		}
 		return os.Remove(path)
 	}, nil
+}
+
+func replaceFile(path string, content []byte) (err error) {
+	file, err := os.CreateTemp(filepath.Dir(path), ".daemon-*.json")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.Remove(file.Name()))
+		}
+	}()
+	_, writeErr := file.Write(content)
+	if err := errors.Join(file.Chmod(0o600), writeErr, file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }
