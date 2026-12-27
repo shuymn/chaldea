@@ -198,7 +198,8 @@
 .agent-columns {
   display: grid;
   grid-template-columns: 152px minmax(0, 1fr) 144px;
-  min-block-size: 208px;
+  grid-template-rows: minmax(0, 1fr);
+  block-size: 256px;
 }
 
 .agent-popover[data-locked] {
@@ -212,8 +213,8 @@
 .agent-column {
   display: flex;
   flex-direction: column;
+  min-block-size: 0;
   min-inline-size: 0;
-  max-block-size: 310px;
 
   & + & {
     border-inline-start: 1px solid var(--border-secondary);
@@ -282,6 +283,10 @@
   background: var(--bg-surface);
   color: var(--text-secondary);
   font-weight: 500;
+}
+
+.agent-unset {
+  padding-inline: var(--space-8);
 }
 
 .agent-empty {

@@ -279,6 +279,7 @@ function useStickToEnd(
   content: RefObject<HTMLElement | null>,
 ): () => void {
   const pin = useRef(() => {});
+  const follow = useRef(() => {});
   useLayoutEffect(() => {
     const scroller = viewport.current;
     const column = content.current;
@@ -287,7 +288,7 @@ function useStickToEnd(
     }
     let pinned = true;
     let position = scroller.scrollTop;
-    const follow = () => {
+    const stick = () => {
       if (pinned) {
         scroller.scrollTo({ top: scroller.scrollHeight, behavior: "instant" });
         position = scroller.scrollTop;
@@ -301,18 +302,20 @@ function useStickToEnd(
     };
     pin.current = () => {
       pinned = true;
-      follow();
+      stick();
     };
-    const observer = new ResizeObserver(follow);
+    follow.current = stick;
+    const observer = new ResizeObserver(stick);
     observer.observe(column);
     observer.observe(scroller);
     scroller.addEventListener("scroll", track, { passive: true });
-    follow();
+    stick();
     return () => {
       observer.disconnect();
       scroller.removeEventListener("scroll", track);
     };
   }, [viewport, content]);
+  useLayoutEffect(() => follow.current());
   return useCallback(() => pin.current(), []);
 }
 

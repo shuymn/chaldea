@@ -51,6 +51,13 @@
   }
 }
 
+html,
+body {
+  overflow: hidden;
+  block-size: 100%;
+  overscroll-behavior: none;
+}
+
 body {
   background: var(--bg-canvas);
   color: var(--text-primary);

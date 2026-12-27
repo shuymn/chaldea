@@ -317,10 +317,14 @@ export function AgentConfig({ scope, side, locked = false, indicator }: AgentCon
                     onSelect={onSelect}
                   />
                 </div>
-                {!locked && columns.permission && (
+                {!locked && (
                   <div className="agent-footer">
                     <span>Permission</span>
-                    <PermissionSelect column={columns.permission} onSelect={onSelect} />
+                    {columns.permission ? (
+                      <PermissionSelect column={columns.permission} onSelect={onSelect} />
+                    ) : (
+                      <span className="agent-unset">—</span>
+                    )}
                   </div>
                 )}
               </>
