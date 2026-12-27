@@ -1,4 +1,4 @@
-import { Copy, Download } from "lucide-react";
+import { CodeXml, Copy, Download, Eye } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 
 import type { CiteOrigin } from "../cite/citations";
@@ -150,12 +150,7 @@ function FileBody({ file, tab, view }: FileBodyProps) {
   }
 }
 
-const views = [
-  { view: "rendered", label: "Rendered" },
-  { view: "source", label: "Source" },
-] as const;
-
-type FileFootProps = {
+type FileHeaderProps = {
   sessionId: string;
   path: string;
   file: FileContent | null;
@@ -164,61 +159,62 @@ type FileFootProps = {
   onView: (view: FileView) => void;
 };
 
-function FileFoot({ sessionId, path, file, settled, view, onView }: FileFootProps) {
+function FileHeader({ sessionId, path, file, settled, view, onView }: FileHeaderProps) {
   const daemon = useDaemon();
   const host = useDaemonState((state) => state.sessions[sessionId]?.host ?? "");
   const place = host === "" ? path : `${host}:${path}`;
   const readable = file !== null && file.kind !== "directory";
+  const other = view === "rendered" ? "source" : "rendered";
+  const ViewIcon = view === "rendered" ? CodeXml : Eye;
   return (
-    <footer className="file-foot">
-      {readable && <span className="file-size">{formatSize(file.size)}</span>}
+    <header className="file-header">
       <span className="file-place truncate" title={place}>
         {place}
       </span>
-      {file?.kind === "markdown" && (
-        <div className="file-views" role="group" aria-label="View">
-          {views.map((option) => (
-            <button
-              key={option.view}
-              type="button"
-              className="file-view"
-              aria-pressed={option.view === view}
-              onClick={() => onView(option.view)}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+      {readable && (
+        <>
+          <span className="file-dot" aria-hidden>
+            ·
+          </span>
+          <span className="file-size">{formatSize(file.size)}</span>
+        </>
       )}
-      <button
-        type="button"
-        className="icon-button"
-        aria-label="Copy path"
-        disabled={!settled}
-        onClick={() =>
-          hostBridge()
-            .copyText(path)
-            .catch((error: unknown) => daemon.report(error))
-        }
-      >
-        <Copy size={14} aria-hidden />
-      </button>
-      {!settled && (
-        <button type="button" className="icon-button" aria-label="Download" disabled>
-          <Download size={14} aria-hidden />
-        </button>
-      )}
-      {readable && file.kind !== "binary" && (
-        <a
+      <div className="file-actions">
+        {file?.kind === "markdown" && (
+          <button
+            type="button"
+            className="icon-button"
+            aria-label={`View ${other}`}
+            onClick={() => onView(other)}
+          >
+            <ViewIcon size={14} aria-hidden />
+          </button>
+        )}
+        <button
+          type="button"
           className="icon-button"
-          href={fileUrl(sessionId, path, true)}
-          download={file.name}
-          aria-label={`Download ${file.name}`}
+          aria-label="Copy path"
+          disabled={!settled}
+          onClick={() =>
+            hostBridge()
+              .copyText(path)
+              .catch((error: unknown) => daemon.report(error))
+          }
         >
-          <Download size={14} aria-hidden />
-        </a>
-      )}
-    </footer>
+          <Copy size={14} aria-hidden />
+        </button>
+        {readable && file.kind !== "binary" && (
+          <a
+            className="icon-button"
+            href={fileUrl(sessionId, path, true)}
+            download={file.name}
+            aria-label={`Download ${file.name}`}
+          >
+            <Download size={14} aria-hidden />
+          </a>
+        )}
+      </div>
+    </header>
   );
 }
 
@@ -237,6 +233,14 @@ export function FilePane({ tab }: PaneProps<TabOf<"file">>) {
   };
   return (
     <div className="file-pane" aria-busy={!settled}>
+      <FileHeader
+        sessionId={sessionId}
+        path={file?.path ?? path}
+        file={file}
+        settled={settled}
+        view={view}
+        onView={show}
+      />
       <ScrollPane axes="both" className="file-scroll" viewportClassName="file-viewport">
         {file && <FileBody file={file} tab={tab} view={view} />}
         {error !== null && file === null && (
@@ -245,14 +249,6 @@ export function FilePane({ tab }: PaneProps<TabOf<"file">>) {
           </p>
         )}
       </ScrollPane>
-      <FileFoot
-        sessionId={sessionId}
-        path={file?.path ?? path}
-        file={file}
-        settled={settled}
-        view={view}
-        onView={show}
-      />
     </div>
   );
 }

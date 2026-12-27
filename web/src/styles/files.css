@@ -50,50 +50,36 @@
   container-type: size;
 }
 
-.file-foot {
+.file-header {
   display: flex;
   align-items: center;
   flex: none;
   gap: var(--space-4);
   block-size: var(--size-chrome);
   padding-inline: 12px;
-  border-block-start: 1px solid var(--border-secondary);
+  border-block-end: 1px solid var(--border-secondary);
 }
 
+.file-place {
+  flex: 0 1 auto;
+  color: var(--text-secondary);
+  font: var(--type-tertiary) / 1.33 var(--font-mono);
+  user-select: text;
+}
+
+.file-dot,
 .file-size {
   flex: none;
-  margin-inline-end: var(--space-4);
   color: var(--text-secondary);
   font: var(--type-tertiary) / 1.33 var(--font-ui);
 }
 
-.file-views {
+.file-actions {
   display: flex;
+  align-items: center;
   flex: none;
-  gap: var(--space-2);
-}
-
-.file-view {
-  block-size: var(--size-small);
-  padding-inline: var(--space-8);
-  color: var(--text-secondary);
-  font-size: var(--type-tertiary);
-
-  &:hover {
-    background: var(--ghost-hover);
-  }
-
-  &[aria-pressed="true"] {
-    background: var(--ghost-active);
-    color: var(--text-primary);
-  }
-}
-
-.file-place {
-  margin-inline-end: auto;
-  color: var(--text-secondary);
-  font: var(--type-tertiary) / 1.33 var(--font-mono);
-  user-select: text;
+  gap: var(--space-4);
+  margin-inline-start: auto;
 }
 
 .code-view {

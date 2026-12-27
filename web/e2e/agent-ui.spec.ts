@@ -269,9 +269,14 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
   await expect(shown.locator(".file-summary")).toContainText(
     "2.0 KB — Binary file cannot be previewed as text",
   );
-  await expect(shown.locator(".file-foot")).toContainText(/^2\.0 KB.*\/dist\/app one\.zip$/);
-  await expect(shown.locator(".file-foot")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-  expect((await box(shown.locator(".file-foot"))).height).toBe(36);
+  const header = shown.locator(".file-header");
+  await expect(header).toHaveText(/\/dist\/app one\.zip·2\.0 KB$/);
+  await expect(header.getByRole("button")).toHaveCount(1);
+  await expect(header.getByRole("button", { name: "Copy path" })).toBeEnabled();
+  await expect(shown.locator("footer")).toHaveCount(0);
+  const [headerBox, paneBox] = [await box(header), await box(shown)];
+  expect(headerBox).toMatchObject({ x: paneBox.x, y: paneBox.y, height: 36 });
+  await expect(header).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   expect(downloads).toBe(0);
   expect(await box(shown.locator(".file-summary-icon"))).toMatchObject({ width: 24, height: 24 });
   await expect(shown.locator(".file-download")).toHaveCSS(
@@ -280,7 +285,7 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
   );
   await capture(page, "file-binary.png");
   const pending = page.waitForEvent("download");
-  await expect(shown.locator(".file-foot").getByRole("link")).toHaveCount(0);
+  await expect(header.getByRole("link")).toHaveCount(0);
   await shown.getByRole("link", { name: "Download" }).click();
   const download = await pending;
   expect(download.suggestedFilename()).toBe("app one.zip");
@@ -307,23 +312,27 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
   await link("the notes").click();
   await expect(shown.getByRole("heading", { name: "Notes" })).toBeVisible();
   const view = (name: string) => shown.getByRole("button", { name });
-  await expect(view("Rendered")).toHaveAttribute("aria-pressed", "true");
-  await view("Source").click();
+  await expect(view("View rendered")).toHaveCount(0);
+  expect(await box(view("View source"))).toMatchObject({ width: 24, height: 24 });
+  await expect(header.getByRole("link", { name: "Download notes.md" })).toBeVisible();
+  await capture(page, "file-rendered.png");
+  await view("View source").click();
+  await expect(view("View source")).toHaveCount(0);
   await expect(line).toHaveCount(3);
   await expect(shown.locator(".code-line[data-current]")).toHaveCount(0);
-  await view("Rendered").click();
+  await view("View rendered").click();
   await link("the plan").click();
-  await expect(view("Source")).toHaveAttribute("aria-pressed", "true");
+  await expect(view("View rendered")).toBeVisible();
   await expect(shown.locator(".code-line[data-current]")).toHaveText([
     "",
     "See [the parser](../src/parser.ts:70).",
   ]);
   await capture(page, "file-source.png");
-  await view("Rendered").click();
+  await view("View rendered").click();
   await expect(shown.getByRole("heading", { name: "Notes" })).toBeVisible();
   await link("the plan").click();
-  await expect(view("Source")).toHaveAttribute("aria-pressed", "true");
-  await view("Rendered").click();
+  await expect(view("View rendered")).toBeVisible();
+  await view("View rendered").click();
   await shown.locator(".file-link").click();
   await expect(line.nth(69)).toHaveAttribute("data-current", "true");
   await expect(line.nth(69)).toBeInViewport();
@@ -351,7 +360,7 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
   await expect(shown.getByRole("alert")).toContainText("file not found");
   await expect(shown.getByRole("alert")).toHaveCSS("color", "rgb(232, 144, 137)");
   await expect(page.locator(".band-status")).toHaveText("");
-  await expect(shown.locator(".file-foot")).toContainText("/missing.txt");
+  await expect(header).toContainText("/missing.txt");
   expect(downloads).toBe(1);
 });
 
