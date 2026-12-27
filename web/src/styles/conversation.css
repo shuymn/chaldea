@@ -9,6 +9,10 @@
   flex: 1;
 }
 
+.conversation-viewport {
+  overflow-anchor: none;
+}
+
 .reading-column {
   display: flex;
   flex-direction: column;
