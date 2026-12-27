@@ -19,3 +19,6 @@ pre-commit:
     go-vet:
       glob: "*.go"
       run: mise exec -- go vet ./...
+    swift-build:
+      glob: "macos/**/*.swift"
+      run: if [ "$(uname -s)" = Darwin ]; then swift build --package-path macos; fi

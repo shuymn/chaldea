@@ -160,6 +160,7 @@ function QueueRow(props: QueueRowProps) {
       <button
         type="button"
         className="queue-steer"
+        data-click-guard
         disabled={leaving}
         onClick={() => void leave("session.steer")}
       >
@@ -176,6 +177,7 @@ function QueueRow(props: QueueRowProps) {
       <button
         type="button"
         className="icon-button"
+        data-click-guard
         aria-label="Remove queued message"
         disabled={leaving}
         onClick={() => void leave("session.queue.remove")}
@@ -220,7 +222,7 @@ export function QueueStack({ sessionId }: { sessionId: string }) {
 
   return (
     <section className="queue" aria-label="Queued messages">
-      <ScrollPane fade className="queue-scroll">
+      <ScrollPane className="queue-scroll">
         <ol ref={rows} className="queue-rows">
           {shown.map((item, index) => (
             <QueueRow

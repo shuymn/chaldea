@@ -31,6 +31,11 @@ type daemon struct {
 
 func startDaemon(t *testing.T, dataDir string) *daemon {
 	t.Helper()
+	return startDaemonOn(t, dataDir, "127.0.0.1:0")
+}
+
+func startDaemonOn(t *testing.T, dataDir, listen string) *daemon {
+	t.Helper()
 	configDir := t.TempDir()
 	targets, err := json.Marshal(map[string]config.Target{"example": acptest.Target(t, "", acptest.LoadUnsupported)})
 	if err != nil {
@@ -43,7 +48,7 @@ func startDaemon(t *testing.T, dataDir string) *daemon {
 	reader, writer := io.Pipe()
 	done := make(chan error, 1)
 	go func() {
-		err := run(ctx, options{listen: "127.0.0.1:0", dataDir: dataDir, configDir: configDir}, writer)
+		err := run(ctx, options{listen: listen, dataDir: dataDir, configDir: configDir}, writer)
 		writer.CloseWithError(io.EOF)
 		done <- err
 	}()
@@ -174,5 +179,76 @@ func TestShutdownEndsBlockedToolCalls(t *testing.T) {
 	d.stop()
 	if elapsed := time.Since(started); elapsed > shutdownTimeout {
 		t.Errorf("shutdown took %s", elapsed)
+	}
+}
+
+func TestTheEndpointIsPublishedWhileTheDaemonRuns(t *testing.T) {
+	for _, listen := range []string{"127.0.0.1:0", "[::1]:0"} {
+		t.Run(listen, func(t *testing.T) {
+			dataDir := t.TempDir()
+			path := filepath.Join(dataDir, endpointName)
+			stale := []byte(`{"pid":1,"url":"http://127.0.0.1:1/_cap_stale/"}`)
+			if err := os.WriteFile(path, stale, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			d := startDaemonOn(t, dataDir, listen)
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode := info.Mode(); mode != 0o600 {
+				t.Errorf("mode = %s", mode)
+			}
+			content, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var published endpoint
+			if err := json.Unmarshal(content, &published); err != nil {
+				t.Fatal(err)
+			}
+			if want := (endpoint{PID: os.Getpid(), URL: d.address}); published != want {
+				t.Errorf("published %+v, want %+v", published, want)
+			}
+			response, err := http.Get(published.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response.Body.Close()
+			if response.StatusCode != http.StatusOK {
+				t.Errorf("status = %d", response.StatusCode)
+			}
+			d.stop()
+			if remaining, err := filepath.Glob(filepath.Join(dataDir, "*daemon*")); err != nil || len(remaining) != 0 {
+				t.Errorf("remaining = %q, %v", remaining, err)
+			}
+		})
+	}
+}
+
+func TestAFailedEndpointLeavesNoFile(t *testing.T) {
+	dataDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dataDir, endpointName, "occupied"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := publishEndpoint(dataDir, "http://127.0.0.1:1/"); err == nil {
+		t.Fatal("a directory was replaced")
+	}
+	if entries, err := os.ReadDir(dataDir); err != nil || len(entries) != 1 {
+		t.Errorf("entries = %v, %v", entries, err)
+	}
+}
+
+func TestAnEndpointFromAnotherRunIsKept(t *testing.T) {
+	dataDir := t.TempDir()
+	d := startDaemon(t, dataDir)
+	path := filepath.Join(dataDir, endpointName)
+	other := []byte(`{"pid":1,"url":"http://127.0.0.1:1/_cap_other/"}`)
+	if err := os.WriteFile(path, other, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d.stop()
+	if content, err := os.ReadFile(path); err != nil || !bytes.Equal(content, other) {
+		t.Errorf("content = %s, %v", content, err)
 	}
 }

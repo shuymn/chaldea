@@ -67,10 +67,21 @@
 
 .session-scroll {
   flex: 1;
+
+  .scroll-viewport {
+    scroll-padding-block-start: var(--size-shelf);
+  }
+
+  .scroll-content {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 100%;
+  }
 }
 
 .session-list {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-8);
@@ -78,6 +89,7 @@
 
 .session-row {
   position: relative;
+  z-index: 0;
   flex: none;
   block-size: var(--size-x-large);
   padding: 6px 8px 6px 10px;
@@ -182,32 +194,30 @@
 }
 
 .shelves {
-  flex: none;
-  max-block-size: 50%;
-}
-
-.shelf-list {
   display: flex;
+  flex: none;
   flex-direction: column;
   gap: 1px;
+  margin-block-start: auto;
   padding: var(--space-6) var(--space-8);
-
-  &:empty {
-    display: none;
-  }
 }
 
 .shelf-trigger {
+  position: sticky;
+  z-index: 2;
+  inset-block-start: 0;
   display: flex;
   align-items: center;
   gap: var(--space-6);
   inline-size: 100%;
-  block-size: 28px;
+  block-size: var(--size-shelf);
   padding-inline: 10px 8px;
+  border-radius: var(--radius-none);
+  background-color: var(--bg-canvas);
   color: var(--text-secondary);
 
   &:hover {
-    background: var(--ghost-hover);
+    background-image: linear-gradient(var(--ghost-hover), var(--ghost-hover));
   }
 }
 

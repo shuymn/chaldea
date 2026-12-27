@@ -66,6 +66,7 @@ function SendButton({ busy, disabled, onSend, onDispatch }: SendButtonProps) {
         ref={button}
         type="button"
         className="icon-button composer-button composer-action"
+        data-click-guard
         aria-label="Send"
         disabled={disabled}
         data-popup-open={open || undefined}
@@ -121,6 +122,7 @@ function SendButton({ busy, disabled, onSend, onDispatch }: SendButtonProps) {
                 <Menu.Item
                   key={dispatch}
                   className="menu-item"
+                  data-click-guard
                   onClick={() => onDispatch(dispatch)}
                 >
                   {label}
@@ -268,6 +270,7 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
               <button
                 type="button"
                 className="icon-button composer-button composer-action"
+                data-click-guard
                 aria-label="Stop"
                 onClick={props.onStop}
               >

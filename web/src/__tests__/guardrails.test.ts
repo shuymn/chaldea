@@ -87,6 +87,11 @@ describe("repository", () => {
       owners: ["src/client/daemon.ts", "src/terminal/load.ts"],
     },
     {
+      responsibility: "scroll viewports",
+      reference: /\b(?:scroll-viewport|ScrollArea)\b/,
+      owners: ["src/components/ScrollPane.tsx"],
+    },
+    {
       responsibility: "quote reference tokens, written for agents by the daemon,",
       reference: /\[Quote\b/,
       owners: [],
@@ -111,6 +116,8 @@ describe("repository", () => {
     expect(leaking).toEqual([]);
   });
 });
+
+const violationsIn = (path: string, text: string) => cssViolations({ path, text });
 
 describe("rules", () => {
   test.each([
@@ -153,6 +160,24 @@ describe("rules", () => {
     ".approval-header, .question-header { color: var(--text-warning); }",
   ])("accepts stylesheet %s", (text) => {
     expect(cssViolations({ path: "src/card.css", text })).toEqual([]);
+  });
+
+  test("scrolling belongs to the viewport of a scroll pane", () => {
+    const pane = '.scroll-viewport { &[data-axes="y"] { overflow: hidden auto; } }';
+    expect(violationsIn("src/styles/controls.css", pane)).toEqual([]);
+    expect(violationsIn("src/styles/controls.css", ".scroll-viewport { overflow: auto; }")).toEqual(
+      [],
+    );
+    expect(violationsIn("src/styles/sidebar.css", pane)).toHaveLength(1);
+    for (const text of [
+      ".menu { overflow: auto; }",
+      ".scroll-viewport .menu { overflow: auto; }",
+      ".scroll-viewport, .menu { overflow: auto; }",
+      ".scroll-viewport { & .menu { overflow: auto; } }",
+      ".scroll-viewport-inner { overflow: auto; }",
+    ]) {
+      expect(violationsIn("src/styles/controls.css", text)).toHaveLength(1);
+    }
   });
 
   test("allows no raw scrolling in the token definitions either", () => {

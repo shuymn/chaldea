@@ -35,6 +35,8 @@ export type CitationState = { picked: Picked | null; editing: Editing | null };
 export type ComposerHandle = { focus: () => void; insertChip: (chip: QuoteChip) => boolean };
 type Composer = RefObject<ComposerHandle | null>;
 
+type ShowSource = (sourceId: string) => boolean;
+
 const pulseDuration = 2000;
 const settleDelay = 300;
 
@@ -108,6 +110,7 @@ export class Citations {
   readonly #listeners = new Set<() => void>();
   readonly #sources = new Set<CiteSource>();
   readonly #composers = new Map<string, Composer>();
+  readonly #transcripts = new Set<ShowSource>();
   readonly #painted = new Set<Document>();
   #observer: MutationObserver | undefined;
   #awaited: Quote | null = null;
@@ -147,6 +150,23 @@ export class Citations {
         this.#composers.delete(sessionId);
       }
     };
+  }
+
+  registerTranscript(show: ShowSource): () => void {
+    this.#transcripts.add(show);
+    if (this.#awaited) {
+      requestAnimationFrame(this.#scroll);
+    }
+    return () => this.#transcripts.delete(show);
+  }
+
+  holds(sourceId: string): boolean {
+    const { picked, editing } = this.#state;
+    const kept = [picked?.source.sourceId, editing?.source?.sourceId, this.#awaited?.sourceId];
+    const source = this.#sourceOf(sourceId);
+    return (
+      kept.includes(sourceId) || (source !== undefined && this.#activeQuotes(source).length > 0)
+    );
   }
 
   watch(document: Document): () => void {
@@ -361,6 +381,9 @@ export class Citations {
     const quote = this.#awaited;
     const source = quote && this.#sourceOf(quote.sourceId);
     if (!source) {
+      if (quote && [...this.#transcripts].some((show) => show(quote.sourceId))) {
+        return;
+      }
       if (quote?.kind === "message") {
         this.#awaited = null;
         this.#endPulse(0);

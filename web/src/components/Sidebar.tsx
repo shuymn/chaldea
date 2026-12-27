@@ -110,7 +110,6 @@ function Shelf(props: {
       onOpenChange={(open) =>
         daemon.savePreference(shelvesPreference, { ...shelves, [props.name]: open })
       }
-      className="shelf"
     >
       <Collapsible.Trigger className="shelf-trigger">
         <span>{props.title}</span>
@@ -208,14 +207,12 @@ export function Sidebar(props: SidebarProps) {
           </button>
         </div>
       </header>
-      <ScrollPane fade className="session-scroll" role="group" aria-label="Active sessions">
-        <div className="session-list">
+      <ScrollPane className="session-scroll">
+        <div className="session-list" role="group" aria-label="Active sessions">
           <Rows section="main" sessions={sections.main} selected={selected} onHold={onHold} />
         </div>
-      </ScrollPane>
-      {(showWorking || showSettled) && (
-        <ScrollPane fade className="shelves">
-          <div className="shelf-list">
+        {(showWorking || showSettled) && (
+          <div className="shelves">
             {showWorking && (
               <Shelf
                 name="working"
@@ -239,8 +236,8 @@ export function Sidebar(props: SidebarProps) {
               />
             )}
           </div>
-        </ScrollPane>
-      )}
+        )}
+      </ScrollPane>
       <footer className="sidebar-footer">
         <button
           type="button"

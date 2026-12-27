@@ -157,6 +157,10 @@ export class WorkspaceController {
     this.edit((layout) => closeSlot(layout, slotId));
   };
 
+  canCloseTab(): boolean {
+    return this.#settingsOpen || this.focused().canCloseActiveTab();
+  }
+
   readonly closeActiveTab = (): void => {
     if (this.#settingsOpen) {
       this.closeSettings();

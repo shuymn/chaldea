@@ -63,7 +63,7 @@ function Approval({ session, permission, headed }: ApprovalProps) {
         </header>
       )}
       <div className="approval-subject">
-        <ScrollPane fade className="approval-scroll">
+        <ScrollPane className="approval-scroll">
           <pre className="approval-command">{view.detail.fullCommand || view.target}</pre>
         </ScrollPane>
         <div className="approval-cwd">cwd: {session.cwd}</div>
@@ -81,6 +81,7 @@ function Approval({ session, permission, headed }: ApprovalProps) {
               key={option.optionId}
               type="button"
               className="button"
+              data-click-guard
               data-variant={variant}
               title={option.name}
               disabled={answering}
@@ -112,7 +113,7 @@ function QuestionField({ question, answers, headed, onChange }: QuestionFieldPro
         <span className="question-title">{question.question}</span>
       </header>
       {options.length > 0 && (
-        <ScrollPane fade className="question-scroll">
+        <ScrollPane className="question-scroll">
           <div
             className="question-options"
             role={multiSelect ? "group" : "radiogroup"}
@@ -212,6 +213,7 @@ function QuestionForm({ session, question: pending, headed }: QuestionFormProps)
         <button
           type="button"
           className="button"
+          data-click-guard
           data-variant="tertiary"
           disabled={answering}
           onClick={() => void respond("decline", {})}
@@ -221,6 +223,7 @@ function QuestionForm({ session, question: pending, headed }: QuestionFormProps)
         <button
           type="button"
           className="button"
+          data-click-guard
           data-variant="primary"
           disabled={!answerable}
           onClick={answer}

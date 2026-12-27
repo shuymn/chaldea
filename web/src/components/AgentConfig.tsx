@@ -161,7 +161,7 @@ function AgentColumn({ title, children }: { title: string; children: ReactNode }
   return (
     <div className="agent-column" role="radiogroup" aria-label={title}>
       <span className="agent-column-title">{title}</span>
-      <ScrollPane fade>
+      <ScrollPane>
         <div className="agent-options">{children}</div>
       </ScrollPane>
     </div>
@@ -317,10 +317,14 @@ export function AgentConfig({ scope, side, locked = false, indicator }: AgentCon
                     onSelect={onSelect}
                   />
                 </div>
-                {!locked && columns.permission && (
+                {!locked && (
                   <div className="agent-footer">
                     <span>Permission</span>
-                    <PermissionSelect column={columns.permission} onSelect={onSelect} />
+                    {columns.permission ? (
+                      <PermissionSelect column={columns.permission} onSelect={onSelect} />
+                    ) : (
+                      <span className="agent-unset">—</span>
+                    )}
                   </div>
                 )}
               </>

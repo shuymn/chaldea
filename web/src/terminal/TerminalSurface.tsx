@@ -16,6 +16,9 @@ import {
 } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
+import { FindBar } from "../components/FindBar";
+import { nothingFound } from "../find/finder";
+import { findCommandOf } from "../host/platform";
 import { useImeGuard } from "../input/useImeGuard";
 import type { SurfaceProps } from "../host/panes";
 import type { TabOf } from "../state/workbench";
@@ -23,6 +26,7 @@ import type { CellStyle, Cursor, Rgb, Row, Run, Underline } from "./frame";
 import { fitGrid, type CellSize } from "./geometry";
 import { loadGhosttyVt } from "./load";
 import { joinRows, selectedRows } from "./selection";
+import type { CellSpan } from "./search";
 import { TerminalSession } from "./session";
 import type { TerminalColors } from "./terminal";
 
@@ -185,7 +189,12 @@ function useFittedGrid(session: TerminalSession, visible: boolean) {
 function useTerminalInput(session: TerminalSession, input: RefObject<HTMLElement | null>) {
   const composing = useRef(false);
   const guard = useImeGuard((event: KeyboardEvent<HTMLElement>) => {
-    if (event.metaKey || event.key === "Dead" || event.key === "Process") {
+    if (
+      event.metaKey ||
+      event.key === "Dead" ||
+      event.key === "Process" ||
+      findCommandOf(event.nativeEvent) !== undefined
+    ) {
       return;
     }
     if (session.pressKey(event.nativeEvent)) {
@@ -235,6 +244,17 @@ function CursorView({ cursor }: { cursor: Cursor }) {
   );
 }
 
+function MatchView({ span: { x, y, cells, current } }: { span: CellSpan }) {
+  return (
+    <span
+      className="terminal-match"
+      data-current={current || undefined}
+      style={{ ...cellPosition({ x, y }), inlineSize: `calc(${cells} * var(--terminal-cell))` }}
+      aria-hidden
+    />
+  );
+}
+
 function openLink(event: MouseEvent): void {
   const { target, metaKey, ctrlKey } = event;
   const link = target instanceof Element && target.closest<HTMLElement>("[data-link]");
@@ -248,7 +268,10 @@ function openLink(event: MouseEvent): void {
 type ScreenProps = { session: TerminalSession; label: string; visible: boolean; focused: boolean };
 
 function TerminalScreen({ session, label, visible, focused }: ScreenProps) {
-  const { frame, title, exitCode } = useSyncExternalStore(session.subscribe, session.getView);
+  const { frame, found, title, exitCode } = useSyncExternalStore(
+    session.subscribe,
+    session.getView,
+  );
   const { screen, probe, cell } = useFittedGrid(session, visible);
   const input = useRef<HTMLTextAreaElement>(null);
   const { onKeyDown, onPaste, ...textInput } = useTerminalInput(session, input);
@@ -314,6 +337,9 @@ function TerminalScreen({ session, label, visible, focused }: ScreenProps) {
             <RowView key={row.id} row={row} />
           ))}
         </div>
+        {found?.spans.map((span) => (
+          <MatchView key={`${span.x}:${span.y}`} span={span} />
+        ))}
         {frame.cursor && exitCode === null && <CursorView cursor={frame.cursor} />}
         <textarea
           autoComplete="off"
@@ -335,13 +361,34 @@ function TerminalScreen({ session, label, visible, focused }: ScreenProps) {
   );
 }
 
+function selectedTerminalText(scope: Element): string {
+  const selection = window.getSelection();
+  const screen = scope.querySelector<HTMLElement>(".terminal-screen");
+  return selection && screen ? joinRows(selectedRows(selection, screen)) : "";
+}
+
+function TerminalFind({ session, focused }: { session: TerminalSession; focused: boolean }) {
+  const { found } = useSyncExternalStore(session.subscribe, session.getView);
+  return (
+    <FindBar
+      focused={focused}
+      engine={session.find}
+      result={found ?? nothingFound}
+      selectedText={selectedTerminalText}
+    />
+  );
+}
+
 export function TerminalSurface({ tab, visible, focused }: SurfaceProps<TabOf<"terminal">>) {
   const { terminalId } = tab;
   const session = useSession(terminalId);
   const label = useDaemonState((state) => state.terminals[terminalId]?.title ?? "Terminal");
   return (
     session && (
-      <TerminalScreen session={session} label={label} visible={visible} focused={focused} />
+      <>
+        <TerminalFind session={session} focused={focused} />
+        <TerminalScreen session={session} label={label} visible={visible} focused={focused} />
+      </>
     )
   );
 }

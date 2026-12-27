@@ -1,0 +1,61 @@
+::highlight(find) {
+  background-color: var(--find-match);
+}
+
+::highlight(find-current) {
+  background-color: var(--find-current);
+  color: var(--text-on-find-current);
+}
+
+.find-place {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  block-size: 0;
+}
+
+.surface > .find-place {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+}
+
+.find-bar {
+  position: absolute;
+  inset-block-start: var(--space-8);
+  inset-inline-end: var(--space-16);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  inline-size: min(320px, calc(100% - 2 * var(--space-16)));
+  padding: 3px;
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-small);
+  background: var(--bg-card-grouped);
+  box-shadow: var(--shadow-popup);
+}
+
+.find-input {
+  block-size: var(--size-small);
+}
+
+.find-count {
+  flex: none;
+  padding-inline: var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.terminal-match {
+  position: absolute;
+  block-size: var(--terminal-line);
+  background: var(--find-match);
+  pointer-events: none;
+
+  &[data-current] {
+    outline: 1px solid var(--find-current);
+    outline-offset: -1px;
+    background: var(--find-selected);
+  }
+}

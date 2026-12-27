@@ -189,7 +189,13 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 		served <- gateway.Serve(mcp.Backend{Store: st, Manager: manager, RegisterArtifact: dispatcher.RegisterArtifact})
 	}()
 	go func() { served <- httpServer.Serve(listener) }()
-	if _, err := fmt.Fprintf(stdout, "http://%s:%d%s\n", host, address.Port, capability.Path()); err != nil {
+	url := fmt.Sprintf("http://%s:%d%s", host, address.Port, capability.Path())
+	withdraw, err := publishEndpoint(opts.dataDir, url)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, withdraw()) }()
+	if _, err := fmt.Fprintln(stdout, url); err != nil {
 		return err
 	}
 

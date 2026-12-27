@@ -215,13 +215,13 @@ func (p *probe) openSession(ctx context.Context) error {
 func (p *probe) apply(ctx context.Context, selections map[string]json.RawMessage) error {
 	cfg := SessionConfig{Selections: selections}
 	cfg.project(p.current)
-	attempted := map[string]bool{}
+	attempted := map[selectionKey]bool{}
 	for {
 		wanted, ok := cfg.next(attempted)
 		if !ok {
 			return nil
 		}
-		attempted[wanted.configID] = true
+		attempted[wanted.key()] = true
 		method, params := wanted.request(p.acpSessionID)
 		var response json.RawMessage
 		if err := p.agent.call(ctx, method, params, keep(&response)); refused(err) {

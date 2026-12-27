@@ -141,7 +141,10 @@ export class GhosttyVt {
     const type = `GhosttyTerminal${callback}Fn`;
     const target = tableFunction(this.abi.signature(type), handler);
     const { __indirect_function_table: table } = this.exports;
-    this.#callbacks.set(option, table.grow(1, target));
+    // WebKit gives a function that fills a grown table the wrong signature.
+    const index = table.grow(1);
+    table.set(index, target);
+    this.#callbacks.set(option, index);
   }
 
   #registerCallbacks(): void {

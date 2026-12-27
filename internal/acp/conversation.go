@@ -419,29 +419,44 @@ func (c *conversation) projectSelections(ctx context.Context) error {
 }
 
 func (c *conversation) applySelections(ctx context.Context, l *link) error {
+	attempted := map[selectionKey]bool{}
 	for {
-		rejected, err := l.synchronize(ctx)
-		if rejected == nil {
-			return errors.Join(err, c.pruneSelections(l))
+		rejected, err := l.synchronize(ctx, attempted)
+		if rejected != nil {
+			if err := c.discard(l, *rejected, err); err != nil {
+				return err
+			}
+			delete(attempted, rejected.key())
+			continue
 		}
-		if err := c.discard(l, *rejected, err); err != nil {
+		if err != nil {
+			return err
+		}
+		done, err := c.finishSelections(l, attempted)
+		if done || err != nil {
 			return err
 		}
 	}
 }
 
-func (c *conversation) pruneSelections(l *link) error {
+func (c *conversation) finishSelections(l *link, attempted map[selectionKey]bool) (bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.link != l {
-		return errSuperseded
+		return false, errSuperseded
 	}
-	return c.record(func(e *editor) error {
+	more := false
+	err := c.record(func(e *editor) error {
+		if _, outstanding := e.config.next(attempted); outstanding {
+			more = true
+			return nil
+		}
 		if !e.config.pruneUnoffered() {
 			return nil
 		}
 		return e.configUpdated(nil)
 	})
+	return !more, err
 }
 
 func (c *conversation) discard(l *link, rejected selection, reason error) error {

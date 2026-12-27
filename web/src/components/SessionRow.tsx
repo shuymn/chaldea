@@ -50,6 +50,7 @@ export function LifecycleAction({ session }: { session: Session }) {
         type="button"
         className="row-action"
         data-drag-exempt
+        data-click-guard
         aria-label={session.lifecycle === "settled" ? "Unsettle" : "Restore"}
         onClick={() => setLifecycle("active")}
       >
@@ -65,6 +66,7 @@ export function LifecycleAction({ session }: { session: Session }) {
       type="button"
       className="row-action"
       data-drag-exempt
+      data-click-guard
       aria-label="Settle"
       onClick={() => setLifecycle("settled")}
     >
@@ -192,7 +194,7 @@ export function SessionItem(props: SessionItemProps) {
             className="menu"
             finalFocus={() => !document.querySelector(".row-rename")}
           >
-            <ScrollPane fade>
+            <ScrollPane>
               <ContextMenu.Item className="menu-item" onClick={startRename}>
                 <Pencil size={14} aria-hidden />
                 Rename
@@ -206,6 +208,7 @@ export function SessionItem(props: SessionItemProps) {
                   <ContextMenu.Separator className="menu-separator" />
                   <ContextMenu.Item
                     className="menu-item menu-item-negative"
+                    data-click-guard
                     onClick={() =>
                       void daemon.attempt("session.lifecycle.set", {
                         sessionId: session.id,

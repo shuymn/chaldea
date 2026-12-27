@@ -330,3 +330,102 @@ describe("input", () => {
     terminal.dispose();
   });
 });
+
+const marked = (terminal: GhosttyTerminal) => {
+  const rows = lines(terminal.frame());
+  return (terminal.found()?.spans ?? []).map(({ x, y, cells, current }) => [
+    rows[y]?.slice(x, x + cells),
+    current,
+  ]);
+};
+const position = (terminal: GhosttyTerminal) => {
+  const { index, count } = terminal.found() ?? { index: 0, count: 0 };
+  return `${index}/${count}`;
+};
+const many = Array.from(
+  { length: 9000 },
+  (_, index) => `line ${index} ${index % 1000 === 0 ? "Needle" : "hay"}\r\n`,
+).join("");
+
+const memorySize = () => vt.exports.memory.buffer.byteLength;
+const searchEverything = () => {
+  const terminal = open(80, 24);
+  write(terminal, many);
+  for (const text of ["needle", "line", "hay", ""]) {
+    terminal.find(text);
+    terminal.found();
+  }
+  expect(terminal.found()).toBeNull();
+  terminal.find("line");
+  terminal.found();
+  terminal.dispose();
+};
+
+describe("searching", () => {
+  test("finds text in the whole scrollback and scrolls to it", () => {
+    const terminal = open(40, 5);
+    write(terminal, many);
+    expect(terminal.found()).toBeNull();
+    terminal.find("needle");
+    expect(position(terminal)).toBe("9/9");
+    expect(lines(terminal.frame()).join("\n")).toContain("line 8000 Needle");
+    expect(marked(terminal)).toEqual([["Needle", true]]);
+
+    terminal.stepFind(-1);
+    expect(position(terminal)).toBe("8/9");
+    expect(lines(terminal.frame()).join("\n")).toContain("line 7000 Needle");
+    expect(marked(terminal)).toEqual([["Needle", true]]);
+    terminal.stepFind(1);
+    terminal.stepFind(1);
+    expect(position(terminal)).toBe("1/9");
+    expect(lines(terminal.frame()).join("\n")).toContain("line 0 Needle");
+    expect(marked(terminal)).toEqual([["Needle", true]]);
+    terminal.scrollBy(1000);
+    expect(marked(terminal)).toEqual([["Needle", false]]);
+    terminal.scrollBy(500);
+    expect(marked(terminal)).toEqual([]);
+    terminal.dispose();
+  });
+
+  test("marks every match in view and the selected one", () => {
+    const terminal = open(20, 5);
+    write(terminal, "foo bar foo\r\n日本 foo\r\naaaaaaaaaaaaaaaaaafoo");
+    terminal.find("foo");
+    expect(position(terminal)).toBe("4/4");
+    expect(terminal.found()?.spans).toEqual([
+      { x: 0, y: 0, cells: 3, current: false },
+      { x: 8, y: 0, cells: 3, current: false },
+      { x: 5, y: 1, cells: 3, current: false },
+      { x: 18, y: 2, cells: 2, current: true },
+      { x: 0, y: 3, cells: 1, current: true },
+    ]);
+    terminal.dispose();
+  });
+
+  test("follows output, a new size and a reset", () => {
+    const terminal = open(20, 5);
+    write(terminal, "one needle\r\n");
+    terminal.find("needle");
+    write(terminal, "two needle needle\r\n");
+    expect(position(terminal)).toBe("1/3");
+    terminal.resize({ cols: 30, rows: 6, cellWidth: 8, cellHeight: 20 });
+    expect(terminal.found()?.count).toBe(3);
+    terminal.stepFind(1);
+    expect(terminal.found()?.index).toBeGreaterThan(0);
+    terminal.reset();
+    expect(position(terminal)).toBe("0/0");
+    terminal.find("absent");
+    expect(position(terminal)).toBe("0/0");
+    terminal.dispose();
+  });
+
+  test("frees a search with the bar and with the terminal", () => {
+    searchEverything();
+    searchEverything();
+    const settled = memorySize();
+    for (let round = 0; round < 12; round++) {
+      searchEverything();
+    }
+    expect(memorySize()).toBe(settled);
+  });
+});

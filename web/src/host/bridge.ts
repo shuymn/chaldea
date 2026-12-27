@@ -1,14 +1,34 @@
-export type MenuCommand = "toggle-sidebar" | "new-terminal" | "open-settings" | "close-tab";
+import type { Attention } from "../state/attention";
+import type { FindCommand } from "../find/finder";
+import type { ChromeRegions } from "./chrome-regions";
+import { findCommandOf } from "./platform";
+
+export type MenuCommand =
+  | "new-session"
+  | "toggle-sidebar"
+  | "new-terminal"
+  | "open-settings"
+  | "close-tab"
+  | FindCommand;
+export type MenuState = { canCloseTab: boolean };
 export type HostBridge = {
   copyText(text: string): Promise<void>;
 };
-export type NativeMenu = {
+export type NativeShell = {
+  nativeShell: true;
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;
+  onOpenSession(listener: (sessionId: string) => void): () => void;
+  setMenuState(state: MenuState): void;
+  isWindowFocused(): boolean;
+  updateChromeRegions(regions: ChromeRegions): void;
+  reportAttention(attention: Attention): void;
+  daemonDisconnected(): void;
 };
+export type HostEvent = "window-focus" | "wake";
 
 declare global {
   interface Window {
-    host?: Partial<HostBridge & NativeMenu>;
+    host?: Partial<HostBridge & NativeShell>;
   }
 }
 
@@ -27,10 +47,25 @@ export function hostBridge(): HostBridge {
   return { ...browserHost, ...window.host };
 }
 
+export function onHostEvent(event: HostEvent, listener: () => void): void {
+  window.addEventListener(`chaldea:${event}`, listener);
+}
+
+export function onOpenSession(listener: (sessionId: string) => void): (() => void) | undefined {
+  return window.host?.onOpenSession?.(listener);
+}
+
 export function onMenuCommand(listener: (command: MenuCommand) => void): () => void {
   if (window.host?.onMenuCommand) {
     return window.host.onMenuCommand(listener);
   }
+  const find = (event: KeyboardEvent) => {
+    const command = findCommandOf(event);
+    if (command !== undefined) {
+      event.preventDefault();
+      listener(command);
+    }
+  };
   const press = (event: KeyboardEvent) => {
     const { metaKey, ctrlKey, altKey, shiftKey, repeat } = event;
     const command = shortcuts[event.key.toLowerCase()];
@@ -42,6 +77,10 @@ export function onMenuCommand(listener: (command: MenuCommand) => void): () => v
       listener(command);
     }
   };
+  window.addEventListener("keydown", find);
   window.addEventListener("keydown", press);
-  return () => window.removeEventListener("keydown", press);
+  return () => {
+    window.removeEventListener("keydown", find);
+    window.removeEventListener("keydown", press);
+  };
 }

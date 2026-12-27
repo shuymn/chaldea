@@ -367,6 +367,13 @@ test("keeps live surfaces through every layout change", async ({
   const settings = page.getByRole("region", { name: "Settings", exact: true });
   await page.keyboard.press("Meta+,");
   await expect(settings).toBeVisible();
+  const settingsTab = settings.locator(".band-tab");
+  const label = settingsTab.locator(".truncate");
+  expect(await label.evaluate((text) => text.scrollWidth <= text.clientWidth)).toBe(true);
+  expect((await box(settingsTab.locator(".band-tab-trailing"))).width).toBe(20);
+  const [labelBox, closeBox] = [await box(label), await box(settingsTab.getByRole("button"))];
+  expect(labelBox.width).toBeGreaterThan(50);
+  expect(closeBox.x).toBeGreaterThanOrEqual(labelBox.x + labelBox.width);
   await expect(pane(page)).toHaveCount(0);
   await expect(terminal(page)).toBeHidden();
   expect(await box(settings)).toMatchObject({ x: 0, y: 0, width: 1440, height: 900 });
@@ -571,6 +578,7 @@ test.describe("settings", () => {
     await open("Shortcuts");
     await expect(page.locator(".settings-row")).toHaveText([
       "New terminal⌘J",
+      "Find⌘F",
       "Toggle sidebar⌘B",
       "Settings⌘,",
       "Close tab⌘W",

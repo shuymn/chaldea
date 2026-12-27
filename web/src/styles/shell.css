@@ -5,6 +5,10 @@
   block-size: 100dvh;
 }
 
+:root[data-fullscreen="true"] .shell {
+  --window-controls-inset: 0px;
+}
+
 .workspace {
   position: relative;
   isolation: isolate;
@@ -36,6 +40,10 @@
   padding-inline: var(--window-controls-inset) var(--space-4);
   border-block-end: 1px solid var(--border-secondary);
   border-inline-end: 1px solid var(--border-secondary);
+
+  :root[data-fullscreen="true"] & {
+    padding-inline: var(--space-6) calc(var(--space-6) - 1px);
+  }
 }
 
 .band-tabs {

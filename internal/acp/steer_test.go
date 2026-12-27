@@ -387,14 +387,50 @@ func TestSelectionsAreAppliedInDependencyOrder(t *testing.T) {
 		SelectedModeID: "code",
 		Selections:     map[string]json.RawMessage{"mode": text(t, "plan"), "fast-mode": json.RawMessage(`true`), "effort": text(t, "high"), "pick": text(t, "large")},
 	}
-	attempted := map[string]bool{}
+	attempted := map[selectionKey]bool{}
 	var order []string
 	for wanted, ok := cfg.next(attempted); ok; wanted, ok = cfg.next(attempted) {
-		attempted[wanted.configID] = true
+		attempted[wanted.key()] = true
 		order = append(order, wanted.configID)
 	}
 	if want := []string{"pick", "fast-mode", "effort", "mode", modeSelection}; !slices.Equal(order, want) {
 		t.Errorf("order = %q", order)
+	}
+}
+
+func TestFinishSelectionsKeepsUnattemptedConcurrentChoice(t *testing.T) {
+	f := openSession(t, time.Hour)
+	c := f.conversation(f.id)
+	l := c.connected()
+	c.mu.Lock()
+	err := c.record(func(e *editor) error {
+		e.config.Selections["model"] = text(t, "unavailable")
+		return nil
+	})
+	c.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := c.finishSelections(l, map[selectionKey]bool{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if done {
+		t.Fatal("finishSelections completed while an unattempted model selection remained")
+	}
+	if err := c.applySelections(t.Context(), l); err != nil {
+		t.Fatal(err)
+	}
+	var rejected store.Event
+	for {
+		event := f.next()
+		if event.Kind == store.ConfigUpdated && strings.Contains(string(event.Payload), "value is unavailable") {
+			rejected = event
+			break
+		}
+	}
+	if strings.Contains(string(rejected.Payload), `"unavailable"`) {
+		t.Errorf("rejected selection remained in payload: %s", rejected.Payload)
 	}
 }
 

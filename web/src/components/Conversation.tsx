@@ -1,32 +1,32 @@
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
-import {
-  Fragment,
-  memo,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type RefObject,
-} from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { CiteOrigin, ComposerHandle } from "../cite/citations";
 import { useCitations, useCiteSource } from "../cite/context";
 import { useNow } from "../client/clock";
 import { useDaemon, useDaemonState } from "../client/context";
+import { useTextFind } from "../find/useTextFind";
 import { formatElapsed } from "../state/format";
 import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
 import { isCompactCommand, proseOf } from "../state/prompt";
 import type { Prompt, QuoteChip, Session } from "../state/protocol";
+import type { State } from "../state/reducer";
 import { isRunning, sessionTitle, writableSessionId } from "../state/sessions";
-import { compactionLabel, finalMessage, type Turn, type TurnSegment } from "../state/transcript";
+import {
+  compactionLabel,
+  emptyTranscript,
+  finalMessage,
+  type Turn,
+  type TurnSegment,
+} from "../state/transcript";
+import { firstMention } from "../state/turn-window";
 import { AgentConfig, AgentSummary } from "./AgentConfig";
 import { AnswerMarkdown } from "./AnswerMarkdown";
 import { CompactionFold } from "./CompactionFold";
 import { ComposerSurface } from "./ComposerSurface";
 import { ContextRing } from "./ContextRing";
 import { FileCard } from "./FileCard";
+import { FindBar } from "./FindBar";
 import { HandoffDivider } from "./HandoffDivider";
 import { HarnessGlyph } from "./HarnessGlyph";
 import { InteractionDock } from "./InteractionDock";
@@ -40,6 +40,7 @@ import { StepFold, StepStatus } from "./StepFold";
 import { SubagentBar } from "./SubagentBar";
 import { groupByTurn, statusLabel, useSpawned } from "./children";
 import { TurnNotice } from "./TurnNotice";
+import { useTranscriptWindow } from "./useTranscriptWindow";
 
 type Place = {
   sessionId: string;
@@ -48,16 +49,16 @@ type Place = {
   writableId: string;
 };
 
-const noTurns: readonly string[] = [];
-const pinnedDistance = 48;
 const questionOutcomes = { answered: "Answered", declined: "Skipped question" } as const;
+
+const turnSource = ({ sessionId, writableId }: Place, turnId: string): string =>
+  writableId === sessionId ? `${turnId}:` : `${sessionId}:${turnId}:`;
 
 const messageOrigin = (place: Place, turnId: string, id: string): CiteOrigin => {
   const { sessionId, title, writableId } = place;
-  const own = writableId === sessionId;
   return {
-    sourceId: own ? `${turnId}:${id}` : `${sessionId}:${turnId}:${id}`,
-    kind: own ? "message" : "subagent",
+    sourceId: turnSource(place, turnId) + id,
+    kind: writableId === sessionId ? "message" : "subagent",
     title,
     sessionId: writableId,
   };
@@ -274,48 +275,6 @@ const TurnView = memo(function TurnView({ turnId, place }: { turnId: string; pla
   );
 });
 
-function useStickToEnd(
-  viewport: RefObject<HTMLElement | null>,
-  content: RefObject<HTMLElement | null>,
-): () => void {
-  const pin = useRef(() => {});
-  useLayoutEffect(() => {
-    const scroller = viewport.current;
-    const column = content.current;
-    if (!scroller || !column) {
-      return;
-    }
-    let pinned = true;
-    let position = scroller.scrollTop;
-    const follow = () => {
-      if (pinned) {
-        scroller.scrollTo({ top: scroller.scrollHeight, behavior: "instant" });
-        position = scroller.scrollTop;
-      }
-    };
-    const track = () => {
-      const { scrollHeight, clientHeight, scrollTop } = scroller;
-      const retreated = scrollTop < position;
-      pinned = scrollHeight - clientHeight - scrollTop < pinnedDistance || (pinned && !retreated);
-      position = scrollTop;
-    };
-    pin.current = () => {
-      pinned = true;
-      follow();
-    };
-    const observer = new ResizeObserver(follow);
-    observer.observe(column);
-    observer.observe(scroller);
-    scroller.addEventListener("scroll", track, { passive: true });
-    follow();
-    return () => {
-      observer.disconnect();
-      scroller.removeEventListener("scroll", track);
-    };
-  }, [viewport, content]);
-  return useCallback(() => pin.current(), []);
-}
-
 const dispatchCommands = { steer: "session.steer", queue: "session.queue.add" } as const;
 
 type SessionComposerProps = { session: Session; focused: boolean; onSend: () => void };
@@ -429,6 +388,7 @@ function ChildHeader({ session, origin }: { session: Session; origin?: Conversat
           <button
             type="button"
             className="button"
+            data-click-guard
             data-variant="tertiary"
             onClick={() => void daemon.attempt("session.cancel", { sessionId })}
           >
@@ -450,34 +410,11 @@ function ChildHeader({ session, origin }: { session: Session; origin?: Conversat
   );
 }
 
-function useStableReading(viewport: RefObject<HTMLElement | null>, first: string | undefined) {
-  const anchor = useRef<{ turnId: string; top: number }>(null);
-  useLayoutEffect(() => {
-    const scroller = viewport.current;
-    const topOf = (turnId: string) =>
-      scroller?.querySelector<HTMLElement>(`[data-turn="${CSS.escape(turnId)}"]`)?.offsetTop;
-    const previous = anchor.current;
-    const moved = previous && topOf(previous.turnId);
-    if (
-      scroller &&
-      previous &&
-      previous.turnId !== first &&
-      moved !== undefined &&
-      moved !== null
-    ) {
-      scroller.scrollBy({ top: moved - previous.top, behavior: "instant" });
-    }
-    const top = first === undefined ? undefined : topOf(first);
-    anchor.current = first === undefined || top === undefined ? null : { turnId: first, top };
-  }, [viewport, first]);
-}
-
-function EarlierTurns({ sessionId }: { sessionId: string }) {
-  const daemon = useDaemon();
+function EarlierTurns({ load: loadEarlier }: { load: () => Promise<void> }) {
   const [loading, setLoading] = useState(false);
   const load = async () => {
     setLoading(true);
-    await daemon.loadEarlierTranscript(sessionId);
+    await loadEarlier();
     setLoading(false);
   };
   return (
@@ -503,9 +440,12 @@ type ConversationProps = { session: Session; focused: boolean; origin?: Conversa
 
 export function Conversation({ session, focused, origin }: ConversationProps) {
   const daemon = useDaemon();
-  const order = useDaemonState((state) => state.transcripts[session.id]?.order ?? noTurns);
-  const loaded = useDaemonState((state) => state.transcripts[session.id]?.loaded ?? false);
-  const hasEarlier = useDaemonState((state) => state.transcripts[session.id]?.hasEarlier ?? false);
+  const citations = useCitations();
+  const shape = (state: State) => state.transcripts[session.id] ?? emptyTranscript;
+  const order = useDaemonState((state) => shape(state).order);
+  const loaded = useDaemonState((state) => shape(state).loaded);
+  const hasEarlier = useDaemonState((state) => shape(state).hasEarlier);
+  const beforeSeq = useDaemonState((state) => shape(state).beforeSeq);
   const connected = useDaemonState((state) => state.connection === "open");
   const subagents = useSpawned(session.id);
   const turns = useDaemonState((state) =>
@@ -525,8 +465,50 @@ export function Conversation({ session, focused, origin }: ConversationProps) {
   );
   const viewport = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
-  const pinToEnd = useStickToEnd(viewport, column);
-  useStableReading(viewport, order[0]);
+  const loadEarlier = useCallback(
+    () => daemon.loadEarlierTranscript(session.id),
+    [daemon, session.id],
+  );
+  const transcript = useMemo(
+    () => ({ order, hasEarlier, beforeSeq }),
+    [order, hasEarlier, beforeSeq],
+  );
+  const { engine, result } = useTextFind({
+    root: column,
+    viewport,
+    prepare: (query) => {
+      const mentioned = firstMention(shape(daemon.getState()), query);
+      if (mentioned !== undefined) {
+        view.show(mentioned);
+      }
+    },
+    beforeReveal: () => view.release(),
+  });
+  const isHeld = (turn: HTMLElement) => {
+    const selection = window.getSelection();
+    return (
+      (selection?.isCollapsed === false && selection.containsNode(turn, true)) ||
+      engine.matches.some(({ startContainer }) => turn.contains(startContainer)) ||
+      [...turn.querySelectorAll<HTMLElement>("[data-cite-source]")].some(({ dataset }) =>
+        citations.holds(dataset.citeSource ?? ""),
+      )
+    );
+  };
+  const view = useTranscriptWindow({ viewport, column, transcript, loadEarlier, isHeld });
+  const { show } = view;
+  useEffect(
+    () =>
+      citations.registerTranscript((sourceId) => {
+        const cited = order.find((id) => sourceId.startsWith(turnSource(place, id)));
+        return cited !== undefined && show(cited);
+      }),
+    [citations, order, place, show],
+  );
+  useEffect(() => {
+    if (order.length > 0) {
+      engine.changed();
+    }
+  }, [engine, order]);
 
   useEffect(() => {
     if (connected && !loaded) {
@@ -545,6 +527,7 @@ export function Conversation({ session, focused, origin }: ConversationProps) {
       {(origin || session.readOnly) && (
         <ChildHeader session={session} {...(origin && { origin })} />
       )}
+      <FindBar focused={focused} engine={engine} result={result} />
       <ScrollPane
         className="conversation-scroll"
         viewportClassName="conversation-viewport"
@@ -557,8 +540,8 @@ export function Conversation({ session, focused, origin }: ConversationProps) {
           aria-label="Conversation"
           aria-busy={!loaded}
         >
-          {hasEarlier && <EarlierTurns sessionId={session.id} />}
-          {order.map((turnId) => (
+          {hasEarlier && view.complete && <EarlierTurns load={loadEarlier} />}
+          {view.turns.map((turnId) => (
             <Fragment key={turnId}>
               <TurnView turnId={turnId} place={place} />
               <SubagentBars mainId={session.id} subagents={spawned.get(turnId)} />
@@ -570,7 +553,7 @@ export function Conversation({ session, focused, origin }: ConversationProps) {
       <div className="composer-dock">
         <InteractionDock session={session} />
         {!session.readOnly && (
-          <SessionComposer session={session} focused={focused} onSend={pinToEnd} />
+          <SessionComposer session={session} focused={focused} onSend={view.pin} />
         )}
       </div>
     </div>

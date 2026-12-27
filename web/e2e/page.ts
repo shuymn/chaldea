@@ -85,3 +85,28 @@ export async function spawn(
   const { sessionId } = JSON.parse(result.content[0]?.text ?? "") as { sessionId: string };
   return sessionId;
 }
+
+export async function converse(
+  page: Page,
+  daemon: Daemon,
+  texts: readonly string[],
+): Promise<string> {
+  const sessionId = await openSession(page, daemon, texts[0] ?? "");
+  await expect(page.getByRole("log")).toContainText(`echo: ${texts[0]}`);
+  const send = async (text: string) => {
+    const response = await page.request.post(`${daemon.url}api/commands`, {
+      headers: { Origin: daemon.origin },
+      data: {
+        requestId: crypto.randomUUID(),
+        type: "session.prompt",
+        payload: { sessionId, text },
+      },
+    });
+    return response.status();
+  };
+  for (const text of texts.slice(1)) {
+    await expect.poll(() => send(text), { intervals: [5] }).toBe(202);
+  }
+  await expect(page.locator(".answer").last()).toContainText(`echo: ${texts.at(-1)}`);
+  return sessionId;
+}

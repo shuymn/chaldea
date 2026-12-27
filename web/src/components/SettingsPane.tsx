@@ -5,13 +5,14 @@ import {
   Server,
   Settings as SettingsIcon,
   SlidersHorizontal,
-  X,
 } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 
 import { useDaemon, useDaemonState } from "../client/context";
+import { useFinder } from "../find/finder";
 import { useImeGuard } from "../input/useImeGuard";
-import { BandStatus } from "./Band";
+import { BandStatus, TabFrame } from "./Band";
 import { GhostSelect } from "./GhostSelect";
 import { hostSections } from "./HostPage";
 import { AddHost, PairMobile } from "./HostSettings";
@@ -39,8 +40,11 @@ const enterChoices: { value: EnterWhileRunning; name: string }[] = [
   { value: "queue", name: "Queue follow-up" },
 ];
 
+const nativeShortcuts = [["New session", "⌘N"]] as const;
 const shortcuts = [
+  ...(globalThis.window?.host?.nativeShell ? nativeShortcuts : []),
   ["New terminal", "⌘J"],
+  ["Find", "⌘F"],
   ["Toggle sidebar", "⌘B"],
   ["Settings", "⌘,"],
   ["Close tab", "⌘W"],
@@ -166,6 +170,23 @@ function matching(pages: readonly Page[], text: string): Section[] {
 function Settings() {
   const [selected, setSelected] = useState("general");
   const [query, setQuery] = useState("");
+  const finder = useFinder();
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(
+    () =>
+      finder.activate({
+        open: (wanted) => {
+          if (wanted !== undefined) {
+            flushSync(() => setQuery(wanted));
+          }
+          search.current?.focus();
+          search.current?.select();
+        },
+        step: () => {},
+        selectedText: () => window.getSelection()?.toString() ?? "",
+      }),
+    [finder],
+  );
   const text = query.trim().toLowerCase();
   const ime = useImeGuard((event) => {
     if (event.key === "Escape") {
@@ -190,6 +211,7 @@ function Settings() {
           <input
             autoComplete="off"
             data-1p-ignore
+            ref={search}
             type="search"
             className="search-input"
             placeholder="Search settings"
@@ -200,7 +222,7 @@ function Settings() {
             onKeyDown={ime.onKeyDown}
           />
         </div>
-        <ScrollPane fade className="settings-categories">
+        <ScrollPane className="settings-categories">
           <PageGroup title="Workspace" pages={workspacePages} {...group} />
           <PageGroup
             title="Hosts"
@@ -244,20 +266,13 @@ export function SettingsStage({ sidebarCollapsed, onClose }: SettingsStageProps)
           </div>
         )}
         <div className="band-tabs">
-          <h2 className="band-tab" data-active data-tab="settings">
-            <span className="band-tab-label">
-              <SettingsIcon size={14} aria-hidden />
-              <span className="truncate">Settings</span>
-            </span>
-            <button
-              type="button"
-              className="band-tab-close"
-              aria-label="Close Settings"
-              onClick={onClose}
-            >
-              <X size={12} aria-hidden />
-            </button>
-          </h2>
+          <TabFrame
+            id="settings"
+            title="Settings"
+            icon={<SettingsIcon size={14} aria-hidden />}
+            active
+            onClose={onClose}
+          />
         </div>
         <div className="band-rest">
           <BandStatus />

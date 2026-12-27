@@ -4,11 +4,13 @@ import { useCitations, useCiteSource } from "../cite/context";
 import { adoptCiteStyle } from "../cite/highlight";
 import { useDaemonState } from "../client/context";
 import { useQueryStatus } from "../client/useQuery";
+import { useTextFind } from "../find/useTextFind";
 import type { PaneProps, SurfaceProps } from "../host/panes";
 import { trackWindowFocus } from "../host/window-focus";
 import { writableSessionId } from "../state/sessions";
 import type { TabOf } from "../state/workbench";
 import { AnswerMarkdown } from "./AnswerMarkdown";
+import { FindBar } from "./FindBar";
 import { ScrollPane } from "./ScrollPane";
 
 const useWritableId = (sessionId: string) =>
@@ -70,10 +72,13 @@ export function CanvasSurface({ tab }: SurfaceProps<TabOf<"canvas">>) {
   );
 }
 
-export function MarkdownPane({ tab }: PaneProps<TabOf<"markdown">>) {
+export function MarkdownPane({ tab, focused }: PaneProps<TabOf<"markdown">>) {
   const { sessionId, artifactId, title } = tab;
   const writableId = useWritableId(sessionId);
   const revision = useRevision(artifactId);
+  const column = useRef<HTMLElement>(null);
+  const viewport = useRef<HTMLDivElement>(null);
+  const { engine, result } = useTextFind({ root: column, viewport });
   const { data: artifact, error } = useQueryStatus(
     "artifact.read",
     { sessionId, artifactId },
@@ -84,26 +89,34 @@ export function MarkdownPane({ tab }: PaneProps<TabOf<"markdown">>) {
     [artifactId, title, writableId],
   );
   return (
-    <ScrollPane className="document-scroll" viewportClassName="file-viewport">
-      <article
-        className="reading-column"
-        aria-label={title}
-        aria-busy={artifact === null && error === null}
+    <>
+      <FindBar focused={focused} engine={engine} result={result} />
+      <ScrollPane
+        className="document-scroll"
+        viewportClassName="file-viewport"
+        viewportRef={viewport}
       >
-        {error !== null && artifact === null && (
-          <p className="file-message" role="alert">
-            {error}
-          </p>
-        )}
-        {artifact && (
-          <AnswerMarkdown
-            text={artifact.content}
-            writing={false}
-            origin={origin}
-            sessionId={sessionId}
-          />
-        )}
-      </article>
-    </ScrollPane>
+        <article
+          ref={column}
+          className="reading-column"
+          aria-label={title}
+          aria-busy={artifact === null && error === null}
+        >
+          {error !== null && artifact === null && (
+            <p className="file-message" role="alert">
+              {error}
+            </p>
+          )}
+          {artifact && (
+            <AnswerMarkdown
+              text={artifact.content}
+              writing={false}
+              origin={origin}
+              sessionId={sessionId}
+            />
+          )}
+        </article>
+      </ScrollPane>
+    </>
   );
 }
