@@ -12,6 +12,7 @@ import {
   type KeyboardEvent,
   type MouseEvent,
   type RefObject,
+  type TouchEvent,
   type WheelEvent,
 } from "react";
 
@@ -305,7 +306,8 @@ function TerminalScreen({ session, label, visible, focused }: ScreenProps) {
   const [latch] = useState(() => new ModifierLatch());
   const keyed = useKeyBar();
   const { onKeyDown, onPaste, ...textInput } = useTerminalInput(session, latch, input);
-  const wheel = useRef(0);
+  const pending = useRef(0);
+  const touched = useRef<number>(null);
 
   useEffect(() => session.setVisible(visible), [session, visible]);
   useEffect(() => {
@@ -314,13 +316,30 @@ function TerminalScreen({ session, label, visible, focused }: ScreenProps) {
     }
   }, [focused]);
 
-  const scroll = (event: WheelEvent) => {
-    const line = event.deltaMode === event.nativeEvent.DOM_DELTA_LINE;
-    wheel.current += line ? event.deltaY : event.deltaY / (cell.height || defaultGrid.cellHeight);
-    const rows = Math.trunc(wheel.current);
-    wheel.current -= rows;
+  const scroll = (lines: number) => {
+    pending.current += lines;
+    const rows = Math.trunc(pending.current);
+    pending.current -= rows;
     if (rows !== 0) {
       session.scrollBy(rows);
+    }
+  };
+  const linesIn = (pixels: number) => pixels / (cell.height || defaultGrid.cellHeight);
+  const turnWheel = ({ deltaMode, deltaY, nativeEvent }: WheelEvent) =>
+    scroll(deltaMode === nativeEvent.DOM_DELTA_LINE ? deltaY : linesIn(deltaY));
+  const touch = ({ touches }: TouchEvent) => {
+    pending.current = 0;
+    touched.current = touches.length === 1 ? (touches[0]?.clientY ?? null) : null;
+  };
+  const drag = ({ touches }: TouchEvent) => {
+    const finger = touches[0];
+    if (touched.current === null || !finger) {
+      return;
+    }
+    const moved = touched.current - finger.clientY;
+    touched.current = finger.clientY;
+    if (window.getSelection()?.isCollapsed !== false) {
+      scroll(linesIn(moved));
     }
   };
   const copy = (event: ClipboardEvent) => {
@@ -356,7 +375,11 @@ function TerminalScreen({ session, label, visible, focused }: ScreenProps) {
       onKeyDown={onKeyDown}
       onMouseUp={refocus}
       onPaste={onPaste}
-      onWheel={scroll}
+      onTouchStart={touch}
+      onTouchMove={drag}
+      onTouchEnd={touch}
+      onTouchCancel={touch}
+      onWheel={turnWheel}
     >
       <div className="terminal-screen" ref={screen}>
         <span className="terminal-probe" ref={probe} aria-hidden>

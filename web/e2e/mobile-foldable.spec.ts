@@ -565,6 +565,46 @@ test.describe("terminal", () => {
     await expect(terminal(page)).not.toContainText("^Bbones");
   });
 
+  test("scrolls back under one finger", async ({ page, isolatedDaemon: daemon }) => {
+    await startFinished(page, daemon);
+    await openTerminal(page);
+    await page.keyboard.insertText("sh -c 'seq -f line-%03g 200; printf en%s d; sleep 100'");
+    await page.keyboard.press("Enter");
+    await expect(terminal(page)).toContainText("end");
+    const first = async () =>
+      Number(/line-(\d+)/.exec((await terminal(page).textContent()) ?? "")?.[1]);
+    const live = await first();
+    const devtools = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", ...points: number[][]) =>
+      devtools.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: points.map(([x = 0, y = 0], id) => ({ x, y, id })),
+      });
+    const drag = async (from: number, to: number) => {
+      await touch("touchStart", [200, from]);
+      for (let step = 1; step <= 10; step++) {
+        await touch("touchMove", [200, from + ((to - from) * step) / 10]);
+      }
+      await touch("touchEnd");
+    };
+    await drag(200, 400);
+    await expect.poll(first).toBe(live - 10);
+    await drag(400, 300);
+    await expect.poll(first).toBe(live - 5);
+
+    await touch("touchStart", [150, 200], [250, 200]);
+    await touch("touchMove", [150, 400], [250, 400]);
+    await touch("touchEnd");
+    expect(await first()).toBe(live - 5);
+
+    await page.locator(".terminal-row").nth(3).selectText();
+    await drag(200, 400);
+    expect(await first()).toBe(live - 5);
+    await page.evaluate(() => getSelection()?.removeAllRanges());
+    await drag(400, 100);
+    await expect.poll(first).toBe(live);
+  });
+
   test("returns to the main chat when its shell ends", async ({ page, isolatedDaemon: daemon }) => {
     await startFinished(page, daemon);
     await openTerminal(page);
