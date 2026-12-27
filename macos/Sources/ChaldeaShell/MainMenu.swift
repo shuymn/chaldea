@@ -62,6 +62,11 @@ struct MainMenu {
                 item("Copy", #selector(NSText.copy(_:)), "c"),
                 item("Paste", #selector(NSText.paste(_:)), "v"),
                 item("Select All", #selector(NSText.selectAll(_:)), "a"),
+                .separator(),
+                shell("Find…", .find, "f"),
+                shell("Find Next", .findNext, "g"),
+                shell("Find Previous", .findPrevious, "G", [.command, .shift]),
+                shell("Use Selection for Find", .useSelectionForFind, "e"),
             ])
     }
 
@@ -103,8 +108,11 @@ struct MainMenu {
         return item
     }
 
-    private func shell(_ title: String, _ shellCommand: ShellCommand, _ key: String) -> NSMenuItem {
-        let item = item(title, command, key)
+    private func shell(
+        _ title: String, _ shellCommand: ShellCommand, _ key: String,
+        _ modifiers: NSEvent.ModifierFlags = .command
+    ) -> NSMenuItem {
+        let item = item(title, command, key, modifiers)
         item.target = target
         item.representedObject = shellCommand.rawValue
         return item

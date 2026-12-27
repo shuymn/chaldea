@@ -6,6 +6,12 @@ enum ShellCommand: String {
     case newTerminal = "new-terminal"
     case openSettings = "open-settings"
     case closeTab = "close-tab"
+    case find
+    case findNext = "find-next"
+    case findPrevious = "find-previous"
+    case useSelectionForFind = "use-selection-for-find"
+
+    var repeats: Bool { self == .findNext || self == .findPrevious }
 }
 
 struct Attention: Decodable, Equatable {

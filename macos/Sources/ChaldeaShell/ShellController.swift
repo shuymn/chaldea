@@ -185,7 +185,7 @@ package final class ShellController: NSObject {
     }
 
     @objc private func performCommand(_ item: NSMenuItem) {
-        guard let command = command(of: item), !isKeyRepeat else { return }
+        guard let command = command(of: item), command.repeats || !isKeyRepeat else { return }
         if !window.isVisible {
             showWindow()
         }
@@ -211,7 +211,8 @@ extension ShellController: NSMenuItemValidation {
         guard connection != nil else { return false }
         return switch command(of: item) {
         case .newSession, .openSettings: true
-        case .newTerminal, .toggleSidebar: window.isVisible
+        case .newTerminal, .toggleSidebar, .find, .findNext, .findPrevious, .useSelectionForFind:
+            window.isVisible
         case .closeTab: window.isVisible && canCloseTab
         case nil: false
         }

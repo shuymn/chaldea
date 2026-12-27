@@ -33,12 +33,14 @@ struct MainMenuTests {
     }
 
     @Test func everyShortcutRunsItsCommandOnce() {
-        for key in ["n", "j", "w", "b", ","] {
+        for key in ["n", "j", "w", "b", ",", "f", "g", "e"] {
             #expect(menu.performKeyEquivalent(with: keyPress(key)))
         }
+        #expect(menu.performKeyEquivalent(with: keyPress("G", [.command, .shift])))
         #expect(
             target.commands == [
                 "new-session", "new-terminal", "close-tab", "toggle-sidebar", "open-settings",
+                "find", "find-next", "use-selection-for-find", "find-previous",
             ])
     }
 
