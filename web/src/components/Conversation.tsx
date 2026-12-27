@@ -429,6 +429,7 @@ function ChildHeader({ session, origin }: { session: Session; origin?: Conversat
           <button
             type="button"
             className="button"
+            data-click-guard
             data-variant="tertiary"
             onClick={() => void daemon.attempt("session.cancel", { sessionId })}
           >

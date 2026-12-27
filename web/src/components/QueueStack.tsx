@@ -160,6 +160,7 @@ function QueueRow(props: QueueRowProps) {
       <button
         type="button"
         className="queue-steer"
+        data-click-guard
         disabled={leaving}
         onClick={() => void leave("session.steer")}
       >
@@ -176,6 +177,7 @@ function QueueRow(props: QueueRowProps) {
       <button
         type="button"
         className="icon-button"
+        data-click-guard
         aria-label="Remove queued message"
         disabled={leaving}
         onClick={() => void leave("session.queue.remove")}

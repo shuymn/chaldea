@@ -176,6 +176,7 @@ function RemoveHost({ id }: { id: string }) {
     <button
       type="button"
       className="ghost-trigger settings-action"
+      data-click-guard
       data-negative
       onClick={() => void daemon.attempt("host.remove", { id })}
     >

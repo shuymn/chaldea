@@ -22,14 +22,7 @@ const controlSelector = [
   "input",
   '[role="button"]',
 ].join();
-const actionSelector = [
-  ".dock-actions button",
-  ".composer-action",
-  ".subagent-header button",
-  ".row-action",
-  ".menu-item-negative",
-  ".settings-action[data-negative]",
-].join();
+const actionSelector = "[data-click-guard]";
 const popupSelector = '.floating :is([role="menu"], [role="dialog"], [role="listbox"])';
 const topEdge = 1;
 const controlMargin = 1;

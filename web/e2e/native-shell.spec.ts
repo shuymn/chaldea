@@ -70,7 +70,7 @@ test("the shell learns where its window can be dragged", async ({ page, isolated
   await covers("dragRegions", page.locator(".band"));
   await covers("interactiveRegions", page.locator(".band-tab"), 1);
   await covers("interactiveRegions", page.getByRole("button", { name: "Hide sidebar" }), 1);
-  await covers("guardedRegions", page.locator(".row-action").first());
+  await covers("guardedRegions", page.getByRole("button", { name: "Settle" }));
 
   for (const side of ["Split right", "Split down"]) {
     await page.getByRole("button", { name: "Pane layout" }).last().click();
@@ -137,6 +137,38 @@ test("the shell learns whether a tab can be closed", async ({ page, isolatedDaem
   await expect(pane(page)).toHaveCount(1);
   await invoke(page, "new-session");
   await expect(page.getByRole("heading", { name: "New session" })).toBeVisible();
+});
+
+test("the shell learns which buttons act", async ({ page, isolatedDaemon }) => {
+  const parentId = await openSession(page, isolatedDaemon, "hold");
+  await expect(page.getByText("streamed before the end")).toBeVisible();
+  const guards = (locator: Locator, expected: boolean) =>
+    expect(async () => {
+      const wanted = await box(locator);
+      const { guardedRegions } = await read(page, "regions");
+      expect(guardedRegions.some((region) => holds(region, wanted))).toBe(expected);
+    }).toPass();
+  const composer = page.locator(".composer");
+  await guards(composer.getByRole("button", { name: "Stop" }), true);
+  await prompt(page).fill("later");
+  await guards(composer.getByRole("button", { name: "Send" }), true);
+  await guards(composer.getByRole("button", { name: "Agent configuration" }), false);
+  await prompt(page).press("Meta+Enter");
+  const queue = page.locator(".queue-row");
+  await guards(queue.getByRole("button", { name: "Steer" }), true);
+  await guards(queue.getByRole("button", { name: "Remove queued message" }), true);
+  await guards(queue.getByRole("button", { name: "Edit queued message" }), false);
+  await queue.getByRole("button", { name: "Remove queued message" }).click();
+  await expect(queue).toHaveCount(0);
+
+  await spawn(page, isolatedDaemon, parentId, { title: "Nested audit", prompt: "permit make" });
+  const dock = page.getByRole("region", { name: "Approval request" });
+  await guards(dock.getByRole("button", { name: "Approve" }), true);
+  await guards(dock.getByRole("button", { name: "Decline" }), true);
+  await guards(dock.getByRole("button", { name: "Open tab" }), false);
+  await page.locator(".session-row").first().click({ button: "right" });
+  await guards(page.getByRole("menuitem", { name: "Archive" }), true);
+  await guards(page.getByRole("menuitem", { name: "Rename" }), false);
 });
 
 test("the shell opens a session over the settings", async ({ page, isolatedDaemon }) => {

@@ -81,6 +81,7 @@ function Approval({ session, permission, headed }: ApprovalProps) {
               key={option.optionId}
               type="button"
               className="button"
+              data-click-guard
               data-variant={variant}
               title={option.name}
               disabled={answering}
@@ -212,6 +213,7 @@ function QuestionForm({ session, question: pending, headed }: QuestionFormProps)
         <button
           type="button"
           className="button"
+          data-click-guard
           data-variant="tertiary"
           disabled={answering}
           onClick={() => void respond("decline", {})}
@@ -221,6 +223,7 @@ function QuestionForm({ session, question: pending, headed }: QuestionFormProps)
         <button
           type="button"
           className="button"
+          data-click-guard
           data-variant="primary"
           disabled={!answerable}
           onClick={answer}
