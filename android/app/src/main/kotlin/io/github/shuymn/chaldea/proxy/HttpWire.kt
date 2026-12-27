@@ -22,7 +22,7 @@ private const val HEX = 16
 private val CHUNK_SIZE = Regex("[0-9A-Fa-f]{1,8}")
 private val TOKEN = Regex("[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 private val TARGET = Regex("/[!-~]*")
-private val VALUE = Regex("[\\t -~\\u0080-\\u00ff]*")
+private val VALUE = Regex("[\\t -~]*")
 
 private class LineReader(private val input: InputStream) {
     private var remaining = MAX_HEAD_BYTES

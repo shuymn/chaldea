@@ -4,6 +4,7 @@ import io.github.shuymn.chaldea.pairing.AccessToken
 import io.github.shuymn.chaldea.pairing.Credentials
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.nio.ByteBuffer
 import java.util.Base64
 import java.util.concurrent.BlockingQueue
 import java.util.concurrent.LinkedBlockingQueue
@@ -133,6 +134,8 @@ class LoopbackAuthProxyTest {
                 "GET $prefix/ HTTP/1.1\nHost: x\n\n" to 400,
                 head("GET", "$prefix/", "Name : value") to 400,
                 head("GET", "$prefix/", " folded") to 400,
+                head("GET", "$prefix/", "X-Name: caf\u00e9") to 400,
+                head("GET", "$prefix/", "X-Name: a\u0001b") to 400,
                 head("GET", "$prefix/", "X-Long: ${"a".repeat(70_000)}") to 431,
                 head("POST", "$prefix/", "Origin: ${proxy.origin}", "Content-Length: 1", "Content-Length: 1") to 400,
                 head("POST", "$prefix/", "Origin: ${proxy.origin}", "Content-Length: +1") to 400,
@@ -459,6 +462,33 @@ class LoopbackAuthProxyTest {
                 upgradeHead("$prefix/ws").replace("Connection: Upgrade", "Connection: close"),
             )) {
             assertEquals(400, exchange(broken).status)
+        }
+    }
+
+    @Test
+    fun `a ping between the fragments of the largest message is answered`() {
+        fun frame(first: Int, payload: ByteArray): ByteArray {
+            val length = ByteBuffer.allocate(10).put(first.toByte()).put(0xff.toByte()).putLong(payload.size.toLong()).array()
+            val short = byteArrayOf(first.toByte(), (0x80 or payload.size).toByte())
+            return (if (payload.size > 125) length else short) + ByteArray(4) + payload
+        }
+        val daemon = Peer()
+        answer { webSocketUpgrade(daemon) }
+        RawClient(proxy.origin).use {
+            assertEquals(101, it.send(upgradeHead("$prefix/ws")).response().status)
+            it.send(frame(0x02, ByteArray(MAX_MESSAGE_BYTES - 2)))
+            it.send(frame(0x89, "still here".toByteArray()))
+            assertEquals(0x8a, it.stream().read())
+            assertEquals("still here", String(it.stream().readNBytes(it.stream().read())))
+            it.send(frame(0x00, ByteArray(1)))
+            it.send(frame(0x80, ByteArray(1)))
+            assertEquals("binary $MAX_MESSAGE_BYTES", daemon.next())
+
+            it.send(frame(0x02, ByteArray(MAX_MESSAGE_BYTES)))
+            it.send(frame(0x80, ByteArray(1)))
+            assertEquals(0x88, it.stream().read())
+            val close = it.stream().readNBytes(it.stream().read())
+            assertEquals(1009, (close[0].toInt() and 0xff shl 8) or (close[1].toInt() and 0xff))
         }
     }
 

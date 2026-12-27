@@ -1,5 +1,6 @@
 package io.github.shuymn.chaldea.proxy
 
+import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
@@ -48,7 +49,7 @@ internal fun decodeText(content: ByteArray): String =
     }
 
 internal class FrameReader(private val input: InputStream, private val abandoned: () -> Boolean) {
-    private var message = ByteArray(0)
+    private val message = ByteArrayOutputStream()
     private var messageOpcode: Int? = null
 
     fun next(): Frame? {
@@ -67,19 +68,19 @@ internal class FrameReader(private val input: InputStream, private val abandoned
                 Opcode.TEXT, Opcode.BINARY -> {
                     require(messageOpcode == null)
                     messageOpcode = opcode
-                    message = content
+                    message.write(content)
                 }
                 Opcode.CONTINUATION -> {
                     require(messageOpcode != null)
-                    message += content
+                    message.write(content)
                 }
                 else -> require(false)
             }
             if (final) {
                 val text = messageOpcode == Opcode.TEXT
-                val complete = message
+                val complete = message.toByteArray()
                 messageOpcode = null
-                message = ByteArray(0)
+                message.reset()
                 return if (text) Frame.Text(decodeText(complete)) else Frame.Binary(complete)
             }
         }
@@ -94,8 +95,9 @@ internal class FrameReader(private val input: InputStream, private val abandoned
                 LENGTH_64 -> integer(8)
                 else -> short.toLong()
             }
-        require(!control || (final && length <= MAX_CONTROL_BYTES))
-        if (length < 0 || length > MAX_MESSAGE_BYTES - message.size) {
+        if (control) {
+            require(final && length <= MAX_CONTROL_BYTES)
+        } else if (length < 0 || length > MAX_MESSAGE_BYTES - message.size()) {
             throw ProtocolException(CLOSE_TOO_LARGE)
         }
         val mask = bytes(4)
