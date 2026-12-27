@@ -16,7 +16,6 @@ class PairingOfferTest {
                 "http://127.0.0.1:7420/#token=$TOKEN" to "http://127.0.0.1:7420",
                 "http://localhost:7420/#token=$TOKEN" to "http://localhost:7420",
                 "http://[::1]:7420/#token=$TOKEN" to "http://[::1]:7420",
-                "http://10.0.2.2:7420/#token=$TOKEN" to "http://10.0.2.2:7420",
             )) {
             assertEquals(text, PairingOffer(address, TOKEN, null), PairingOffer.parse(text))
         }
@@ -40,6 +39,13 @@ class PairingOfferTest {
                 "",
                 TOKEN,
                 "chaldea.example.com/#token=$TOKEN",
+                "//chaldea.example.com/#token=$TOKEN",
+                "/#token=$TOKEN",
+                "#token=$TOKEN",
+                "https:chaldea.example.com/#token=$TOKEN",
+                "http:/#token=$TOKEN",
+                "https://[::1/#token=$TOKEN",
+                "http://10.0.2.2:7420/#token=$TOKEN",
                 "ftp://chaldea.example.com/#token=$TOKEN",
                 "http://chaldea.example.com/#token=$TOKEN",
                 "http://192.0.2.10:7420/#token=$TOKEN",

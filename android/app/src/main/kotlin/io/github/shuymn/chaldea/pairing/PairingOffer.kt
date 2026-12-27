@@ -16,7 +16,7 @@ data class PairingOffer(val publicUrl: String, val token: String, val access: Ac
                     return null
                 }
             val host = uri.host?.lowercase() ?: return null
-            val scheme = uri.scheme.lowercase()
+            val scheme = uri.scheme?.lowercase() ?: return null
             val trusted = scheme == "https" || (scheme == "http" && host in LOOPBACK_HOSTS)
             if (!trusted || uri.rawUserInfo != null || uri.rawQuery != null || uri.port > MAX_PORT) {
                 return null
@@ -53,7 +53,7 @@ data class PairingOffer(val publicUrl: String, val token: String, val access: Ac
 
 private const val MAX_PORT = 65535
 private const val HEX = 16
-private val LOOPBACK_HOSTS = setOf("127.0.0.1", "[::1]", "localhost", "10.0.2.2")
+private val LOOPBACK_HOSTS = setOf("127.0.0.1", "[::1]", "localhost")
 private val ENCODED = Regex("(?:[!-$&-~]|%[0-9A-Fa-f]{2})*")
 private val TOKEN = Regex("[A-Za-z0-9._~-]+")
 
