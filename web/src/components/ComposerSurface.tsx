@@ -17,10 +17,11 @@ import {
 import { flushSync } from "react-dom";
 
 import type { ComposerHandle } from "../cite/citations";
+import { holdsMod } from "../host/platform";
 import { useImeGuard } from "../input/useImeGuard";
 import { chipsOf, isSubmittable, layoutOf, messageText, type Message } from "../state/message";
 import type { QuoteChip } from "../state/protocol";
-import type { EnterWhileRunning } from "./preferences";
+import { useEnterWhileRunning, type EnterWhileRunning } from "./preferences";
 import { QuoteChipView } from "./QuoteChip";
 
 const holdDuration = 450;
@@ -201,7 +202,6 @@ function useComposer(composerRef: RefObject<ComposerHandle | null> | undefined) 
 export function ComposerSurface(props: ComposerSurfaceProps) {
   const { value, autoFocus = false, busy = false, disabled = false } = props;
   const { onEditQuote } = props;
-  const ime = useImeGuard();
   const { actionsRef, onAttach, caret } = useComposer(props.composerRef);
   const renderChip = useCallback(
     (shown: QuoteChip) => (
@@ -217,6 +217,13 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
       props.onSubmit(message, dispatch);
     }
   };
+  const alternate = useEnterWhileRunning() === "steer" ? "queue" : "steer";
+  const ime = useImeGuard((event) => {
+    if (busy && event.key === "Enter" && holdsMod(event)) {
+      event.preventDefault();
+      submit(actionsRef.current?.getValue() ?? value, alternate);
+    }
+  });
   useEffect(() => {
     if (autoFocus && !window.matchMedia?.("(pointer: coarse)").matches) {
       actionsRef.current?.focus();
@@ -253,7 +260,7 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
             aria-label="Attach"
             disabled
           >
-            <Plus size={16} aria-hidden />
+            <Plus size={14} aria-hidden />
           </button>
           <div className="composer-cluster">
             {props.controls}

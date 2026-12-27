@@ -44,6 +44,7 @@ const shortcuts = [
   ["Toggle sidebar", "⌘B"],
   ["Settings", "⌘,"],
   ["Close tab", "⌘W"],
+  ["Alternate send", "⌘↵"],
 ] as const;
 
 function EnterWhileRunningSetting() {

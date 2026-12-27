@@ -548,6 +548,7 @@ test.describe("settings", () => {
       "Toggle sidebar⌘B",
       "Settings⌘,",
       "Close tab⌘W",
+      "Alternate send⌘↵",
     ]);
 
     await open("Local");

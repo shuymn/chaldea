@@ -1,6 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
 import { CornerDownLeft, Quote as QuoteMark, Trash2 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { quoteAnchor, type Editing } from "../cite/citations";
 import { useCitations } from "../cite/context";
@@ -51,15 +51,9 @@ function CitePopover({ chip, source }: { chip: QuoteChip; source: Editing["sourc
   const input = useRef<HTMLTextAreaElement>(null);
   const { quote } = chip;
   const [comment, setComment] = useState(quote.comment);
-  const save = () => {
-    citations.comment(comment);
-    citations.close(true);
-  };
   const ime = useImeGuard((event) => {
-    if (event.key === "Enter" && !event.shiftKey && event.target === input.current) {
-      event.preventDefault();
-      save();
-    } else if (event.key === "Escape") {
+    const confirmed = event.key === "Enter" && !event.shiftKey && event.target === input.current;
+    if (confirmed || event.key === "Escape") {
       event.preventDefault();
       citations.close(true);
     }
@@ -111,13 +105,16 @@ function CitePopover({ chip, source }: { chip: QuoteChip; source: Editing["sourc
                 placeholder="Add a comment…"
                 rows={1}
                 value={comment}
-                onChange={(event) => setComment(event.target.value)}
+                onChange={(event) => {
+                  setComment(event.target.value);
+                  citations.comment(event.target.value);
+                }}
               />
               <button
                 type="button"
                 className="icon-button cite-save"
                 aria-label="Save citation"
-                onClick={save}
+                onClick={() => citations.close(true)}
               >
                 <CornerDownLeft size={14} aria-hidden />
               </button>
@@ -131,25 +128,22 @@ function CitePopover({ chip, source }: { chip: QuoteChip; source: Editing["sourc
 
 export function CitationLayer() {
   const citations = useCitations();
-  const state = useSyncExternalStore(citations.subscribe, citations.getState);
-  const drafts = useDaemonState(({ drafts: saved }) => saved);
-  const { editing } = state;
-  const chip =
-    editing &&
-    chipsOf(readMessage(drafts[sessionDraftKey(editing.sessionId)])).find(
-      ({ id }) => id === editing.chipId,
-    );
+  const { editing } = useSyncExternalStore(citations.subscribe, citations.getState);
+  const chip = useDaemonState(
+    ({ drafts }) =>
+      editing &&
+      chipsOf(readMessage(drafts[sessionDraftKey(editing.sessionId)])).find(
+        ({ id }) => id === editing.chipId,
+      ),
+  );
 
   useEffect(() => citations.watch(document), [citations]);
-  useLayoutEffect(() => {
-    citations.paint();
-    return () => citations.clear();
-  });
+  useEffect(() => citations.follow(), [citations]);
 
   return (
     <>
       <CiteTrigger />
-      {chip && <CitePopover key={chip.id} chip={chip} source={editing.source} />}
+      {editing && chip && <CitePopover key={chip.id} chip={chip} source={editing.source} />}
     </>
   );
 }

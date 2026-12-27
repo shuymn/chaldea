@@ -30,7 +30,7 @@ export type CiteSource = CiteOrigin & { root: HTMLElement };
 
 export type Picked = { source: CiteSource; quote: Quote };
 export type Editing = { sessionId: string; chipId: string; source: CiteSource | null };
-export type CitationState = { picked: Picked | null; editing: Editing | null; revision: number };
+export type CitationState = { picked: Picked | null; editing: Editing | null };
 
 export type ComposerHandle = { focus: () => void; insertChip: (chip: QuoteChip) => boolean };
 type Composer = RefObject<ComposerHandle | null>;
@@ -88,8 +88,22 @@ export function quoteAnchor({ root }: CiteSource, quote: Quote) {
   };
 }
 
+function citedQuotes(drafts: Readonly<Record<string, unknown>>): string {
+  return JSON.stringify(
+    Object.entries(drafts).flatMap(([key, draft]) =>
+      chipsOf(readMessage(draft)).map(({ id, quote }) => [
+        key,
+        id,
+        quote.sourceId,
+        quote.startOffset,
+        quote.endOffset,
+      ]),
+    ),
+  );
+}
+
 export class Citations {
-  #state: CitationState = { picked: null, editing: null, revision: 0 };
+  #state: CitationState = { picked: null, editing: null };
   readonly #workspace: WorkspaceController;
   readonly #listeners = new Set<() => void>();
   readonly #sources = new Set<CiteSource>();
@@ -97,6 +111,9 @@ export class Citations {
   readonly #painted = new Set<Document>();
   #observer: MutationObserver | undefined;
   #awaited: Quote | null = null;
+  #written: string | null = null;
+  #following = false;
+  #scheduled = false;
   #pulse: Quote | null = null;
   #pulseTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -180,6 +197,7 @@ export class Citations {
   cite(): void {
     const { picked } = this.#state;
     if (picked) {
+      this.#commit();
       const { source, quote } = picked;
       source.root.ownerDocument.getSelection()?.removeAllRanges();
       const chipId = this.#insert(source.sessionId, quote);
@@ -203,26 +221,35 @@ export class Citations {
   }
 
   edit(sessionId: string, chip: QuoteChip): void {
+    this.#commit();
     this.#change({ picked: null, editing: { sessionId, chipId: chip.id, source: null } });
     this.reveal(sessionId, chip.quote);
   }
 
   comment(text: string): void {
+    this.#written = text;
+  }
+
+  #commit(): void {
     const { editing } = this.#state;
-    if (editing) {
-      this.#revise(editing.sessionId, (message) => withComment(message, editing.chipId, text));
+    const comment = this.#written;
+    this.#written = null;
+    if (editing && comment !== null) {
+      this.#revise(editing.sessionId, (message) => withComment(message, editing.chipId, comment));
     }
   }
 
   remove(): void {
     const { editing } = this.#state;
     if (editing) {
+      this.#written = null;
       this.#revise(editing.sessionId, (message) => withoutChip(message, editing.chipId));
       this.close(true);
     }
   }
 
   close(refocus: boolean): void {
+    this.#commit();
     const { editing } = this.#state;
     if (editing) {
       this.#change({ editing: null });
@@ -251,10 +278,49 @@ export class Citations {
     requestAnimationFrame(this.#scroll);
   }
 
-  paint(): void {
-    this.clear();
+  follow(): () => void {
+    const { daemon } = this.#workspace;
+    let { drafts } = daemon.getState();
+    let cited = citedQuotes(drafts);
+    const followDrafts = () => {
+      const { drafts: current } = daemon.getState();
+      if (current !== drafts) {
+        drafts = current;
+        const previous = cited;
+        cited = citedQuotes(drafts);
+        if (cited !== previous) {
+          this.#schedulePaint();
+        }
+      }
+    };
+    const leave = [this.subscribe(() => this.#schedulePaint()), daemon.subscribe(followDrafts)];
+    this.#following = true;
+    this.#schedulePaint();
+    return () => {
+      for (const unsubscribe of leave) {
+        unsubscribe();
+      }
+      this.#following = false;
+      this.#clear();
+    };
+  }
+
+  #schedulePaint(): void {
+    if (!this.#scheduled) {
+      this.#scheduled = true;
+      queueMicrotask(() => {
+        this.#scheduled = false;
+        if (this.#following) {
+          this.#paint();
+        }
+      });
+    }
+  }
+
+  #paint(): void {
+    this.#clear();
     const ranges = new Map<Document, Range[]>();
-    this.#observer ??= new MutationObserver(() => this.paint());
+    this.#observer ??= new MutationObserver(() => this.#paint());
     for (const source of this.#sources) {
       const quotes = this.#activeQuotes(source);
       if (quotes.length === 0) {
@@ -272,7 +338,7 @@ export class Citations {
     }
   }
 
-  clear(): void {
+  #clear(): void {
     this.#observer?.disconnect();
     for (const document of this.#painted) {
       painterOf(document).delete();
@@ -373,7 +439,7 @@ export class Citations {
   }
 
   #change(changes: Partial<CitationState>): void {
-    this.#state = { ...this.#state, ...changes, revision: this.#state.revision + 1 };
+    this.#state = { ...this.#state, ...changes };
     for (const listener of this.#listeners) {
       listener();
     }

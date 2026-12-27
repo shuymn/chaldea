@@ -277,7 +277,8 @@ const TurnView = memo(function TurnView({ turnId, place }: { turnId: string; pla
 function useStickToEnd(
   viewport: RefObject<HTMLElement | null>,
   content: RefObject<HTMLElement | null>,
-) {
+): () => void {
+  const pin = useRef(() => {});
   useLayoutEffect(() => {
     const scroller = viewport.current;
     const column = content.current;
@@ -298,6 +299,10 @@ function useStickToEnd(
       pinned = scrollHeight - clientHeight - scrollTop < pinnedDistance || (pinned && !retreated);
       position = scrollTop;
     };
+    pin.current = () => {
+      pinned = true;
+      follow();
+    };
     const observer = new ResizeObserver(follow);
     observer.observe(column);
     observer.observe(scroller);
@@ -308,11 +313,14 @@ function useStickToEnd(
       scroller.removeEventListener("scroll", track);
     };
   }, [viewport, content]);
+  return useCallback(() => pin.current(), []);
 }
 
 const dispatchCommands = { steer: "session.steer", queue: "session.queue.add" } as const;
 
-function SessionComposer({ session, focused }: { session: Session; focused: boolean }) {
+type SessionComposerProps = { session: Session; focused: boolean; onSend: () => void };
+
+function SessionComposer({ session, focused, onSend }: SessionComposerProps) {
   const { id: sessionId } = session;
   const daemon = useDaemon();
   const citations = useCitations();
@@ -340,6 +348,7 @@ function SessionComposer({ session, focused }: { session: Session; focused: bool
   const save = (next: Message) => daemon.saveDraft(draftKey, next.length === 0 ? null : next);
   const submit = async (submitted: Message, dispatch: EnterWhileRunning = enterWhileRunning) => {
     save([]);
+    onSend();
     const command = running ? dispatchCommands[dispatch] : "session.prompt";
     if (!(await daemon.attempt(command, { sessionId, ...promptOf(submitted) }))) {
       save(submitted);
@@ -513,7 +522,7 @@ export function Conversation({ session, focused, origin }: ConversationProps) {
   );
   const viewport = useRef<HTMLDivElement>(null);
   const column = useRef<HTMLDivElement>(null);
-  useStickToEnd(viewport, column);
+  const pinToEnd = useStickToEnd(viewport, column);
   useStableReading(viewport, order[0]);
 
   useEffect(() => {
@@ -557,7 +566,9 @@ export function Conversation({ session, focused, origin }: ConversationProps) {
       </ScrollPane>
       <div className="composer-dock">
         <InteractionDock session={session} />
-        {!session.readOnly && <SessionComposer session={session} focused={focused} />}
+        {!session.readOnly && (
+          <SessionComposer session={session} focused={focused} onSend={pinToEnd} />
+        )}
       </div>
     </div>
   );

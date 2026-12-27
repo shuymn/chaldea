@@ -105,16 +105,17 @@ test("cites chat text and widget text without losing either", async ({
   await expect(body).toContainText("Trailing size wins");
 
   await selectText(page, answer, "resize path");
-  const copied = page.evaluate(
-    () =>
-      new Promise((resolve) => {
-        document.addEventListener("copy", () => resolve(String(document.getSelection())), {
-          once: true,
-        });
-      }),
-  );
-  await page.keyboard.press("ControlOrMeta+c");
-  expect(await copied).toBe("resize path");
+  await page.evaluate(() => {
+    document.addEventListener("copy", () => {
+      document.documentElement.dataset.copied = String(document.getSelection());
+    });
+  });
+  await expect(async () => {
+    await page.keyboard.press("ControlOrMeta+c");
+    await expect(page.locator("html")).toHaveAttribute("data-copied", "resize path", {
+      timeout: 500,
+    });
+  }).toPass();
   await expect(chips(page)).toHaveCount(0);
   await cite(page);
   await expect(comment(page)).toBeFocused();
@@ -166,17 +167,27 @@ test("cites chat text and widget text without losing either", async ({
   await chips(page).first().click();
   await expect(comment(page)).toHaveValue("確認");
   await expect(chips(page).first()).toHaveText("resize path");
-  for (const leave of [
-    () => page.locator(".band-rest").first().click(),
-    () => page.keyboard.press("Escape"),
-  ]) {
-    await comment(page).fill("Discarded");
+  for (const [text, leave] of [
+    ["Outside", () => page.locator(".band-rest").first().click()],
+    ["Escaped", () => page.keyboard.press("Escape")],
+    ["In the widget", () => body.locator("#lead").click()],
+  ] as const) {
+    await comment(page).fill(text);
+    await expect(chips(page).first()).toHaveText("resize path");
     await leave();
     await expect(citation(page)).toHaveCount(0);
-    await expect(chips(page)).toHaveText(["確認", "Which percentile window?"]);
+    await expect(chips(page)).toHaveText([text, "Which percentile window?"]);
     await chips(page).first().click();
-    await expect(comment(page)).toHaveValue("確認");
+    await expect(comment(page)).toHaveValue(text);
   }
+  await page.evaluate(() => {
+    const { set } = HighlightRegistry.prototype;
+    HighlightRegistry.prototype.set = function count(...entry) {
+      const { dataset } = document.documentElement;
+      dataset.painted = String(Number(dataset.painted ?? 0) + 1);
+      return set.apply(this, entry);
+    };
+  });
   await comment(page).fill("Keep this wording");
   await citation(page).getByRole("button", { name: "Save citation" }).click();
   await expect(citation(page)).toHaveCount(0);
@@ -191,7 +202,10 @@ test("cites chat text and widget text without losing either", async ({
   await expect.poll(() => highlights(answer)).toEqual({ collapsed: 0, texts: ["resize path"] });
 
   await prompt(page).press("End");
+  const painted = () => page.locator("html").getAttribute("data-painted");
+  const before = await painted();
   await prompt(page).pressSequentially(" Compare both.");
+  expect(await painted()).toBe(before);
   await expect(chips(page)).toHaveCount(2);
   const saved = page.waitForResponse(
     (response) => response.request().postData()?.includes("Compare both.") ?? false,
@@ -404,7 +418,10 @@ test("steers, queues, reorders and restores follow-ups", async ({
     await expect(stop(page)).toBeVisible();
   };
   await enqueue("first follow-up");
-  await enqueue("second follow-up");
+  await prompt(page).fill("second follow-up");
+  await prompt(page).press("ControlOrMeta+Enter");
+  await expect(texts(page)).toHaveText(["first follow-up", "second follow-up"]);
+  await expect(prompt(page)).toHaveText("");
   await prompt(page).fill("third follow-up");
   const button = await box(send(page));
   await page.mouse.move(button.x + 14, button.y + 14);

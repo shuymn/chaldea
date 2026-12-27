@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "./daemon";
-import { box, capture, composer, prompt, startSession } from "./page";
+import { box, capture, command, composer, prompt, startSession } from "./page";
 import { observeProblems } from "./problems";
 
 const trigger = (page: Page) => page.getByRole("button", { name: "Agent configuration" });
@@ -347,17 +347,17 @@ test("renders a finished conversation on the reading keylines", async ({ daemon,
   await expect(fold).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByText("run-1 finished")).toHaveCount(0);
   await fold.click();
-  const command = page.getByRole("button", { name: /^Ran pnpm test divider/ });
-  await expect(command).toHaveAttribute("aria-expanded", "false");
+  const step = page.getByRole("button", { name: /^Ran pnpm test divider/ });
+  await expect(step).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByText("run-1 finished")).toHaveCount(0);
-  await command.click();
+  await step.click();
   await expect(page.getByText("run-1 finished")).toBeVisible();
   expect((await box(fold)).height).toBe(32);
   await page.getByRole("button", { name: /^Thought/ }).click();
   const thought = page.locator(".step-thought");
   await expect(thought).toHaveCSS("font-size", "14px");
   await expect(thought).toHaveCSS("font-family", /^"Atkinson Hyperlegible Next Variable"/);
-  const target = command.locator(".step-target");
+  const target = step.locator(".step-target");
   await expect(target).toHaveCSS("font-size", "13px");
   await expect(target).toHaveCSS("font-family", /^"JetBrains Mono Variable"/);
   const loadedFonts = await page.evaluate(async () => {
@@ -626,8 +626,14 @@ test("follows a growing conversation until the reader scrolls up", async ({ daem
   await viewport.hover();
   await page.mouse.wheel(0, -1000);
   await expect.poll(() => viewport.evaluate(({ scrollTop }) => scrollTop)).toBe(0);
-  await send("detached");
+  await command(page, daemon, "session.prompt", {
+    sessionId: decodeURIComponent(new URL(page.url()).hash.split("/").at(-1) ?? ""),
+    text: "detached",
+  });
+  await expect(page.getByRole("log")).toContainText("echo: detached");
   expect(await viewport.evaluate(({ scrollTop }) => scrollTop)).toBe(0);
+  await send("pinned again");
+  await expect.poll(remaining).toBeLessThanOrEqual(1);
 });
 
 test("resumes the stream from the last event after a disconnect", async ({ daemon, page }) => {
