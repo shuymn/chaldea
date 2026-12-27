@@ -24,6 +24,9 @@ struct ShellOptions {
 
 @MainActor
 final class ShellController: NSObject {
+    // A daemon that shuts down keeps its data directory locked for up to ten seconds.
+    private static let lockTimeout: Duration = .seconds(12)
+
     let window: MainWindow
     let page: WorkbenchPage
     private let options: ShellOptions
@@ -32,6 +35,8 @@ final class ShellController: NSObject {
     private var activity: (any NSObjectProtocol)?
     private(set) var supervisor: DaemonSupervisor?
     private(set) var connection: DaemonConnection?
+    private var recovery: Task<Void, Never>?
+    private var needsDaemonCheck = false
 
     init(options: ShellOptions) {
         self.options = options
@@ -56,20 +61,58 @@ final class ShellController: NSObject {
     private var isWatched: Bool { NSApp.isActive && window.isVisible && window.isKeyWindow }
 
     func connect() async {
-        while connection == nil {
-            let environment = await ShellEnvironment.resolve(from: options.environment)
-            let supervisor = DaemonSupervisor(environment: environment)
-            self.supervisor = supervisor
+        if let url = await establish(retryingFor: .zero)?.url {
+            page.load(url)
+        }
+    }
+
+    private func establish(retryingFor patience: Duration) async -> DaemonConnection? {
+        var deadline = ContinuousClock.now + patience
+        while true {
             do {
-                let connection = try await supervisor.connect()
+                let connection = try await reachDaemon()
                 self.connection = connection
-                page.load(connection.url)
+                return connection
             } catch {
-                guard options.retries(error) else {
+                if .now < deadline {
+                    try? await Task.sleep(for: .seconds(1))
+                } else if options.retries(error) {
+                    deadline = .now + patience
+                } else {
                     NSApp.terminate(nil)
-                    return
+                    return nil
                 }
             }
+        }
+    }
+
+    private func reachDaemon() async throws -> DaemonConnection {
+        let environment = await ShellEnvironment.resolve(from: options.environment)
+        let supervisor = DaemonSupervisor(environment: environment)
+        supervisor.onUnexpectedExit = { [weak self] in self?.checkDaemon() }
+        self.supervisor = supervisor
+        return try await supervisor.connect()
+    }
+
+    private func checkDaemon() {
+        needsDaemonCheck = true
+        guard recovery == nil else { return }
+        recovery = Task {
+            while needsDaemonCheck {
+                needsDaemonCheck = false
+                await recoverDaemon()
+            }
+            recovery = nil
+        }
+    }
+
+    private func recoverDaemon() async {
+        guard let lost = connection, supervisor?.isRunning != true,
+            !(await DaemonHealth.answers(lost.url))
+        else { return }
+        connection = nil
+        if let url = await establish(retryingFor: Self.lockTimeout)?.url, url != lost.url {
+            page.move(to: url)
         }
     }
 
@@ -102,6 +145,8 @@ final class ShellController: NSObject {
             page.webView.regions = regions
         case .attention(let attention):
             self.attention?.update(attention)
+        case .daemonDisconnected:
+            checkDaemon()
         }
     }
 

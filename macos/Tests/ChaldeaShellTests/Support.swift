@@ -3,6 +3,8 @@ import Network
 
 @testable import ChaldeaShell
 
+let daemonBinary = ProcessInfo.processInfo.environment["CHALDEA_DAEMON_BIN"]
+
 struct TemporaryDirectory {
     let url: URL
 

@@ -18,6 +18,7 @@ export type NativeShell = {
   isWindowFocused(): boolean;
   updateChromeRegions(regions: ChromeRegions): void;
   reportAttention(attention: Attention): void;
+  daemonDisconnected(): void;
 };
 export type HostEvent = "window-focus" | "wake";
 

@@ -43,6 +43,16 @@ final class WorkbenchPage: NSObject {
         webView.load(URLRequest(url: url))
     }
 
+    func move(to url: URL) {
+        load(Self.address(of: webView.url, on: url))
+    }
+
+    static func address(of current: URL?, on home: URL) -> URL {
+        var components = URLComponents(url: home, resolvingAgainstBaseURL: false)
+        components?.percentEncodedFragment = current?.fragment(percentEncoded: true)
+        return components?.url ?? home
+    }
+
     func send(_ signal: HostSignal) {
         Task {
             _ = try? await webView.callAsyncJavaScript(

@@ -148,6 +148,8 @@ describe("DaemonClient connection", () => {
   test("a resync replaces the socket at once and ignores the replaced one", () => {
     const { client, socket } = connect({}, () => {});
     const opened = () => FakeSocket.opened.slice(FakeSocket.opened.indexOf(socket) + 1);
+    const daemonDisconnected = vi.fn();
+    Object.assign(window, { host: { daemonDisconnected } });
 
     client.resync();
     expect(opened()).toHaveLength(1);
@@ -155,7 +157,9 @@ describe("DaemonClient connection", () => {
     vi.advanceTimersByTime(1000);
     expect(client.getState()).toMatchObject({ connection: "open", lastSeq: 1 });
 
+    expect(daemonDisconnected).not.toHaveBeenCalled();
     opened()[0]?.close();
+    expect(daemonDisconnected).toHaveBeenCalledTimes(1);
     expect(client.getState().connection).toBe("lost");
     client.resync();
     expect(opened()).toHaveLength(2);

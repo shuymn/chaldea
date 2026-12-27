@@ -334,6 +334,7 @@ export class DaemonClient {
       this.#update({ ...this.#state, connection: "lost" });
       this.#retryTimer = setTimeout(() => this.#connect(), this.#retryDelay);
       this.#retryDelay = Math.min(this.#retryDelay * 2, longestRetry);
+      window.host?.daemonDisconnected?.();
     });
   }
 

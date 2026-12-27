@@ -29,6 +29,7 @@ enum HostMessage: Equatable {
     case menuState(canCloseTab: Bool)
     case chromeRegions(ChromeRegions)
     case attention(Attention)
+    case daemonDisconnected
 
     init(body: Any) throws {
         let content = try JSONSerialization.data(withJSONObject: body, options: .fragmentsAllowed)
@@ -40,7 +41,7 @@ extension HostMessage: Decodable {
     private struct CopyText: Decodable { var text: String }
     private struct MenuState: Decodable { var canCloseTab: Bool }
     private enum Kind: String, Decodable {
-        case copyText, menuState, chromeRegions, attention
+        case copyText, menuState, chromeRegions, attention, daemonDisconnected
     }
     private enum Keys: CodingKey {
         case type, value
@@ -58,6 +59,8 @@ extension HostMessage: Decodable {
             self = .chromeRegions(try container.decode(ChromeRegions.self, forKey: .value))
         case .attention:
             self = .attention(try container.decode(Attention.self, forKey: .value))
+        case .daemonDisconnected:
+            self = .daemonDisconnected
         }
     }
 }
@@ -110,6 +113,7 @@ enum HostScript {
             setMenuState: post("menuState"),
             updateChromeRegions: post("chromeRegions"),
             reportAttention: post("attention"),
+            daemonDisconnected: () => post("daemonDisconnected")(null),
             receive: Object.freeze({
               command(command) {
                 for (const listener of listeners) {

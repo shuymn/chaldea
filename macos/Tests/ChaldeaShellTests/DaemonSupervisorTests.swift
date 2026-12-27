@@ -3,8 +3,6 @@ import Testing
 
 @testable import ChaldeaShell
 
-private let daemonBinary = ProcessInfo.processInfo.environment["CHALDEA_DAEMON_BIN"]
-
 @MainActor
 @Suite(.serialized)
 struct DaemonSupervisorTests {
@@ -216,6 +214,25 @@ struct DaemonSupervisorTests {
         try FileManager.default.removeItem(at: endpoint)
         #expect(mkfifo(endpoint.path, 0o600) == 0)
         #expect(DaemonEndpoint.published(in: data) == nil)
+    }
+
+    @Test func onlyAnUnexpectedExitIsReported() async throws {
+        defer { directory.remove() }
+        let binary = try directory.script(
+            "daemon", "echo http://127.0.0.1:1/\(exampleCapability)/; exec sleep 30")
+        let supervisor = supervisor(["CHALDEA_DAEMON_BIN": binary.path])
+        var exits = 0
+        supervisor.onUnexpectedExit = { exits += 1 }
+        _ = try await supervisor.connect()
+        kill(try #require(supervisor.processIdentifier), SIGKILL)
+        try await wait(for: "the exit") { exits == 1 }
+        #expect(!supervisor.isRunning && supervisor.processIdentifier == nil)
+
+        _ = try await supervisor.connect()
+        #expect(supervisor.isRunning)
+        supervisor.stop()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(exits == 1)
     }
 
     @Test func aHeldErrorPipeDoesNotDelayTheFailure() async throws {

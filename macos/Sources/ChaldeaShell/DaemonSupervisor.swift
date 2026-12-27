@@ -30,6 +30,7 @@ final class DaemonSupervisor {
         let process: Process
         let output: Pipe
         let exited: DispatchSemaphore
+        var isReady = false
     }
 
     private let environment: [String: String]
@@ -37,6 +38,7 @@ final class DaemonSupervisor {
     private let executable: URL?
     private let stopTimeout: DispatchTimeInterval
     private var child: Child?
+    var onUnexpectedExit: () -> Void = {}
 
     init(
         environment: [String: String],
@@ -49,6 +51,8 @@ final class DaemonSupervisor {
         self.bundle = bundle
         self.executable = executable
     }
+
+    var isRunning: Bool { child?.process.isRunning ?? false }
 
     var processIdentifier: pid_t? { child?.process.processIdentifier }
 
@@ -134,7 +138,11 @@ final class DaemonSupervisor {
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = output
         process.standardError = errors
-        process.terminationHandler = { _ in exited.signal() }
+        process.terminationHandler = { [weak self] process in
+            exited.signal()
+            let identifier = process.processIdentifier
+            Task { @MainActor in self?.childDidExit(identifier) }
+        }
         try process.run()
         child = Child(process: process, output: output, exited: exited)
         log.relay(errors.fileHandleForReading)
@@ -143,11 +151,19 @@ final class DaemonSupervisor {
             of: output.fileHandleForReading, timeout: Self.startTimeout
         ) { $0.contains(UInt8(ascii: "\n")) }
         let address = String(decoding: line, as: UTF8.self).trimmingCharacters(in: .newlines)
-        guard let url = URL(string: address), DaemonEndpoint.isCapability(url) else {
+        guard let url = URL(string: address), DaemonEndpoint.isCapability(url), process.isRunning
+        else {
             stop()
             throw DaemonError.failed(await log.text(within: Self.errorTimeout))
         }
+        child?.isReady = true
         return url
+    }
+
+    private func childDidExit(_ identifier: pid_t) {
+        guard let child, child.isReady, child.process.processIdentifier == identifier else { return }
+        self.child = nil
+        onUnexpectedExit()
     }
 }
 

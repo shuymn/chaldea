@@ -92,6 +92,7 @@ struct HostBridgeTests {
               alert: { sessionId: "a", mainSessionId: "b", title: "Title", status: "failed" },
             });
             await window.host.copyText("copied");
+            await window.host.daemonDisconnected();
             """)
         let box = ChromeRegions.Box(x: 1.5, y: 0, width: 10, height: 36)
         #expect(
@@ -105,6 +106,7 @@ struct HostBridgeTests {
                         alert: .init(
                             sessionId: "a", mainSessionId: "b", title: "Title", status: .failed))),
                 .copyText("copied"),
+                .daemonDisconnected,
             ])
     }
 
@@ -146,6 +148,18 @@ struct HostBridgeTests {
                 "new-session", "window-focus", "false", "window-focus", "true", "wake", "true",
                 "true",
             ])
+    }
+
+    @Test func aMovedPageKeepsItsRoute() throws {
+        let home = try #require(URL(string: "http://127.0.0.1:2/_cap_new/"))
+        let address = { (current: String?) in
+            WorkbenchPage.address(of: current.flatMap(URL.init), on: home).absoluteString
+        }
+        #expect(
+            address("http://127.0.0.1:1/_cap_old/#/sessions/a%2Fb")
+                == "http://127.0.0.1:2/_cap_new/#/sessions/a%2Fb")
+        #expect(address("http://127.0.0.1:1/_cap_old/") == home.absoluteString)
+        #expect(address(nil) == home.absoluteString)
     }
 
     @Test func onlyTheDaemonStaysInTheWindow() throws {
