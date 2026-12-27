@@ -1,14 +1,37 @@
 import AppKit
 import WebKit
 
-struct ShellOptions {
+package struct ShellOptions {
     var environment = ProcessInfo.processInfo.environment
+    var bundle = Bundle.main.bundleURL
     var makeWindow: @MainActor () -> MainWindow = { MainWindow(autosaveName: "ChaldeaMainWindow") }
     var downloads = Downloads.Destination.savePanel
     var pasteboard = NSPasteboard.general
     var notifies = true
     var openExternally: (URL) -> Void = { NSWorkspace.shared.open($0) }
     var retries: @MainActor (any Error) -> Bool = Self.askToRetry
+
+    init() {}
+
+    package init(
+        environment: [String: String],
+        bundle: URL,
+        makeWindow: @escaping @MainActor () -> MainWindow,
+        downloads: Downloads.Destination,
+        pasteboard: NSPasteboard,
+        notifies: Bool,
+        openExternally: @escaping (URL) -> Void,
+        retries: @escaping @MainActor (any Error) -> Bool
+    ) {
+        self.environment = environment
+        self.bundle = bundle
+        self.makeWindow = makeWindow
+        self.downloads = downloads
+        self.pasteboard = pasteboard
+        self.notifies = notifies
+        self.openExternally = openExternally
+        self.retries = retries
+    }
 
     @MainActor
     private static func askToRetry(after error: any Error) -> Bool {
@@ -23,23 +46,23 @@ struct ShellOptions {
 }
 
 @MainActor
-final class ShellController: NSObject {
+package final class ShellController: NSObject {
     // A daemon that shuts down keeps its data directory locked for up to ten seconds.
     private static let lockTimeout: Duration = .seconds(12)
 
-    let window: MainWindow
-    let page: WorkbenchPage
+    package let window: MainWindow
+    package let page: WorkbenchPage
     private let options: ShellOptions
     private var attention: AttentionCenter?
     private var canCloseTab = false
     private var activity: (any NSObjectProtocol)?
-    private(set) var supervisor: DaemonSupervisor?
-    private(set) var connection: DaemonConnection?
+    package private(set) var supervisor: DaemonSupervisor?
+    package private(set) var connection: DaemonConnection?
     private var recovery: Task<Void, Never>?
     private var needsDaemonCheck = false
     private var requestedSession: String?
 
-    init(options: ShellOptions) {
+    package init(options: ShellOptions) {
         self.options = options
         window = options.makeWindow()
         page = WorkbenchPage(
@@ -92,7 +115,7 @@ final class ShellController: NSObject {
 
     private func reachDaemon() async throws -> DaemonConnection {
         let environment = await ShellEnvironment.resolve(from: options.environment)
-        let supervisor = DaemonSupervisor(environment: environment)
+        let supervisor = DaemonSupervisor(environment: environment, bundle: options.bundle)
         supervisor.onUnexpectedExit = { [weak self] in self?.checkDaemon() }
         self.supervisor = supervisor
         return try await supervisor.connect()
@@ -128,7 +151,7 @@ final class ShellController: NSObject {
         window.makeKeyAndOrderFront(nil)
     }
 
-    func open(sessionId: String) {
+    package func open(sessionId: String) {
         showWindow()
         requestedSession = sessionId
         openRequestedSession()
@@ -184,7 +207,7 @@ final class ShellController: NSObject {
 }
 
 extension ShellController: NSMenuItemValidation {
-    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+    package func validateMenuItem(_ item: NSMenuItem) -> Bool {
         guard connection != nil else { return false }
         return switch command(of: item) {
         case .newSession, .openSettings: true
@@ -196,12 +219,12 @@ extension ShellController: NSMenuItemValidation {
 }
 
 extension ShellController: NSApplicationDelegate {
-    func applicationWillFinishLaunching(_ notification: Notification) {
+    package func applicationWillFinishLaunching(_ notification: Notification) {
         NSWindow.allowsAutomaticWindowTabbing = false
         MainMenu(target: self, command: #selector(performCommand(_:))).install(in: NSApp)
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
+    package func applicationDidFinishLaunching(_ notification: Notification) {
         activity = ProcessInfo.processInfo.beginActivity(
             options: .userInitiatedAllowingIdleSystemSleep,
             reason: "Sessions report when they wait for the operator")
@@ -212,11 +235,11 @@ extension ShellController: NSApplicationDelegate {
         Task { await connect() }
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+    package func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         false
     }
 
-    func applicationShouldHandleReopen(
+    package func applicationShouldHandleReopen(
         _ sender: NSApplication, hasVisibleWindows: Bool
     ) -> Bool {
         if !hasVisibleWindows {
@@ -225,37 +248,37 @@ extension ShellController: NSApplicationDelegate {
         return hasVisibleWindows
     }
 
-    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
+    package func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
         true
     }
 
-    func applicationWillTerminate(_ notification: Notification) {
+    package func applicationWillTerminate(_ notification: Notification) {
         supervisor?.stop()
     }
 }
 
 extension ShellController: NSWindowDelegate {
-    func windowDidBecomeKey(_ notification: Notification) {
+    package func windowDidBecomeKey(_ notification: Notification) {
         page.send(.focus(true))
     }
 
-    func windowDidResignKey(_ notification: Notification) {
+    package func windowDidResignKey(_ notification: Notification) {
         page.send(.focus(false))
     }
 
-    func windowWillEnterFullScreen(_ notification: Notification) {
+    package func windowWillEnterFullScreen(_ notification: Notification) {
         page.send(.fullscreen(true))
     }
 
-    func windowWillExitFullScreen(_ notification: Notification) {
+    package func windowWillExitFullScreen(_ notification: Notification) {
         page.send(.fullscreen(false))
     }
 
-    func windowDidFailToEnterFullScreen(_ window: NSWindow) {
+    package func windowDidFailToEnterFullScreen(_ window: NSWindow) {
         page.send(.fullscreen(false))
     }
 
-    func windowDidFailToExitFullScreen(_ window: NSWindow) {
+    package func windowDidFailToExitFullScreen(_ window: NSWindow) {
         page.send(.fullscreen(true))
     }
 }

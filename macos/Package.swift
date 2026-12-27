@@ -8,6 +8,8 @@ let package = Package(
     targets: [
         .target(name: "ChaldeaShell"),
         .executableTarget(name: "ChaldeaApp", dependencies: ["ChaldeaShell"]),
+        .executableTarget(
+            name: "ChaldeaSelfTest", dependencies: ["ChaldeaShell"], path: "Tests/ChaldeaSelfTest"),
         .testTarget(name: "ChaldeaShellTests", dependencies: ["ChaldeaShell"]),
     ]
 )

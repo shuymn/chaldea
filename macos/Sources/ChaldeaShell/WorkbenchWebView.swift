@@ -1,33 +1,33 @@
 import AppKit
 import WebKit
 
-final class WorkbenchWebView: WKWebView {
-    var regions = ChromeRegions()
-    var drag: (NSWindow, NSEvent) -> Void = { $0.performDrag(with: $1) }
+package final class WorkbenchWebView: WKWebView {
+    package var regions = ChromeRegions()
+    package var drag: (NSWindow, NSEvent) -> Void = { $0.performDrag(with: $1) }
     private var withholdsPress = false
 
-    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+    package override init(frame: CGRect, configuration: WKWebViewConfiguration) {
         super.init(frame: frame, configuration: configuration)
         setValue(false, forKey: "drawsBackground")
     }
 
     @available(*, unavailable)
-    required init?(coder: NSCoder) {
+    package required init?(coder: NSCoder) {
         fatalError("init(coder:) is unavailable")
     }
 
     // AppKit asks only about a click that activates the window, and asks after it became key.
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+    package override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
         event.map { press(for: $0, isKeyWindow: false) != .activation } ?? true
     }
 
     // WebKit formats editable text on ⌘B and offers the menu only what the page leaves.
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    package override func performKeyEquivalent(with event: NSEvent) -> Bool {
         NSApp.mainMenu?.performKeyEquivalent(with: event) == true
             || super.performKeyEquivalent(with: event)
     }
 
-    override func mouseDown(with event: NSEvent) {
+    package override func mouseDown(with event: NSEvent) {
         let press = press(for: event, isKeyWindow: window?.isKeyWindow ?? false)
         withholdsPress = press != .content
         switch press {
@@ -46,23 +46,23 @@ final class WorkbenchWebView: WKWebView {
         }
     }
 
-    override func mouseDragged(with event: NSEvent) {
+    package override func mouseDragged(with event: NSEvent) {
         if !withholdsPress {
             super.mouseDragged(with: event)
         }
     }
 
-    override func mouseUp(with event: NSEvent) {
+    package override func mouseUp(with event: NSEvent) {
         if !withholdsPress {
             super.mouseUp(with: event)
         }
         withholdsPress = false
     }
 
-    enum DoubleClickAction: Equatable {
+    package enum DoubleClickAction: Equatable {
         case minimize, zoom, none
 
-        init(preference: String?) {
+        package init(preference: String?) {
             switch preference {
             case "Minimize": self = .minimize
             case "None": self = .none

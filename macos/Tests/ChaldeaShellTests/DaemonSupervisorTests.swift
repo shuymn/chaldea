@@ -179,7 +179,7 @@ struct DaemonSupervisorTests {
         let accepted = "http://127.0.0.1:1/\(exampleCapability)/"
         for url in [accepted, "http://[::1]:1/\(exampleCapability)/"] {
             try publish(URL(string: url)!)
-            #expect(DaemonEndpoint.published(in: data)?.absoluteString == url)
+            #expect(DaemonEndpoint.published(in: data)?.url.absoluteString == url)
         }
         for url in [
             "http://example.com/\(exampleCapability)/", "https://127.0.0.1:1/\(exampleCapability)/",

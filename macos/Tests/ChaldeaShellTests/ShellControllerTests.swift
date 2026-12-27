@@ -23,8 +23,9 @@ struct ShellControllerTests {
 
         let controller = ShellController(
             options: ShellOptions(
-                environment: environment, makeWindow: { MainWindow(autosaveName: nil) },
-                notifies: false,
+                environment: environment, bundle: directory.url,
+                makeWindow: { MainWindow(autosaveName: nil) }, downloads: .directory(directory.url),
+                pasteboard: .withUniqueName(), notifies: false, openExternally: { _ in },
                 retries: { error in
                     Issue.record(error)
                     return false

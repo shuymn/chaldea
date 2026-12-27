@@ -1,9 +1,9 @@
 import AppKit
 
 @MainActor
-final class TrafficLights {
-    static let centerFromTop: CGFloat = 18
-    static let leading: CGFloat = 12
+package final class TrafficLights {
+    package static let centerFromTop: CGFloat = 18
+    package static let leading: CGFloat = 12
     private static let kinds: [NSWindow.ButtonType] = [
         .closeButton, .miniaturizeButton, .zoomButton,
     ]
@@ -39,7 +39,7 @@ final class TrafficLights {
             height: size.height)
     }
 
-    var frames: [CGRect] {
+    package var frames: [CGRect] {
         buttons.map { $0.convert($0.bounds, to: nil) }
     }
 

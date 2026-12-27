@@ -1,22 +1,22 @@
 import AppKit
+import ChaldeaShell
 
 @MainActor
 final class SelfTest {
-    nonisolated static let argument = "--self-test"
-
     private static let sessionId = "self-test-session"
     private static let toggle = ".sidebar-toggle:not([hidden] *, [inert] *)"
     private static let approve = ".dock-actions button[data-variant=primary]"
 
-    private let driver: SelfTestDriver
-    private let workspace: SelfTestWorkspace
+    private let driver: Driver
+    private let app: URL
+    private let workspace: Workspace
     private let pasteboard: NSPasteboard
     private let opened: () -> [URL]
     private var failures = 0
 
-    static func run() -> Never {
+    static func run(app: URL) -> Never {
         guard let executable = Bundle.main.executableURL,
-            let workspace = try? SelfTestWorkspace(agent: executable)
+            let workspace = try? Workspace(agent: executable)
         else {
             print("FAILED workspace")
             exit(EXIT_FAILURE)
@@ -24,10 +24,11 @@ final class SelfTest {
         final class Links { var urls: [URL] = [] }
         let links = Links()
         let pasteboard = NSPasteboard.withUniqueName()
-        let window = SelfTestWindow(autosaveName: nil)
+        let window = TestWindow(autosaveName: nil)
         let controller = ShellController(
             options: ShellOptions(
-                environment: workspace.environment,
+                environment: workspace.environment(),
+                bundle: app,
                 makeWindow: { window },
                 downloads: .directory(workspace.downloads),
                 pasteboard: pasteboard,
@@ -40,7 +41,7 @@ final class SelfTest {
                 }))
         Task {
             let test = SelfTest(
-                driver: SelfTestDriver(controller: controller, window: window),
+                driver: Driver(controller: controller, window: window), app: app,
                 workspace: workspace,
                 pasteboard: pasteboard, opened: { links.urls })
             await test.checkEverything()
@@ -53,10 +54,11 @@ final class SelfTest {
     }
 
     private init(
-        driver: SelfTestDriver, workspace: SelfTestWorkspace, pasteboard: NSPasteboard,
+        driver: Driver, app: URL, workspace: Workspace, pasteboard: NSPasteboard,
         opened: @escaping () -> [URL]
     ) {
         self.driver = driver
+        self.app = app
         self.workspace = workspace
         self.pasteboard = pasteboard
         self.opened = opened
@@ -87,8 +89,12 @@ final class SelfTest {
         await check("links and copied text leave the web view", leavesWebView)
         await check("waking reconnects to the daemon", reconnectsAfterWake)
         await check("full screen closes the gap of the traffic lights", fillsScreen)
+        await check("a daemon that crashes is replaced on the same route", recoversFromCrash)
         await check("a running daemon is reused and left running", reusesDaemon)
         await check("an owned daemon stops with the app", stopsDaemon)
+        await check("the packaged app runs and stops its own daemon") {
+            try await AppProcess(app: app, workspace: workspace).check(driver)
+        }
     }
 
     private func startsDaemon() async throws {
@@ -153,7 +159,7 @@ final class SelfTest {
         try await driver.wait(for: "a new session") {
             try await driver.text(".band-tab[data-active]") == "New session"
         }
-        driver.controller.page.send(.open(sessionId: Self.sessionId))
+        driver.controller.open(sessionId: Self.sessionId)
         try await driver.wait(for: "the session") {
             try await driver.text(".band-tab[data-active]") == "Chat"
         }
@@ -254,7 +260,7 @@ final class SelfTest {
     private func ask() async throws {
         try await driver.command(
             "session.prompt",
-            ["sessionId": Self.sessionId, "text": SelfTestAgent.permissionPrompt])
+            ["sessionId": Self.sessionId, "text": Agent.permissionPrompt])
         try await driver.appears(Self.approve)
     }
 
@@ -264,7 +270,7 @@ final class SelfTest {
         try await driver.wait(for: "a closed window") { !driver.window.isVisible }
         try await driver.command(
             "session.prompt",
-            ["sessionId": Self.sessionId, "text": SelfTestAgent.permissionPrompt])
+            ["sessionId": Self.sessionId, "text": Agent.permissionPrompt])
         try await driver.wait(for: "a badge") { NSApp.dockTile.badgeLabel == "1" }
         let handled = NSApp.delegate?.applicationShouldHandleReopen?(NSApp, hasVisibleWindows: false)
         try driver.expect(handled == false && driver.window.isVisible, "the window stays closed")
@@ -386,52 +392,96 @@ final class SelfTest {
         }
         try await driver.command(
             "session.prompt", ["sessionId": Self.sessionId, "text": "awake"])
-        try await driver.wait(for: "an answer") {
-            try await driver.evaluate(
-                "return [...document.querySelectorAll('.answer')].at(-1)?.textContent") == "awake"
+        try await driver.wait(for: "an answer") { try await lastAnswer() == "awake" }
+    }
+
+    private func changeFullScreen(
+        _ observer: FullScreenObserver, to state: FullScreenObserver.State
+    ) async throws {
+        observer.reset()
+        driver.perform(
+            #selector(NSWindow.toggleFullScreen(_:)), by: "f", [.command, .control], code: 3)
+        try await driver.wait(for: "full screen to change") {
+            try driver.expect(observer.state != .failed, "macOS refused to change full screen")
+            return observer.state == state
         }
     }
 
     private func fillsScreen() async throws {
+        let observer = FullScreenObserver(forwardingTo: driver.controller)
+        driver.window.delegate = observer
+        defer { driver.window.delegate = driver.controller }
         driver.key("b", .command, code: 11)
         try await driver.appears(".band-chrome")
-        driver.perform(
-            #selector(NSWindow.toggleFullScreen(_:)), by: "f", [.command, .control], code: 3)
-        try await driver.wait(for: "full screen") {
-            driver.window.styleMask.contains(.fullScreen)
-        }
+        try await changeFullScreen(observer, to: .entered)
         try await driver.wait(for: "the full screen inset") {
             try await driver.rect(".band-chrome").width == 36
         }
         let toggle = try await driver.rect(Self.toggle)
         try driver.expect(
             toggle.minX == 6 && toggle.width == 24, "the button of the sidebar is \(toggle)")
-        try await Task.sleep(for: .seconds(1))
-        driver.perform(
-            #selector(NSWindow.toggleFullScreen(_:)), by: "f", [.command, .control], code: 3)
-        try await driver.wait(for: "a window") {
-            !driver.window.styleMask.contains(.fullScreen)
-        }
+        try await changeFullScreen(observer, to: .exited)
         try await driver.wait(for: "the window inset") {
             try await driver.rect(Self.toggle).minX == 78
         }
-        try await Task.sleep(for: .seconds(1))
         try await expectPinnedLights("after full screen")
     }
 
-    private func reusesDaemon() async throws {
-        let visitor = DaemonSupervisor(environment: workspace.environment)
-        let connection = try await visitor.connect()
+    private func connection() throws -> DaemonConnection {
+        guard let connection = driver.controller.connection else {
+            throw Failure(description: "the app has no daemon")
+        }
+        return connection
+    }
+
+    private func recoversFromCrash() async throws {
+        let lost = try connection()
+        let route = driver.webView.url?.fragment()
+        guard let process = driver.controller.supervisor?.processIdentifier else {
+            throw Failure(description: "the app owns no daemon")
+        }
+        kill(process, SIGKILL)
+        try await driver.wait(for: "another daemon") {
+            driver.controller.connection.map { $0.url != lost.url } ?? false
+        }
+        let replacement = try connection()
+        try driver.expect(replacement.owned, "the replacement is not owned")
+        try await driver.wait(for: "the moved page") {
+            driver.controller.page.isReady
+                && driver.webView.url?.absoluteString.hasPrefix(replacement.url.absoluteString)
+                    == true
+        }
+        try await driver.wait(for: "the session") {
+            try await driver.text(".band-tab[data-active]") == "Chat"
+        }
         try driver.expect(
-            connection == DaemonConnection(url: driver.controller.connection!.url, owned: false),
-            "the visitor connected to \(connection)")
+            route?.contains(Self.sessionId) == true && driver.webView.url?.fragment() == route,
+            "the route changed from \(route ?? "nothing")")
+        try await driver.command(
+            "session.prompt", ["sessionId": Self.sessionId, "text": "recovered"])
+        try await driver.wait(for: "an answer") {
+            try await lastAnswer().contains("recovered")
+        }
+    }
+
+    private func lastAnswer() async throws -> String {
+        try await driver.evaluate(
+            "return [...document.querySelectorAll('.answer')].at(-1)?.textContent ?? ''")
+    }
+
+    private func reusesDaemon() async throws {
+        let visitor = DaemonSupervisor(environment: workspace.environment(), bundle: app)
+        let shared = try await visitor.connect()
+        try driver.expect(
+            shared == DaemonConnection(url: try connection().url, owned: false),
+            "the visitor connected to \(shared)")
         visitor.stop()
         try driver.expect(
-            await DaemonHealth.answers(connection.url), "the visitor stopped the daemon")
+            await DaemonHealth.answers(shared.url), "the visitor stopped the daemon")
     }
 
     private func stopsDaemon() async throws {
-        let url = driver.controller.connection!.url
+        let url = try connection().url
         driver.controller.applicationWillTerminate(
             Notification(name: NSApplication.willTerminateNotification))
         try driver.expect(!(await DaemonHealth.answers(url)), "the daemon still answers")

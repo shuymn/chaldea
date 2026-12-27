@@ -1,7 +1,7 @@
 import Foundation
 
-enum SelfTestAgent {
-    static let argument = "--self-test-agent"
+enum Agent {
+    static let argument = "--agent"
     static let permissionPrompt = "permission"
 
     private static let sessionId = "self-test"

@@ -2,8 +2,8 @@ import AppKit
 import WebKit
 
 @MainActor
-final class Downloads: NSObject, WKDownloadDelegate {
-    enum Destination {
+package final class Downloads: NSObject, WKDownloadDelegate {
+    package enum Destination {
         case savePanel
         case directory(URL)
     }
@@ -16,14 +16,14 @@ final class Downloads: NSObject, WKDownloadDelegate {
     private let destination: Destination
     private weak var window: NSWindow?
     private var transfers: [ObjectIdentifier: Transfer] = [:]
-    private(set) var finished: [URL] = []
+    package private(set) var finished: [URL] = []
 
     init(destination: Destination, window: NSWindow?) {
         self.destination = destination
         self.window = window
     }
 
-    func download(
+    package func download(
         _ download: WKDownload,
         decideDestinationUsing response: URLResponse,
         suggestedFilename: String
@@ -42,7 +42,7 @@ final class Downloads: NSObject, WKDownloadDelegate {
         }
     }
 
-    func downloadDidFinish(_ download: WKDownload) {
+    package func downloadDidFinish(_ download: WKDownload) {
         guard let transfer = transfers.removeValue(forKey: ObjectIdentifier(download)) else { return }
         defer { discard(transfer) }
         do {
@@ -53,7 +53,7 @@ final class Downloads: NSObject, WKDownloadDelegate {
         }
     }
 
-    func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
+    package func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
         guard let transfer = transfers.removeValue(forKey: ObjectIdentifier(download)) else { return }
         discard(transfer)
         report(error)

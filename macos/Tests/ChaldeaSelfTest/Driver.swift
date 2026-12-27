@@ -1,56 +1,24 @@
 import AppKit
+import ChaldeaShell
 import WebKit
 
-struct SelfTestFailure: Error, CustomStringConvertible {
+struct Failure: Error, CustomStringConvertible {
     let description: String
 }
 
-struct SelfTestWorkspace {
-    let root: URL
-
-    var data: URL { root.appendingPathComponent("data") }
-    var config: URL { root.appendingPathComponent("config") }
-    var files: URL { root.appendingPathComponent("files") }
-    var downloads: URL { root.appendingPathComponent("downloads") }
-
-    init(agent: URL) throws {
-        root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("chaldea-self-test-\(UUID().uuidString)")
-        for directory in [data, config, files, downloads] {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        }
-        let targets = ["self-test": ["command": agent.path, "args": [SelfTestAgent.argument]]]
-        try JSONSerialization.data(withJSONObject: targets)
-            .write(to: config.appendingPathComponent("targets.json"))
-    }
-
-    var environment: [String: String] {
-        ProcessInfo.processInfo.environment
-            .filter { $0.key != "CHALDEA_URL" }
-            .merging([
-                "CHALDEA_DATA_DIR": data.path, "CHALDEA_CONFIG_DIR": config.path,
-                "SHELL": "/bin/sh",
-            ]) { $1 }
-    }
-
-    func remove() {
-        try? FileManager.default.removeItem(at: root)
-    }
-}
-
-final class SelfTestWindow: MainWindow {
+final class TestWindow: MainWindow {
     var simulatedKeyState: Bool?
 
     override var isKeyWindow: Bool { simulatedKeyState ?? super.isKeyWindow }
 }
 
 @MainActor
-struct SelfTestDriver {
+struct Driver {
     static let timeout: Duration = .seconds(15)
     private static let activationTimeout: Duration = .seconds(3)
 
     let controller: ShellController
-    let window: SelfTestWindow
+    let window: TestWindow
 
     var webView: WorkbenchWebView { controller.page.webView }
 
@@ -60,7 +28,7 @@ struct SelfTestDriver {
 
     func expect(_ condition: Bool, _ failure: @autoclosure () -> String) throws {
         if !condition {
-            throw SelfTestFailure(description: failure())
+            throw Failure(description: failure())
         }
     }
 
@@ -68,7 +36,7 @@ struct SelfTestDriver {
         let deadline = ContinuousClock.now + Self.timeout
         while try await !condition() {
             guard .now < deadline else {
-                throw SelfTestFailure(description: "timed out waiting for \(what)")
+                throw Failure(description: "timed out waiting for \(what)")
             }
             try await Task.sleep(for: .milliseconds(30))
         }
@@ -118,7 +86,7 @@ struct SelfTestDriver {
         let value = try await webView.callAsyncJavaScript(
             body, arguments: arguments, contentWorld: .page)
         guard let typed = value as? T else {
-            throw SelfTestFailure(description: "\(body) gave \(String(describing: value))")
+            throw Failure(description: "\(body) gave \(String(describing: value))")
         }
         return typed
     }

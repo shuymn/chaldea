@@ -1,9 +1,14 @@
 import Foundation
 import os
 
-struct DaemonConnection: Equatable, Sendable {
-    let url: URL
-    let owned: Bool
+package struct DaemonConnection: Equatable, Sendable {
+    package let url: URL
+    package let owned: Bool
+
+    package init(url: URL, owned: Bool) {
+        self.url = url
+        self.owned = owned
+    }
 }
 
 enum DaemonError: LocalizedError, Equatable {
@@ -21,7 +26,7 @@ enum DaemonError: LocalizedError, Equatable {
 }
 
 @MainActor
-final class DaemonSupervisor {
+package final class DaemonSupervisor {
     private static let startTimeout: Duration = .seconds(30)
     private static let killTimeout: DispatchTimeInterval = .seconds(2)
     private static let errorTimeout: Duration = .milliseconds(250)
@@ -40,7 +45,7 @@ final class DaemonSupervisor {
     private var child: Child?
     var onUnexpectedExit: () -> Void = {}
 
-    init(
+    package init(
         environment: [String: String],
         bundle: URL = Bundle.main.bundleURL,
         executable: URL? = Bundle.main.executableURL,
@@ -54,7 +59,7 @@ final class DaemonSupervisor {
 
     var isRunning: Bool { child?.process.isRunning ?? false }
 
-    var processIdentifier: pid_t? { child?.process.processIdentifier }
+    package var processIdentifier: pid_t? { child?.process.processIdentifier }
 
     var dataDirectory: URL {
         if let path = environment["CHALDEA_DATA_DIR"], !path.isEmpty {
@@ -64,7 +69,7 @@ final class DaemonSupervisor {
             .appendingPathComponent(".local/share/chaldea")
     }
 
-    func connect() async throws -> DaemonConnection {
+    package func connect() async throws -> DaemonConnection {
         if let value = environment["CHALDEA_URL"], !value.isEmpty {
             guard let url = URL(string: value), url.host() != nil,
                 ["http", "https"].contains(url.scheme)
@@ -82,7 +87,7 @@ final class DaemonSupervisor {
         }
     }
 
-    func stop() {
+    package func stop() {
         guard let child else { return }
         self.child = nil
         guard child.process.isRunning else { return }
@@ -119,7 +124,7 @@ final class DaemonSupervisor {
     }
 
     private func runningDaemon() async -> URL? {
-        guard let url = DaemonEndpoint.published(in: dataDirectory),
+        guard let url = DaemonEndpoint.published(in: dataDirectory)?.url,
             await DaemonHealth.answers(url)
         else { return nil }
         return url

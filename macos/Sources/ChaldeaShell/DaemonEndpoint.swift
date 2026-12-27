@@ -1,18 +1,18 @@
 import Foundation
 
-struct DaemonEndpoint: Decodable {
+package struct DaemonEndpoint: Decodable {
     private static let maximumSize = 4096
 
-    let pid: pid_t
-    let url: URL
+    package let pid: pid_t
+    package let url: URL
 
-    static func published(in dataDirectory: URL) -> URL? {
+    package static func published(in dataDirectory: URL) -> DaemonEndpoint? {
         guard
             let content = content(of: dataDirectory.appendingPathComponent("daemon.json")),
             let endpoint = try? JSONDecoder().decode(DaemonEndpoint.self, from: content),
             isAlive(endpoint.pid), isCapability(endpoint.url)
         else { return nil }
-        return endpoint.url
+        return endpoint
     }
 
     static func isCapability(_ url: URL) -> Bool {
@@ -36,7 +36,7 @@ struct DaemonEndpoint: Decodable {
     }
 }
 
-enum DaemonHealth {
+package enum DaemonHealth {
     private static let timeout: TimeInterval = 2
     private static let maximumSize = 1024
 
@@ -44,7 +44,7 @@ enum DaemonHealth {
         let ok: Bool
     }
 
-    static func answers(_ url: URL) async -> Bool {
+    package static func answers(_ url: URL) async -> Bool {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = timeout
         configuration.timeoutIntervalForResource = timeout

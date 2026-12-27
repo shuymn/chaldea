@@ -60,17 +60,20 @@ jobs:
 
       - name: Test macOS app
         if: runner.os == 'macOS'
+        timeout-minutes: 5
         env:
           CHALDEA_DAEMON_BIN: ${{ github.workspace }}/chaldea
         run: swift test --package-path macos
 
       - name: Test macOS app bundle
         if: runner.os == 'macOS'
+        timeout-minutes: 5
         run: |
           output=$(mktemp -d)
+          trap 'rm -rf "$output"' EXIT
           macos/scripts/bundle-app.sh "$output"
           codesign --verify --deep --strict "$output/Chaldea.app"
-          "$output/Chaldea.app/Contents/MacOS/Chaldea" --self-test
+          swift run --package-path macos ChaldeaSelfTest "$output/Chaldea.app"
 
   web:
     runs-on: ubuntu-latest

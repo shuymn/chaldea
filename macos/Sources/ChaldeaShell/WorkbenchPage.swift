@@ -2,18 +2,18 @@ import AppKit
 import WebKit
 
 @MainActor
-final class WorkbenchPage: NSObject {
+package final class WorkbenchPage: NSObject {
     enum Destination: Equatable {
         case page, browser, nowhere
     }
 
-    let webView: WorkbenchWebView
-    let downloads: Downloads
+    package let webView: WorkbenchWebView
+    package let downloads: Downloads
     var onMessage: (HostMessage) -> Void = { _ in }
     var onLoad: () -> Void = {}
     private let openExternally: (URL) -> Void
     private var home: URL?
-    private(set) var isReady = false
+    package private(set) var isReady = false
 
     init(
         window: NSWindow,
@@ -106,7 +106,7 @@ private final class WeakReplyHandler: NSObject, WKScriptMessageHandlerWithReply 
 }
 
 extension WorkbenchPage: WKNavigationDelegate, WKUIDelegate {
-    func webView(
+    package func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction
     ) async -> WKNavigationActionPolicy {
@@ -126,7 +126,7 @@ extension WorkbenchPage: WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    func webView(
+    package func webView(
         _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
         for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
@@ -140,7 +140,7 @@ extension WorkbenchPage: WKNavigationDelegate, WKUIDelegate {
         return nil
     }
 
-    func webView(
+    package func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationResponse: WKNavigationResponse
     ) async -> WKNavigationResponsePolicy {
@@ -150,29 +150,29 @@ extension WorkbenchPage: WKNavigationDelegate, WKUIDelegate {
         return attached || !navigationResponse.canShowMIMEType ? .download : .allow
     }
 
-    func webView(
+    package func webView(
         _ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload
     ) {
         download.delegate = downloads
     }
 
-    func webView(
+    package func webView(
         _ webView: WKWebView, navigationResponse: WKNavigationResponse,
         didBecome download: WKDownload
     ) {
         download.delegate = downloads
     }
 
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    package func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         self.webView.regions = ChromeRegions()
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    package func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         isReady = true
         onLoad()
     }
 
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    package func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         self.webView.regions = ChromeRegions()
         isReady = false
         webView.reload()
