@@ -100,10 +100,11 @@ async function launch(command: string[], environment: Environment): Promise<Proc
   return { url, stop };
 }
 
+type Settings = { environment: Environment; targets: Targets; server?: object | null };
+
 async function withDaemon(
   binary: string,
-  environment: Environment,
-  targets: Targets,
+  { environment, targets, server }: Settings,
   use: (daemon: Daemon) => Promise<void>,
 ): Promise<void> {
   const workspace = mkdtempSync(join(tmpdir(), "chaldea-e2e-"));
@@ -128,6 +129,9 @@ async function withDaemon(
       ),
     );
 
+    if (server) {
+      writeFileSync(join(configDir, "server.json"), JSON.stringify(server));
+    }
     const flags = ["--listen", "127.0.0.1:0", "--data-dir", dataDir, "--config-dir", configDir];
     const command = [binary, ...flags];
     let running = await launch(command, environment);
@@ -164,6 +168,7 @@ async function withDaemon(
 type TestFixtures = {
   agentEnvironment: Environment;
   targets: Targets;
+  server: object | null;
   isolatedDaemon: Daemon;
 };
 type WorkerFixtures = { binary: string; daemon: Daemon };
@@ -183,14 +188,15 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   ],
   daemon: [
     async ({ binary }, use) => {
-      await withDaemon(binary, {}, everywhere, use);
+      await withDaemon(binary, { environment: {}, targets: everywhere }, use);
     },
     { scope: "worker" },
   ],
   agentEnvironment: [{}, { option: true }],
   targets: [everywhere, { option: true }],
-  isolatedDaemon: async ({ binary, agentEnvironment, targets }, use) => {
-    await withDaemon(binary, agentEnvironment, targets, use);
+  server: [null, { option: true }],
+  isolatedDaemon: async ({ binary, agentEnvironment, targets, server }, use) => {
+    await withDaemon(binary, { environment: agentEnvironment, targets, server }, use);
   },
 });
 
