@@ -58,11 +58,11 @@ test("answers a question from the keyboard, apart from the composer", async ({
   await custom.click();
   await page.keyboard.type("12");
   await expect(custom).toHaveValue("12");
-  await expect(options.last()).toBeChecked();
-  await capture(page, "question-card.png");
-  await custom.fill("");
-  await options.last().click();
   await expect(options.last()).not.toBeChecked();
+  await options.last().click();
+  await expect(options.last()).toBeChecked();
+  await expect(custom).toHaveValue("");
+  await capture(page, "question-card.png");
   await custom.fill("Both");
   await custom.press("Enter");
   await expect(card).toHaveCount(0);
@@ -141,6 +141,9 @@ test("watches and stops a subagent that its parent runs", async ({
   await expect(subagents.locator(".band-tab[data-active]")).toHaveText("Counter");
   await expect(header).toContainText("Swift 1Medium");
   await expect(header).toContainText("Working…");
+  await expect(header.locator(".subagent-title")).toHaveCount(0);
+  await expect(header.locator(".subagent-state")).toHaveCSS("font-size", "12px");
+  await expect(header.locator(".agent-model")).toHaveCSS("color", "rgb(246, 246, 246)");
   await expect(header.getByRole("button", { name: "Subagents" })).toHaveCount(0);
   await expect(header.getByRole("button", { name: "Open in a tab" })).toHaveCount(0);
   await capture(page, "read-only-tab.png");
@@ -271,7 +274,10 @@ test("opens linked files beside the chat", async ({ isolatedDaemon: daemon, page
   expect((await box(shown.locator(".file-foot"))).height).toBe(36);
   expect(downloads).toBe(0);
   expect(await box(shown.locator(".file-summary-icon"))).toMatchObject({ width: 24, height: 24 });
-  await expect(shown.locator(".file-download")).toHaveCSS("border-color", "rgb(70, 70, 70)");
+  await expect(shown.locator(".file-download")).toHaveCSS(
+    "border-color",
+    "rgba(246, 246, 246, 0.12)",
+  );
   await capture(page, "file-binary.png");
   const pending = page.waitForEvent("download");
   await expect(shown.locator(".file-foot").getByRole("link")).toHaveCount(0);

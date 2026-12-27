@@ -131,8 +131,11 @@
 
   .ghost-trigger {
     block-size: var(--size-medium);
-    margin-inline-end: calc(-1 * var(--space-8));
     padding-inline: var(--space-8);
+  }
+
+  .ghost-trigger:last-child {
+    margin-inline-end: calc(-1 * var(--space-8));
   }
 }
 
@@ -183,6 +186,10 @@
   border-block-end: 1px solid var(--border-secondary);
   outline: 0;
   text-align: end;
+
+  @supports not (field-sizing: content) {
+    flex: 1;
+  }
 
   &[data-prose] {
     color: var(--text-primary);

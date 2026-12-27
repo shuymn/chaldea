@@ -33,7 +33,7 @@ export function GhostSelect({ label, choices, value, chip, onChange }: GhostSele
           align={chip === undefined ? "end" : "start"}
           sideOffset={4}
         >
-          <Menu.Popup className="menu">
+          <Menu.Popup className="menu" aria-label={label}>
             <ScrollPane fade>
               <Menu.RadioGroup value={value} onValueChange={(next: string) => onChange(next)}>
                 {choices.map((choice) => (

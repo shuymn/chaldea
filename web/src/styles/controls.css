@@ -87,12 +87,19 @@
   min-inline-size: 0;
   white-space: nowrap;
 
-  &:hover {
+  &:hover:not(:disabled) {
     background: var(--ghost-hover);
   }
 
   &[data-popup-open] {
     background: var(--ghost-active);
+  }
+}
+
+.ghost-trigger,
+.agent-option {
+  &:disabled {
+    opacity: 0.6;
   }
 }
 
@@ -112,7 +119,7 @@
     background: var(--fill-primary);
     font-weight: 500;
 
-    &:hover:enabled {
+    &:hover:not(:disabled) {
       background: var(--fill-primary-hover);
     }
 
@@ -122,11 +129,11 @@
   }
 
   &[data-variant="secondary"] {
-    border-color: var(--border-secondary);
+    border-color: var(--border-edge);
     background: var(--bg-canvas);
     color: var(--text-primary);
 
-    &:hover {
+    &:hover:not(:disabled) {
       background: var(--fill-secondary-hover);
     }
   }
@@ -134,7 +141,7 @@
   &[data-variant="tertiary"] {
     color: var(--text-secondary);
 
-    &:hover {
+    &:hover:not(:disabled) {
       background: var(--ghost-hover);
     }
   }
