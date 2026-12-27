@@ -426,14 +426,14 @@ final class SelfTest {
             "the visitor connected to \(connection)")
         visitor.stop()
         try driver.expect(
-            await DaemonSupervisor.answers(connection.url), "the visitor stopped the daemon")
+            await DaemonHealth.answers(connection.url), "the visitor stopped the daemon")
     }
 
     private func stopsDaemon() async throws {
         let url = driver.controller.connection!.url
         driver.controller.applicationWillTerminate(
             Notification(name: NSApplication.willTerminateNotification))
-        try driver.expect(!(await DaemonSupervisor.answers(url)), "the daemon still answers")
+        try driver.expect(!(await DaemonHealth.answers(url)), "the daemon still answers")
         let endpoint = workspace.data.appendingPathComponent("daemon.json")
         try driver.expect(
             !FileManager.default.fileExists(atPath: endpoint.path), "daemon.json remains")

@@ -1,4 +1,5 @@
 import AppKit
+import Network
 
 @testable import ChaldeaShell
 
@@ -31,4 +32,45 @@ func keyPress(
         with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
         context: nil, characters: characters.lowercased(), charactersIgnoringModifiers: characters,
         isARepeat: false, keyCode: 0)!
+}
+
+let exampleCapability = "_cap_0123456789abcdef0123456789abcdef"
+
+final class CannedServer: Sendable {
+    let url: URL
+    private let listener: NWListener
+
+    init(respondingWith response: String) async throws {
+        let listener = try NWListener(using: .tcp, on: .any)
+        listener.newConnectionHandler = { connection in
+            connection.start(queue: .global())
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { _, _, _, _ in
+                connection.send(
+                    content: Data(response.utf8), contentContext: .finalMessage,
+                    completion: .contentProcessed { _ in connection.cancel() })
+            }
+        }
+        await withCheckedContinuation { continuation in
+            listener.stateUpdateHandler = { state in
+                if case .ready = state {
+                    listener.stateUpdateHandler = nil
+                    continuation.resume()
+                }
+            }
+            listener.start(queue: .global())
+        }
+        self.listener = listener
+        let port = listener.port!.rawValue
+        url = URL(string: "http://127.0.0.1:\(port)/\(exampleCapability)/")!
+    }
+
+    deinit {
+        listener.cancel()
+    }
+
+    static func page(_ status: String, _ headers: [String], _ body: String = "") -> String {
+        ([
+            "HTTP/1.1 \(status)", "Content-Length: \(body.utf8.count)", "Connection: close",
+        ] + headers + ["", body]).joined(separator: "\r\n")
+    }
 }

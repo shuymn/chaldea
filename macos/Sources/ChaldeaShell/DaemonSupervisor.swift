@@ -23,8 +23,8 @@ enum DaemonError: LocalizedError, Equatable {
 @MainActor
 final class DaemonSupervisor {
     private static let startTimeout: Duration = .seconds(30)
-    private static let probeTimeout: TimeInterval = 2
-    private static let stopTimeout: DispatchTimeInterval = .seconds(5)
+    private static let killTimeout: DispatchTimeInterval = .seconds(2)
+    private static let errorTimeout: Duration = .milliseconds(250)
 
     private struct Child {
         let process: Process
@@ -32,20 +32,19 @@ final class DaemonSupervisor {
         let exited: DispatchSemaphore
     }
 
-    private struct Endpoint: Decodable {
-        let url: URL
-    }
-
     private let environment: [String: String]
     private let bundle: URL
     private let executable: URL?
+    private let stopTimeout: DispatchTimeInterval
     private var child: Child?
 
     init(
         environment: [String: String],
         bundle: URL = Bundle.main.bundleURL,
-        executable: URL? = Bundle.main.executableURL
+        executable: URL? = Bundle.main.executableURL,
+        stopTimeout: DispatchTimeInterval = .seconds(12)
     ) {
+        self.stopTimeout = stopTimeout
         self.environment = environment
         self.bundle = bundle
         self.executable = executable
@@ -84,9 +83,9 @@ final class DaemonSupervisor {
         self.child = nil
         guard child.process.isRunning else { return }
         child.process.terminate()
-        if child.exited.wait(timeout: .now() + Self.stopTimeout) == .timedOut {
+        if child.exited.wait(timeout: .now() + stopTimeout) == .timedOut {
             kill(child.process.processIdentifier, SIGKILL)
-            child.exited.wait()
+            _ = child.exited.wait(timeout: .now() + Self.killTimeout)
         }
     }
 
@@ -116,25 +115,10 @@ final class DaemonSupervisor {
     }
 
     private func runningDaemon() async -> URL? {
-        let path = dataDirectory.appendingPathComponent("daemon.json")
-        guard
-            let content = try? Data(contentsOf: path),
-            let url = try? JSONDecoder().decode(Endpoint.self, from: content).url,
-            url.scheme == "http",
-            ["127.0.0.1", "::1"].contains(url.host()),
-            await Self.answers(url)
+        guard let url = DaemonEndpoint.published(in: dataDirectory),
+            await DaemonHealth.answers(url)
         else { return nil }
         return url
-    }
-
-    static func answers(_ url: URL) async -> Bool {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = probeTimeout
-        configuration.connectionProxyDictionary = [:]
-        let session = URLSession(configuration: configuration)
-        defer { session.finishTasksAndInvalidate() }
-        guard let (_, response) = try? await session.data(from: url) else { return false }
-        return (response as? HTTPURLResponse)?.statusCode == 200
     }
 
     private func spawn() async throws -> URL {
@@ -159,36 +143,43 @@ final class DaemonSupervisor {
             of: output.fileHandleForReading, timeout: Self.startTimeout
         ) { $0.contains(UInt8(ascii: "\n")) }
         let address = String(decoding: line, as: UTF8.self).trimmingCharacters(in: .newlines)
-        guard let url = URL(string: address), url.scheme == "http" else {
+        guard let url = URL(string: address), DaemonEndpoint.isCapability(url) else {
             stop()
-            throw DaemonError.failed(await log.finished())
+            throw DaemonError.failed(await log.text(within: Self.errorTimeout))
         }
         return url
     }
 }
 
 private final class ErrorLog: Sendable {
+    private struct State {
+        var tail = Data()
+        var isFinished = false
+    }
+
     private static let limit = 4096
 
-    private let tail = OSAllocatedUnfairLock(initialState: Data())
-    private let ended = AsyncStream<Void>.makeStream()
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     func relay(_ handle: FileHandle) {
-        handle.readabilityHandler = { [self] handle in
+        handle.readabilityHandler = { [state] handle in
             let content = handle.availableData
             guard !content.isEmpty else {
                 handle.readabilityHandler = nil
-                ended.continuation.finish()
+                state.withLock { $0.isFinished = true }
                 return
             }
             try? FileHandle.standardError.write(contentsOf: content)
-            tail.withLock { $0 = Data(($0 + content).suffix(Self.limit)) }
+            state.withLock { $0.tail = Data(($0.tail + content).suffix(Self.limit)) }
         }
     }
 
-    func finished() async -> String {
-        for await _ in ended.stream {}
-        return tail.withLock { String(decoding: $0, as: UTF8.self) }
+    func text(within limit: Duration) async -> String {
+        let deadline = ContinuousClock.now + limit
+        while !state.withLock({ $0.isFinished }), .now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return state.withLock { String(decoding: $0.tail, as: UTF8.self) }
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
