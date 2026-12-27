@@ -6,6 +6,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { DaemonContext } from "./client/context";
 import { DaemonClient } from "./client/daemon";
+import { connectNativeShell } from "./host/native-shell";
 import { reflectWindowFocus, trackWindowFocus } from "./host/window-focus";
 import { registerPanes } from "./register-panes";
 import "./styles/index.css";
@@ -22,6 +23,7 @@ trackWindowFocus();
 
 const daemon = new DaemonClient();
 daemon.start();
+connectNativeShell(daemon);
 const engines = { highlighter: createHighlighterEngine() };
 
 createRoot(root).render(

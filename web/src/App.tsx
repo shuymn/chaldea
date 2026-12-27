@@ -10,6 +10,7 @@ import { Sidebar, toggleSidebar } from "./components/Sidebar";
 import { Workspace } from "./components/Workspace";
 import { onMenuCommand } from "./host/bridge";
 import { DragContext, DragCoordinator } from "./host/drag";
+import { trackMenuState } from "./host/native-shell";
 import {
   useSettingsOpen,
   useWorkspace,
@@ -49,6 +50,7 @@ function Shell() {
   useRouteSync(workspace, selected);
   useEffect(() => {
     const commands = {
+      "new-session": workspace.newSession,
       "toggle-sidebar": () => toggleSidebar(daemon),
       "new-terminal": workspace.newTerminal,
       "open-settings": workspace.openSettings,
@@ -56,6 +58,7 @@ function Shell() {
     };
     return onMenuCommand((command) => commands[command]());
   }, [daemon, workspace]);
+  useEffect(() => trackMenuState(workspace), [workspace]);
   return (
     <WorkspaceContext value={workspace}>
       <CitationsContext value={citations}>

@@ -137,6 +137,13 @@ export class WorkbenchController {
     }
   };
 
+  canCloseActiveTab(): boolean {
+    const { panes, focusedPaneId, splits } = this.read();
+    const pane = panes[focusedPaneId];
+    const active = pane?.tabs.find((tab) => tabId(tab) === pane.activeTab);
+    return active ? this.isClosable(active) : typeof splits !== "string";
+  }
+
   isRoot(tab: Tab): boolean {
     return tab.kind === "chat" && tab.sessionId === this.mainId;
   }

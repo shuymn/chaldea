@@ -39,7 +39,9 @@ const enterChoices: { value: EnterWhileRunning; name: string }[] = [
   { value: "queue", name: "Queue follow-up" },
 ];
 
+const nativeShortcuts = [["New session", "⌘N"]] as const;
 const shortcuts = [
+  ...(globalThis.window?.host?.nativeShell ? nativeShortcuts : []),
   ["New terminal", "⌘J"],
   ["Toggle sidebar", "⌘B"],
   ["Settings", "⌘,"],

@@ -1,14 +1,29 @@
-export type MenuCommand = "toggle-sidebar" | "new-terminal" | "open-settings" | "close-tab";
+import type { Attention } from "../state/attention";
+import type { ChromeRegions } from "./chrome-regions";
+
+export type MenuCommand =
+  | "new-session"
+  | "toggle-sidebar"
+  | "new-terminal"
+  | "open-settings"
+  | "close-tab";
+export type MenuState = { canCloseTab: boolean };
 export type HostBridge = {
   copyText(text: string): Promise<void>;
 };
-export type NativeMenu = {
+export type NativeShell = {
+  nativeShell: true;
   onMenuCommand(listener: (command: MenuCommand) => void): () => void;
+  setMenuState(state: MenuState): void;
+  isWindowFocused(): boolean;
+  updateChromeRegions(regions: ChromeRegions): void;
+  reportAttention(attention: Attention): void;
 };
+export type HostEvent = "window-focus" | "wake";
 
 declare global {
   interface Window {
-    host?: Partial<HostBridge & NativeMenu>;
+    host?: Partial<HostBridge & NativeShell>;
   }
 }
 
@@ -25,6 +40,10 @@ const shortcuts: Readonly<Record<string, MenuCommand>> = {
 
 export function hostBridge(): HostBridge {
   return { ...browserHost, ...window.host };
+}
+
+export function onHostEvent(event: HostEvent, listener: () => void): void {
+  window.addEventListener(`chaldea:${event}`, listener);
 }
 
 export function onMenuCommand(listener: (command: MenuCommand) => void): () => void {
