@@ -327,7 +327,16 @@ class MainActivityTest {
             assertTrue(client.shouldOverrideUrlLoading(webView, request))
             return shadowOf(activity).nextStartedActivity
         }
-        assertFalse(client.shouldOverrideUrlLoading(webView, request("$address#/sessions/a")))
+        for (entry in listOf("", "#/sessions/a", "index.html", "index.html#/", "?#/")) {
+            assertFalse(entry, client.shouldOverrideUrlLoading(webView, request(address + entry)))
+        }
+        for (path in listOf("widgets/a", "index.html?a=1", "?a=1", "assets/index.js", "api/health", "index.html/../widgets/a")) {
+            assertNull(path, leaves(request(address + path, gesture = true)))
+        }
+        desktop.enqueue(MockResponse.Builder().code(404).build())
+        assertNull(leaves(request("${address}files/session?path=%2Fa&download=1", gesture = true)))
+        assertEquals("/files/session?path=%2Fa&download=1", desktop.takeRequest().target)
+        assertFalse(client.shouldOverrideUrlLoading(webView, request("${address}files/a?path=x", mainFrame = false)))
         assertFalse(client.shouldOverrideUrlLoading(webView, request("${address}widgets/a", mainFrame = false)))
         for (url in listOf("https://example.com/a", address.replace("_cap_", "_cap_0"))) {
             val opened = checkNotNull(leaves(request(url)))

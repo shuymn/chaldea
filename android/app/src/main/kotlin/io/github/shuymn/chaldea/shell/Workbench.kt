@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
@@ -45,6 +46,7 @@ class Workbench(credentials: Credentials, client: OkHttpClient, private val host
 
     val webView = WebView(host.context)
     val address = proxy.baseUrl
+    private val entries = setOf(address, address + "index.html")
     val bridge = HostBridge(webView, proxy.origin, UUID.randomUUID().toString(), credentials.hostName, host)
 
     init {
@@ -98,7 +100,7 @@ class Workbench(credentials: Credentials, client: OkHttpClient, private val host
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             val url = request.url
             if (url.toString().startsWith(address)) {
-                return false
+                return request.isForMainFrame && !staysOnPage(url)
             }
             if (url.scheme in WEB_SCHEMES && (request.isForMainFrame || request.hasGesture())) {
                 host.open(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE))
@@ -132,6 +134,16 @@ class Workbench(credentials: Credentials, client: OkHttpClient, private val host
         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
             host.rendererGone()
             return true
+        }
+
+        private fun staysOnPage(url: Uri): Boolean {
+            if (url.encodedQuery.isNullOrEmpty() && url.buildUpon().clearQuery().fragment(null).build().toString() in entries) {
+                return true
+            }
+            if (url.toString().startsWith(address + "files/")) {
+                requestOf(url.toString())?.let(host::download)
+            }
+            return false
         }
 
         private fun fail(status: Int?) {
