@@ -15,7 +15,7 @@ import {
 import { useRef, useState, type ReactNode } from "react";
 
 import { useDaemonState } from "../client/context";
-import { useDrag, type DragItem } from "../host/drag";
+import { useDrag, type DragCoordinator, type DragItem } from "../host/drag";
 import { paneRenderer } from "../host/panes";
 import type { WorkbenchController } from "../host/workbench";
 import { useWorkspaceController } from "../host/workspace";
@@ -55,6 +55,54 @@ function rootTitle(state: State, sessionId: string | null): string {
   return session ? sessionTitle(session, state.transcripts[session.id]) : "New session";
 }
 
+type TabFrameProps = {
+  id: string;
+  title: string;
+  icon: ReactNode;
+  active: boolean;
+  unseen?: boolean;
+  onSelect?: () => void;
+  onClose?: (() => void) | undefined;
+  drag?: Partial<ReturnType<DragCoordinator["source"]>>;
+};
+
+export function TabFrame(props: TabFrameProps) {
+  const { id, title, icon, active, unseen = false, onSelect, onClose, drag } = props;
+  const label = (
+    <>
+      {icon}
+      <span className="truncate">{title}</span>
+    </>
+  );
+  return (
+    <h2 className="band-tab" data-active={active || undefined} data-tab={id} {...drag}>
+      {active ? (
+        <span className="band-tab-label">{label}</span>
+      ) : (
+        <button type="button" className="band-tab-label band-tab-select" onClick={onSelect}>
+          {label}
+        </button>
+      )}
+      {(unseen || onClose) && (
+        <span className="band-tab-trailing">
+          {unseen && <span className="band-tab-unseen" role="img" aria-label="New activity" />}
+          {onClose && (
+            <button
+              type="button"
+              className="band-tab-close"
+              data-drag-exempt
+              aria-label={`Close ${title}`}
+              onClick={onClose}
+            >
+              <X size={12} aria-hidden />
+            </button>
+          )}
+        </span>
+      )}
+    </h2>
+  );
+}
+
 type BandTabProps = {
   tab: Tab;
   active: boolean;
@@ -90,42 +138,19 @@ export function BandTab({ tab, active, controller, slotId, shared }: BandTabProp
       : coordinator.source(() =>
           root ? sessionDrag(workspace, main, title) : tabDrag(controller, tab, title, icon),
         );
-  const label = (
-    <>
-      {icon}
-      <span className="truncate">{title}</span>
-    </>
-  );
   return (
-    <h2 className="band-tab" data-active={active || undefined} data-tab={id} {...drag}>
-      {active ? (
-        <span className="band-tab-label">{label}</span>
-      ) : (
-        <button
-          type="button"
-          className="band-tab-label band-tab-select"
-          onClick={() => controller.edit((current) => activateTab(current, id))}
-        >
-          {label}
-        </button>
-      )}
-      {(unseen || closable) && (
-        <span className="band-tab-trailing">
-          {unseen && <span className="band-tab-unseen" role="img" aria-label="New activity" />}
-          {closable && (
-            <button
-              type="button"
-              className="band-tab-close"
-              data-drag-exempt
-              aria-label={`Close ${title}`}
-              onClick={() => (named ? workspace.close(slotId) : void controller.close(id))}
-            >
-              <X size={12} aria-hidden />
-            </button>
-          )}
-        </span>
-      )}
-    </h2>
+    <TabFrame
+      id={id}
+      title={title}
+      icon={icon}
+      active={active}
+      unseen={unseen}
+      onSelect={() => controller.edit((current) => activateTab(current, id))}
+      onClose={
+        closable ? () => (named ? workspace.close(slotId) : void controller.close(id)) : undefined
+      }
+      drag={drag}
+    />
   );
 }
 

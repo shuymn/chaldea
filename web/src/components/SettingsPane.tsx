@@ -5,13 +5,12 @@ import {
   Server,
   Settings as SettingsIcon,
   SlidersHorizontal,
-  X,
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { useImeGuard } from "../input/useImeGuard";
-import { BandStatus } from "./Band";
+import { BandStatus, TabFrame } from "./Band";
 import { GhostSelect } from "./GhostSelect";
 import { hostSections } from "./HostPage";
 import { AddHost, PairMobile } from "./HostSettings";
@@ -246,20 +245,13 @@ export function SettingsStage({ sidebarCollapsed, onClose }: SettingsStageProps)
           </div>
         )}
         <div className="band-tabs">
-          <h2 className="band-tab" data-active data-tab="settings">
-            <span className="band-tab-label">
-              <SettingsIcon size={14} aria-hidden />
-              <span className="truncate">Settings</span>
-            </span>
-            <button
-              type="button"
-              className="band-tab-close"
-              aria-label="Close Settings"
-              onClick={onClose}
-            >
-              <X size={12} aria-hidden />
-            </button>
-          </h2>
+          <TabFrame
+            id="settings"
+            title="Settings"
+            icon={<SettingsIcon size={14} aria-hidden />}
+            active
+            onClose={onClose}
+          />
         </div>
         <div className="band-rest">
           <BandStatus />
