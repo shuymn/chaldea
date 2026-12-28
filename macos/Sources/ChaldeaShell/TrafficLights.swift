@@ -7,7 +7,7 @@ package final class TrafficLights {
     private static let kinds: [NSWindow.ButtonType] = [
         .closeButton, .miniaturizeButton, .zoomButton,
     ]
-    // Core Animation commits at order 2000000 of the same activity.
+    // Core Animation commits at order 2000000 of the same activities.
     private static let beforeCommit = 1_999_999
 
     private weak var window: NSWindow?
@@ -16,7 +16,7 @@ package final class TrafficLights {
     init(window: NSWindow) {
         self.window = window
         observer = CFRunLoopObserverCreateWithHandler(
-            nil, CFRunLoopActivity.beforeWaiting.rawValue, true, Self.beforeCommit
+            nil, CFRunLoopActivity([.beforeWaiting, .exit]).rawValue, true, Self.beforeCommit
         ) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.pin() }
         }
