@@ -234,8 +234,9 @@ func (l *link) open(ctx context.Context, session store.Session, originID string)
 		l.opening.Store(false)
 		l.acpSessionID, l.restoring = result.SessionID, false
 		c.link = l
+		offered := l.agent.opened(result.projection)
 		if !forked {
-			if err := c.manager.rememberBaseline(targetKey{session.Host, session.Target}, result.projection); err != nil {
+			if err := c.manager.rememberBaseline(targetKey{session.Host, session.Target}, offered); err != nil {
 				return err
 			}
 		}
@@ -247,7 +248,7 @@ func (l *link) open(ctx context.Context, session store.Session, originID string)
 				e.config.ConfigOptions, e.config.Modes = []json.RawMessage{}, nil
 			}
 			e.config.Usage = nil
-			e.config.project(result.projection)
+			l.agent.project(&e.config, offered)
 			e.session.ACPSessionID = result.SessionID
 			e.announce(nil)
 			if !forked {
@@ -289,13 +290,13 @@ func (l *link) restore(ctx context.Context, method string, session store.Session
 		}
 		l.opening.Store(false)
 		l.restoring = false
-		return c.reproject(result)
+		return l.reproject(c, l.agent.opened(result))
 	})
 }
 
-func (c *conversation) reproject(update projection, adopted ...string) error {
+func (l *link) reproject(c *conversation, update projection, adopted ...string) error {
 	return c.record(func(e *editor) error {
-		e.config.project(update)
+		l.agent.project(&e.config, update)
 		if len(adopted) > 0 || c.choosing == 0 {
 			e.config.adopt(adopted...)
 		}
@@ -306,12 +307,9 @@ func (c *conversation) reproject(update projection, adopted ...string) error {
 	})
 }
 
-func (c *conversation) enterMode(modeID string) error {
+func (l *link) enterMode(c *conversation, modeID string) error {
 	return c.record(func(e *editor) error {
-		if e.config.Modes == nil {
-			e.config.Modes = &Modes{AvailableModes: json.RawMessage(`[]`)}
-		}
-		e.config.Modes.CurrentModeID = modeID
+		l.agent.enterMode(&e.config, modeID)
 		if c.choosing == 0 {
 			e.config.adopt()
 		}
@@ -330,7 +328,11 @@ func (l *link) synchronize(ctx context.Context, attempted map[selectionKey]bool)
 			return nil, nil
 		}
 		attempted[wanted.key()] = true
-		method, params := wanted.request(l.acpSessionID)
+		sent, err := l.agent.onWire(&cfg, wanted)
+		if err != nil {
+			return nil, err
+		}
+		method, params := sent.request(l.acpSessionID)
 		if err := l.agent.call(ctx, method, params, func(raw json.RawMessage) error {
 			return l.selected(wanted, raw)
 		}); refused(err) {
@@ -354,13 +356,13 @@ func (l *link) selected(s selection, raw json.RawMessage) error {
 		return errSuperseded
 	}
 	if s.configID == modeSelection {
-		return c.enterMode(s.modeID)
+		return l.enterMode(c, s.modeID)
 	}
 	var result projection
 	if err := json.Unmarshal(raw, &result); err != nil {
 		return fmt.Errorf("%w: %w", errUnreadableSetting, err)
 	}
-	return c.reproject(projection{ConfigOptions: result.ConfigOptions}, s.configID)
+	return l.reproject(c, projection{ConfigOptions: result.ConfigOptions}, s.configID)
 }
 
 func (l *link) lost() {
@@ -488,9 +490,9 @@ func (l *link) update(c *conversation, raw json.RawMessage) error {
 		}
 		return l.transcribe(c, store.NoticeReceived, raw)
 	case "config_option_update":
-		return c.reproject(projection{ConfigOptions: update.ConfigOptions})
+		return l.reproject(c, projection{ConfigOptions: update.ConfigOptions})
 	case "current_mode_update":
-		return c.enterMode(update.CurrentModeID)
+		return l.enterMode(c, update.CurrentModeID)
 	case "session_info_update":
 		return c.record(func(e *editor) error {
 			if update.Title != "" && update.Title != e.session.Title && !e.session.TitleLocked {
@@ -619,7 +621,8 @@ func (l *link) request(peer *conn, id json.RawMessage, method string, params jso
 		c.reply(r, cancelledOutcome)
 		return nil
 	}
-	return c.open(r, l.token != "" && (r.call.callsTrustedTool(l.target) || l.trustedCalls[r.call.ID] && !r.call.identified()))
+	trusted := l.fullAccess() || l.token != "" && (r.call.callsTrustedTool(l.target) || l.trustedCalls[r.call.ID] && !r.call.identified())
+	return c.open(r, trusted)
 }
 
 func (l *link) withdrawRequest(params json.RawMessage) error {

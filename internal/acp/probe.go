@@ -176,10 +176,11 @@ func (p *probe) open(ctx context.Context) error {
 		if err := a.call(ctx, "session/options", map[string]string{"cwd": scratch}, keep(&response)); err != nil {
 			return err
 		}
-		p.baseline = projection{}
-		if err := json.Unmarshal(response, &p.baseline); err != nil {
+		var offered projection
+		if err := json.Unmarshal(response, &offered); err != nil {
 			return err
 		}
+		p.baseline = a.opened(offered)
 	} else {
 		if err := p.openSession(ctx); err != nil {
 			return err
@@ -208,7 +209,7 @@ func (p *probe) openSession(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	p.acpSessionID, p.current = opened.SessionID, opened.projection
+	p.acpSessionID, p.current = opened.SessionID, p.agent.opened(opened.projection)
 	return nil
 }
 
@@ -222,7 +223,11 @@ func (p *probe) apply(ctx context.Context, selections map[string]json.RawMessage
 			return nil
 		}
 		attempted[wanted.key()] = true
-		method, params := wanted.request(p.acpSessionID)
+		sent, err := p.agent.onWire(&cfg, wanted)
+		if err != nil {
+			return err
+		}
+		method, params := sent.request(p.acpSessionID)
 		var response json.RawMessage
 		if err := p.agent.call(ctx, method, params, keep(&response)); refused(err) {
 			continue
@@ -233,8 +238,8 @@ func (p *probe) apply(ctx context.Context, selections map[string]json.RawMessage
 		if err := json.Unmarshal(response, &update); err != nil {
 			return err
 		}
-		cfg.project(projection{ConfigOptions: update.ConfigOptions})
-		p.current.ConfigOptions = cfg.ConfigOptions
+		p.agent.project(&cfg, projection{ConfigOptions: update.ConfigOptions})
+		p.current = projection{ConfigOptions: cfg.ConfigOptions, Modes: cfg.Modes}
 	}
 }
 

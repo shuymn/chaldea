@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,9 @@ const (
 	ModelEnv   = "CHALDEA_FAKE_ACP_MODEL"
 	DelayEnv   = "CHALDEA_FAKE_ACP_START_DELAY"
 	ProfileEnv = "CHALDEA_FAKE_ACP_PROFILE"
+
+	InitialModeEnv = "CHALDEA_FAKE_ACP_INITIAL_MODE"
+	ExtraModeEnv   = "CHALDEA_FAKE_ACP_EXTRA_MODE"
 
 	Claude      = "claude"
 	Codex       = "codex"
@@ -118,12 +122,13 @@ type agent struct {
 	model     string
 	effort    string
 	search    bool
+	mode      string
 	nextID    int
 	tools     toolServer
 }
 
 func serve(in io.Reader, out io.Writer) error {
-	a := &agent{in: bufio.NewReader(in), out: out, journal: io.Discard, model: cmp.Or(os.Getenv(ModelEnv), "small"), effort: "medium"}
+	a := &agent{in: bufio.NewReader(in), out: out, journal: io.Discard, model: cmp.Or(os.Getenv(ModelEnv), "small"), effort: "medium", mode: os.Getenv(InitialModeEnv)}
 	if path := os.Getenv(journalEnv); path != "" {
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
@@ -192,14 +197,36 @@ func (a *agent) options() []object {
 	if a.model == "small" {
 		efforts = append(efforts, "persistent")
 	}
-	return []object{
+	options := []object{
 		{"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": a.model, "options": choices("small", "large")},
 		{"id": "effort", "name": "Effort", "type": "select", "currentValue": a.effort, "options": choices(efforts...)},
 		{"id": "search", "name": "Search", "type": "boolean", "currentValue": a.search},
 	}
+	if a.mode != "" {
+		options = append(options, object{
+			"id": "mode", "name": "Mode", "description": "Approval mode", "category": "mode", "type": "select",
+			"currentValue": a.mode, "options": choices(realisticModes()...),
+		})
+	}
+	return options
 }
 
-func modes() object {
+func realisticModes() []string {
+	offered := []string{"default", "accept-edits", "auto", "plan"}
+	if extra := os.Getenv(ExtraModeEnv); extra != "" {
+		offered = append(offered, extra)
+	}
+	return offered
+}
+
+func (a *agent) modes() object {
+	if a.mode != "" {
+		var available []object
+		for _, id := range realisticModes() {
+			available = append(available, object{"id": id, "name": id})
+		}
+		return object{"currentModeId": a.mode, "availableModes": available}
+	}
 	return object{"currentModeId": "ask", "availableModes": []object{{"id": "ask", "name": "Ask"}, {"id": "code", "name": "Code"}}}
 }
 
@@ -211,7 +238,7 @@ func (a *agent) handle(m Message) error {
 		}
 		return a.respond(m, initialized())
 	case "session/options":
-		return a.respond(m, object{"configOptions": a.options(), "modes": modes()})
+		return a.respond(m, object{"configOptions": a.options(), "modes": a.modes()})
 	case "session/close", "session/delete":
 		return a.respond(m, object{})
 	case "session/resume":
@@ -225,13 +252,13 @@ func (a *agent) handle(m Message) error {
 		if err := a.connect(m); err != nil {
 			return err
 		}
-		return a.respond(m, object{"sessionId": a.sessionID, "configOptions": a.options(), "modes": modes()})
+		return a.respond(m, object{"sessionId": a.sessionID, "configOptions": a.options(), "modes": a.modes()})
 	case "session/load":
 		return a.load(m)
 	case "session/set_config_option":
 		return a.configure(m)
 	case "session/set_mode":
-		return a.respond(m, object{})
+		return a.setMode(m)
 	case "session/prompt":
 		return a.prompt(m)
 	default:
@@ -256,7 +283,7 @@ func (a *agent) load(m Message) error {
 	if err := a.say("replayed history"); err != nil {
 		return err
 	}
-	return a.respond(m, object{"configOptions": a.options(), "modes": modes()})
+	return a.respond(m, object{"configOptions": a.options(), "modes": a.modes()})
 }
 
 func (a *agent) configure(m Message) error {
@@ -280,10 +307,43 @@ func (a *agent) configure(m Message) error {
 		a.effort = text
 	case params.ConfigID == "search" && params.Type == "boolean":
 		a.search = params.Value.(bool)
+	case params.ConfigID == "mode" && a.mode != "":
+		if !slices.Contains(realisticModes(), text) {
+			return a.reject(m, "unknown mode")
+		}
+		if err := a.enterMode(text); err != nil {
+			return err
+		}
 	default:
 		return a.reject(m, "unknown option")
 	}
 	return a.respond(m, object{"configOptions": a.options()})
+}
+
+func (a *agent) setMode(m Message) error {
+	var params struct {
+		ModeID string `json:"modeId"`
+	}
+	if err := json.Unmarshal(m.Params, &params); err != nil {
+		return err
+	}
+	if a.mode != "" {
+		if !slices.Contains(realisticModes(), params.ModeID) {
+			return a.reject(m, "unknown mode")
+		}
+		if err := a.enterMode(params.ModeID); err != nil {
+			return err
+		}
+	}
+	return a.respond(m, object{})
+}
+
+func (a *agent) enterMode(mode string) error {
+	if a.mode == mode {
+		return nil
+	}
+	a.mode = mode
+	return a.update("current_mode_update", object{"currentModeId": mode})
 }
 
 func (a *agent) prompt(m Message) error {
