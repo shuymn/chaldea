@@ -255,6 +255,32 @@ test("keeps the sessions of a split workspace in place", async ({
   const column = await box(fresh.locator(".hero-column"));
   expect(column.width).toBeCloseTo(viewport.width - 32, 0);
   expect(column.x - viewport.x).toBeCloseTo(16, 0);
+
+  await drop(page, fresh.locator(".band-tab"), await within(right, 0.5, 0.05), "top");
+  const top = slot(page).nth(0);
+  await top.getByRole("button", { name: "Pane layout" }).click();
+  await page.getByRole("menuitem", { name: "Split down" }).click();
+  const upper = top.locator(".pane").first();
+  const scroller = upper.locator(".hero-scroll .scroll-viewport");
+  const area = await box(scroller);
+  const centered = await box(upper.locator(".hero-column"));
+  expect(await scroller.evaluate((e) => e.scrollHeight === e.clientHeight)).toBe(true);
+  expect(centered.y - area.y).toBeCloseTo(area.y + area.height - (centered.y + centered.height), 0);
+  expect((await box(upper.locator(".scope-bar"))).y).toBeGreaterThanOrEqual(area.y + 15);
+
+  await upper
+    .getByRole("textbox", { name: "Message" })
+    .fill(Array.from({ length: 12 }, (_, index) => `line ${index}`).join("\n"));
+  expect(await scroller.evaluate((e) => e.scrollHeight > e.clientHeight)).toBe(true);
+  await scroller.evaluate((e) => {
+    e.scrollTop = 0;
+  });
+  expect((await box(upper.locator(".scope-bar"))).y - area.y).toBeCloseTo(16, 0);
+  await scroller.evaluate((e) => {
+    e.scrollTop = e.scrollHeight;
+  });
+  const send = await box(upper.getByRole("button", { name: "Send" }));
+  expect(send.y + send.height).toBeLessThanOrEqual(area.y + area.height);
   await command(page, daemon, "session.cancel", { sessionId: waiting });
 });
 
