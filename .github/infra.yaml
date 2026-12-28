@@ -7,7 +7,7 @@ reconcile:
   labels: authoritative
   rulesets: authoritative
 spec:
-  description: Single-operator coding agent workspace for macOS and Android
+  description: A workspace for coding agents that follows you from macOS to Android
   visibility: public
   archived: false
   labels:
