@@ -80,16 +80,17 @@ func sources(t *testing.T) []source {
 }
 
 func TestPackagesDependInOneDirection(t *testing.T) {
-	outer := []string{"internal/acp", "internal/server", "internal/hostrunner", "internal/mcp", "internal/attachments", "web"}
+	outer := []string{"internal/acp", "internal/server", "internal/hostrunner", "internal/mcp", "internal/attachments", "internal/tunnel", "web"}
 	forbidden := map[string][]string{
 		"internal/pty":         outer,
 		"internal/store":       outer,
 		"internal/auth":        outer,
 		"internal/config":      outer,
-		"internal/attachments": {"internal/acp", "internal/server", "internal/hostrunner", "internal/pty", "internal/mcp", "internal/auth", "internal/config", "web"},
-		"internal/hostrunner":  {"internal/acp", "internal/server", "internal/pty", "internal/mcp", "internal/attachments", "web"},
-		"internal/acp":         {"internal/server", "internal/pty", "internal/mcp", "web"},
-		"internal/mcp":         {"internal/server", "internal/hostrunner", "internal/pty", "internal/attachments", "web"},
+		"internal/attachments": {"internal/acp", "internal/server", "internal/hostrunner", "internal/pty", "internal/mcp", "internal/auth", "internal/config", "internal/tunnel", "web"},
+		"internal/hostrunner":  {"internal/acp", "internal/server", "internal/pty", "internal/mcp", "internal/attachments", "internal/tunnel", "web"},
+		"internal/acp":         {"internal/server", "internal/pty", "internal/mcp", "internal/tunnel", "web"},
+		"internal/mcp":         {"internal/server", "internal/hostrunner", "internal/pty", "internal/attachments", "internal/tunnel", "web"},
+		"internal/tunnel":      {"internal/acp", "internal/server", "internal/hostrunner", "internal/pty", "internal/mcp", "internal/attachments", "internal/store", "internal/auth", "internal/config", "web"},
 	}
 	checked := map[string]bool{}
 	for _, s := range sources(t) {

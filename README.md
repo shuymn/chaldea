@@ -110,6 +110,9 @@ WebView は、アプリ内のプロキシを経由してデーモンに接続し
     "audience": "0123456789abcdef",
     "clientId": "service-token-id.access",
     "clientSecretAgeFile": "cf-access-secret.age"
+  },
+  "tunnel": {
+    "tokenAgeFile": "cf-tunnel-token.age"
   }
 }
 ```
@@ -124,8 +127,23 @@ WebView は、アプリ内のプロキシを経由してデーモンに接続し
 | `access.clientId` | スマートフォンに渡すサービストークンの ID |
 | `access.clientSecretAgeFile`、`access.clientSecretAge` | [age](https://age-encryption.org) で暗号化したサービストークンのシークレット。前者はファイル、後者は ASCII アーマー形式の文字列で、どちらか一方を指定する。相対パスは設定ディレクトリを基準に解決する |
 | `access.ageKeyFile` | 復号に使う age の秘密鍵。デフォルトは `CHALDEA_AGE_KEY_FILE`、なければ `~/.config/age/key.txt` |
+| `tunnel` | デーモンが実行する Cloudflare Tunnel。`https://` の `publicUrl` が必要。省略すると実行しない |
+| `tunnel.tokenAgeFile`、`tunnel.tokenAge` | age で暗号化したトンネルのトークン。指定方法は `access.clientSecretAgeFile`、`access.clientSecretAge` と同じで、どちらか一方が必要 |
+| `tunnel.ageKeyFile` | 復号に使う age の秘密鍵。デフォルトは `access.ageKeyFile` と同じ |
 
-シークレットは平文では指定できません。`clientSecret` を書くと、デーモンは起動しません。暗号化したシークレットは、ペアリングコードを表示するときにだけ復号します。
+シークレットとトークンは平文では指定できません。`clientSecret` や `token` を書くと、デーモンは起動しません。暗号化したシークレットはペアリングコードを表示するときにだけ、トークンはデーモンの起動時に復号します。
+
+### Cloudflare Tunnel
+
+`tunnel` を設定すると、デーモンは `cloudflared` を子プロセスとして実行し、デーモンの終了時に停止します。デーモンが異常終了した場合も、`cloudflared` は残りません。`cloudflared` のインストールや LaunchAgent の登録は不要です。
+
+トンネル、DNS レコード、Access アプリケーションは Cloudflare 側であらかじめ作成します。トンネルの ingress（公開ホスト名の転送先）には、`listen` に指定した固定ポートの URL（例: `http://127.0.0.1:7420`）を指定します。`listen` を省略するとポートが起動ごとに変わるため、トンネル経由では接続できません。
+
+初回の起動時に、バージョンを固定した `cloudflared` を GitHub Releases からダウンロードし、SHA-256 を検証してから、データディレクトリの `tools/cloudflared/<バージョン>/<OS>-<アーキテクチャ>/cloudflared` に保存します。対応する環境は macOS と Linux の arm64 と amd64 です。`PATH` にある `cloudflared` は使いません。
+
+ダウンロードの失敗、`cloudflared` の終了、Cloudflare との切断が続いた場合は、1 秒から 60 秒まで間隔を延ばしながら再試行します。トークンの復号に失敗した場合は、再試行しません。いずれの場合もエラーをログに出力し、デーモンとデスクトップの画面は動き続けます。
+
+`cloudflared` を更新するときは、`internal/tunnel/install.go` のバージョンと、4 つの配布ファイルの SHA-256 を同時に更新します。以前のバージョンのバイナリは自動では削除しません。
 
 ### スマートフォンとのペアリング
 

@@ -18,10 +18,8 @@ import (
 const (
 	DefaultListen = "127.0.0.1:0"
 
-	ageKeyFileVariable = "CHALDEA_AGE_KEY_FILE"
-	defaultAgeKeyFile  = "~/.config/age/key.txt"
-	serverFile         = "server.json"
-	accessDomain       = ".cloudflareaccess.com"
+	serverFile   = "server.json"
+	accessDomain = ".cloudflareaccess.com"
 )
 
 var teamPattern = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$`)
@@ -30,6 +28,7 @@ type Server struct {
 	Listen    string  `json:"listen"`
 	PublicURL string  `json:"publicUrl"`
 	Access    *Access `json:"access"`
+	Tunnel    *Tunnel `json:"tunnel"`
 }
 
 type Access struct {
@@ -40,6 +39,30 @@ type Access struct {
 	ClientSecretAge     string `json:"clientSecretAge"`
 	AgeKeyFile          string `json:"ageKeyFile"`
 }
+
+func (a *Access) clientSecret() ageSecret {
+	return ageSecret{
+		label: "client secret", field: "clientSecretAge",
+		file: &a.ClientSecretAgeFile, inline: &a.ClientSecretAge, keyFile: &a.AgeKeyFile,
+	}
+}
+
+func (a Access) ClientSecret() (string, error) { return a.clientSecret().decrypt() }
+
+type Tunnel struct {
+	TokenAgeFile string `json:"tokenAgeFile"`
+	TokenAge     string `json:"tokenAge"`
+	AgeKeyFile   string `json:"ageKeyFile"`
+}
+
+func (t *Tunnel) token() ageSecret {
+	return ageSecret{
+		label: "tunnel token", field: "tokenAge",
+		file: &t.TokenAgeFile, inline: &t.TokenAge, keyFile: &t.AgeKeyFile,
+	}
+}
+
+func (t Tunnel) Token() (string, error) { return t.token().decrypt() }
 
 func (a Access) Issuer() string {
 	if teamPattern.MatchString(a.TeamDomain) {
@@ -75,6 +98,11 @@ func loadServer(configDir string) (Server, error) {
 	if server.Access != nil {
 		if err := server.Access.resolve(configDir); err != nil {
 			return Server{}, fmt.Errorf("%s: access: %w", serverFile, err)
+		}
+	}
+	if server.Tunnel != nil {
+		if err := server.Tunnel.resolve(configDir, server.PublicURL); err != nil {
+			return Server{}, fmt.Errorf("%s: tunnel: %w", serverFile, err)
 		}
 	}
 	return server, nil
@@ -116,30 +144,26 @@ func (a *Access) resolve(configDir string) error {
 	if err != nil || issuer.Scheme != "https" || issuer.Host == "" || issuer.String() != "https://"+issuer.Host {
 		return errors.New("teamDomain must be a team name or an https:// issuer URL")
 	}
-	sources := 0
-	for _, source := range []string{a.ClientSecretAgeFile, a.ClientSecretAge} {
-		if source != "" {
-			sources++
-		}
-	}
+	secret := a.clientSecret()
 	switch {
-	case sources > 1:
-		return errors.New("clientSecretAgeFile and clientSecretAge are mutually exclusive")
-	case a.ClientID != "" && sources == 0:
+	case a.ClientID != "" && !secret.configured():
 		return errors.New("clientId requires clientSecretAgeFile or clientSecretAge")
-	case a.ClientID == "" && sources > 0:
+	case a.ClientID == "" && secret.configured():
 		return errors.New("the client secret requires clientId")
-	case a.ClientSecretAge != "" && !strings.HasPrefix(strings.TrimSpace(a.ClientSecretAge), armorHeader):
-		return errors.New("clientSecretAge must be an ASCII-armored age file")
 	}
-	if a.ClientSecretAgeFile != "" {
-		if a.ClientSecretAgeFile, err = resolvePath(configDir, a.ClientSecretAgeFile); err != nil {
-			return err
-		}
+	return secret.resolve(configDir)
+}
+
+func (t *Tunnel) resolve(configDir, publicURL string) error {
+	token := t.token()
+	public, err := url.Parse(publicURL)
+	switch {
+	case err != nil || public.Scheme != "https":
+		return errors.New("an https:// publicUrl is required")
+	case !token.configured():
+		return errors.New("tokenAgeFile or tokenAge is required")
 	}
-	keyFile := cmp.Or(a.AgeKeyFile, os.Getenv(ageKeyFileVariable), defaultAgeKeyFile)
-	a.AgeKeyFile, err = resolvePath(configDir, keyFile)
-	return err
+	return token.resolve(configDir)
 }
 
 func resolvePath(configDir, path string) (string, error) {
