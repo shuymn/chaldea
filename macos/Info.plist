@@ -6,6 +6,10 @@
 	<string>en</string>
 	<key>CFBundleExecutable</key>
 	<string>Chaldea</string>
+	<key>CFBundleIconFile</key>
+	<string>Chaldea</string>
+	<key>CFBundleIconName</key>
+	<string>Chaldea</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.shuymn.chaldea</string>
 	<key>CFBundleInfoDictionaryVersion</key>

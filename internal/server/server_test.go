@@ -35,6 +35,8 @@ func newHandler(sink CommandSink) http.Handler {
 			"assets/worker.js":   {Data: []byte("postMessage(1)")},
 			"assets/app.css":     {Data: []byte("body{}")},
 			"assets/module.wasm": {Data: []byte("\x00asm\x01\x00\x00\x00")},
+			"favicon.ico":        {Data: []byte("\x00\x00\x01\x00")},
+			"favicon-32.png":     {Data: []byte("\x89PNG\r\n\x1a\n")},
 		},
 		Widgets: FileWidgets{Root: fstest.MapFS{
 			"example.html": {Data: []byte("<script>1</script>")},
@@ -63,6 +65,8 @@ func TestDelivery(t *testing.T) {
 		{"/assets/worker.js", 200, "text/javascript; charset=utf-8", appContentSecurityPolicy},
 		{"/assets/app.css", 200, "text/css; charset=utf-8", ""},
 		{"/assets/module.wasm", 200, "application/wasm", ""},
+		{"/favicon.ico", 200, "image/x-icon", ""},
+		{"/favicon-32.png", 200, "image/png", ""},
 		{"/widgets/example", 200, "text/html; charset=utf-8", ""},
 		{"/widgets/missing", 404, "text/plain; charset=utf-8", ""},
 		{"/widgets/..%2Fexample", 404, "text/plain; charset=utf-8", ""},
