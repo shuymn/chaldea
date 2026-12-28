@@ -28,6 +28,7 @@ type toolCall struct {
 	Name     string          `json:"name"`
 	Title    string          `json:"title"`
 	Kind     string          `json:"kind"`
+	Status   string          `json:"status"`
 	RawInput json.RawMessage `json:"rawInput"`
 	Meta     json.RawMessage `json:"_meta"`
 }

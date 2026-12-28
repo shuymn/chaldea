@@ -123,6 +123,12 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 	}
 	defer func() { err = errors.Join(err, lock.Close()) }()
 
+	listener, err := net.Listen("tcp", cfg.Server.ListenAddress(opts.listen))
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+
 	hub := server.NewHub()
 	st, err := store.Open(ctx, opts.dataDir, hub.PublishEvents)
 	if err != nil {
@@ -151,11 +157,6 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 	defer terminals.Shutdown()
 	defer hub.Close()
 
-	listener, err := net.Listen("tcp", cfg.Server.ListenAddress(opts.listen))
-	if err != nil {
-		return err
-	}
-	defer listener.Close()
 	address := listener.Addr().(*net.TCPAddr)
 	host := "127.0.0.1"
 	if address.IP.Equal(net.IPv6loopback) {

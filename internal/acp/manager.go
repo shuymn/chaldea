@@ -100,29 +100,37 @@ func NewManager(ctx context.Context, options Options) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
+	resumed := map[*conversation]*turn{}
 	for _, session := range sessions {
-		if err := m.recover(ctx, session); err != nil {
+		t, err := m.recover(ctx, session)
+		if err != nil {
 			return nil, err
 		}
+		if t != nil {
+			resumed[m.conversation(session.ID)] = t
+		}
+	}
+	for c, t := range resumed {
+		c.resume(t)
 	}
 	return m, nil
 }
 
-func (m *Manager) recover(ctx context.Context, session store.Session) error {
+func (m *Manager) recover(ctx context.Context, session store.Session) (resumed *turn, err error) {
 	if session.CanCancel {
 		if err := m.Store.Update(ctx, func(tx *store.Tx) error {
 			session.CanCancel = false
 			return tx.SaveSession(session)
 		}); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	switch session.Status {
 	case store.StatusWorking, store.StatusApproval, store.StatusInput:
 	default:
-		return nil
+		return nil, nil
 	}
-	return m.Store.Update(ctx, func(tx *store.Tx) error {
+	err = m.Store.Update(ctx, func(tx *store.Tx) error {
 		turnID, err := tx.UnfinishedTurn(session.ID)
 		if err != nil {
 			return err
@@ -131,12 +139,21 @@ func (m *Manager) recover(ctx context.Context, session store.Session) error {
 		if err != nil {
 			return err
 		}
+		if resumed, err = revive(tx, session, turnID); err != nil {
+			return err
+		}
 		return edit(tx, session.ID, func(e *editor) error {
 			e.session.Status = store.StatusIdle
+			if resumed != nil {
+				e.session.Status = store.StatusWorking
+			}
 			for _, r := range unresolved {
 				if err := e.resolve(r.IsQuestion, r.ID, r.TurnID, map[string]any{"outcome": cancelledOutcome}); err != nil {
 					return err
 				}
+			}
+			if resumed != nil {
+				return e.resumeTurn(resumed)
 			}
 			if turnID == "" {
 				return nil
@@ -144,6 +161,10 @@ func (m *Manager) recover(ctx context.Context, session store.Session) error {
 			return e.finish(turnID, store.TurnFailed, store.StatusFailed, map[string]any{"error": errStopped.Error()})
 		})
 	})
+	if err != nil {
+		return nil, err
+	}
+	return resumed, nil
 }
 
 func (m *Manager) Close() {
@@ -153,10 +174,10 @@ func (m *Manager) Close() {
 		return
 	}
 	m.closed = true
+	m.cancel(errStopped)
 	conversations := slices.Collect(maps.Values(m.conversations))
 	probes := slices.Collect(maps.Values(m.probes))
 	m.mu.Unlock()
-	m.cancel(errStopped)
 
 	var stopping sync.WaitGroup
 	for _, c := range conversations {

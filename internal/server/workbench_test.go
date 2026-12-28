@@ -664,6 +664,8 @@ func liveStatus(t *testing.T, events []store.Event, id string) store.Status {
 		switch event.Kind {
 		case store.SessionUpdated:
 			status = sessionOf(t, event).Status
+		case store.TurnSuspended, store.TurnResumed:
+			status = store.StatusWorking
 		case store.TurnStarted, store.PermissionResolved, store.QuestionResolved:
 			status = field[struct {
 				Status store.Status `json:"status"`
@@ -739,9 +741,13 @@ func TestInterruptedQuestionTurnIsRecovered(t *testing.T) {
 	if resolved := resumed.until(store.QuestionResolved); resolved.TurnID != requested.TurnID {
 		t.Errorf("resolved = %+v", resolved)
 	}
-	resumed.until(store.TurnFailed)
-	if queued := resumed.bootstrap.Queues[id]; !slices.Equal(texts(queued), []string{"survivor"}) {
-		t.Errorf("queue = %+v", queued)
+	if event := resumed.until(store.TurnResumed); event.TurnID != requested.TurnID {
+		t.Errorf("resumed = %+v", event)
+	}
+	resumed.untilPrompt("survivor")
+	resumed.until(store.TurnCompleted)
+	if got := second.prompts(id); !slices.Equal(got, []string{"question", "survivor"}) || len(second.queue(id)) != 0 {
+		t.Errorf("prompts = %q, queue = %+v", got, second.queue(id))
 	}
 }
 

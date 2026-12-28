@@ -606,9 +606,13 @@ func TestRestart(t *testing.T) {
 
 			second := startDaemon(t, daemonOptions{dataDir: dataDir, load: tt.load})
 			resumed := second.connect(s.last)
-			resumed.until(store.TurnFailed)
-			if b := resumed.bootstrap; b.Sessions[0].Status != store.StatusFailed || len(b.Targets[0].ConfigOptions) != 3 {
-				t.Errorf("bootstrap = %+v", b)
+			if len(resumed.bootstrap.Targets[0].ConfigOptions) != 3 {
+				t.Errorf("bootstrap = %+v", resumed.bootstrap)
+			}
+			resumed.until(store.TurnResumed)
+			resumed.until(store.TurnCompleted)
+			if failed := second.history(opened.ID, store.TurnFailed); len(failed) != 0 {
+				t.Errorf("failed = %+v", failed)
 			}
 			second.command("session.prompt", prompt(opened.ID, "hello"))
 			resumed.until(store.TurnCompleted)

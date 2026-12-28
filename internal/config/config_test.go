@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -59,6 +60,18 @@ func TestTargetsResolvePerHost(t *testing.T) {
 	}
 	if _, enabled := (Target{Command: "x"}).ForHost("other"); !enabled {
 		t.Error("a target without hosts is not enabled everywhere")
+	}
+}
+
+func TestChildrenDoNotInheritTokens(t *testing.T) {
+	environ := []string{
+		"PATH=/usr/bin", "CHALDEA_DEVICE_TOKEN=generic-device-token", "OSC7577_TOKEN=generic-resume-token",
+		"OSC7577_TOKEN=", "OSC7577_TOKEN_NAME=kept", "MODE=OSC7577_TOKEN=x",
+	}
+	before := slices.Clone(environ)
+	want := []string{"PATH=/usr/bin", "OSC7577_TOKEN_NAME=kept", "MODE=OSC7577_TOKEN=x"}
+	if got := ChildEnviron(environ); !slices.Equal(got, want) || !slices.Equal(environ, before) {
+		t.Errorf("environment = %q, want %q", got, want)
 	}
 }
 
