@@ -12,12 +12,6 @@ const defaultMatches = 20
 
 type answer func(context.Context) (any, error)
 
-type Pairing struct {
-	ListenURL             string `json:"listenUrl"`
-	DeviceTokenConfigured bool   `json:"deviceTokenConfigured"`
-	HostName              string `json:"hostName"`
-}
-
 func (d *Dispatcher) Query(ctx context.Context, command Command) (any, error) {
 	run, err := d.answer(ctx, command)
 	if err != nil {
@@ -124,7 +118,9 @@ func (d *Dispatcher) answer(ctx context.Context, command Command) (answer, error
 			}, nil
 		})
 	case "pairing.info":
-		return func(context.Context) (any, error) { return d.Pairing, nil }, nil
+		return func(context.Context) (any, error) { return d.Pairing.info(), nil }, nil
+	case "pairing.issue":
+		return func(ctx context.Context) (any, error) { return d.Pairing.issue(ctx) }, nil
 	case "discovery.repos":
 		return asked(command, func(p struct {
 			Host string `json:"host"`

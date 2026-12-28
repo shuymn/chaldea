@@ -114,6 +114,18 @@ func (d *Dispatcher) previewFile(ctx context.Context, sessionID, path string) (f
 	return preview, nil
 }
 
+type cancellableReader struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r cancellableReader) Read(buffer []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(buffer)
+}
+
 type fileHandler struct {
 	source FileSource
 }
@@ -145,7 +157,7 @@ func (h fileHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodHead {
 		return
 	}
-	if _, err := io.CopyN(w, file, file.Size); err != nil {
+	if _, err := io.CopyN(w, cancellableReader{r.Context(), file}, file.Size); err != nil {
 		slog.Debug("a file could not be delivered", "error", err)
 	}
 }

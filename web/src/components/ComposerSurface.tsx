@@ -23,6 +23,8 @@ import { pastesAsText, readCopiedPrompt } from "../attach/paste";
 import type { ComposerHandle } from "../cite/citations";
 import { useDaemon } from "../client/context";
 import { holdsMod, isPlainPaste } from "../host/platform";
+import { useMobile } from "../host/posture";
+import { useHold } from "../input/useHold";
 import { useImeGuard } from "../input/useImeGuard";
 import {
   chipsOf,
@@ -39,8 +41,8 @@ import type { MessageChip, QuoteChip } from "../state/protocol";
 import { AttachmentChipView, UploadChipView } from "./AttachmentChip";
 import { useEnterWhileRunning, type EnterWhileRunning } from "./preferences";
 import { QuoteChipView } from "./QuoteChip";
+import { Sheet, SheetAction } from "./Sheet";
 
-const holdDuration = 450;
 const dispatches = [
   { dispatch: "steer", label: "Steer" },
   { dispatch: "queue", label: "Queue" },
@@ -64,18 +66,18 @@ type ComposerSurfaceProps = {
 
 type SendButtonProps = {
   busy: boolean;
+  submittable: boolean;
   disabled: boolean;
   onSend: (event: Event) => void;
   onDispatch: (dispatch: EnterWhileRunning) => void;
 };
 
-function SendButton({ busy, disabled, onSend, onDispatch }: SendButtonProps) {
+function SendButton(props: SendButtonProps) {
+  const { busy, submittable, disabled, onSend, onDispatch } = props;
   const button = useRef<HTMLButtonElement>(null);
-  const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const held = useRef(false);
   const [open, setOpen] = useState(false);
-  const release = () => clearTimeout(hold.current);
-  useEffect(() => () => clearTimeout(hold.current), []);
+  const mobile = useMobile();
+  const hold = useHold(busy, () => setOpen(true));
   return (
     <>
       <button
@@ -85,71 +87,83 @@ function SendButton({ busy, disabled, onSend, onDispatch }: SendButtonProps) {
         data-click-guard
         aria-label="Send"
         disabled={disabled}
+        data-ready={(submittable && !disabled) || undefined}
         data-popup-open={open || undefined}
-        onPointerDown={({ button: pressed }) => {
-          held.current = false;
-          release();
-          if (busy && pressed === 0) {
-            hold.current = setTimeout(() => {
-              held.current = true;
-              setOpen(true);
-            }, holdDuration);
-          }
-        }}
-        onPointerUp={release}
-        onPointerLeave={release}
-        onPointerCancel={release}
-        onContextMenu={(event) => {
-          if (busy) {
-            event.preventDefault();
-            release();
-            setOpen(true);
-          }
-        }}
-        onClick={(event) => {
-          if (held.current) {
-            held.current = false;
-          } else {
-            onSend(event.nativeEvent);
-          }
-        }}
+        {...hold}
+        onClick={(event) => onSend(event.nativeEvent)}
       >
-        <ArrowUp size={14} aria-hidden />
+        <ArrowUp size={mobile ? 16 : 14} aria-hidden />
       </button>
-      <Menu.Root
-        open={open && busy}
-        onOpenChange={(next, { event }) => {
-          const onButton = event.target instanceof Node && button.current?.contains(event.target);
-          if (next || !onButton) {
-            setOpen(next);
-          }
-        }}
-      >
-        <Menu.Portal>
-          <Menu.Positioner
-            className="floating"
-            anchor={button}
-            side="top"
-            align="end"
-            sideOffset={6}
-          >
-            <Menu.Popup className="menu" aria-label="Send while running">
-              {dispatches.map(({ dispatch, label }) => (
-                <Menu.Item
-                  key={dispatch}
-                  className="menu-item"
-                  data-click-guard
-                  onClick={() => onDispatch(dispatch)}
-                >
-                  {label}
-                </Menu.Item>
-              ))}
-            </Menu.Popup>
-          </Menu.Positioner>
-        </Menu.Portal>
-      </Menu.Root>
+      {mobile ? (
+        <Sheet label="Send while running" open={open && busy} onOpenChange={setOpen}>
+          <div className="sheet-rows">
+            {dispatches.map(({ dispatch, label }) => (
+              <SheetAction key={dispatch} onSelect={() => onDispatch(dispatch)}>
+                {label}
+              </SheetAction>
+            ))}
+          </div>
+        </Sheet>
+      ) : (
+        <Menu.Root
+          open={open && busy}
+          onOpenChange={(next, { event }) => {
+            const onButton = event.target instanceof Node && button.current?.contains(event.target);
+            if (next || !onButton) {
+              setOpen(next);
+            }
+          }}
+        >
+          <Menu.Portal>
+            <Menu.Positioner
+              className="floating"
+              anchor={button}
+              side="top"
+              align="end"
+              sideOffset={6}
+            >
+              <Menu.Popup className="menu" aria-label="Send while running">
+                {dispatches.map(({ dispatch, label }) => (
+                  <Menu.Item
+                    key={dispatch}
+                    className="menu-item"
+                    data-click-guard
+                    onClick={() => onDispatch(dispatch)}
+                  >
+                    {label}
+                  </Menu.Item>
+                ))}
+              </Menu.Popup>
+            </Menu.Positioner>
+          </Menu.Portal>
+        </Menu.Root>
+      )}
     </>
   );
+}
+
+function useExpanded(value: Message, input: RefObject<HTMLElement | null>): boolean {
+  const mobile = useMobile();
+  const [wrapped, setWrapped] = useState(false);
+  const empty = value.length === 0;
+  if (empty && wrapped) {
+    setWrapped(false);
+  }
+  useEffect(() => {
+    const element = input.current;
+    if (!mobile || empty || !element) {
+      return;
+    }
+    const observer = new ResizeObserver(() => {
+      const line = Number.parseFloat(getComputedStyle(element).lineHeight);
+      if (element.clientHeight > line * 1.5) {
+        setWrapped(true);
+      }
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [mobile, empty, input]);
+  return wrapped || chipsOf(value).length > 0 || messageText(value).includes("\n");
 }
 
 const reportSelection = () => document.dispatchEvent(new Event("selectionchange"));
@@ -199,30 +213,32 @@ function useFileDrop(onFiles: (files: File[]) => void) {
   return { ref, dragOver };
 }
 
-function AttachButton(props: { disabled: boolean; onFiles: (files: File[]) => void }) {
+export function AttachButton({ onFiles }: { onFiles?: ((files: File[]) => void) | undefined }) {
   const picker = useRef<HTMLInputElement>(null);
   return (
     <>
-      <input
-        ref={picker}
-        type="file"
-        hidden
-        accept="image/*"
-        multiple
-        autoComplete="off"
-        data-1p-ignore
-        aria-label="Images"
-        onChange={({ currentTarget }) => {
-          const files = [...(currentTarget.files ?? [])];
-          currentTarget.value = "";
-          props.onFiles(files);
-        }}
-      />
+      {onFiles && (
+        <input
+          ref={picker}
+          type="file"
+          hidden
+          accept="image/*"
+          multiple
+          autoComplete="off"
+          data-1p-ignore
+          aria-label="Images"
+          onChange={({ currentTarget }) => {
+            const files = [...(currentTarget.files ?? [])];
+            currentTarget.value = "";
+            onFiles(files);
+          }}
+        />
+      )}
       <button
         type="button"
         className="icon-button composer-button"
         aria-label="Attach"
-        disabled={props.disabled}
+        disabled={onFiles === undefined}
         onClick={() => picker.current?.click()}
       >
         <Plus size={14} aria-hidden />
@@ -402,6 +418,10 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
       actionsRef.current?.focus();
     }
   }, [actionsRef, autoFocus]);
+  const mobile = useMobile();
+  const input = useRef<HTMLDivElement>(null);
+  const expanded = useExpanded(value, input);
+  const submittable = isSubmittable(value);
   return (
     <Composer.Root
       value={value}
@@ -418,9 +438,10 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
         ref={drop.ref}
         className="composer"
         data-variant={props.variant}
+        data-expanded={(mobile && expanded) || undefined}
         data-drag-over={(drop.dragOver && !disabled) || undefined}
       >
-        <div className="composer-input">
+        <div className="composer-input" ref={input}>
           <Composer.Prompt
             data-1p-ignore
             aria-label="Message"
@@ -434,10 +455,10 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
           />
         </div>
         <div className="composer-controls">
-          <AttachButton disabled={disabled} onFiles={attach} />
+          <AttachButton onFiles={disabled ? undefined : attach} />
           <div className="composer-cluster">
             {props.controls}
-            {busy && !isSubmittable(value) ? (
+            {busy && !submittable ? (
               <button
                 type="button"
                 className="icon-button composer-button composer-action"
@@ -445,11 +466,12 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
                 aria-label="Stop"
                 onClick={props.onStop}
               >
-                <Square size={14} fill="currentColor" aria-hidden />
+                <Square size={mobile ? 12 : 14} fill="currentColor" aria-hidden />
               </button>
             ) : (
               <SendButton
                 busy={busy}
+                submittable={submittable}
                 disabled={disabled || !settled}
                 onSend={(event) => actionsRef.current?.submit(event)}
                 onDispatch={(dispatch) => submit(actionsRef.current?.getValue() ?? value, dispatch)}

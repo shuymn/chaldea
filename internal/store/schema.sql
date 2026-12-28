@@ -106,6 +106,12 @@ CREATE TABLE IF NOT EXISTS target_projections (
   PRIMARY KEY (host, target, selections_key)
 ) STRICT;
 
+CREATE TABLE IF NOT EXISTS paired_device (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  token_hash BLOB NOT NULL CHECK (length(token_hash) = 32),
+  created_at TEXT NOT NULL
+) STRICT;
+
 CREATE TABLE IF NOT EXISTS attachments (
   id TEXT PRIMARY KEY CHECK (id <> ''),
   name TEXT NOT NULL CHECK (name <> ''),

@@ -8,10 +8,13 @@ import { descendantsOf, isUntouched } from "../state/sessions";
 import {
   closePane,
   closeTab,
+  openBeside,
   openTab,
   openTabs,
   placeTab,
   reconcile,
+  shownSession,
+  stageTab,
   tabId,
   updateTab,
   type ChildKind,
@@ -22,10 +25,8 @@ import {
   type Workbench,
 } from "../state/workbench";
 import { paneRenderer } from "./panes";
-
-function shownSession(tab: Tab): string | null {
-  return tab.kind === "chat" ? tab.sessionId : tab.kind === "side-chats" ? tab.openSessionId : null;
-}
+import { isMobile, useMobile } from "./posture";
+import { surfaceKey } from "./surface";
 
 type Sources = Pick<State, "sessions" | "terminals">;
 
@@ -47,8 +48,8 @@ function inventory({ sessions, terminals }: Sources, mainId: string | null): Inv
   };
 }
 
-function preferenceKey(mainId: string | null): string {
-  return `workbench:${mainId ?? "new"}`;
+function preferenceKey(mainId: string | null, mobile = isMobile()): string {
+  return surfaceKey(`workbench:${mainId ?? "new"}`, mobile);
 }
 
 export class WorkbenchController {
@@ -58,6 +59,14 @@ export class WorkbenchController {
   constructor(daemon: DaemonClient, mainId: string | null) {
     this.daemon = daemon;
     this.mainId = mainId;
+  }
+
+  get root(): Tab {
+    return { kind: "chat", sessionId: this.mainId };
+  }
+
+  stage(): Tab {
+    return stageTab(this.read(), inventory(this.daemon.getState(), this.mainId));
   }
 
   read(): Workbench {
@@ -76,6 +85,13 @@ export class WorkbenchController {
 
   readonly open = (tab: Tab, destination?: Destination): void => {
     this.edit((workbench) => openTab(workbench, tab, destination));
+  };
+
+  readonly openChat = (sessionId: string): void => {
+    const side = this.daemon.getState().sessions[sessionId]?.kind === "side";
+    this.open(
+      side ? { kind: "side-chats", openSessionId: sessionId } : { kind: "chat", sessionId },
+    );
   };
 
   readonly close = async (id: string): Promise<void> => {
@@ -117,7 +133,16 @@ export class WorkbenchController {
     });
   }
 
+  #isOpenElsewhere(sessionId: string): boolean {
+    const { preferences } = this.daemon.getState();
+    const stored = preferences[preferenceKey(this.mainId, !isMobile())] as Workbench | undefined;
+    return stored !== undefined && openTabs(stored).some((tab) => shownSession(tab) === sessionId);
+  }
+
   async #discard(sessionId: string): Promise<boolean> {
+    if (this.#isOpenElsewhere(sessionId)) {
+      return true;
+    }
     discardedSessions.add(sessionId);
     const archived = { sessionId, lifecycle: "archived" };
     const discarded = await this.daemon.attempt("session.lifecycle.set", archived);
@@ -187,6 +212,20 @@ export class WorkbenchController {
     );
   };
 
+  async visit(move: () => unknown): Promise<void> {
+    const left = shownSession(this.stage());
+    const isShown = () => shownSession(this.stage()) === left;
+    await move();
+    if (left !== null && !isShown() && (await this.#isUntouched(left)) && !isShown()) {
+      this.edit((workbench) =>
+        openTabs(workbench)
+          .filter((tab) => shownSession(tab) === left)
+          .reduce((kept, tab) => closeTab(kept, tabId(tab)), workbench),
+      );
+      await this.#discard(left);
+    }
+  }
+
   async #leaving(move: () => void): Promise<void> {
     const shown = () => new Set(openTabs(this.read()).map(shownSession));
     const left = shown();
@@ -213,23 +252,31 @@ export class WorkbenchController {
   }
 }
 
-export type OpenWorkbench = { controller: WorkbenchController; workbench: Workbench };
+export function showBeside(workbench: Workbench, sessionId: string, tab: Tab): Workbench {
+  return isMobile() ? openTab(workbench, tab) : openBeside(workbench, sessionId, tab);
+}
+
+export type OpenWorkbench = {
+  controller: WorkbenchController;
+  workbench: Workbench;
+  stage: Tab;
+};
 
 export function useWorkbenches(controllers: readonly WorkbenchController[]): OpenWorkbench[] {
   const preferences = useDaemonState((state) => state.preferences);
   const sessions = useDaemonState((state) => state.sessions);
   const terminals = useDaemonState((state) => state.terminals);
+  const mobile = useMobile();
   return useMemo(
     () =>
       controllers.map((controller) => {
         const { mainId } = controller;
-        const stored = preferences[preferenceKey(mainId)] as Workbench | undefined;
-        return {
-          controller,
-          workbench: reconcile(stored, inventory({ sessions, terminals }, mainId)),
-        };
+        const stored = preferences[preferenceKey(mainId, mobile)] as Workbench | undefined;
+        const present = inventory({ sessions, terminals }, mainId);
+        const workbench = reconcile(stored, present);
+        return { controller, workbench, stage: stageTab(workbench, present) };
       }),
-    [controllers, preferences, sessions, terminals],
+    [controllers, preferences, sessions, terminals, mobile],
   );
 }
 

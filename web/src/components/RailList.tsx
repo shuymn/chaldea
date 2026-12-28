@@ -2,7 +2,7 @@ import { Collapsible } from "@base-ui/react/collapsible";
 import { ArrowUpRight, ChevronRight } from "lucide-react";
 import type { MouseEvent, ReactNode } from "react";
 
-import { useDaemon, useDaemonState } from "../client/context";
+import { useDaemonState } from "../client/context";
 import type { PaneProps } from "../host/panes";
 import { useWorkbenchController } from "../host/workbench";
 import type { Session } from "../state/protocol";
@@ -10,6 +10,7 @@ import type { Transcript } from "../state/transcript";
 import { openTab, updateTab, type ChildKind, type TabOf } from "../state/workbench";
 import { Conversation } from "./Conversation";
 import { childDrag } from "./drag-items";
+import { useDisclosure } from "./preferences";
 import { ScrollPane } from "./ScrollPane";
 import { LifecycleAction, SessionItem } from "./SessionRow";
 
@@ -64,15 +65,11 @@ function RailRow({ kind, session, managed = false, summarize }: RailRowProps) {
 }
 
 function RailShelf({ shelf, children }: { shelf: Rail["shelf"]; children: ReactNode }) {
-  const daemon = useDaemon();
   const { title, preference, sessions } = shelf;
-  const open = useDaemonState((state) => state.preferences[preference] === true);
+  const [open, setOpen] = useDisclosure(preference);
   return (
     <div className="shelves">
-      <Collapsible.Root
-        open={open}
-        onOpenChange={(next) => daemon.savePreference(preference, next)}
-      >
+      <Collapsible.Root open={open} onOpenChange={(next) => setOpen(next)}>
         <Collapsible.Trigger className="shelf-trigger">
           <span>{title}</span>
           <span className="shelf-count">{sessions.length}</span>

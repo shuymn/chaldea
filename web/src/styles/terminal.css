@@ -16,6 +16,7 @@
   flex: 1;
   min-block-size: 0;
   margin: var(--space-8) var(--space-12);
+  touch-action: none;
 }
 
 .terminal-probe {
@@ -119,4 +120,45 @@
   border-block-start: 1px solid var(--border-secondary);
   color: var(--text-secondary);
   font: var(--type-tertiary) / 1.33 var(--font-ui);
+}
+
+.keybar {
+  display: flex;
+  flex: none;
+  block-size: var(--size-chrome);
+  border-block-start: 1px solid var(--border-edge);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: default;
+  font: var(--type-tertiary) / 1 var(--font-ui);
+  user-select: none;
+}
+
+.keybar-key {
+  position: relative;
+  display: grid;
+  flex: 1 1 0;
+  place-items: center;
+  min-inline-size: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+
+  &:active {
+    color: var(--text-primary);
+  }
+
+  &[aria-pressed="true"] {
+    color: var(--text-info);
+    font-weight: 600;
+
+    &::after {
+      position: absolute;
+      inset-block-end: 7px;
+      inset-inline-start: calc(50% - 7px);
+      block-size: 2px;
+      inline-size: 14px;
+      background: var(--text-info);
+      content: "";
+    }
+  }
 }

@@ -15,14 +15,19 @@ type WorktreePickerProps = {
 
 const createValue = "new";
 
-function worktreeName({ path, branch }: Worktree): string {
+export function worktreeName({ path, branch }: Worktree): string {
   return branch || baseName(path);
 }
 
+export function selectedWorktree(
+  worktrees: readonly Worktree[],
+  { worktree }: WorktreeChoice,
+): Worktree | undefined {
+  return worktrees.find(({ path }) => path === worktree) ?? worktrees.find(({ isMain }) => isMain);
+}
+
 export function WorktreePicker({ worktrees, choice, onChange }: WorktreePickerProps) {
-  const selected =
-    worktrees.find(({ path }) => path === choice.worktree) ??
-    worktrees.find(({ isMain }) => isMain);
+  const selected = selectedWorktree(worktrees, choice);
   const label = choice.newWorktree ? "New worktree" : selected ? worktreeName(selected) : "…";
   return (
     <Menu.Root>

@@ -1,5 +1,7 @@
 import type { RefObject } from "react";
 
+import { isMobile } from "../host/posture";
+import { showBeside } from "../host/workbench";
 import type { WorkspaceController } from "../host/workspace";
 import {
   quoteChipsOf,
@@ -15,7 +17,6 @@ import type { Quote, QuoteChip } from "../state/protocol";
 import {
   artifactTab,
   focusPane,
-  openBeside,
   openTabs,
   tabId,
   type Tab,
@@ -259,12 +260,12 @@ export class Citations {
     }
   }
 
-  remove(): void {
+  remove(refocus = true): void {
     const { editing } = this.#state;
     if (editing) {
       this.#written = null;
       this.#revise(editing.sessionId, (message) => withoutChip(message, editing.chipId));
-      this.close(true);
+      this.close(refocus);
     }
   }
 
@@ -279,6 +280,14 @@ export class Citations {
     }
   }
 
+  resume(sessionId: string): void {
+    if (this.#composers.has(sessionId)) {
+      this.#focusComposer(sessionId);
+    } else {
+      this.#workspace.showing(sessionId).openChat(sessionId);
+    }
+  }
+
   jump(sessionId: string, quote: Quote): void {
     this.#pulse = quote;
     this.#touch();
@@ -290,9 +299,11 @@ export class Citations {
     const ownerId = artifacts[quote.sourceId]?.sessionId ?? sessionId;
     this.#workspace.showing(sessionId).edit((workbench) => {
       const tab = tabShowing(workbench, { sessionId, ownerId }, quote);
-      return tab
-        ? focusPane(openBeside(workbench, sessionId, tab), workbench.focusedPaneId)
-        : workbench;
+      if (tab === null) {
+        return workbench;
+      }
+      const opened = showBeside(workbench, sessionId, tab);
+      return isMobile() ? opened : focusPane(opened, workbench.focusedPaneId);
     });
     this.#awaited = quote;
     requestAnimationFrame(this.#scroll);

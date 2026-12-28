@@ -4,6 +4,7 @@ import { useState } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { useQuery } from "../client/useQuery";
+import { useMobile } from "../host/posture";
 import { useWorkspaceController } from "../host/workspace";
 import { useEnabledTargets } from "../client/useTargetProjection";
 import { firstEnabled } from "../state/agent-config";
@@ -14,9 +15,9 @@ import {
   type Message,
   type SettledMessage,
 } from "../state/message";
-import type { Repository } from "../state/protocol";
+import type { Host, Repository, Worktree } from "../state/protocol";
 import { baseName } from "../state/sessions";
-import { AgentConfig } from "./AgentConfig";
+import { AgentConfig, ComposerAgent, type AgentConfigScope } from "./AgentConfig";
 import { TooltipPopup } from "./TooltipPopup";
 import { ComposerSurface } from "./ComposerSurface";
 import { GhostSelect } from "./GhostSelect";
@@ -29,6 +30,7 @@ import {
   type AgentChoices,
 } from "./preferences";
 import { RepositoryPicker, repositoryNames } from "./RepositoryPicker";
+import { DirectorySheet, ScopeChip } from "./ScopeSheets";
 import { ScrollPane } from "./ScrollPane";
 import { WorktreePicker } from "./WorktreePicker";
 
@@ -47,6 +49,7 @@ const noWorktree = { worktree: "", newWorktree: false };
 const noProject = { ...noWorktree, repository: "", additionalDirectories: [] };
 const emptyDraft: Draft = { ...noProject, message: [], host: null, agents: {} };
 const noRepositories: Repository[] = [];
+const noWorktrees: Worktree[] = [];
 
 function ProjectChip(props: {
   repository: string;
@@ -116,37 +119,58 @@ function AdditionalDirectories(props: {
   );
 }
 
-function ScopeBar(props: {
+type Scope = {
   host: string;
+  hosts: readonly Host[];
   draft: Draft;
+  repositories: readonly Repository[];
+  worktrees: readonly Worktree[];
   change: (changes: Partial<Draft>) => void;
-}) {
-  const { host, draft, change } = props;
+  openRepository: (repository: string) => void;
+};
+
+function useScope(host: string, draft: Draft, change: Scope["change"]): Scope {
   const hosts = useDaemonState((state) => state.hosts);
   const repositories = useQuery("discovery.repos", { host })?.repositories ?? noRepositories;
   const worktrees =
     useQuery(
       "discovery.worktrees",
       draft.repository === "" ? null : { host, repository: draft.repository },
-    )?.worktrees ?? [];
+    )?.worktrees ?? noWorktrees;
   const openRepository = (repository: string) =>
     change({
       ...noWorktree,
       repository,
       additionalDirectories: draft.additionalDirectories.filter((path) => path !== repository),
     });
+  return { host, hosts, draft, repositories, worktrees, change, openRepository };
+}
 
+function HostChip({ host, hosts, change }: Scope) {
+  return (
+    <GhostSelect
+      label="Host"
+      chip={<Server size={14} aria-hidden />}
+      choices={hosts.map(({ id, name }) => ({ value: id, name }))}
+      value={host}
+      onChange={(id) => change({ ...noProject, host: id })}
+    />
+  );
+}
+
+function addedDirectories({ draft, repositories, change }: Scope) {
+  return {
+    repositories: repositories.filter(({ path }) => path !== draft.repository),
+    value: draft.additionalDirectories,
+    onChange: (additionalDirectories: string[]) => change({ additionalDirectories }),
+  };
+}
+
+function ScopeBar(scope: Scope) {
+  const { host, hosts, draft, repositories, worktrees, change, openRepository } = scope;
   return (
     <div className="scope-bar">
-      {(hosts.length > 1 || host !== "") && (
-        <GhostSelect
-          label="Host"
-          chip={<Server size={14} aria-hidden />}
-          choices={hosts.map(({ id, name }) => ({ value: id, name }))}
-          value={host}
-          onChange={(id) => change({ ...noProject, host: id })}
-        />
-      )}
+      {(hosts.length > 1 || host !== "") && <HostChip {...scope} />}
       {draft.repository === "" ? (
         <RepositoryPicker
           label="Project"
@@ -169,13 +193,28 @@ function ScopeBar(props: {
             onClear={() => change(noProject)}
           />
           <WorktreePicker worktrees={worktrees} choice={draft} onChange={change} />
-          <AdditionalDirectories
-            repositories={repositories.filter(({ path }) => path !== draft.repository)}
-            value={draft.additionalDirectories}
-            onChange={(additionalDirectories) => change({ additionalDirectories })}
-          />
+          <AdditionalDirectories {...addedDirectories(scope)} />
         </>
       )}
+    </div>
+  );
+}
+
+function ScopeChips(scope: Scope) {
+  const { draft, repositories, worktrees, change, openRepository } = scope;
+  return (
+    <div className="scope-bar">
+      <HostChip {...scope} />
+      <ScopeChip
+        repositories={repositories}
+        worktrees={worktrees}
+        repository={draft.repository}
+        choice={draft}
+        onRepository={openRepository}
+        onWorktree={change}
+        onClear={() => change(noProject)}
+      />
+      {draft.repository !== "" && <DirectorySheet {...addedDirectories(scope)} />}
     </div>
   );
 }
@@ -234,31 +273,51 @@ export function NewSession({ focused }: { focused: boolean }) {
     }
   };
 
+  const scope = useScope(host, draft, change);
+  const mobile = useMobile();
+  const agentScope: AgentConfigScope = {
+    kind: "draft",
+    host,
+    ...agent,
+    defaultsOf,
+    onChange: (next) => change({ agents: { ...draft.agents, [host]: next } }),
+  };
+  const composer = {
+    variant: "draft" as const,
+    autoFocus: focused,
+    historyKey: draftKey,
+    value: draft.message,
+    disabled: submitting,
+    onChange: (message: Message) => change({ message }),
+    onSubmit: (message: SettledMessage) => void submit(message),
+  };
+
+  if (mobile) {
+    return (
+      <div className="conversation">
+        <div className="greeting">
+          <h1 className="greeting-name">Chaldea</h1>
+          <p className="greeting-question">What do you want to build?</p>
+        </div>
+        <div className="composer-dock">
+          <ScopeChips {...scope} />
+          <ComposerSurface
+            {...composer}
+            placeholder="Ask or build anything…"
+            controls={<ComposerAgent scope={agentScope} />}
+          />
+        </div>
+      </div>
+    );
+  }
   return (
     <ScrollPane className="hero-scroll" viewportClassName="hero">
       <div className="hero-column">
-        <ScopeBar host={host} draft={draft} change={change} />
+        <ScopeBar {...scope} />
         <ComposerSurface
-          variant="draft"
-          autoFocus={focused}
-          historyKey={draftKey}
+          {...composer}
           placeholder="Ask anything…"
-          value={draft.message}
-          disabled={submitting}
-          onChange={(message) => change({ message })}
-          onSubmit={(message) => void submit(message)}
-          controls={
-            <AgentConfig
-              side="bottom"
-              scope={{
-                kind: "draft",
-                host,
-                ...agent,
-                defaultsOf,
-                onChange: (next) => change({ agents: { ...draft.agents, [host]: next } }),
-              }}
-            />
-          }
+          controls={<AgentConfig side="bottom" scope={agentScope} />}
         />
       </div>
     </ScrollPane>

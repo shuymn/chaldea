@@ -12,12 +12,15 @@ import { useRoute } from "./client/route";
 import { AttachmentViewer } from "./components/AttachmentViewer";
 import { CitationLayer } from "./components/CitationLayer";
 import { useSidebarCollapsed } from "./components/preferences";
+import { SessionsRail } from "./components/SessionsRail";
 import { Sidebar, toggleSidebar } from "./components/Sidebar";
 import { Workspace } from "./components/Workspace";
 import { Finder, FinderContext } from "./find/finder";
 import { onMenuCommand, onOpenSession } from "./host/bridge";
 import { DragContext, DragCoordinator } from "./host/drag";
+import { MobileContext, MobileShell, trackBack, useMobileState } from "./host/mobile";
 import { trackMenuState } from "./host/native-shell";
+import { usePosture } from "./host/posture";
 import {
   useSettingsOpen,
   useWorkspace,
@@ -46,6 +49,9 @@ function Shell() {
   const collapsed = useSidebarCollapsed();
   const [workspace] = useState(() => new WorkspaceController(daemon));
   const [citations] = useState(() => new Citations(workspace));
+  const [shell] = useState(() => new MobileShell(workspace));
+  const { home, rail } = useMobileState(shell);
+  const posture = usePosture();
   const [uploads] = useState(() => new Uploads(daemon, prepareImage));
   const [viewer] = useState(() => ImageViewer.createHandle<AttachmentPicture>());
   const [drag] = useState(() => new DragCoordinator());
@@ -73,30 +79,45 @@ function Shell() {
     return onMenuCommand((command) => commands[command]());
   }, [daemon, workspace, finder]);
   useEffect(() => trackMenuState(workspace), [workspace]);
-  useEffect(() => onOpenSession(workspace.show), [workspace]);
+  useEffect(
+    () => onOpenSession(posture === "desktop" ? workspace.show : shell.show),
+    [workspace, shell, posture],
+  );
+  useEffect(() => trackBack(shell, workspace), [shell, workspace]);
   return (
     <WorkspaceContext value={workspace}>
       <UploadsContext value={uploads}>
         <AttachmentViewerContext value={viewer}>
-          <CitationsContext value={citations}>
-            <FinderContext value={finder}>
-              <DragContext value={drag}>
-                <div className="shell">
-                  <Sidebar
-                    selected={selected}
-                    openSessions={openSessions}
-                    collapsed={collapsed}
-                    settingsOpen={settingsOpen}
-                    onNewSession={workspace.newSession}
-                    onToggleSettings={workspace.toggleSettings}
-                  />
-                  <Workspace workspace={workspace} layout={layout} sidebarCollapsed={collapsed} />
-                </div>
-              </DragContext>
-            </FinderContext>
-            <CitationLayer />
-            <AttachmentViewer />
-          </CitationsContext>
+          <MobileContext value={shell}>
+            <CitationsContext value={citations}>
+              <FinderContext value={finder}>
+                <DragContext value={drag}>
+                  <div className="shell">
+                    {posture === "desktop" ? (
+                      <Sidebar
+                        selected={selected}
+                        openSessions={openSessions}
+                        collapsed={collapsed}
+                        settingsOpen={settingsOpen}
+                        onOpenSession={workspace.show}
+                        onNewSession={workspace.newSession}
+                        onToggleSettings={workspace.toggleSettings}
+                      />
+                    ) : (
+                      <SessionsRail
+                        selected={selected}
+                        openSessions={openSessions}
+                        hidden={posture === "compact" ? !home : rail !== "sessions"}
+                      />
+                    )}
+                    <Workspace workspace={workspace} layout={layout} sidebarCollapsed={collapsed} />
+                  </div>
+                </DragContext>
+              </FinderContext>
+              <CitationLayer />
+              <AttachmentViewer />
+            </CitationsContext>
+          </MobileContext>
         </AttachmentViewerContext>
       </UploadsContext>
     </WorkspaceContext>

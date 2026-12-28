@@ -7,7 +7,9 @@ import { useDaemon, useDaemonState } from "../client/context";
 import { sessionLink } from "../client/route";
 import { hostBridge } from "../host/bridge";
 import { useDrag, type DragItem } from "../host/drag";
+import { useMobile } from "../host/posture";
 import { useWorkspaceController } from "../host/workspace";
+import { useHold } from "../input/useHold";
 import { useImeGuard } from "../input/useImeGuard";
 import { formatElapsed } from "../state/format";
 import type { Session } from "../state/protocol";
@@ -21,6 +23,7 @@ import {
 import { sessionDrag } from "./drag-items";
 import { HarnessGlyph } from "./HarnessGlyph";
 import { ScrollPane } from "./ScrollPane";
+import { Sheet, SheetAction } from "./Sheet";
 
 export function RowStatus({ session }: { session: Session }) {
   const now = useNow(30_000);
@@ -39,11 +42,14 @@ export function RowStatus({ session }: { session: Session }) {
   return <span className="row-status">{formatElapsed(session.updatedAt, now)}</span>;
 }
 
-export function LifecycleAction({ session }: { session: Session }) {
+function useLifecycle({ id: sessionId }: Session) {
   const daemon = useDaemon();
-  const sessionId = session.id;
-  const setLifecycle = (lifecycle: Session["lifecycle"]) =>
+  return (lifecycle: Session["lifecycle"]) =>
     void daemon.attempt("session.lifecycle.set", { sessionId, lifecycle });
+}
+
+export function LifecycleAction({ session }: { session: Session }) {
+  const setLifecycle = useLifecycle(session);
   if (session.lifecycle !== "active") {
     return (
       <button
@@ -75,7 +81,7 @@ export function LifecycleAction({ session }: { session: Session }) {
   );
 }
 
-function RenameField(props: { title: string; onDone: (title: string | null) => void }) {
+export function RenameField(props: { title: string; onDone: (title: string | null) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const finished = useRef(false);
   useEffect(() => input.current?.select(), []);
@@ -105,6 +111,70 @@ function RenameField(props: { title: string; onDone: (title: string | null) => v
       onCompositionEnd={ime.onCompositionEnd}
       onKeyDown={ime.onKeyDown}
     />
+  );
+}
+
+function MenuActions(props: { session: Session; onRename: () => void; onCopyLink: () => void }) {
+  const { session, onRename, onCopyLink } = props;
+  const setLifecycle = useLifecycle(session);
+  return (
+    <ScrollPane>
+      <ContextMenu.Item className="menu-item" onClick={onRename}>
+        <Pencil size={14} aria-hidden />
+        Rename
+      </ContextMenu.Item>
+      <ContextMenu.Item className="menu-item" onClick={onCopyLink}>
+        <Link size={14} aria-hidden />
+        Copy session link
+      </ContextMenu.Item>
+      {session.lifecycle !== "archived" && (
+        <>
+          <ContextMenu.Separator className="menu-separator" />
+          <ContextMenu.Item
+            className="menu-item menu-item-negative"
+            data-click-guard
+            onClick={() => setLifecycle("archived")}
+          >
+            <Archive size={14} aria-hidden />
+            Archive
+          </ContextMenu.Item>
+        </>
+      )}
+    </ScrollPane>
+  );
+}
+
+export function SheetActions({ session, onRename }: { session: Session; onRename: () => void }) {
+  const setLifecycle = useLifecycle(session);
+  const { lifecycle } = session;
+  return (
+    <div className="sheet-rows">
+      {lifecycle === "active" ? (
+        <SheetAction
+          icon={<Check size={14} aria-hidden />}
+          disabled={isRunning(session)}
+          onSelect={() => setLifecycle("settled")}
+        >
+          Settle
+        </SheetAction>
+      ) : (
+        <SheetAction icon={<Undo2 size={14} aria-hidden />} onSelect={() => setLifecycle("active")}>
+          {lifecycle === "settled" ? "Unsettle" : "Restore"}
+        </SheetAction>
+      )}
+      <SheetAction icon={<Pencil size={14} aria-hidden />} onSelect={onRename}>
+        Rename
+      </SheetAction>
+      {lifecycle !== "archived" && (
+        <SheetAction
+          negative
+          icon={<Archive size={14} aria-hidden />}
+          onSelect={() => setLifecycle("archived")}
+        >
+          Archive
+        </SheetAction>
+      )}
+    </div>
   );
 }
 
@@ -148,8 +218,66 @@ export function SessionItem(props: SessionItemProps) {
       .copyText(sessionLink(session.id))
       .catch((error: unknown) => daemon.report(error));
 
+  const mobile = useMobile();
+  const [acting, setActing] = useState(false);
+  const act = (open: boolean) => {
+    active.current.menu = open;
+    syncHold();
+    setActing(open);
+  };
+  const hold = useHold(mobile && managed && !renaming, () => act(true));
   const drag = coordinator.source(() => props.describe(title));
+  const row = {
+    className: "session-row",
+    "data-session": session.id,
+    "data-selected": selected || undefined,
+    "data-prominent": isProminent(session) || undefined,
+  };
+  const content = (
+    <>
+      {!renaming && (
+        <button
+          type="button"
+          className="row-open"
+          aria-current={selected ? "page" : undefined}
+          aria-label={title}
+          onClick={onOpen}
+        />
+      )}
+      <div className="row-heading">
+        <HarnessGlyph target={session.target} />
+        {renaming ? (
+          <RenameField title={title} onDone={finishRename} />
+        ) : (
+          <span className="row-title truncate">{title}</span>
+        )}
+      </div>
+      <div className="row-details">
+        <span className="row-location truncate">{detail}</span>
+        <RowStatus session={session} />
+      </div>
+      {!mobile && <div className="row-actions">{actions}</div>}
+    </>
+  );
 
+  if (mobile) {
+    return (
+      <>
+        <div {...row} {...hold}>
+          {content}
+        </div>
+        <Sheet
+          label="Session actions"
+          open={acting}
+          onOpenChange={act}
+          finalFocus={() => !document.querySelector(".row-rename")}
+        >
+          <h2 className="sheet-title truncate">{title}</h2>
+          <SheetActions session={session} onRename={startRename} />
+        </Sheet>
+      </>
+    );
+  }
   return (
     <ContextMenu.Root
       disabled={!managed}
@@ -158,35 +286,8 @@ export function SessionItem(props: SessionItemProps) {
         syncHold();
       }}
     >
-      <ContextMenu.Trigger
-        className="session-row"
-        data-session={session.id}
-        data-selected={selected || undefined}
-        data-prominent={isProminent(session) || undefined}
-        {...drag}
-      >
-        {!renaming && (
-          <button
-            type="button"
-            className="row-open"
-            aria-current={selected ? "page" : undefined}
-            aria-label={title}
-            onClick={onOpen}
-          />
-        )}
-        <div className="row-heading">
-          <HarnessGlyph target={session.target} />
-          {renaming ? (
-            <RenameField title={title} onDone={finishRename} />
-          ) : (
-            <span className="row-title truncate">{title}</span>
-          )}
-        </div>
-        <div className="row-details">
-          <span className="row-location truncate">{detail}</span>
-          <RowStatus session={session} />
-        </div>
-        <div className="row-actions">{actions}</div>
+      <ContextMenu.Trigger {...row} {...drag}>
+        {content}
       </ContextMenu.Trigger>
       <ContextMenu.Portal>
         <ContextMenu.Positioner className="floating">
@@ -194,34 +295,11 @@ export function SessionItem(props: SessionItemProps) {
             className="menu"
             finalFocus={() => !document.querySelector(".row-rename")}
           >
-            <ScrollPane>
-              <ContextMenu.Item className="menu-item" onClick={startRename}>
-                <Pencil size={14} aria-hidden />
-                Rename
-              </ContextMenu.Item>
-              <ContextMenu.Item className="menu-item" onClick={() => void copyLink()}>
-                <Link size={14} aria-hidden />
-                Copy session link
-              </ContextMenu.Item>
-              {session.lifecycle !== "archived" && (
-                <>
-                  <ContextMenu.Separator className="menu-separator" />
-                  <ContextMenu.Item
-                    className="menu-item menu-item-negative"
-                    data-click-guard
-                    onClick={() =>
-                      void daemon.attempt("session.lifecycle.set", {
-                        sessionId: session.id,
-                        lifecycle: "archived",
-                      })
-                    }
-                  >
-                    <Archive size={14} aria-hidden />
-                    Archive
-                  </ContextMenu.Item>
-                </>
-              )}
-            </ScrollPane>
+            <MenuActions
+              session={session}
+              onRename={startRename}
+              onCopyLink={() => void copyLink()}
+            />
           </ContextMenu.Popup>
         </ContextMenu.Positioner>
       </ContextMenu.Portal>
@@ -233,10 +311,11 @@ type SessionRowProps = {
   session: Session;
   selected: boolean;
   section: SectionName;
+  onOpen: (sessionId: string) => void;
   onHold: (id: string, section: SectionName, held: boolean) => void;
 };
 
-export function SessionRow({ session, selected, section, onHold }: SessionRowProps) {
+export function SessionRow({ session, selected, section, onOpen, onHold }: SessionRowProps) {
   const workspace = useWorkspaceController();
   const location = useDaemonState((state) =>
     sessionLocation(
@@ -254,7 +333,7 @@ export function SessionRow({ session, selected, section, onHold }: SessionRowPro
       selected={selected}
       actions={<LifecycleAction session={session} />}
       describe={(title) => sessionDrag(workspace, session, title)}
-      onOpen={() => workspace.show(id)}
+      onOpen={() => onOpen(id)}
       onHold={hold}
     />
   );

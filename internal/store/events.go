@@ -41,6 +41,7 @@ const (
 	DraftUpdated        Kind = "draft/updated"
 	PreferencesUpdated  Kind = "ui/preferences.updated"
 	TargetUpdated       Kind = "target/updated"
+	PairingUpdated      Kind = "pairing/updated"
 )
 
 func (k Kind) InHandoff() bool {

@@ -21,9 +21,11 @@ import {
   type Slot,
   type WorkspaceLayout,
 } from "../state/workspace";
+import { onPosture } from "./posture";
+import { surfaceKey } from "./surface";
 import { WorkbenchController } from "./workbench";
 
-export const workspacePreference = "workspace:slots";
+const workspacePreference = "workspace:slots";
 
 function stateOf(sessions: SessionMap, sessionId: string): SessionState {
   const session = sessions[sessionId];
@@ -39,7 +41,7 @@ function reconciled(layout: WorkspaceLayout, sessions: SessionMap): WorkspaceLay
 
 export class WorkspaceController {
   readonly daemon: DaemonClient;
-  #layout: WorkspaceLayout;
+  readonly #layouts = new Map<string, WorkspaceLayout>();
   #route: string | null | undefined;
   #settingsOpen = false;
   readonly #listeners = new Set<() => void>();
@@ -54,28 +56,47 @@ export class WorkspaceController {
     const root = known && route !== null ? rootOf(sessions, route) : null;
     this.#route = root === route ? route : undefined;
     const slot = this.#slot(root);
-    const stored = (historyEntry().workspace ??
-      daemon.getState().preferences[workspacePreference]) as WorkspaceLayout | undefined;
-    const restored = stored && reconciled(stored, sessions);
+    const key = surfaceKey(workspacePreference);
+    const restored = this.#restored(key, historyEntry()[key]);
     const kept =
       restored &&
       (hash === "" ? isSplit(restored) : slotOf(restored, slot.sessionId) !== undefined);
-    this.#layout = !kept
-      ? initialWorkspace(slot)
-      : hash === ""
-        ? restored
-        : showSession(restored, slot);
+    this.#layouts.set(
+      key,
+      !kept ? initialWorkspace(slot) : hash === "" ? restored : showSession(restored, slot),
+    );
   }
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);
-    return () => this.#listeners.delete(listener);
+    const stop = onPosture(listener);
+    return () => {
+      this.#listeners.delete(listener);
+      stop();
+    };
   };
 
-  readonly stored = (): WorkspaceLayout => this.#layout;
+  readonly stored = (): WorkspaceLayout => {
+    const key = surfaceKey(workspacePreference);
+    const layout =
+      this.#layouts.get(key) ??
+      this.#restored(key) ??
+      initialWorkspace(this.#slot(this.#route ?? null));
+    this.#layouts.set(key, layout);
+    return layout;
+  };
+
+  #restored(
+    key: string,
+    stored = this.daemon.getState().preferences[key],
+  ): WorkspaceLayout | undefined {
+    return stored === undefined
+      ? undefined
+      : reconciled(stored as WorkspaceLayout, this.daemon.getState().sessions);
+  }
 
   read(): WorkspaceLayout {
-    return reconciled(this.#layout, this.daemon.getState().sessions);
+    return reconciled(this.stored(), this.daemon.getState().sessions);
   }
 
   workbench(sessionId: string | null): WorkbenchController {
@@ -178,8 +199,9 @@ export class WorkspaceController {
     if (changed === layout) {
       return;
     }
-    this.#layout = changed;
-    this.daemon.savePreference(workspacePreference, changed);
+    const key = surfaceKey(workspacePreference);
+    this.#layouts.set(key, changed);
+    this.daemon.savePreference(key, changed);
     this.#syncRoute(method);
     this.#notify();
   };
@@ -211,7 +233,7 @@ export class WorkspaceController {
   #syncRoute(method: "push" | "replace"): void {
     const layout = this.read();
     this.#route = focusedSession(layout);
-    writeRoute(this.#route, { workspace: layout }, method);
+    writeRoute(this.#route, { [surfaceKey(workspacePreference)]: layout }, method);
   }
 
   #rootSlot(sessionId: string | null): Slot {

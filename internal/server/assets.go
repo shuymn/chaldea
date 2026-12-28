@@ -14,8 +14,10 @@ const appContentSecurityPolicy = "script-src 'self' 'wasm-unsafe-eval'"
 var assetContentTypes = map[string]string{
 	".css":   "text/css; charset=utf-8",
 	".html":  "text/html; charset=utf-8",
+	".ico":   "image/x-icon",
 	".js":    "text/javascript; charset=utf-8",
 	".json":  "application/json",
+	".png":   "image/png",
 	".svg":   "image/svg+xml",
 	".wasm":  "application/wasm",
 	".woff2": "font/woff2",

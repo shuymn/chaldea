@@ -3,11 +3,15 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/store"
@@ -31,6 +35,8 @@ func newHandler(sink CommandSink) http.Handler {
 			"assets/worker.js":   {Data: []byte("postMessage(1)")},
 			"assets/app.css":     {Data: []byte("body{}")},
 			"assets/module.wasm": {Data: []byte("\x00asm\x01\x00\x00\x00")},
+			"favicon.ico":        {Data: []byte("\x00\x00\x01\x00")},
+			"favicon-32.png":     {Data: []byte("\x89PNG\r\n\x1a\n")},
 		},
 		Widgets: FileWidgets{Root: fstest.MapFS{
 			"example.html": {Data: []byte("<script>1</script>")},
@@ -59,6 +65,8 @@ func TestDelivery(t *testing.T) {
 		{"/assets/worker.js", 200, "text/javascript; charset=utf-8", appContentSecurityPolicy},
 		{"/assets/app.css", 200, "text/css; charset=utf-8", ""},
 		{"/assets/module.wasm", 200, "application/wasm", ""},
+		{"/favicon.ico", 200, "image/x-icon", ""},
+		{"/favicon-32.png", 200, "image/png", ""},
 		{"/widgets/example", 200, "text/html; charset=utf-8", ""},
 		{"/widgets/missing", 404, "text/plain; charset=utf-8", ""},
 		{"/widgets/..%2Fexample", 404, "text/plain; charset=utf-8", ""},
@@ -129,6 +137,37 @@ func TestCommands(t *testing.T) {
 				t.Errorf("command = %+v", sink.commands[0])
 			}
 		})
+	}
+}
+
+type countingSink struct{ submitted atomic.Int32 }
+
+func (s *countingSink) Submit(context.Context, Command) error {
+	s.submitted.Add(1)
+	return nil
+}
+
+func TestCompleteCommandsOutliveTheirConnection(t *testing.T) {
+	sink := &countingSink{}
+	server := httptest.NewServer(newHandler(sink))
+	body := `{"requestId":"request-1","type":"example","payload":"` + strings.Repeat("x", 200_000) + `"}`
+	const commands = 50
+	for range commands {
+		connection, err := net.Dial("tcp", server.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, writeErr := fmt.Fprintf(connection, "POST /api/commands HTTP/1.1\r\nHost: example\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+		if err := errors.Join(writeErr, connection.Close()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for deadline := time.Now().Add(waitTimeout); sink.submitted.Load() < commands && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+	server.Close()
+	if submitted := sink.submitted.Load(); submitted != commands {
+		t.Errorf("submitted %d of %d commands", submitted, commands)
 	}
 }
 

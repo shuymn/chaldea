@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="connection_notice" type="id" />
+    <item name="disconnect" type="id" />
+    <item name="onboarding" type="id" />
+    <item name="pair" type="id" />
+    <item name="pairing_link" type="id" />
+    <item name="pairing_status" type="id" />
+    <item name="retry" type="id" />
+    <item name="scan" type="id" />
+    <item name="workbench" type="id" />
+</resources>

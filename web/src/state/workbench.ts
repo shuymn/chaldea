@@ -67,6 +67,10 @@ export function artifactTab(
   return { kind: kind === "widget" ? "canvas" : "markdown", sessionId, artifactId, title };
 }
 
+export function shownSession(tab: Tab): string | null {
+  return tab.kind === "chat" ? tab.sessionId : "openSessionId" in tab ? tab.openSessionId : null;
+}
+
 export function initialWorkbench(mainId: string | null): Workbench {
   const chat: Tab = { kind: "chat", sessionId: mainId };
   return {
@@ -314,4 +318,17 @@ export function reconcile(stored: Workbench | undefined, inventory: Inventory): 
     }
   }
   return workbench;
+}
+
+export function stageTab(
+  { panes, focusedPaneId }: Workbench,
+  { mainId, sessionIds }: Pick<Inventory, "mainId" | "sessionIds">,
+): Tab {
+  const pane = panes[focusedPaneId];
+  const active = pane?.tabs.find((tab) => tabId(tab) === pane.activeTab);
+  const listing =
+    active === undefined ||
+    active.kind === "artifacts" ||
+    ("openSessionId" in active && !sessionIds.has(active.openSessionId ?? ""));
+  return listing ? { kind: "chat", sessionId: mainId } : active;
 }

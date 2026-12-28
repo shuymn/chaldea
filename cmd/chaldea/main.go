@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"syscall"
 	"time"
 
@@ -81,7 +80,7 @@ func parseOptions(args []string, getenv func(string) string, home string, stderr
 	var opts options
 	flags := flag.NewFlagSet("chaldea", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	flags.StringVar(&opts.listen, "listen", "127.0.0.1:0", "listen address")
+	flags.StringVar(&opts.listen, "listen", "", "listen address (default listen in server.json, or "+config.DefaultListen+")")
 	flags.StringVar(&opts.dataDir, "data-dir", envOr(dataDirVariable, filepath.Join(home, ".local", "share", "chaldea")), "data directory ("+dataDirVariable+")")
 	flags.StringVar(&opts.configDir, "config-dir", envOr("CHALDEA_CONFIG_DIR", filepath.Join(home, ".config", "chaldea")), "configuration directory (CHALDEA_CONFIG_DIR)")
 	flags.StringVar(&opts.deviceToken, "device-token", "", "bearer token for remote access ("+config.DeviceTokenVariable+")")
@@ -152,7 +151,7 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 	defer terminals.Shutdown()
 	defer hub.Close()
 
-	listener, err := net.Listen("tcp", opts.listen)
+	listener, err := net.Listen("tcp", cfg.Server.ListenAddress(opts.listen))
 	if err != nil {
 		return err
 	}
@@ -163,9 +162,21 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 		host = "[::1]"
 	}
 
+	hostName, err := os.Hostname()
+	if err != nil {
+		hostName = host
+	}
+	device, err := auth.NewPairing(ctx, st)
+	if err != nil {
+		return err
+	}
+	var accessVerifier auth.AccessVerifier
+	if access := cfg.Server.Access; access != nil {
+		accessVerifier = auth.NewJWKS(access.Issuer(), access.Audience)
+	}
 	dispatcher := server.NewDispatcher(server.DispatcherOptions{
 		Store: st, Manager: manager, Runner: runner, Terminals: terminals,
-		Pairing: pairing(address, opts.deviceToken),
+		Pairing: server.Pairing{Device: device, HostName: hostName, PublicURL: cfg.Server.PublicURL, Access: cfg.Server.Access},
 	})
 	defer dispatcher.Close()
 
@@ -181,9 +192,12 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 		PTY:         server.TerminalStream{Terminals: terminals},
 	})
 	httpServer := &http.Server{ReadHeaderTimeout: readHeaderTimeout, Handler: auth.Middleware(auth.Config{
-		Capability:  capability,
-		Port:        uint16(address.Port),
-		DeviceToken: opts.deviceToken,
+		Capability:     capability,
+		Port:           uint16(address.Port),
+		DeviceToken:    opts.deviceToken,
+		AccessVerifier: accessVerifier,
+		Pairing:        device,
+		HostName:       hostName,
 	}, api)}
 	defer httpServer.Close()
 
@@ -213,20 +227,4 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 	shutdown, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return httpServer.Shutdown(shutdown)
-}
-
-func pairing(address *net.TCPAddr, deviceToken string) server.Pairing {
-	name, err := os.Hostname()
-	if err != nil {
-		name = address.IP.String()
-	}
-	reachable := address.IP.String()
-	if address.IP.IsUnspecified() {
-		reachable = name
-	}
-	return server.Pairing{
-		ListenURL:             "http://" + net.JoinHostPort(reachable, strconv.Itoa(address.Port)),
-		DeviceTokenConfigured: deviceToken != "",
-		HostName:              name,
-	}
 }

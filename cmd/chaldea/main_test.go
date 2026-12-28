@@ -31,8 +31,8 @@ func TestParseOptions(t *testing.T) {
 		env  map[string]string
 		want options
 	}{
-		{"defaults", nil, nil, options{"127.0.0.1:0", filepath.Join(home, ".local/share/chaldea"), filepath.Join(home, ".config/chaldea"), "", false}},
-		{"environment", nil, env, options{"127.0.0.1:0", filepath.Join(home, "env-data"), filepath.Join(home, "env-config"), "env-token", false}},
+		{"defaults", nil, nil, options{"", filepath.Join(home, ".local/share/chaldea"), filepath.Join(home, ".config/chaldea"), "", false}},
+		{"environment", nil, env, options{"", filepath.Join(home, "env-data"), filepath.Join(home, "env-config"), "env-token", false}},
 		{"flags win", []string{"--listen", "[::1]:0", "--data-dir", "/workspace/data", "--config-dir", "/workspace/config", "--device-token", "flag-token"}, env, options{"[::1]:0", "/workspace/data", "/workspace/config", "flag-token", false}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

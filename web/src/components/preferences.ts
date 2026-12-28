@@ -1,5 +1,7 @@
-import { useDaemonState } from "../client/context";
+import { useDaemon, useDaemonState } from "../client/context";
 import { useEnabledTargets } from "../client/useTargetProjection";
+import { useMobile } from "../host/posture";
+import { surfaceKey } from "../host/surface";
 import {
   firstEnabled,
   hostAgent,
@@ -32,12 +34,22 @@ export function usePreference<T>(key: string): T | undefined {
   return useDaemonState((state) => state.preferences[key]) as T | undefined;
 }
 
+function useSurfacePreference<T>(key: string): T | undefined {
+  return usePreference<T>(surfaceKey(key, useMobile()));
+}
+
 export function useFilter(): SessionFilter {
-  return usePreference<SessionFilter>(filterPreference) ?? defaultFilter;
+  return useSurfacePreference<SessionFilter>(filterPreference) ?? defaultFilter;
 }
 
 export function useShelves(): Shelves {
-  return usePreference<Shelves>(shelvesPreference) ?? closedShelves;
+  return useSurfacePreference<Shelves>(shelvesPreference) ?? closedShelves;
+}
+
+export function useDisclosure(preference: string): [boolean, (open: boolean) => void] {
+  const daemon = useDaemon();
+  const open = useSurfacePreference<boolean>(preference) === true;
+  return [open, (next) => daemon.savePreference(surfaceKey(preference), next)];
 }
 
 export function useSidebarCollapsed(): boolean {
@@ -45,7 +57,9 @@ export function useSidebarCollapsed(): boolean {
 }
 
 export function useEnterWhileRunning(): EnterWhileRunning {
-  return usePreference<EnterWhileRunning>(enterWhileRunningPreference) ?? "steer";
+  const own = useSurfacePreference<EnterWhileRunning>(enterWhileRunningPreference);
+  const inherited = usePreference<EnterWhileRunning>(enterWhileRunningPreference);
+  return own ?? inherited ?? "steer";
 }
 
 export function useDefaultHost(): string {

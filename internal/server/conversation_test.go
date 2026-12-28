@@ -22,6 +22,7 @@ import (
 	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/acp/acptest"
 	"github.com/shuymn/chaldea/internal/attachments"
+	"github.com/shuymn/chaldea/internal/auth"
 	"github.com/shuymn/chaldea/internal/config"
 	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/mcp"
@@ -51,6 +52,7 @@ type daemonOptions struct {
 	eventBuffer int
 	ssh         string
 	targets     map[string]config.Target
+	publicURL   string
 }
 
 func startDaemon(t *testing.T, options daemonOptions) *daemon {
@@ -90,9 +92,13 @@ func startDaemon(t *testing.T, options daemonOptions) *daemon {
 		t.Fatal(err)
 	}
 	terminals := NewTerminals(st)
+	device, err := auth.NewPairing(t.Context(), st)
+	if err != nil {
+		t.Fatal(err)
+	}
 	d.dispatcher = NewDispatcher(DispatcherOptions{
 		Store: st, Manager: manager, Runner: runner, Terminals: terminals,
-		Pairing: Pairing{ListenURL: "http://127.0.0.1:0", DeviceTokenConfigured: true, HostName: "workstation"},
+		Pairing: Pairing{Device: device, HostName: "workstation", PublicURL: options.publicURL},
 	})
 	served := make(chan error, 1)
 	go func() {

@@ -2,12 +2,14 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"image"
 	"image/png"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -93,5 +95,64 @@ func TestAttachmentsAreUploadedAndDelivered(t *testing.T) {
 		if got := request(tt.method, tt.path, tt.authorization, tt.body).StatusCode; got != tt.status {
 			t.Errorf("%s = %d, want %d", tt.name, got, tt.status)
 		}
+	}
+}
+
+type fileLibrary struct {
+	path  string
+	saves int
+}
+
+func (l *fileLibrary) Save(context.Context, string, []byte) (store.Attachment, error) {
+	l.saves++
+	return store.Attachment{}, nil
+}
+
+func (l *fileLibrary) Open(context.Context, string) (store.Attachment, *os.File, error) {
+	file, err := os.Open(l.path)
+	return store.Attachment{Name: "large.png", MimeType: "image/png"}, file, err
+}
+
+type hookedWriter struct {
+	*httptest.ResponseRecorder
+	written func()
+}
+
+func (w hookedWriter) Write(content []byte) (int, error) {
+	defer w.written()
+	return w.ResponseRecorder.Write(content)
+}
+
+type hookedReader struct {
+	io.Reader
+	read func()
+}
+
+func (r hookedReader) Read(buffer []byte) (int, error) {
+	defer r.read()
+	return r.Reader.Read(buffer)
+}
+
+func TestRevocationReachesAttachmentsInFlight(t *testing.T) {
+	const size = 1 << 20
+	library := &fileLibrary{path: filepath.Join(t.TempDir(), "large")}
+	if err := os.WriteFile(library.path, make([]byte, size), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	handler := New(Options{Assets: fstest.MapFS{}, Attachments: library})
+
+	ctx, revoke := context.WithCancelCause(t.Context())
+	upload := httptest.NewRequestWithContext(ctx, "POST", "/api/attachments", hookedReader{strings.NewReader("image"), func() { revoke(auth.ErrRevoked) }})
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, upload)
+	if response.Code != http.StatusUnauthorized || library.saves != 0 {
+		t.Errorf("an upload finished after the revocation = %d with %d saves", response.Code, library.saves)
+	}
+
+	ctx, revoke = context.WithCancelCause(t.Context())
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(hookedWriter{response, func() { revoke(auth.ErrRevoked) }}, httptest.NewRequestWithContext(ctx, "GET", "/attachments/large", nil))
+	if delivered := response.Body.Len(); delivered == 0 || delivered >= size {
+		t.Errorf("a revoked device received %d of %d bytes", delivered, size)
 	}
 }

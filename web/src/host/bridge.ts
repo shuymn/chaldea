@@ -13,6 +13,15 @@ export type MenuCommand =
 export type MenuState = { canCloseTab: boolean };
 export type HostBridge = {
   copyText(text: string, html?: string): Promise<void>;
+  readClipboardText(): Promise<string>;
+};
+export type MobileHost = {
+  androidShell: boolean;
+  pairedHost: string;
+  disconnect(): void;
+  setCanGoBack(canGoBack: boolean): void;
+  daemonConnected(): void;
+  receive: { back?: () => boolean };
 };
 export type NativeShell = {
   nativeShell: true;
@@ -28,7 +37,7 @@ export type HostEvent = "window-focus" | "wake";
 
 declare global {
   interface Window {
-    host?: Partial<HostBridge & NativeShell>;
+    host?: Partial<HostBridge & NativeShell & MobileHost>;
   }
 }
 
@@ -48,6 +57,7 @@ const browserHost: HostBridge = {
       }),
     ]);
   },
+  readClipboardText: () => navigator.clipboard.readText(),
 };
 
 const shortcuts: Readonly<Record<string, MenuCommand>> = {
@@ -59,6 +69,17 @@ const shortcuts: Readonly<Record<string, MenuCommand>> = {
 
 export function hostBridge(): HostBridge {
   return { ...browserHost, ...window.host };
+}
+
+export function exposeBack(back: () => boolean): () => void {
+  const { host } = window;
+  if (!host || host.nativeShell) {
+    return () => {};
+  }
+  host.receive = { ...host.receive, back };
+  return () => {
+    delete host.receive?.back;
+  };
 }
 
 export function onHostEvent(event: HostEvent, listener: () => void): void {

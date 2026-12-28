@@ -12,6 +12,7 @@ import (
 
 	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/attachments"
+	"github.com/shuymn/chaldea/internal/auth"
 	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/pty"
 	"github.com/shuymn/chaldea/internal/store"
@@ -88,6 +89,9 @@ func (h commandHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "requestId and type are required")
 		return
 	}
+	if refuseRevoked(w, r) {
+		return
+	}
 	if err := h.sink.Submit(r.Context(), command); err != nil {
 		status := commandStatus(err)
 		text := err.Error()
@@ -135,10 +139,21 @@ func readCommand(w http.ResponseWriter, r *http.Request) (command Command, ok bo
 	return command, true
 }
 
+func refuseRevoked(w http.ResponseWriter, r *http.Request) bool {
+	err := context.Cause(r.Context())
+	if !errors.Is(err, auth.ErrRevoked) {
+		return false
+	}
+	writeError(w, http.StatusUnauthorized, err.Error())
+	return true
+}
+
 func commandStatus(err error) int {
 	switch {
 	case errors.Is(err, ErrInvalidCommand):
 		return http.StatusBadRequest
+	case errors.Is(err, ErrForbidden):
+		return http.StatusForbidden
 	case errors.Is(err, store.ErrSessionNotFound), errors.Is(err, store.ErrArtifactNotFound), errors.Is(err, store.ErrAttachmentNotFound), errors.Is(err, pty.ErrNotFound), errors.Is(err, hostrunner.ErrFileNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, acp.ErrBusy):

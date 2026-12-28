@@ -257,6 +257,7 @@ type EventPayloads = {
   "target/updated": TargetInfo;
   "host/updated": Host;
   "host/removed": { id: string };
+  "pairing/updated": { paired: boolean };
   "terminal/created": { requestId: string; terminal: Terminal };
   "terminal/updated": { terminal: Terminal };
   "terminal/closed": { terminalId: string; sessionId: string; exitCode: number | null };
@@ -324,6 +325,17 @@ export type FileContent = {
   content?: string;
 };
 
+export type PairingInfo = {
+  configured: boolean;
+  hostName: string;
+  publicUrl: string;
+  accessEnabled: boolean;
+  paired: boolean;
+};
+export type PairingOffer = Omit<PairingInfo, "configured"> & {
+  pairingUrl: string;
+  expiresAt: string;
+};
 export type Repository = { path: string; name: string };
 export type Worktree = { path: string; branch: string; isMain: boolean };
 export type QueryResults = {
@@ -344,5 +356,6 @@ export type QueryResults = {
   "artifact.read": Artifact & { content: string };
   "file.read": FileContent;
   "terminal.list": { terminals: Terminal[] };
-  "pairing.info": { listenUrl: string; deviceTokenConfigured: boolean; hostName: string };
+  "pairing.info": PairingInfo;
+  "pairing.issue": PairingOffer;
 };

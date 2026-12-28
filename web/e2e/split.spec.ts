@@ -1,5 +1,3 @@
-import { tmpdir } from "node:os";
-
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { test } from "./daemon";
@@ -26,8 +24,6 @@ const chatPane = (page: Page) =>
   pane(page).filter({ has: page.getByRole("heading", { name: /^Chat/ }) });
 const preview = (page: Page) => page.locator(".drop-preview");
 const pill = (page: Page) => page.locator(".drag-pill");
-
-test.use({ agentEnvironment: { SHELL: "/bin/sh", PS1: "$ ", HOME: tmpdir() } });
 
 type Point = { x: number; y: number };
 

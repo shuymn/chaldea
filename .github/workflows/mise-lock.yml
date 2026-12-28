@@ -98,6 +98,7 @@ jobs:
           while IFS= read -r tool; do
             [ -n "$tool" ] || continue
             case $tool in
+              android-cli) set -- android --version ;;
               go) set -- go version ;;
               *) set -- "${tool##*[:/]}" --version ;;
             esac
@@ -112,7 +113,12 @@ jobs:
             else
               bin=
             fi
-            if [ -z "$bin" ] || ! mise exec "$tool" -- "$bin" "${@:2}" </dev/null; then
+            # Gradle runs on the Java from mise.lock, not on the runner's JDK.
+            runtime=("$tool")
+            if [ "$tool" = gradle ]; then
+              runtime=(java gradle)
+            fi
+            if [ -z "$bin" ] || ! mise exec "${runtime[@]}" -- "$bin" "${@:2}" </dev/null; then
               echo "::error::$tool: $* failed"
               failed=1
             fi

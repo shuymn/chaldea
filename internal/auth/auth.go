@@ -5,6 +5,9 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -16,6 +19,7 @@ const (
 	capabilityPrefix = "/_cap_"
 	capabilityBytes  = 16
 	accessHeader     = "Cf-Access-Jwt-Assertion"
+	pairPath         = "/api/pair"
 )
 
 type Capability struct {
@@ -45,6 +49,14 @@ type Config struct {
 	Port           uint16
 	DeviceToken    string
 	AccessVerifier AccessVerifier
+	Pairing        *Pairing
+	HostName       string
+}
+
+type localOperator struct{}
+
+func IsLocalOperator(ctx context.Context) bool {
+	return ctx.Value(localOperator{}) != nil
 }
 
 func Middleware(cfg Config, next http.Handler) http.Handler {
@@ -54,11 +66,7 @@ func Middleware(cfg Config, next http.Handler) http.Handler {
 			return
 		}
 		if len(r.Header.Values("Authorization")) > 0 {
-			if !cfg.bearerAllowed(r) {
-				unauthorized(w)
-				return
-			}
-			next.ServeHTTP(w, r)
+			cfg.serveBearer(w, r, next)
 			return
 		}
 
@@ -71,15 +79,63 @@ func Middleware(cfg Config, next http.Handler) http.Handler {
 			http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 			return
 		}
-		next.ServeHTTP(w, stripped)
+		next.ServeHTTP(w, stripped.WithContext(context.WithValue(r.Context(), localOperator{}, true)))
 	})
 }
 
-func (c Config) bearerAllowed(r *http.Request) bool {
+func (c Config) serveBearer(w http.ResponseWriter, r *http.Request, next http.Handler) {
 	scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
-	if c.DeviceToken == "" || !strings.EqualFold(scheme, "Bearer") || !constantTimeEqual(token, c.DeviceToken) {
-		return false
+	if !strings.EqualFold(scheme, "Bearer") || token == "" {
+		unauthorized(w)
+		return
 	}
+	if r.URL.Path == pairPath && c.Pairing != nil {
+		c.servePair(w, r, token)
+		return
+	}
+	static := c.DeviceToken != "" && constantTimeEqual(token, c.DeviceToken)
+	if !static && !c.Pairing.accepts(token) || !c.accessAllowed(r) {
+		unauthorized(w)
+		return
+	}
+	if !static {
+		ctx, release, ok := c.Pairing.admit(r.Context(), token)
+		if !ok {
+			unauthorized(w)
+			return
+		}
+		defer release()
+		r = r.WithContext(ctx)
+	}
+	next.ServeHTTP(w, r)
+}
+
+func (c Config) servePair(w http.ResponseWriter, r *http.Request, bootstrapToken string) {
+	if !c.accessAllowed(r) {
+		unauthorized(w)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+		return
+	}
+	deviceToken, err := c.Pairing.redeem(context.WithoutCancel(r.Context()), bootstrapToken)
+	if errors.Is(err, errBootstrapToken) {
+		unauthorized(w)
+		return
+	}
+	if err != nil {
+		slog.Error("device could not be paired", "error", err)
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"deviceToken": deviceToken, "hostName": c.HostName})
+}
+
+func (c Config) accessAllowed(r *http.Request) bool {
 	if c.AccessVerifier == nil {
 		return true
 	}

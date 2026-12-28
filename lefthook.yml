@@ -22,3 +22,6 @@ pre-commit:
     swift-build:
       glob: "macos/**/*.swift"
       run: if [ "$(uname -s)" = Darwin ]; then swift build --package-path macos; fi
+    android-build:
+      glob: "android/**/*.{js,kt,kts,properties,toml,xml}"
+      run: sdk=${ANDROID_HOME:-$HOME/Library/Android/sdk}; if [ -d "$sdk/platforms" ]; then ANDROID_HOME=$sdk mise exec -- gradle -p android --quiet assembleDebug lintDebug; fi
