@@ -1,7 +1,7 @@
-import { expect, type Locator, type Page } from "@playwright/test";
+import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 
 import { test, type Daemon } from "./daemon";
-import { box, capture, command, prompt, spawn } from "./page";
+import { box, capture, command, openSession, prompt, spawn, startSession } from "./page";
 import { observeProblems } from "./problems";
 
 const cover = { width: 416, height: 657 };
@@ -242,7 +242,7 @@ test.describe("cover", () => {
     const layouts: { panes: Record<string, { tabs: { kind: string }[] }> }[] = [];
     page.on("request", (request) => {
       const { type, payload } = request.method() === "POST" ? request.postDataJSON() : {};
-      if (type === "preferences.save" && payload.key.startsWith("workbench:")) {
+      if (type === "preferences.save" && payload.key.startsWith("mobile:workbench:")) {
         layouts.push(payload.value);
       }
     });
@@ -765,11 +765,11 @@ test("folding keeps widgets and terminals alive", async ({ page, isolatedDaemon:
       );
     });
 
-  for (const posture of [unfolded, desktop, cover, unfolded, cover]) {
+  for (const posture of [unfolded, cover, unfolded, cover]) {
     await page.setViewportSize(posture);
     await expect(page.locator("html")).toHaveAttribute(
       "data-posture",
-      posture === cover ? "compact" : posture === unfolded ? "unfolded" : "desktop",
+      posture === cover ? "compact" : "unfolded",
     );
     await expect(page.locator(".terminal")).toBeVisible();
     const slot = page.locator(".surface-slot");
@@ -841,13 +841,255 @@ test("settings hold only the paired desktop and the busy choice", async ({
   await expect(general.getByRole("button")).toHaveText(["When busySteer"]);
   const busy = general.getByRole("button", { name: /^When busy/ });
   expect((await box(busy)).height).toBe(52);
-  await busy.click();
-  await sheet(page, "When busy").getByRole("radio", { name: "Queue" }).click();
+
+  const saved: { key: string; value: unknown }[] = [];
+  page.on("request", (request) => {
+    const { type, payload } = request.method() === "POST" ? request.postDataJSON() : {};
+    if (type === "preferences.save") {
+      saved.push(payload);
+    }
+  });
+  await command(page, daemon, "preferences.save", { key: "enterWhileRunning", value: "queue" });
   await expect(busy).toContainText("Queue");
+  await busy.click();
+  await sheet(page, "When busy").getByRole("radio", { name: "Steer" }).click();
+  await expect(busy).toContainText("Steer");
+  await expect.poll(() => saved).toEqual([{ key: "mobile:enterWhileRunning", value: "steer" }]);
+  await page.reload();
+  await home(page).getByRole("button", { name: "Settings" }).click();
+  await expect(busy).toContainText("Steer");
   await capture(page, "cover-settings.png");
 
   await paired.getByRole("button", { name: "Disconnect" }).click();
   await expect
     .poll(() => page.evaluate(() => (window as unknown as ReportingWindow).reports.disconnected))
     .toBe(true);
+});
+
+const slots = (page: Page) => page.locator(".slot");
+const sidebarRow = (page: Page, name: string) =>
+  page.locator(".sidebar").getByRole("button", { name, exact: true });
+const arrangement = async (page: Page) => ({
+  route: new URL(page.url()).hash,
+  slots: await slots(page).evaluateAll((all) =>
+    all.map((slot) => ({
+      focused: slot.hasAttribute("data-focused"),
+      panes: [...slot.querySelectorAll(".pane")].map((pane) => ({
+        focused: pane.hasAttribute("data-focused"),
+        tabs: [...pane.querySelectorAll<HTMLElement>(".band-tab")].map(
+          ({ dataset }) => `${dataset.tab}${dataset.active === undefined ? "" : " (active)"}`,
+        ),
+      })),
+    })),
+  ),
+  shelves: await page
+    .locator(".sidebar .shelf-trigger")
+    .evaluateAll((all) => all.map((shelf) => `${shelf.textContent} ${shelf.ariaExpanded}`)),
+});
+type Arrangement = Awaited<ReturnType<typeof arrangement>>;
+const expectArrangement = (page: Page, expected: Arrangement) =>
+  expect.poll(() => arrangement(page)).toEqual(expected);
+
+async function openDesktop(browser: Browser): Promise<Page> {
+  const context = await browser.newContext({
+    viewport: desktop,
+    hasTouch: false,
+    isMobile: false,
+  });
+  return context.newPage();
+}
+
+async function split(page: Page, name: string): Promise<void> {
+  const row = await box(sidebarRow(page, name));
+  const slot = await box(slots(page));
+  await page.mouse.move(row.x + 40, row.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(slot.x + slot.width * 0.9, slot.y + slot.height / 2, { steps: 8 });
+  await expect(page.locator(".drop-preview")).toHaveAttribute("data-zone", "right");
+  await page.mouse.up();
+  await expect(slots(page)).toHaveCount(2);
+}
+
+async function finish(page: Page, name: string): Promise<string> {
+  await startSession(page, name);
+  await expect(page.locator(".answer")).toContainText(`echo: ${name}`);
+  await expect(page.locator(".assistant-message .message-footer")).toBeVisible();
+  return decodeURIComponent(new URL(page.url()).hash.split("/").at(-1) ?? "");
+}
+
+test.describe("beside a desktop", () => {
+  for (const [name, viewport] of [
+    ["cover", cover],
+    ["unfolded", unfolded],
+  ] as const) {
+    test(`navigates on its own when ${name}`, async ({
+      browser,
+      page: phone,
+      isolatedDaemon: daemon,
+    }) => {
+      const window = await openDesktop(browser);
+      const alpha = await openSession(window, daemon, "alpha work");
+      await expect(window.locator(".answer")).toContainText("echo: alpha work");
+      await command(window, daemon, "artifact.register", {
+        sessionId: alpha,
+        kind: "markdown",
+        title: "Findings",
+        content: "The divider is stable.",
+      });
+      await window.keyboard.press("Meta+j");
+      await expect(terminalInput(window)).toBeFocused();
+      await window.getByRole("button", { name: "Pane layout" }).click();
+      await window.getByRole("menuitem", { name: "Split down" }).click();
+      await expect(window.getByRole("region", { name: "Pane" })).toHaveCount(2);
+      await finish(window, "beta work");
+      const gamma = await finish(window, "gamma work");
+      await command(window, daemon, "session.lifecycle.set", {
+        sessionId: gamma,
+        lifecycle: "settled",
+      });
+      await expect(window.locator(".sidebar .shelf-trigger")).toHaveText("Settled1");
+      await sidebarRow(window, "alpha work").click();
+      await expect(window.getByRole("region", { name: "Pane" })).toHaveCount(2);
+      await split(window, "beta work");
+      const arranged = await arrangement(window);
+      expect(arranged.slots.map(({ panes }) => panes.length)).toEqual([2, 1]);
+      expect(arranged.shelves).toEqual(["Settled1 false"]);
+
+      const saved = new Set<string>();
+      phone.on("request", (request) => {
+        const { type, payload } = request.method() === "POST" ? request.postDataJSON() : {};
+        if (type === "preferences.save") {
+          saved.add(payload.key);
+        }
+      });
+      const reach = async (session: string) => {
+        if (viewport === cover) {
+          while (!(await home(phone).isVisible())) {
+            await back(phone).click();
+          }
+        } else if (!(await home(phone).isVisible())) {
+          await phone.getByRole("button", { name: "Sessions" }).click();
+        }
+        await home(phone).getByRole("button", { name: session, exact: true }).click();
+      };
+      await phone.setViewportSize(viewport);
+      await phone.goto(daemon.url);
+      await home(phone)
+        .getByRole("button", { name: /^Settled/ })
+        .click();
+      await reach("gamma work");
+      await expect(title(phone)).toHaveText("gamma work");
+      await reach("alpha work");
+      await phone.getByRole("button", { name: "Findings" }).click();
+      await expect(phone.getByRole("article", { name: "Findings" })).toBeVisible();
+
+      await reach("beta work");
+      await prompt(phone).fill("typed on the phone");
+      const desktopDraft = slots(window).nth(1).getByRole("textbox", { name: "Message" });
+      await expect(desktopDraft).toHaveText("typed on the phone");
+      await send(phone).click();
+      await expect(slots(window).nth(1).getByRole("log")).toContainText("echo: typed on the phone");
+
+      await reach("alpha work");
+      await workspaceButton(phone).click();
+      await phone
+        .getByRole("region", { name: "Terminals" })
+        .getByRole("button")
+        .filter({ hasNotText: /^$/ })
+        .click();
+      await terminalInput(phone).focus();
+      await phone.keyboard.insertText("printf 'sha%s\\n' red");
+      await phone.keyboard.press("Enter");
+      await expect(terminal(phone)).toContainText("shared");
+      await expect(window.locator(".terminal-rows")).toContainText("shared");
+      expect([...saved].toSorted().map((key) => key.replace(/[^:]+$/, ""))).toContain(
+        "mobile:workspace:",
+      );
+      expect([...saved].filter((key) => !key.startsWith("mobile:"))).toEqual([]);
+
+      await expectArrangement(window, arranged);
+      await window.reload();
+      await expectArrangement(window, arranged);
+      await window.goto("about:blank");
+      await window.goto(daemon.url);
+      await expectArrangement(window, arranged);
+
+      await phone.reload();
+      await expect(terminal(phone)).toContainText("shared");
+      await expect(title(phone)).not.toHaveText("alpha work");
+      expect(decodeURIComponent(new URL(phone.url()).hash)).toBe(`#/sessions/${alpha}`);
+      await reach("beta work");
+      await expect(log(phone)).toContainText("echo: typed on the phone");
+      await expect(prompt(phone)).toHaveText("");
+      await desktopDraft.fill("typed on the desktop");
+      await expect(prompt(phone)).toHaveText("typed on the desktop");
+      await window.context().close();
+    });
+  }
+
+  test("keeps an untouched side chat that the other still shows", async ({
+    browser,
+    page: phone,
+    isolatedDaemon: daemon,
+  }) => {
+    const window = await openDesktop(browser);
+    const id = await openSession(window, daemon, "alpha work");
+    await expect(window.locator(".answer")).toContainText("echo: alpha work");
+    await window.getByRole("button", { name: "New tab" }).click();
+    await window.getByRole("menuitem", { name: "New side chat" }).click();
+    const header = window.locator(".subagent-header");
+    await expect(header).toHaveText("Side chats/Side chat");
+
+    await phone.goto(`${daemon.url}#/sessions/${id}`);
+    const choose = async (name: string) => {
+      await workspaceButton(phone).click();
+      await drawer(phone).getByRole("button", { name, exact: true }).click();
+      await expect(drawer(phone)).toHaveCount(0);
+    };
+    await choose("Side chat");
+    await expect(title(phone)).toHaveText("Side chat");
+    await choose("Main chat");
+    await expect(title(phone)).toHaveText("alpha work");
+    await workspaceButton(phone).click();
+    const listed = drawer(phone).getByRole("button", { name: "Side chat", exact: true });
+    await expect(listed).toBeVisible();
+    await expect(header).toHaveText("Side chats/Side chat");
+
+    await window.getByRole("button", { name: "Close Side chats" }).click();
+    await expect(listed).toHaveCount(0);
+    await window.context().close();
+  });
+
+  test("keeps its own sessions when one window changes size", async ({
+    page,
+    isolatedDaemon: daemon,
+  }) => {
+    await page.setViewportSize(desktop);
+    await openSession(page, daemon, "alpha work");
+    await expect(page.locator(".answer")).toContainText("echo: alpha work");
+    await finish(page, "beta work");
+    await finish(page, "gamma work");
+    await sidebarRow(page, "alpha work").click();
+    await split(page, "beta work");
+    const arranged = await arrangement(page);
+
+    await page.setViewportSize(cover);
+    await expect(title(page)).toHaveText("beta work");
+    await back(page).click();
+    await home(page).getByRole("button", { name: "gamma work" }).click();
+    await expect(title(page)).toHaveText("gamma work");
+    const { hash } = new URL(page.url());
+
+    await page.setViewportSize(desktop);
+    await expectArrangement(page, arranged);
+    await page.setViewportSize(unfolded);
+    await expect(title(page)).toHaveText("gamma work");
+    await expect.poll(() => new URL(page.url()).hash).toBe(hash);
+    await page.reload();
+    await expect(title(page)).toHaveText("gamma work");
+    await page.setViewportSize(desktop);
+    await expectArrangement(page, arranged);
+    await page.reload();
+    await expectArrangement(page, arranged);
+  });
 });

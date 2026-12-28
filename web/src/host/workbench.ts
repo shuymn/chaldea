@@ -25,7 +25,8 @@ import {
   type Workbench,
 } from "../state/workbench";
 import { paneRenderer } from "./panes";
-import { isMobile } from "./posture";
+import { isMobile, useMobile } from "./posture";
+import { surfaceKey } from "./surface";
 
 type Sources = Pick<State, "sessions" | "terminals">;
 
@@ -47,8 +48,8 @@ function inventory({ sessions, terminals }: Sources, mainId: string | null): Inv
   };
 }
 
-function preferenceKey(mainId: string | null): string {
-  return `workbench:${mainId ?? "new"}`;
+function preferenceKey(mainId: string | null, mobile = isMobile()): string {
+  return surfaceKey(`workbench:${mainId ?? "new"}`, mobile);
 }
 
 export class WorkbenchController {
@@ -132,7 +133,16 @@ export class WorkbenchController {
     });
   }
 
+  #isOpenElsewhere(sessionId: string): boolean {
+    const { preferences } = this.daemon.getState();
+    const stored = preferences[preferenceKey(this.mainId, !isMobile())] as Workbench | undefined;
+    return stored !== undefined && openTabs(stored).some((tab) => shownSession(tab) === sessionId);
+  }
+
   async #discard(sessionId: string): Promise<boolean> {
+    if (this.#isOpenElsewhere(sessionId)) {
+      return true;
+    }
     discardedSessions.add(sessionId);
     const archived = { sessionId, lifecycle: "archived" };
     const discarded = await this.daemon.attempt("session.lifecycle.set", archived);
@@ -256,16 +266,17 @@ export function useWorkbenches(controllers: readonly WorkbenchController[]): Ope
   const preferences = useDaemonState((state) => state.preferences);
   const sessions = useDaemonState((state) => state.sessions);
   const terminals = useDaemonState((state) => state.terminals);
+  const mobile = useMobile();
   return useMemo(
     () =>
       controllers.map((controller) => {
         const { mainId } = controller;
-        const stored = preferences[preferenceKey(mainId)] as Workbench | undefined;
+        const stored = preferences[preferenceKey(mainId, mobile)] as Workbench | undefined;
         const present = inventory({ sessions, terminals }, mainId);
         const workbench = reconcile(stored, present);
         return { controller, workbench, stage: stageTab(workbench, present) };
       }),
-    [controllers, preferences, sessions, terminals],
+    [controllers, preferences, sessions, terminals, mobile],
   );
 }
 

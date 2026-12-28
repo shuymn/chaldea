@@ -23,11 +23,11 @@ export function parseRoute(hash: string): string | null {
 
 const listeners = new Set<() => void>();
 
-export type HistoryEntry = { workspace?: unknown };
+export type HistoryEntry = Readonly<Record<string, unknown>>;
 
 export function historyEntry(): HistoryEntry {
   const { state } = window.history as { state: unknown };
-  return typeof state === "object" && state !== null ? state : {};
+  return typeof state === "object" && state !== null ? { ...state } : {};
 }
 
 export function writeRoute(

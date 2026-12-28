@@ -3,6 +3,7 @@ import { ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
+import { surfaceKey } from "../host/surface";
 import type { Session } from "../state/protocol";
 import { sectionSessions, type HeldSection, type SectionName } from "../state/sessions";
 import { shelvesPreference, useFilter, useShelves, type Shelves } from "./preferences";
@@ -68,7 +69,7 @@ function Shelf({ name, title, openSessions, searching, sessions, ...rows }: Shel
       open={expanded}
       disabled={searching}
       onOpenChange={(open) =>
-        daemon.savePreference(shelvesPreference, { ...shelves, [name]: open })
+        daemon.savePreference(surfaceKey(shelvesPreference), { ...shelves, [name]: open })
       }
     >
       <Collapsible.Trigger className="shelf-trigger">

@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { useMobile } from "../host/posture";
+import { surfaceKey } from "../host/surface";
 import { defaultFilter, isFiltering, type SessionFilter } from "../state/sessions";
 import { filterPreference, useFilter } from "./preferences";
 import { Sheet } from "./Sheet";
@@ -14,7 +15,7 @@ function FilterChoices() {
   const hosts = useDaemonState((state) => state.hosts);
   const filter = useFilter();
   const save = (changes: Partial<SessionFilter>) =>
-    daemon.savePreference(filterPreference, { ...filter, ...changes });
+    daemon.savePreference(surfaceKey(filterPreference), { ...filter, ...changes });
   const hostChoices = [{ id: null, name: "All hosts" }, ...hosts];
   const inclusions = [
     { key: "includeSettled", label: "Include Settled" },

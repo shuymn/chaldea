@@ -4,7 +4,7 @@ import type { DaemonClient } from "../client/daemon";
 import type { Session, Terminal } from "../state/protocol";
 import { initialState, withValue, type State } from "../state/reducer";
 import { emptyTranscript } from "../state/transcript";
-import { tabId } from "../state/workbench";
+import { openTabs, tabId, type Tab } from "../state/workbench";
 import { MobileShell, trackBack } from "./mobile";
 import { registerPane } from "./panes";
 import type { Posture } from "./posture";
@@ -17,6 +17,7 @@ const current = vi.hoisted(() => ({
 }));
 vi.mock("./posture", () => ({
   currentPosture: () => current.posture,
+  isMobile: () => current.posture !== "desktop",
   onPosture: (listener: () => void) => {
     current.listeners.add(listener);
     return () => current.listeners.delete(listener);
@@ -48,12 +49,16 @@ function fakeDaemon() {
       main: session("main", "main"),
       side: session("side", "side"),
       untouched: session("untouched", "side"),
+      compact: session("compact", "side"),
+      desktop: session("desktop", "side"),
       drafted: session("drafted", "side"),
       sub: session("sub", "subagent"),
     },
     transcripts: {
       side: { ...emptyTranscript, loaded: true },
       untouched: { ...emptyTranscript, loaded: true },
+      compact: { ...emptyTranscript, loaded: true },
+      desktop: { ...emptyTranscript, loaded: true },
       drafted: { ...emptyTranscript, loaded: true },
     },
     terminals: { t: terminal },
@@ -214,6 +219,38 @@ describe("the stage", () => {
     );
     expect(stage(app)).toBe("terminal:t");
   });
+
+  test.each([
+    { here: "compact", elsewhere: "workbench:main" },
+    { here: "desktop", elsewhere: "mobile:workbench:main" },
+  ] as const)(
+    "an untouched side chat left on $here outlives its tab while $elsewhere shows it",
+    async ({ here, elsewhere }) => {
+      turnTo(here);
+      const { controller, daemon } = open();
+      const tab: Tab = { kind: "side-chats", openSessionId: here };
+      const leave = () => controller.visit(() => controller.open(controller.root));
+      controller.open(tab);
+      const shown = controller.read();
+      const { client } = daemon;
+      client.savePreference(elsewhere, shown);
+
+      await leave();
+      expect(openTabs(controller.read()).map(tabId)).toEqual(["chat:main", "terminal:t"]);
+      controller.open(tab);
+      await controller.close(tabId(tab));
+      expect(openTabs(controller.read()).map(tabId)).toEqual(["chat:main", "terminal:t"]);
+      expect(daemon.attempts).toEqual([]);
+      expect(client.getState().preferences[elsewhere]).toBe(shown);
+
+      client.savePreference(elsewhere, undefined);
+      controller.open(tab);
+      await leave();
+      expect(daemon.attempts).toEqual([
+        ["session.lifecycle.set", { sessionId: here, lifecycle: "archived" }],
+      ]);
+    },
+  );
 
   test("a side chat with a draft is kept", async () => {
     const app = open();

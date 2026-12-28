@@ -23,6 +23,7 @@ import { artifactTab, shownSession, tabId } from "../state/workbench";
 import { useArtifacts } from "./ArtifactsPane";
 import { activeSubagents, statusLabel, unsettled, useSideChats, useSubagents } from "./children";
 import { HarnessGlyph } from "./HarnessGlyph";
+import { useDisclosure } from "./preferences";
 import { ScrollPane } from "./ScrollPane";
 import { RenameField, SheetActions } from "./SessionRow";
 import { Sheet, SheetAction } from "./Sheet";
@@ -81,8 +82,7 @@ function RailSection({ title, count = 0, add, children }: RailSectionProps) {
 
 function RailDisclosure(props: { title: string; preference: string; children: ReactNode[] }) {
   const { title, preference, children } = props;
-  const daemon = useDaemon();
-  const open = useDaemonState((state) => state.preferences[preference] === true);
+  const [open, setOpen] = useDisclosure(preference);
   return (
     children.length > 0 && (
       <>
@@ -90,7 +90,7 @@ function RailDisclosure(props: { title: string; preference: string; children: Re
           type="button"
           className="rail-disclosure"
           aria-expanded={open}
-          onClick={() => daemon.savePreference(preference, !open)}
+          onClick={() => setOpen(!open)}
         >
           <span>{title}</span>
           <span className="shelf-count">{children.length}</span>

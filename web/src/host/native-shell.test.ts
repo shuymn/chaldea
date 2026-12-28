@@ -77,6 +77,7 @@ test("a session that starts to wait is reported once", () => {
 });
 
 const closable = (panes: object, splits: unknown, focusedPaneId: string) => {
+  vi.stubGlobal("window", { host: { nativeShell: true } });
   const daemon = store({
     ...initialState,
     ...sessions(session("main", "idle")),

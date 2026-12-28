@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { useQuery } from "../client/useQuery";
+import { surfaceKey } from "../host/surface";
 import {
   enterWhileRunningPreference,
   useEnterWhileRunning,
@@ -78,7 +79,7 @@ function General() {
         label="When busy"
         choices={busyChoices}
         value={whenBusy}
-        onChange={(value) => daemon.savePreference(enterWhileRunningPreference, value)}
+        onChange={(value) => daemon.savePreference(surfaceKey(enterWhileRunningPreference), value)}
         trigger={
           <button type="button" className="card-row">
             <span className="card-label">When busy</span>
