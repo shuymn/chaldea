@@ -311,7 +311,7 @@ export function NewSession({ focused }: { focused: boolean }) {
     );
   }
   return (
-    <ScrollPane className="hero-scroll" viewportClassName="hero">
+    <ScrollPane className="hero-scroll">
       <div className="hero-column">
         <ScopeBar {...scope} />
         <ComposerSurface
