@@ -48,10 +48,10 @@ class OnboardingView(context: Context, onScan: () -> Unit, private val onPair: (
         val width = minOf(context.dp(MAX_WIDTH), resources.displayMetrics.widthPixels - 2 * context.dp(24))
         fun add(view: View, height: Int, above: Int) =
             column.addView(view, LinearLayout.LayoutParams(width, height).apply { topMargin = context.dp(above) })
-        add(context.label(R.string.app_name, R.color.text_primary, 18f, bold = true), WRAP_CONTENT, 0)
+        add(context.label(R.string.app_name, R.color.text_primary, 20f, bold = true), WRAP_CONTENT, 0)
         add(context.label(R.string.pairing_guide, R.color.text_secondary), WRAP_CONTENT, 8)
         add(viewfinder, minOf(width, context.dp(MAX_VIEWFINDER)), 24)
-        add(context.label(R.string.pairing_link_guide, R.color.text_secondary, 12f), WRAP_CONTENT, 24)
+        add(context.label(R.string.pairing_link_guide, R.color.text_secondary, 13f), WRAP_CONTENT, 24)
         add(
             LinearLayout(context).apply {
                 addView(link, LinearLayout.LayoutParams(0, context.dp(BUTTON_HEIGHT), 1f))
@@ -98,7 +98,7 @@ class OnboardingView(context: Context, onScan: () -> Unit, private val onPair: (
             setHint(R.string.pairing_link_hint)
             setHintTextColor(context.getColor(R.color.text_secondary))
             setTextColor(context.getColor(R.color.text_primary))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
             background = context.panel(R.color.input)
             setPadding(context.dp(12), 0, context.dp(12), 0)
             isSingleLine = true

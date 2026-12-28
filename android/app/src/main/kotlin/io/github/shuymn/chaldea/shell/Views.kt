@@ -15,7 +15,7 @@ import androidx.annotation.StringRes
 import io.github.shuymn.chaldea.R
 
 internal const val RADIUS_MEDIUM = 8
-internal const val BUTTON_HEIGHT = 44
+internal const val BUTTON_HEIGHT = 48
 
 internal fun Context.dp(value: Int): Int =
     TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
@@ -32,7 +32,7 @@ internal fun Context.panel(@ColorRes fill: Int, edged: Boolean = true): Gradient
 internal fun Context.pressable(content: Drawable): Drawable =
     RippleDrawable(ColorStateList.valueOf(getColor(R.color.pressed)), content, null)
 
-internal fun Context.label(@StringRes text: Int, @ColorRes color: Int, size: Float = 14f, bold: Boolean = false) =
+internal fun Context.label(@StringRes text: Int, @ColorRes color: Int, size: Float = 16f, bold: Boolean = false) =
     TextView(this).apply {
         setText(text)
         setTextColor(getColor(color))
@@ -47,7 +47,7 @@ internal fun Context.button(@StringRes text: Int, @ColorRes fill: Int, onClick: 
     Button(this, null, 0).apply {
         setText(text)
         setTextColor(getColor(R.color.text_primary))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
         typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
         gravity = Gravity.CENTER
         background = pressable(panel(fill))
