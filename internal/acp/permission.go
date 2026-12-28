@@ -12,10 +12,10 @@ var (
 	modeSeparators = strings.NewReplacer("-", "", "_", "", " ", "")
 
 	restrictedModes = []string{"readonly", "plan", "ask", "default", "manual", "strict", "dontask"}
-	autonomousModes = []string{
-		"auto", "autoedit", "edit", "acceptedits", "code", "agent",
-		"full", "fullaccess", "agentfull", "agentfullaccess", "bypasspermissions", "yolo",
+	fullAccessModes = []string{
+		"full", "fullaccess", "agentfull", "agentfullaccess", "bypasspermissions", "yolo", "alwaysproceed", "turbo",
 	}
+	autonomousModes = slices.Concat([]string{"auto", "autoedit", "edit", "acceptedits", "code", "agent"}, fullAccessModes)
 )
 
 func modeIn(modes []string, id string) bool {
@@ -43,6 +43,7 @@ func (m *Manager) confine(ctx context.Context, parentMode string, child *NewSess
 		}
 		return offers[index]
 	}
+	confined := ""
 	for _, option := range offered.options() {
 		if !option.isMode() {
 			continue
@@ -52,12 +53,20 @@ func (m *Manager) confine(ctx context.Context, parentMode string, child *NewSess
 			offers = append(offers, *choice.Value)
 		}
 		current := cmp.Or(stringOf(child.ConfigOptions[option.ID]), stringOf(option.CurrentValue))
-		if err := child.selectOption(option.ID, restrain(current, offers)); err != nil {
+		if slices.Contains(offers, child.ModeID) {
+			current = child.ModeID
+		}
+		confined = restrain(current, offers)
+		if err := child.selectOption(option.ID, confined); err != nil {
 			return err
 		}
 	}
 	if offered.Modes != nil {
-		child.ModeID = restrain(cmp.Or(child.ModeID, offered.Modes.CurrentModeID), offered.Modes.ids())
+		current, ids := cmp.Or(child.ModeID, offered.Modes.CurrentModeID), offered.Modes.ids()
+		if slices.Contains(ids, confined) {
+			current = confined
+		}
+		child.ModeID = restrain(current, ids)
 	}
 	return nil
 }

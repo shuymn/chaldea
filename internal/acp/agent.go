@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -45,6 +46,8 @@ type agent struct {
 	stderr       *stderrLog
 	permit       chan struct{}
 	capabilities capabilities
+
+	emulatesFullAccess atomic.Bool
 }
 
 type feature bool

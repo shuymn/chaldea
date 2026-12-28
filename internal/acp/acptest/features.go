@@ -76,7 +76,7 @@ func (a *agent) resume(m Message) error {
 		return err
 	}
 	a.model, a.effort = "large", "medium"
-	return a.respond(m, object{"configOptions": a.options(), "modes": modes()})
+	return a.respond(m, object{"configOptions": a.options(), "modes": a.modes()})
 }
 
 func (a *agent) fork(m Message) error {
@@ -87,7 +87,7 @@ func (a *agent) fork(m Message) error {
 	if err := a.connect(m); err != nil {
 		return err
 	}
-	return a.respond(m, object{"sessionId": a.sessionID, "configOptions": a.options(), "modes": modes()})
+	return a.respond(m, object{"sessionId": a.sessionID, "configOptions": a.options(), "modes": a.modes()})
 }
 
 func (a *agent) callTool(call string) error {

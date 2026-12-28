@@ -83,6 +83,10 @@ func (o configOption) choices() []choice {
 	return offered
 }
 
+func (o configOption) offersValue(value string) bool {
+	return o.offersChoice(func(offered string) bool { return offered == value })
+}
+
 func (o configOption) offers(value json.RawMessage) bool {
 	wanted := scalar(value)
 	if _, boolean := wanted.(bool); boolean || o.Type == "boolean" {
@@ -199,6 +203,39 @@ func (c *SessionConfig) project(update projection) {
 	if update.Modes != nil {
 		c.Modes = update.Modes
 	}
+	if update.ConfigOptions != nil {
+		c.followModeOption()
+	}
+}
+
+func (c *SessionConfig) followModeOption() {
+	for _, option := range c.options() {
+		if current := stringOf(option.CurrentValue); option.selectsMode() && c.offersMode(current) {
+			c.Modes = &Modes{CurrentModeID: current, AvailableModes: c.Modes.AvailableModes}
+			return
+		}
+	}
+}
+
+func (c *SessionConfig) enterMode(modeID string) {
+	available := json.RawMessage(`[]`)
+	if c.Modes != nil {
+		available = c.Modes.AvailableModes
+	}
+	c.Modes = &Modes{CurrentModeID: modeID, AvailableModes: available}
+	c.ConfigOptions = changeModeOptions(c.ConfigOptions, func(option configOption, raw json.RawMessage) json.RawMessage {
+		if !option.offersValue(modeID) || stringOf(option.CurrentValue) == modeID {
+			return raw
+		}
+		return withField(raw, "currentValue", modeID)
+	})
+}
+
+func (c *SessionConfig) isModeOption(id string) bool {
+	if len(c.ConfigOptions) == 0 {
+		return configOption{ID: id}.selectsMode()
+	}
+	return slices.ContainsFunc(c.options(), func(option configOption) bool { return option.ID == id && option.selectsMode() })
 }
 
 func (o configOption) isModel() bool { return o.Category == "model" || o.ID == "model" }

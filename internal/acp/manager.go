@@ -634,6 +634,9 @@ func (m *Manager) SetConfigOption(ctx context.Context, requestID, sessionID, con
 			return fmt.Errorf("%w: unknown config option %q", ErrInvalid, configID)
 		}
 		cfg.Selections[configID] = value
+		if cfg.isModeOption(configID) {
+			cfg.SelectedModeID = ""
+		}
 		return nil
 	})
 }
@@ -644,6 +647,7 @@ func (m *Manager) SetMode(ctx context.Context, requestID, sessionID, modeID stri
 			return fmt.Errorf("%w: unknown mode %q", ErrInvalid, modeID)
 		}
 		cfg.SelectedModeID = modeID
+		maps.DeleteFunc(cfg.Selections, func(id string, _ json.RawMessage) bool { return cfg.isModeOption(id) })
 		return nil
 	})
 }
@@ -653,7 +657,11 @@ func (m *Manager) choose(ctx context.Context, requestID, sessionID string, chang
 	if err != nil {
 		return err
 	}
-	return c.choose(ctx, requestID, change)
+	if err := c.choose(ctx, requestID, change); err != nil {
+		return err
+	}
+	c.grantOpenRequests(context.WithoutCancel(ctx))
+	return nil
 }
 
 func (m *Manager) SetLifecycle(ctx context.Context, requestID, sessionID string, lifecycle store.Lifecycle) error {
