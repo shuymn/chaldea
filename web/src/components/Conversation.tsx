@@ -51,6 +51,7 @@ type Place = {
   writableId: string;
 };
 
+const noneSpawned: ReturnType<typeof groupByTurn> = new Map();
 const questionOutcomes = { answered: "Answered", declined: "Skipped question" } as const;
 
 const turnSource = ({ sessionId, writableId }: Place, turnId: string): string =>
@@ -465,8 +466,8 @@ export function Conversation({ session, focused, origin }: ConversationProps) {
     subagents.length > 0 ? state.transcripts[session.id]?.turns : undefined,
   );
   const spawned = useMemo(
-    () => groupByTurn(subagents, order, turns ?? {}),
-    [subagents, order, turns],
+    () => (loaded ? groupByTurn(subagents, order, turns ?? {}) : noneSpawned),
+    [loaded, subagents, order, turns],
   );
   const title = useDaemonState((state) =>
     session.kind === "main" ? "Chat" : sessionTitle(session, state.transcripts[session.id]),
@@ -560,7 +561,9 @@ export function Conversation({ session, focused, origin }: ConversationProps) {
               <SubagentBars mainId={session.id} subagents={spawned.get(turnId)} />
             </Fragment>
           ))}
-          {!hasEarlier && <SubagentBars mainId={session.id} subagents={spawned.get(undefined)} />}
+          {!hasEarlier && view.complete && (
+            <SubagentBars mainId={session.id} subagents={spawned.get(undefined)} />
+          )}
         </div>
       </ScrollPane>
       <div className="composer-dock">

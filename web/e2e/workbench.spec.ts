@@ -3,7 +3,17 @@ import { tmpdir } from "node:os";
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "./daemon";
-import { box, capture, command, openSession, pane, paneWith, prompt, spawn } from "./page";
+import {
+  box,
+  capture,
+  command,
+  openSession,
+  pane,
+  paneWith,
+  prompt,
+  spawn,
+  startSession,
+} from "./page";
 import { observeProblems } from "./problems";
 
 const terminal = (page: Page) => page.locator(".terminal");
@@ -443,6 +453,48 @@ test("moves focus out of a collapsing sidebar", async ({ isolatedDaemon: daemon,
   await expect(page.getByRole("button", { name: "Show sidebar" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: "Hide sidebar" })).toBeFocused();
+});
+
+test("shows subagents only once the conversation has loaded", async ({
+  isolatedDaemon: daemon,
+  page,
+}) => {
+  const sessionId = await openSession(page, daemon, "delegate");
+  const log = page.getByRole("log");
+  await expect(log).toContainText("echo: delegate");
+  await spawn(page, daemon, sessionId, { title: "audit-firewall", prompt: "hi" });
+  const bar = page.locator(".subagent-bar");
+  await expect(bar).toContainText("audit-firewall");
+  await prompt(page).fill("follow-up");
+  await prompt(page).press("Enter");
+  await expect(log).toContainText("echo: follow-up");
+  await startSession(page, "elsewhere");
+  await expect(log).toContainText("echo: elsewhere");
+
+  const held = Promise.withResolvers<void>();
+  await page.route("**/api/queries", async (route) => {
+    const { type } = route.request().postDataJSON() as { type: string };
+    if (type === "session.transcript") {
+      await held.promise;
+    }
+    await route.continue();
+  });
+  await page.reload();
+  await expect(log).toContainText("echo: elsewhere");
+  await page.locator(".sidebar").getByRole("button", { name: "delegate", exact: true }).click();
+  await expect(log).toHaveAttribute("aria-busy", "true");
+  expect(await bar.count()).toBe(0);
+
+  held.resolve();
+  await expect(log).toHaveAttribute("aria-busy", "false");
+  await expect(bar).toHaveCount(1);
+  expect(
+    await log.evaluate((column) =>
+      [...column.children].map((child) =>
+        child.classList.contains("subagent-bars") ? "subagents" : "turn",
+      ),
+    ),
+  ).toEqual(["turn", "subagents", "turn"]);
 });
 
 test("collects subagents in one tab and pops them out", async ({
