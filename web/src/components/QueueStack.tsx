@@ -214,6 +214,7 @@ export function QueueStack({ sessionId }: { sessionId: string }) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const rows = useRef<HTMLOListElement>(null);
   const moving = useRef<string | null>(null);
+  const reordering = useRef<Promise<unknown>>(Promise.resolve());
   useLayoutEffect(() => {
     if (moving.current !== null) {
       const row = `[data-queue-item="${CSS.escape(moving.current)}"]`;
@@ -234,7 +235,11 @@ export function QueueStack({ sessionId }: { sessionId: string }) {
     }
     moving.current = ids[from] ?? null;
     setPending({ base: items, ids: itemIds });
-    if (!(await daemon.attempt("session.queue.reorder", { sessionId, itemIds }))) {
+    const reordered = reordering.current.then(() =>
+      daemon.attempt("session.queue.reorder", { sessionId, itemIds }),
+    );
+    reordering.current = reordered;
+    if (!(await reordered)) {
       setPending(null);
     }
   };
