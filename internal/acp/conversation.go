@@ -45,9 +45,10 @@ type turn struct {
 	cancelled bool
 	tools     toolLog
 
-	resumed      bool
 	wasDelivered bool
-	startSeq     int64
+	undelivered  *store.Prompt
+	sinceSeq     int64
+	notifiedSeq  int64
 	interrupted  []interruptedSubagent
 
 	steered    int

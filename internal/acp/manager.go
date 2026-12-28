@@ -123,8 +123,11 @@ func NewManager(ctx context.Context, options Options) (*Manager, error) {
 	}
 	tree := subagentsByParent(sessions)
 	for c, t := range resumed {
-		if t.interrupted, err = m.interruptedSubagents(ctx, tree.descendants(c.id), t.startSeq); err != nil {
+		if t.interrupted, err = m.interruptedSubagents(ctx, tree.descendants(c.id), t.sinceSeq); err != nil {
 			return nil, err
+		}
+		for _, child := range t.interrupted {
+			t.notifiedSeq = max(t.notifiedSeq, child.seq)
 		}
 	}
 	for c, t := range resumed {

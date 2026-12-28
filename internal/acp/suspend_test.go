@@ -26,24 +26,24 @@ func TestResumedTurnsDescribeTheInterruption(t *testing.T) {
 		text   string
 		parts  int
 	}{
-		"undelivered":              {turn{prompt: asked, resumed: true}, true, asked.AgentText(), 2},
-		"undelivered with handoff": {turn{prompt: asked, resumed: true, handoff: briefed}, true, asked.AgentText(), 2},
-		"handed off":               {turn{prompt: asked, resumed: true, wasDelivered: true, handoff: briefed}, true, resumedTurnPrompt, 1},
-		"reopened":                 {turn{prompt: asked, resumed: true, wasDelivered: true}, true, resumedTurnPrompt + repeatedRequestPreface + asked.AgentText() + store.NewPrompt(image).AgentText(), 2},
-		"reopened without images":  {turn{prompt: asked, resumed: true, wasDelivered: true}, false, resumedTurnPrompt + repeatedRequestPreface + asked.AgentText(), 1},
+		"undelivered":              {turn{prompt: asked}, true, asked.AgentText(), 2},
+		"undelivered with handoff": {turn{prompt: asked, handoff: briefed}, true, asked.AgentText(), 2},
+		"handed off":               {turn{prompt: asked, wasDelivered: true, handoff: briefed}, true, resumedTurnPrompt, 1},
+		"reopened":                 {turn{prompt: asked, wasDelivered: true}, true, resumedTurnPrompt + repeatedRequestPreface + asked.AgentText() + store.NewPrompt(image).AgentText(), 2},
+		"reopened without images":  {turn{prompt: asked, wasDelivered: true}, false, resumedTurnPrompt + repeatedRequestPreface + asked.AgentText(), 1},
 
-		"undelivered with subagents": {turn{prompt: asked, resumed: true, interrupted: stopped}, true, asked.AgentText() + "\n\n---\n\n" + notice, 3},
+		"undelivered with subagents": {turn{prompt: asked, interrupted: stopped}, true, asked.AgentText() + "\n\n---\n\n" + notice, 3},
 		"undelivered with subagents and without images": {
-			turn{prompt: asked, resumed: true, interrupted: stopped}, false, asked.AgentText() + "\n\n---\n\n" + notice, 3,
+			turn{prompt: asked, interrupted: stopped}, false, asked.AgentText() + "\n\n---\n\n" + notice, 3,
 		},
 		"undelivered compact with subagents": {
-			turn{prompt: store.TextPrompt("/compact"), resumed: true, interrupted: stopped}, true, "/compact", 1,
+			turn{prompt: store.TextPrompt("/compact"), interrupted: stopped}, true, "/compact", 1,
 		},
 		"handed off with subagents": {
-			turn{prompt: asked, resumed: true, wasDelivered: true, handoff: briefed, interrupted: stopped}, true, resumedTurnPrompt + "\n\n" + notice, 1,
+			turn{prompt: asked, wasDelivered: true, handoff: briefed, interrupted: stopped}, true, resumedTurnPrompt + "\n\n" + notice, 1,
 		},
 		"reopened with subagents": {
-			turn{prompt: asked, resumed: true, wasDelivered: true, interrupted: stopped}, true,
+			turn{prompt: asked, wasDelivered: true, interrupted: stopped}, true,
 			resumedTurnPrompt + "\n\n" + notice + repeatedRequestPreface + asked.AgentText() + store.NewPrompt(image).AgentText(), 2,
 		},
 	} {

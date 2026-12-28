@@ -101,6 +101,13 @@ func (t *Tx) Append(event NewEvent) error {
 	return nil
 }
 
+func (t *Tx) LastAppendedSeq() int64 {
+	if len(t.events) == 0 {
+		return 0
+	}
+	return t.events[len(t.events)-1].Seq
+}
+
 func (s *Store) LastMessage(ctx context.Context, sessionID, turnID string) (string, error) {
 	var text string
 	err := s.reader.QueryRowContext(ctx, `
@@ -167,6 +174,7 @@ func (s *Store) StoppedTurnSeq(ctx context.Context, sessionID, reason string) (i
 
 type SuspendedTurn struct {
 	Delivered   bool    `json:"delivered"`
+	SinceSeq    int64   `json:"sinceSeq,omitempty"`
 	Undelivered *Prompt `json:"undelivered,omitempty"`
 }
 
@@ -203,14 +211,11 @@ func (t *Tx) InterruptedTurn(sessionID, turnID string) (turn InterruptedTurn, re
 			}
 			resumable = true
 		case TurnResumed:
-			return InterruptedTurn{}, false, nil
+			turn.Suspended, resumable = SuspendedTurn{}, false
 		}
 	}
 	if !resumable {
 		return InterruptedTurn{}, false, nil
-	}
-	if carried := turn.Suspended.Undelivered; carried != nil {
-		turn.Prompt = carried.Then(turn.Prompt)
 	}
 	return turn, true, nil
 }

@@ -3,6 +3,7 @@ package store
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"testing"
 )
@@ -157,7 +158,7 @@ func TestOnlyASuspendedTurnIsResumable(t *testing.T) {
 	called := NewEvent{TurnID: "a", Kind: ToolCall, Payload: map[string]string{"toolCallId": "t"}}
 	updated := NewEvent{TurnID: "a", Kind: ToolUpdate, Payload: map[string]string{"toolCallId": "t", "status": "failed"}}
 	delivered := NewEvent{TurnID: "a", Kind: TurnSuspended, Payload: SuspendedTurn{Delivered: true}}
-	undelivered := NewEvent{TurnID: "a", Kind: TurnSuspended, Payload: SuspendedTurn{Undelivered: &carried}}
+	undelivered := NewEvent{TurnID: "a", Kind: TurnSuspended, Payload: SuspendedTurn{SinceSeq: 7, Undelivered: &carried}}
 	resumed := NewEvent{TurnID: "a", Kind: TurnResumed}
 	other := NewEvent{TurnID: "b", Kind: UserMessage, Payload: TextPrompt("other turn")}
 	for name, tt := range map[string]struct {
@@ -165,12 +166,16 @@ func TestOnlyASuspendedTurnIsResumable(t *testing.T) {
 		resumable bool
 		prompt    string
 		tools     int
+		suspended SuspendedTurn
 	}{
-		"running":                 {[]NewEvent{started, asked}, false, "", 0},
-		"delivered":               {[]NewEvent{started, asked, called, other, steered, updated, delivered}, true, "first\n\nsecond", 2},
-		"undelivered":             {[]NewEvent{started, asked, undelivered}, true, "carried\n\nfirst", 0},
-		"resumed":                 {[]NewEvent{started, asked, delivered, resumed}, false, "", 0},
-		"suspended a second time": {[]NewEvent{started, asked, delivered, resumed, delivered}, false, "", 0},
+		"running":           {[]NewEvent{started, asked}, false, "", 0, SuspendedTurn{}},
+		"delivered":         {[]NewEvent{started, asked, called, other, steered, updated, delivered}, true, "first\n\nsecond", 2, SuspendedTurn{Delivered: true}},
+		"undelivered":       {[]NewEvent{started, asked, undelivered}, true, "first", 0, SuspendedTurn{SinceSeq: 7, Undelivered: &carried}},
+		"undelivered twice": {[]NewEvent{started, asked, undelivered, resumed, undelivered}, true, "first", 0, SuspendedTurn{SinceSeq: 7, Undelivered: &carried}},
+		"delivered after an undelivered suspension": {[]NewEvent{started, asked, undelivered, resumed, delivered}, true, "first", 0, SuspendedTurn{Delivered: true}},
+		"crashed after resuming":                    {[]NewEvent{started, asked, delivered, resumed}, false, "", 0, SuspendedTurn{}},
+		"suspended a second time":                   {[]NewEvent{started, asked, delivered, resumed, delivered}, true, "first", 0, SuspendedTurn{Delivered: true}},
+		"crashed after resuming a second time":      {[]NewEvent{started, asked, delivered, resumed, delivered, resumed}, false, "", 0, SuspendedTurn{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := open(t, nil)
@@ -181,7 +186,7 @@ func TestOnlyASuspendedTurnIsResumable(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if resumable != tt.resumable || turn.Prompt.AgentText() != tt.prompt || len(turn.Tools) != tt.tools || (turn.StartedAt != "") != tt.resumable || (turn.StartSeq > 0) != tt.resumable {
+				if resumable != tt.resumable || turn.Prompt.AgentText() != tt.prompt || len(turn.Tools) != tt.tools || (turn.StartedAt != "") != tt.resumable || (turn.StartSeq > 0) != tt.resumable || !reflect.DeepEqual(turn.Suspended, tt.suspended) {
 					t.Errorf("turn = %+v, %t", turn, resumable)
 				}
 				return nil
