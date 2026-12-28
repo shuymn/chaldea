@@ -12,7 +12,7 @@
   inset-inline: 0;
   display: flex;
   flex-direction: column;
-  max-block-size: min(480px, calc(100dvh - var(--safe-top) - var(--size-bar)));
+  max-block-size: min(560px, calc(100dvh - var(--safe-top) - var(--size-bar)));
   max-inline-size: 560px;
   margin-inline: auto;
   padding-block-end: max(var(--space-8), var(--bottom-dock-inset));
@@ -119,7 +119,7 @@
 
 .sheet-worktrees {
   flex: none;
-  max-block-size: 188px;
+  max-block-size: 216px;
 }
 
 .sheet-tabs {
@@ -161,7 +161,7 @@
 
 .sheet .agent-columns {
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-  block-size: 240px;
+  block-size: 280px;
   border-block: 1px solid var(--border-edge);
 }
 

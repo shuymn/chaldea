@@ -79,7 +79,7 @@ async function openTerminal(page: Page): Promise<void> {
 }
 
 test.describe("cover", () => {
-  test("starts at home and keeps one 44px bar over a full-width stage", async ({
+  test("starts at home and keeps one 52px bar over a full-width stage", async ({
     page,
     isolatedDaemon: daemon,
   }) => {
@@ -87,10 +87,12 @@ test.describe("cover", () => {
     await startFinished(page, daemon, "Isolate the vhosts");
     await expect(page.locator(".band, .sidebar, .splitter")).toHaveCount(0);
     const bar = await box(page.locator(".topbar"));
-    expect([bar.height, bar.width]).toEqual([44, cover.width]);
+    expect([bar.height, bar.width]).toEqual([52, cover.width]);
     const stage = await box(page.locator(".workspace-layout"));
-    expect([stage.x, stage.y, stage.width]).toEqual([0, 44, cover.width]);
+    expect([stage.x, stage.y, stage.width]).toEqual([0, 52, cover.width]);
     await expect(title(page)).toHaveText("Isolate the vhosts");
+    const menu = await box(workspaceButton(page));
+    expect([menu.width, menu.height]).toEqual([44, 44]);
     await capture(page, "cover-chat.png");
 
     await back(page).click();
@@ -98,10 +100,11 @@ test.describe("cover", () => {
     await expect(home(page).getByRole("heading", { name: "Chaldea" })).toBeVisible();
     expect((await box(home(page))).width).toBe(cover.width);
     const row = home(page).locator(".session-row");
-    expect((await box(row)).height).toBe(48);
+    expect((await box(row)).height).toBe(60);
     await expect(row).toHaveCSS("background-color", "rgb(34, 34, 34)");
     await expect(row).toHaveCSS("border-radius", "8px");
-    expect((await box(home(page).getByRole("button", { name: "New session" }))).width).toBe(36);
+    const create = await box(home(page).getByRole("button", { name: "New session" }));
+    expect([create.width, create.height]).toEqual([48, 48]);
     await capture(page, "cover-home.png");
 
     await home(page).getByRole("button", { name: "Isolate the vhosts" }).click();
@@ -124,7 +127,7 @@ test.describe("cover", () => {
     const input = home(page).getByRole("searchbox", { name: "Search sessions" });
     await expect(input).toBeFocused();
     await expect(home(page).getByRole("button", { name: "Settings" })).toHaveCount(0);
-    expect((await box(page.locator(".rail-search"))).height).toBe(36);
+    expect((await box(page.locator(".rail-search"))).height).toBe(48);
     await input.fill("alpha");
     await expect(home(page).locator(".session-row")).toHaveCount(1);
     await capture(page, "cover-search.png");
@@ -183,7 +186,7 @@ test.describe("cover", () => {
     await expect(page.locator(".workspace-dot")).toHaveCSS("background-color", "rgb(214, 162, 47)");
 
     await workspaceButton(page).click();
-    expect((await box(drawer(page))).width).toBe(304);
+    expect((await box(drawer(page))).width).toBe(320);
     await expect(drawer(page).locator(".rail-section-title")).toHaveText([
       "Chats",
       "Terminals",
@@ -275,28 +278,77 @@ test.describe("composer", () => {
     await expect(page.locator(".answer")).toContainText("最後のサイズだけを送信します。");
     await expect(send(page)).toBeVisible();
     await expect(composer(page)).toHaveCSS("border-radius", "8px");
-    expect((await box(composer(page))).height).toBe(44);
+    expect((await box(composer(page))).height).toBe(52);
     const placeholderRow = await Promise.all(
       [page.getByRole("button", { name: "Add" }), prompt(page), send(page)].map(box),
     );
-    expect(placeholderRow.every(({ y }) => y >= 600 && y < 645)).toBe(true);
+    expect(placeholderRow.every(({ y }) => y >= 590 && y < 643)).toBe(true);
     await expect(composer(page).getByRole("img", { name: "Context 24%" })).toBeVisible();
 
     await prompt(page).fill("short");
-    expect((await box(composer(page))).height).toBe(44);
+    expect((await box(composer(page))).height).toBe(52);
     await prompt(page).fill("a much longer message that has to wrap onto a second line of text");
-    await expect.poll(async () => (await box(composer(page))).height).toBeGreaterThan(70);
+    await expect.poll(async () => (await box(composer(page))).height).toBeGreaterThan(90);
     await capture(page, "composer-expanded.png");
     await prompt(page).fill("");
-    await expect.poll(async () => (await box(composer(page))).height).toBe(44);
+    await expect.poll(async () => (await box(composer(page))).height).toBe(52);
 
     await page.evaluate(() => {
       document.documentElement.style.setProperty("--bottom-dock-inset", "240px");
       document.documentElement.style.setProperty("--safe-top", "24px");
     });
     const raised = await box(composer(page));
-    expect(raised.y + raised.height).toBe(cover.height - 240 - 12);
+    expect(raised.y + raised.height).toBe(cover.height - 240 - 14);
     expect((await box(page.locator(".topbar"))).y).toBe(24);
+  });
+
+  for (const [name, viewport, gutter] of [
+    ["cover", cover, 20],
+    ["unfolded", unfolded, 24],
+  ] as const) {
+    test(`keeps message actions within a thumb's reach when ${name}`, async ({
+      page,
+      isolatedDaemon: daemon,
+    }) => {
+      await page.setViewportSize(viewport);
+      await startFinished(page, daemon);
+      await expect(log(page)).toHaveCSS("padding-left", `${gutter}px`);
+      await expect(log(page)).toHaveCSS("padding-right", `${gutter}px`);
+      await expect(page.locator(".answer")).toHaveCSS("font-size", "16px");
+      await expect(page.locator(".user-bubble")).toHaveCSS("font-size", "16px");
+      const actions = page.locator(".assistant-message .message-action");
+      const [copy, quote] = [await box(actions.nth(0)), await box(actions.nth(1))];
+      expect([copy.width, copy.height, quote.width, quote.height]).toEqual([36, 36, 36, 36]);
+      expect(quote.x - copy.x).toBeGreaterThanOrEqual(44);
+      const prose = await box(page.locator(".answer"));
+      expect((await box(actions.nth(0).locator("svg"))).x).toBeCloseTo(prose.x, 1);
+      const reached = await page.evaluate(
+        ([x, y]) => document.elementFromPoint(x, y)?.closest("button")?.ariaLabel,
+        [copy.x - 3, copy.y - 3] as const,
+      );
+      expect(reached).toBe("Copy message");
+    });
+  }
+
+  test("reorders queued messages by the height of their rows", async ({
+    page,
+    isolatedDaemon: daemon,
+  }) => {
+    const sessionId = await start(page, daemon, "hold");
+    for (const text of ["one", "two", "three"]) {
+      await command(page, daemon, "session.queue.add", { sessionId, text });
+    }
+    const texts = page.locator(".queue-text");
+    await expect(texts).toHaveText(["one", "two", "three"]);
+    const row = await box(page.locator(".queue-row").first());
+    expect(row.height).toBe(36);
+    const grip = await box(page.locator(".queue-grip").first());
+    const [x, y] = [grip.x + grip.width / 2, grip.y + grip.height / 2];
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y + row.height * 1.45, { steps: 5 });
+    await page.mouse.up();
+    await expect(texts).toHaveText(["two", "one", "three"]);
   });
 
   test("adds a side chat or a terminal", async ({ page, isolatedDaemon: daemon }) => {
@@ -320,7 +372,7 @@ test.describe("composer", () => {
     await expect(workspaceButton(page)).toHaveCount(0);
     const project = page.getByRole("button", { name: /^Project/ });
     await expect(project).toHaveText("No project");
-    expect((await box(page.locator(".scope-chip"))).height).toBe(28);
+    expect((await box(page.locator(".scope-chip"))).height).toBe(34);
     await project.click();
     const scope = sheet(page, "Project");
     await scope.getByRole("searchbox").fill("demo-app");
@@ -490,7 +542,7 @@ test.describe("terminal", () => {
     await startFinished(page, daemon);
     await openTerminal(page);
     const bar = await box(keys(page));
-    expect([bar.height, bar.width]).toEqual([36, cover.width]);
+    expect([bar.height, bar.width]).toEqual([44, cover.width]);
     expect(bar.y + bar.height).toBe(cover.height);
     await expect(keys(page).getByRole("button")).toHaveText([
       "Esc",
@@ -587,9 +639,9 @@ test.describe("terminal", () => {
       }
       await touch("touchEnd");
     };
-    await drag(200, 400);
+    await drag(200, 420);
     await expect.poll(first).toBe(live - 10);
-    await drag(400, 300);
+    await drag(420, 310);
     await expect.poll(first).toBe(live - 5);
 
     await touch("touchStart", [150, 200], [250, 200]);
@@ -638,11 +690,11 @@ test.describe("unfolded", () => {
     await page.goto(daemon.url);
     await expect(home(page)).toBeVisible();
     await startFinished(page, daemon);
-    expect((await box(home(page))).width).toBe(264);
+    expect((await box(home(page))).width).toBe(288);
     const layout = page.locator(".workspace-layout");
     await expect(layout).toHaveCSS("border-radius", "12px");
     const stage = await box(layout);
-    expect([stage.x, stage.y]).toEqual([264, 44]);
+    expect([stage.x, stage.y]).toEqual([288, 52]);
     expect(stage.x + stage.width).toBe(unfolded.width - 8);
     expect(stage.y + stage.height).toBe(unfolded.height - 12);
     await expect(back(page)).toHaveCount(0);
@@ -650,9 +702,9 @@ test.describe("unfolded", () => {
 
     await workspaceButton(page).click();
     await expect(home(page)).toBeHidden();
-    expect((await box(rail(page))).width).toBe(256);
+    expect((await box(rail(page))).width).toBe(272);
     const narrowed = await box(layout);
-    expect([narrowed.x, narrowed.width]).toEqual([8, 552]);
+    expect([narrowed.x, narrowed.width]).toEqual([8, 536]);
     await capture(page, "unfolded-workspace.png");
 
     await page.getByRole("button", { name: "Sessions" }).click();
@@ -788,7 +840,7 @@ test("settings show the paired desktop and its defaults", async ({
   const general = page.getByRole("region", { name: "General" });
   const model = general.getByRole("button", { name: "Agent configuration" });
   await expect(model).toContainText("Swift 1 · Medium");
-  expect((await box(model)).height).toBe(44);
+  expect((await box(model)).height).toBe(52);
 
   await model.click();
   const agent = sheet(page, "Agent configuration");

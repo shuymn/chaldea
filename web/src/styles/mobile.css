@@ -47,12 +47,6 @@
     color: var(--text-secondary);
     cursor: pointer;
 
-    &::after {
-      position: absolute;
-      inset: -5px;
-      content: "";
-    }
-
     &:focus-visible {
       outline: 2px solid var(--semantic-color-focus-halo);
     }
@@ -60,8 +54,8 @@
 
   .workspace-dot {
     position: absolute;
-    inset-block-start: 5px;
-    inset-inline-end: 5px;
+    inset-block-start: 7px;
+    inset-inline-end: 7px;
     block-size: 5px;
     inline-size: 5px;
     border-radius: 50%;
@@ -136,10 +130,12 @@
   }
 
   .session-list {
-    padding: var(--space-8) var(--space-8) 0;
+    gap: var(--space-4);
+    padding: var(--space-8) var(--space-12) 0;
   }
 
   .session-row {
+    padding: 8px 12px;
     border-radius: var(--radius-medium);
     touch-action: pan-y;
     user-select: none;
@@ -154,11 +150,23 @@
     }
   }
 
+  .row-heading {
+    gap: 10px;
+    block-size: 22px;
+  }
+
+  .row-details {
+    margin-block-start: 4px;
+    padding-inline-start: 26px;
+    line-height: 18px;
+  }
+
   .shelves {
-    padding-block: var(--space-8);
+    padding: var(--space-8) var(--space-12);
   }
 
   .shelf-trigger {
+    padding-inline: var(--space-12);
     block-size: var(--size-chrome);
     background-color: var(--bg-shell);
 
@@ -173,13 +181,13 @@
     flex: none;
     justify-content: space-between;
     gap: var(--space-8);
-    padding: var(--space-8) var(--space-12) var(--space-12);
+    padding: 10px var(--space-16) var(--space-16);
   }
 
   .rail-segment {
     display: flex;
     align-items: center;
-    block-size: var(--size-chrome);
+    block-size: var(--size-footer);
     border: 1px solid var(--border-edge);
     border-radius: var(--radius-medium);
     background: var(--bg-card-grouped);
@@ -190,18 +198,12 @@
       display: grid;
       place-items: center;
       block-size: 100%;
-      inline-size: 38px;
+      inline-size: var(--size-footer);
       cursor: pointer;
-
-      &::before {
-        position: absolute;
-        inset: -6px 0;
-        content: "";
-      }
 
       & + button::after {
         position: absolute;
-        inset-block: 9px;
+        inset-block: 14px;
         inset-inline-start: 0;
         inline-size: 1px;
         background: var(--border-edge);
@@ -212,22 +214,15 @@
 
   .rail-new,
   .rail-cancel {
-    position: relative;
     display: grid;
     flex: none;
     place-items: center;
-    block-size: var(--size-chrome);
-    inline-size: var(--size-chrome);
+    block-size: var(--size-footer);
+    inline-size: var(--size-footer);
     border: 1px solid var(--border-edge);
     border-radius: var(--radius-medium);
     background: var(--fill-primary);
     cursor: pointer;
-
-    &::after {
-      position: absolute;
-      inset: -6px;
-      content: "";
-    }
   }
 
   .rail-cancel {
@@ -240,7 +235,7 @@
     align-items: center;
     flex: 1;
     min-inline-size: 0;
-    block-size: var(--size-chrome);
+    block-size: var(--size-footer);
     padding-inline: var(--space-12) var(--space-4);
     border: 1px solid var(--border-edge);
     border-radius: var(--radius-medium);
@@ -252,8 +247,8 @@
     display: grid;
     flex: none;
     place-items: center;
-    block-size: 28px;
-    inline-size: 28px;
+    block-size: var(--size-medium);
+    inline-size: var(--size-medium);
     color: var(--text-secondary);
     cursor: pointer;
   }
@@ -289,14 +284,14 @@
     position: relative;
     display: grid;
     place-items: center;
-    block-size: 28px;
-    inline-size: 28px;
-    margin-inline-end: -7px;
+    block-size: var(--size-medium);
+    inline-size: var(--size-medium);
+    margin-inline-end: -10px;
     cursor: pointer;
 
     &::after {
       position: absolute;
-      inset: -8px;
+      inset: -4px;
       content: "";
     }
   }
@@ -306,7 +301,7 @@
     align-content: center;
     align-items: center;
     flex: none;
-    grid-template-columns: 14px minmax(0, 1fr);
+    grid-template-columns: 16px minmax(0, 1fr);
     gap: var(--space-2) var(--space-8);
     min-block-size: var(--size-chrome);
     padding-inline: 10px;
@@ -336,7 +331,7 @@
   .rail-item-detail {
     grid-column: 2;
     font-size: var(--type-tertiary);
-    line-height: 16px;
+    line-height: 18px;
   }
 
   .rail-icon-live {
@@ -349,7 +344,7 @@
     flex: none;
     gap: var(--space-8);
     block-size: var(--size-chrome);
-    padding-inline: 32px 10px;
+    padding-inline: 34px 10px;
     border-radius: var(--radius-medium);
     color: var(--text-secondary);
     cursor: pointer;
@@ -372,17 +367,54 @@
   }
 
   .reading-column {
-    gap: 20px;
-    padding: var(--space-12);
+    gap: 24px;
+    padding: var(--space-16) 20px;
+  }
+
+  .answer [data-heading-depth="3"] {
+    font-size: 18px;
   }
 
   .user-bubble {
     max-inline-size: 86%;
-    padding-inline: var(--space-12);
+    padding: 10px 16px;
+    border-radius: var(--radius-medium);
+  }
+
+  .message-footer {
+    gap: var(--space-8);
+    line-height: 20px;
+  }
+
+  .assistant-message > .message-footer {
+    margin-inline-start: -10px;
+  }
+
+  .message-action {
+    position: relative;
+    place-items: center;
+    block-size: 36px;
+    inline-size: 36px;
+    border-radius: var(--radius-small);
+
+    &::after {
+      position: absolute;
+      inset: -4px;
+      content: "";
+    }
+
+    &:active {
+      background: var(--ghost-active);
+      color: var(--text-primary);
+    }
+  }
+
+  :is(.quote-summary, .question-trace, .handoff) {
+    line-height: 18px;
   }
 
   .composer-dock {
-    padding: var(--space-8) var(--space-12) var(--space-12);
+    padding: var(--space-8) var(--space-16) 14px;
   }
 
   .stage:has(.cite-editor) .composer-dock :is(.composer, .queue, .handoff-armed) {
@@ -398,9 +430,9 @@
     align-items: center;
     grid-template-areas: "add input cluster";
     grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 0 var(--space-4);
+    gap: 0 6px;
     min-block-size: var(--size-bar);
-    padding: var(--space-6) var(--space-8);
+    padding: 6px 10px;
     border-radius: var(--radius-medium);
 
     &[data-expanded] {
@@ -431,8 +463,8 @@
 
   .composer-button {
     position: relative;
-    block-size: 30px;
-    inline-size: 30px;
+    block-size: 38px;
+    inline-size: 38px;
 
     &::after {
       position: absolute;
@@ -446,7 +478,7 @@
   }
 
   .quote-chip {
-    block-size: 26px;
+    block-size: 30px;
     max-inline-size: 100%;
   }
 
@@ -467,7 +499,7 @@
     align-items: center;
     flex: 0 1 auto;
     min-inline-size: 0;
-    block-size: 28px;
+    block-size: 34px;
     border: 1px solid var(--border-edge);
     border-radius: var(--radius-small);
     background: var(--bg-canvas);
@@ -476,7 +508,7 @@
 
   .host-chip {
     flex: none;
-    padding-inline: 9px 10px;
+    padding-inline: var(--space-12);
   }
 
   .scope-chip-label,
@@ -487,7 +519,7 @@
     gap: var(--space-6);
     min-inline-size: 0;
     block-size: 100%;
-    padding-inline: 9px 10px;
+    padding-inline: var(--space-12);
     cursor: pointer;
 
     &::after {
@@ -537,7 +569,7 @@
     inline-size: 100%;
     max-inline-size: 832px;
     margin-inline: auto;
-    padding: 0 var(--space-12) var(--space-12);
+    padding: 0 var(--space-16) 14px;
   }
 
   .cite-picked {
@@ -577,11 +609,15 @@
     padding-inline: var(--space-12) var(--space-6);
   }
 
+  .cite-comment {
+    line-height: 24px;
+  }
+
   .cite-save,
   .cite-header .icon-button {
     position: relative;
-    block-size: 30px;
-    inline-size: 30px;
+    block-size: 34px;
+    inline-size: 34px;
   }
 
   .dock-card {
@@ -590,7 +626,7 @@
   }
 
   .dock-target {
-    block-size: 28px;
+    block-size: var(--size-medium);
 
     .harness-glyph {
       display: none;
@@ -673,6 +709,10 @@
     color: var(--text-secondary);
   }
 
+  .terminal {
+    --terminal-line: 22px;
+  }
+
   .terminal-screen {
     margin: var(--space-12);
   }
@@ -732,7 +772,7 @@
     }
 
     &[data-size="large"] {
-      block-size: 56px;
+      block-size: 64px;
     }
 
     &[data-negative],
@@ -750,7 +790,7 @@
     }
 
     & + &[data-negative]::before {
-      inset-inline-start: 42px;
+      inset-inline-start: 46px;
     }
   }
 
@@ -778,7 +818,7 @@
     color: var(--text-secondary);
     font-size: var(--type-tertiary);
     font-weight: 400;
-    line-height: 16px;
+    line-height: 18px;
   }
 
   .card-dot {
@@ -790,6 +830,38 @@
     &[data-connected] {
       background: var(--text-positive);
     }
+  }
+
+  .bar-button svg,
+  .filter-trigger svg,
+  .rail-segment svg,
+  .rail-new svg,
+  .rail-cancel svg,
+  .rail-search > svg,
+  .composer-button svg,
+  .card-row > svg:first-child {
+    block-size: 20px;
+    inline-size: 20px;
+  }
+
+  .session-row .harness-glyph,
+  .composer-cluster .harness-glyph,
+  .rail-item > :first-child,
+  .rail-add svg,
+  .rail-clear svg,
+  .file-card > svg,
+  .scope-bar svg,
+  .sheet-row > svg:first-child,
+  .message-action svg {
+    block-size: 16px;
+    inline-size: 16px;
+  }
+
+  .chevron,
+  .fold-trigger svg,
+  .shelf-trigger svg {
+    block-size: 14px;
+    inline-size: 14px;
   }
 }
 
@@ -855,11 +927,11 @@
   }
 
   .reading-column {
-    padding: var(--space-16);
+    padding: 20px 24px;
   }
 
   .composer-dock,
   .cite-dock {
-    padding-inline: var(--space-16);
+    padding-inline: 20px;
   }
 }

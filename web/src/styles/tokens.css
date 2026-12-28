@@ -108,13 +108,33 @@
 }
 
 :root[data-mobile] {
-  --type-brand: 16px;
+  --type-brand: 20px;
+  --type-heading: 20px;
+  --type-primary: 16px;
+  --type-secondary: 16px;
+  --type-code: 14px;
+  --type-tertiary: 13px;
 
   --radius-small: 5px;
   --radius-medium: 8px;
   --radius-large: 12px;
 
-  --size-rail-start: 264px;
-  --size-rail-end: 256px;
-  --size-drawer: 304px;
+  --size-small: 28px;
+  --size-medium: 36px;
+  --size-chrome: 44px;
+  --size-footer: 48px;
+  --size-bar: 52px;
+  --size-x-large: 60px;
+  --size-rail-start: 288px;
+  --size-rail-end: 272px;
+  --size-drawer: 320px;
+
+  --semantic-typography-prose-primary-font-size: 16px;
+  --semantic-typography-prose-secondary-font-size: 16px;
+  --semantic-typography-ui-primary-font-size: 16px;
+  --semantic-typography-ui-secondary-font-size: 16px;
+  --semantic-typography-ui-label-font-size: 16px;
+  --semantic-typography-ui-tertiary-font-size: 13px;
+  --semantic-typography-code-primary-font-size: 14px;
+  --semantic-typography-code-secondary-font-size: 14px;
 }

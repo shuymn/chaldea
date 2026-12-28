@@ -9,7 +9,6 @@ import { inOrder, moved } from "../state/queue";
 import { QuoteSummary } from "./QuoteSummary";
 import { ScrollPane } from "./ScrollPane";
 
-const rowSize = 32;
 const noItems: readonly QueueItem[] = [];
 
 type Drag = { id: string; from: number; to: number; distance: number };
@@ -87,6 +86,7 @@ function QueueRow(props: QueueRowProps) {
   const daemon = useDaemon();
   const [editing, setEditing] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const row = useRef<HTMLLIElement>(null);
   const grip = useRef<HTMLButtonElement>(null);
   const grabbed = useRef(0);
   const { id: itemId, sessionId, prompt } = item;
@@ -103,6 +103,7 @@ function QueueRow(props: QueueRowProps) {
   };
   const follow = (event: PointerEvent) => {
     if (dragged && grip.current?.hasPointerCapture(event.pointerId)) {
+      const rowSize = row.current?.offsetHeight || 1;
       const distance = event.clientY - grabbed.current;
       const to = Math.min(Math.max(index + Math.round(distance / rowSize), 0), last);
       onDrag({ id: itemId, from: index, to, distance });
@@ -120,6 +121,7 @@ function QueueRow(props: QueueRowProps) {
 
   return (
     <li
+      ref={row}
       className="queue-row"
       data-queue-item={itemId}
       data-dragged={dragged || undefined}
