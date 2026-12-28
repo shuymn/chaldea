@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shuymn/chaldea/internal/config"
@@ -75,6 +76,7 @@ type Manager struct {
 
 	cancelGrace  time.Duration
 	probeIdleTTL time.Duration
+	revalidates  atomic.Bool
 
 	mu            sync.Mutex
 	closed        bool
@@ -271,19 +273,16 @@ func (m *Manager) ApplyHostDefaults(ctx context.Context, request *NewSession) er
 }
 
 func (m *Manager) Warm() {
+	m.revalidates.Store(true)
 	for _, key := range m.enabledTargets(store.LocalHost.ID) {
-		if _, hydrated := m.cached(key, baselineKey); hydrated {
+		p, err := m.probe(key)
+		if err != nil {
+			if !errors.Is(err, errStopped) {
+				slog.Warn("target could not be warmed", "host", key.host, "target", key.target, "error", err)
+			}
 			continue
 		}
-		m.spawn(func() {
-			p, err := m.probe(key)
-			if err == nil {
-				err = p.refresh(m.ctx)
-			}
-			if err != nil && m.ctx.Err() == nil {
-				slog.Warn("target could not be warmed", "target", key.target, "error", err)
-			}
-		})
+		p.revalidate()
 	}
 }
 
@@ -629,12 +628,12 @@ func (m *Manager) SetConfigOption(ctx context.Context, requestID, sessionID, con
 	if err := validateSelections(map[string]json.RawMessage{configID: value}); err != nil {
 		return err
 	}
-	return m.choose(ctx, requestID, sessionID, func(cfg *SessionConfig) error {
-		if len(cfg.ConfigOptions) > 0 && !cfg.offersOption(configID) {
+	return m.choose(ctx, requestID, sessionID, func(cfg *SessionConfig, offers catalogs) error {
+		if !offers.option(configID) {
 			return fmt.Errorf("%w: unknown config option %q", ErrInvalid, configID)
 		}
 		cfg.Selections[configID] = value
-		if cfg.isModeOption(configID) {
+		if offers.isModeOption(configID) {
 			cfg.SelectedModeID = ""
 		}
 		return nil
@@ -642,17 +641,17 @@ func (m *Manager) SetConfigOption(ctx context.Context, requestID, sessionID, con
 }
 
 func (m *Manager) SetMode(ctx context.Context, requestID, sessionID, modeID string) error {
-	return m.choose(ctx, requestID, sessionID, func(cfg *SessionConfig) error {
-		if modeID == "" || cfg.Modes != nil && !cfg.offersMode(modeID) {
+	return m.choose(ctx, requestID, sessionID, func(cfg *SessionConfig, offers catalogs) error {
+		if modeID == "" || !offers.mode(modeID) {
 			return fmt.Errorf("%w: unknown mode %q", ErrInvalid, modeID)
 		}
 		cfg.SelectedModeID = modeID
-		maps.DeleteFunc(cfg.Selections, func(id string, _ json.RawMessage) bool { return cfg.isModeOption(id) })
+		maps.DeleteFunc(cfg.Selections, func(id string, _ json.RawMessage) bool { return offers.isModeOption(id) })
 		return nil
 	})
 }
 
-func (m *Manager) choose(ctx context.Context, requestID, sessionID string, change func(*SessionConfig) error) error {
+func (m *Manager) choose(ctx context.Context, requestID, sessionID string, change func(*SessionConfig, catalogs) error) error {
 	c, err := m.existing(ctx, sessionID)
 	if err != nil {
 		return err

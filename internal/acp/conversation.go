@@ -394,14 +394,14 @@ func (c *conversation) enforceCancel(t *turn) {
 	}
 }
 
-func (c *conversation) choose(ctx context.Context, requestID string, change func(*SessionConfig) error) error {
+func (c *conversation) choose(ctx context.Context, requestID string, change func(*SessionConfig, catalogs) error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	applied, err := c.apply(ctx, requestID, func(e *editor) error {
 		if err := e.writable(); err != nil {
 			return err
 		}
-		if err := change(&e.config); err != nil {
+		if err := change(&e.config, c.catalogs(e)); err != nil {
 			return err
 		}
 		return e.configUpdated(nil)
@@ -412,6 +412,17 @@ func (c *conversation) choose(ctx context.Context, requestID string, change func
 	c.choosing++
 	c.manager.spawn(c.reconfigure)
 	return nil
+}
+
+func (c *conversation) catalogs(e *editor) catalogs {
+	offers := catalogs{&e.config}
+	if c.liveLink() != nil {
+		return offers
+	}
+	if baseline, ok := c.manager.cached(targetKey{e.session.Host, e.session.Target}, baselineKey); ok {
+		offers = append(offers, &SessionConfig{ConfigOptions: baseline.ConfigOptions, Modes: baseline.Modes})
+	}
+	return offers
 }
 
 func (c *conversation) reconfigure() {
@@ -455,10 +466,14 @@ func (c *conversation) projectSelections(ctx context.Context) error {
 		return err
 	}
 	return c.record(func(e *editor) error {
-		if e.session.Target != session.Target || !maps.EqualFunc(e.config.Selections, cfg.Selections, func(a, b json.RawMessage) bool { return scalar(a) == scalar(b) }) {
+		if e.session.Target != session.Target || e.config.SelectedModeID != cfg.SelectedModeID ||
+			!maps.EqualFunc(e.config.Selections, cfg.Selections, func(a, b json.RawMessage) bool { return scalar(a) == scalar(b) }) {
 			return nil
 		}
 		e.config.project(projected)
+		if e.config.SelectedModeID != "" && e.config.offersMode(e.config.SelectedModeID) {
+			e.config.enterMode(e.config.SelectedModeID)
+		}
 		e.config.pruneUnoffered()
 		return e.configUpdated(nil)
 	})
@@ -537,6 +552,10 @@ func (c *conversation) yield() { <-c.starting }
 func (c *conversation) connected() *link {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.liveLink()
+}
+
+func (c *conversation) liveLink() *link {
 	if c.link == nil || !c.link.agent.alive() {
 		return nil
 	}
