@@ -1,6 +1,7 @@
 import {
   memo,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -9,8 +10,8 @@ import {
   type CSSProperties,
   type FormEvent,
   type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
-  type TouchEvent,
   type WheelEvent,
 } from "react";
 
@@ -158,7 +159,11 @@ function useFittedGrid(session: TerminalSession, visible: boolean) {
     const fit = () => {
       const sampled = sample.getBoundingClientRect();
       const measured = { width: sampled.width / probeText.length, height: sampled.height };
-      setCell((previous) => (previous.width === measured.width ? previous : measured));
+      setCell((previous) =>
+        previous.width === measured.width && previous.height === measured.height
+          ? previous
+          : measured,
+      );
       const grid = fitGrid(container.clientWidth, container.clientHeight, measured);
       if (grid) {
         session.resize(grid);
@@ -305,9 +310,15 @@ function TerminalScreen({ session, label, visible, focused }: ScreenProps) {
   const keyed = useKeyBar();
   const { onKeyDown, onPaste, ...textInput } = useTerminalInput(session, latch, input);
   const pending = useRef(0);
-  const touched = useRef<number>(null);
+  const pointers = useRef(new Map<number, number>());
 
-  useEffect(() => session.setVisible(visible), [session, visible]);
+  useEffect(() => {
+    if (!visible) {
+      pointers.current.clear();
+      pending.current = 0;
+    }
+    session.setVisible(visible);
+  }, [session, visible]);
   usePaneFocus(focused, input, () => input.current?.focus({ preventScroll: true }));
 
   const scroll = (lines: number) => {
@@ -321,21 +332,39 @@ function TerminalScreen({ session, label, visible, focused }: ScreenProps) {
   const linesIn = (pixels: number) => pixels / (cell.height || defaultGrid.cellHeight);
   const turnWheel = ({ deltaMode, deltaY, nativeEvent }: WheelEvent) =>
     scroll(deltaMode === nativeEvent.DOM_DELTA_LINE ? deltaY : linesIn(deltaY));
-  const touch = ({ touches }: TouchEvent) => {
-    pending.current = 0;
-    touched.current = touches.length === 1 ? (touches[0]?.clientY ?? null) : null;
+  const touch = ({ pointerType, pointerId, clientY }: ReactPointerEvent) => {
+    if (pointerType === "touch") {
+      pending.current = 0;
+      pointers.current.set(pointerId, clientY);
+    }
   };
-  const drag = ({ touches }: TouchEvent) => {
-    const finger = touches[0];
-    if (touched.current === null || !finger) {
+  const drag = useEffectEvent(({ pointerId, clientY }: PointerEvent) => {
+    const previous = pointers.current.get(pointerId);
+    if (previous === undefined) {
       return;
     }
-    const moved = touched.current - finger.clientY;
-    touched.current = finger.clientY;
-    if (window.getSelection()?.isCollapsed !== false) {
-      scroll(linesIn(moved));
+    pointers.current.set(pointerId, clientY);
+    if (pointers.current.size === 1 && window.getSelection()?.isCollapsed !== false) {
+      scroll(linesIn(previous - clientY));
     }
-  };
+  });
+  useEffect(() => {
+    const { current: touches } = pointers;
+    const lift = ({ pointerId }: PointerEvent) => {
+      if (touches.delete(pointerId)) {
+        pending.current = 0;
+      }
+    };
+    const attachment = new AbortController();
+    const { signal } = attachment;
+    window.addEventListener("pointermove", (event) => drag(event), { signal });
+    window.addEventListener("pointerup", lift, { signal });
+    window.addEventListener("pointercancel", lift, { signal });
+    return () => {
+      attachment.abort();
+      touches.clear();
+    };
+  }, []);
   const copy = (event: ClipboardEvent) => {
     const selection = window.getSelection();
     const rows = selection && screen.current ? selectedRows(selection, screen.current) : [];
@@ -369,13 +398,9 @@ function TerminalScreen({ session, label, visible, focused }: ScreenProps) {
       onKeyDown={onKeyDown}
       onMouseUp={refocus}
       onPaste={onPaste}
-      onTouchStart={touch}
-      onTouchMove={drag}
-      onTouchEnd={touch}
-      onTouchCancel={touch}
       onWheel={turnWheel}
     >
-      <div className="terminal-screen" ref={screen}>
+      <div className="terminal-screen" ref={screen} onPointerDown={touch}>
         <span className="terminal-probe" ref={probe} aria-hidden>
           {probeText}
         </span>
