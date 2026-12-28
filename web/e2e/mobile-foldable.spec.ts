@@ -859,6 +859,17 @@ test("folding keeps widgets and terminals alive", async ({ page, isolatedDaemon:
       );
     });
 
+  await page.evaluate(() => document.fonts.ready);
+  const coverCols = await page.evaluate(() => {
+    const screen = document.querySelector<HTMLElement>(".terminal-screen");
+    const probe = document.querySelector<HTMLElement>(".terminal-probe");
+    if (!screen || !probe) {
+      return 0;
+    }
+    return Math.floor(screen.clientWidth / (probe.getBoundingClientRect().width / 64));
+  });
+  await expect.poll(() => sizes.at(-1)?.cols).toBe(coverCols);
+
   for (const posture of [unfolded, cover, unfolded, cover]) {
     await page.setViewportSize(posture);
     await expect(page.locator("html")).toHaveAttribute(
@@ -872,6 +883,11 @@ test("folding keeps widgets and terminals alive", async ({ page, isolatedDaemon:
         await box(slot.last()),
       );
     }).toPass();
+    if (posture === cover) {
+      await expect.poll(() => sizes.at(-1)?.cols).toBe(coverCols);
+    } else {
+      await expect.poll(() => sizes.at(-1)?.cols ?? 0).toBeGreaterThan(coverCols);
+    }
     expect(await kept()).toBe(true);
   }
   await terminalInput(page).focus();
@@ -880,7 +896,7 @@ test("folding keeps widgets and terminals alive", async ({ page, isolatedDaemon:
   await expect(terminal(page)).toContainText("still");
   expect(loads).toBe(1);
   expect(streams).toHaveLength(1);
-  expect(sizes.length).toBeGreaterThan(1);
+  expect(sizes.length).toBeGreaterThanOrEqual(5);
   expect(sizes.every(({ cols, rows }) => cols > 0 && rows > 0)).toBe(true);
 });
 

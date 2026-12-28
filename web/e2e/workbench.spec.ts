@@ -1,5 +1,3 @@
-import { tmpdir } from "node:os";
-
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "./daemon";
@@ -18,10 +16,6 @@ import { observeProblems } from "./problems";
 
 const terminal = (page: Page) => page.locator(".terminal");
 const terminalInput = (page: Page) => page.getByRole("textbox", { name: "Terminal input" });
-
-test.use({
-  agentEnvironment: { SHELL: "/bin/sh", PS1: "$ ", HOME: tmpdir(), LC_ALL: "en_US.UTF-8" },
-});
 
 async function choose(page: Page, tab: string, menu: string, item: string): Promise<void> {
   await paneWith(page, tab).getByRole("button", { name: menu }).click();
