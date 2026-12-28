@@ -45,13 +45,15 @@ export type QuestionSegment = {
   outcome: "answered" | "declined";
   summary: string;
 };
+export type ResumedSegment = { type: "resumed"; id: string; createdAt: string };
 export type TurnSegment =
   | ActivitySegment
   | MessageSegment
   | NoticeSegment
   | PromptSegment
   | CompactionSegment
-  | QuestionSegment;
+  | QuestionSegment
+  | ResumedSegment;
 export type Plan = { id: string; entries: PlanEntry[]; markdown: string; path: string };
 
 export type Turn = {
@@ -581,6 +583,18 @@ export function reduceTranscript(transcript: Transcript, event: Update): Transcr
         endedAt: event.createdAt,
         result: event.payload,
       }));
+    case "acp/turn.resumed": {
+      const { createdAt } = event;
+      const resumed: ResumedSegment = {
+        type: "resumed",
+        id: `resumed:${markOf(event)}`,
+        createdAt,
+      };
+      return changeTurn(transcript, event, (turn) => ({
+        ...turn,
+        segments: [...turn.segments, resumed],
+      }));
+    }
     case "acp/permission.requested": {
       const { permissionId, toolCall, options } = event.payload;
       const known = findTool(transcript.turns[turnKey(transcript, event)], toolCall.toolCallId);

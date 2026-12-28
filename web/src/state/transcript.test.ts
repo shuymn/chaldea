@@ -531,3 +531,53 @@ test("a message that arrives between turns is shown where it arrived", () => {
     ],
   });
 });
+
+describe("a daemon restart", () => {
+  test("splits the activity where the turn resumed", () => {
+    const transcript = reduceAll(
+      sequence([
+        ["acp/turn.started", {}],
+        ["acp/user.message", message("build it")],
+        ["acp/tool.call", { toolCallId: "a", title: "make", status: "in_progress" }],
+        ["acp/tool.update", { toolCallId: "a", status: "failed" }],
+        ["acp/turn.suspended", { delivered: true }],
+        ["acp/turn.resumed", { delivered: true }],
+        ["acp/tool.call", { toolCallId: "b", title: "git status", status: "completed" }],
+        ["acp/agent.message", chunk("done")],
+      ]),
+    );
+    const turn = turnOf(transcript);
+    expect(turn.phase).toBe("running");
+    expect(turn.segments.map(({ type }) => type)).toEqual([
+      "activity",
+      "resumed",
+      "activity",
+      "message",
+    ]);
+    expect(turn.segments[1]).toEqual({
+      type: "resumed",
+      id: "resumed:6",
+      createdAt: "2026-01-01T00:00:00.600Z",
+    });
+    expect(activitiesOf(transcript).map(({ steps }) => steps)).toMatchObject([
+      [{ id: "a", status: "failed" }],
+      [{ id: "b", status: "completed" }],
+    ]);
+  });
+
+  test("keeps the text before and after the restart apart", () => {
+    const transcript = reduceAll(
+      sequence([
+        ["acp/turn.started", {}],
+        ["acp/agent.message", chunk("before")],
+        ["acp/turn.resumed", { delivered: true }],
+        ["acp/agent.message", chunk("after")],
+      ]),
+    );
+    expect(turnOf(transcript).segments).toMatchObject([
+      { type: "message", text: "before" },
+      { type: "resumed" },
+      { type: "message", text: "after" },
+    ]);
+  });
+});

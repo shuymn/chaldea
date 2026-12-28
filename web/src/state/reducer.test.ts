@@ -258,6 +258,22 @@ describe("bootstrap boundary", () => {
     expect(finished.sessions.s1?.status).toBe("idle");
   });
 
+  test("a turn stays working while the daemon restarts", () => {
+    const requested = apply(
+      applyBootstrap(initialState, bootstrap(), saved),
+      events(
+        1,
+        ["acp/turn.started", {}],
+        ["acp/question.requested", { questionId: "q1", message: "", questions: [] }],
+      ),
+    );
+    expect(requested.sessions.s1?.status).toBe("input");
+    const suspended = apply(requested, events(3, ["acp/turn.suspended", { delivered: true }]));
+    expect(suspended.sessions.s1?.status).toBe("working");
+    const resumed = apply(requested, events(3, ["acp/turn.resumed", { delivered: true }]));
+    expect(resumed.sessions.s1?.status).toBe("working");
+  });
+
   test("ignores events that were already applied", () => {
     const state = apply(
       applyBootstrap(initialState, bootstrap(), saved),
