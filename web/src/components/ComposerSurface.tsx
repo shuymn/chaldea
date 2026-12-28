@@ -26,6 +26,7 @@ import { holdsMod, isPlainPaste } from "../host/platform";
 import { useMobile } from "../host/posture";
 import { useHold } from "../input/useHold";
 import { useImeGuard } from "../input/useImeGuard";
+import { usePaneFocus } from "../input/usePaneFocus";
 import {
   chipsOf,
   isSettled,
@@ -250,6 +251,7 @@ export function AttachButton({ onFiles }: { onFiles?: ((files: File[]) => void) 
 function useComposer(composerRef: RefObject<ComposerHandle | null> | undefined) {
   const daemon = useDaemon();
   const uploads = useUploads();
+  const promptRef = useRef<HTMLDivElement>(null);
   const actionsRef = useRef<ComposerActions<MessageChip>>(null);
   const layoutWhenLeft = useRef<string>(null);
   const focused = useRef(false);
@@ -282,8 +284,9 @@ function useComposer(composerRef: RefObject<ComposerHandle | null> | undefined) 
       reportSelection();
     }
   };
+  const focus = () => actionsRef.current?.focus({ at: caretIsStale() ? "end" : "caret" });
   useImperativeHandle(composerRef, () => ({
-    focus: () => actionsRef.current?.focus({ at: caretIsStale() ? "end" : "caret" }),
+    focus,
     insertChip: (chip) => {
       const at = caretIsStale() ? "end" : "caret";
       if (at === "caret") {
@@ -295,7 +298,9 @@ function useComposer(composerRef: RefObject<ComposerHandle | null> | undefined) 
     },
   }));
   return {
+    promptRef,
     actionsRef,
+    focus,
     attach: useCallback((files: File[]) => actionsRef.current?.attach(files), []),
     onAttach: (files: File[], details: ComposerAttachDetails<MessageChip>) => {
       const images = files.filter(isImageFile);
@@ -370,9 +375,16 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
   const { onChange, onEditQuote } = props;
   const daemon = useDaemon();
   const uploads = useUploads();
-  const { actionsRef, attach, onAttach, onKeyDownCapture, onPasteCapture, caret } = useComposer(
-    props.composerRef,
-  );
+  const {
+    promptRef,
+    actionsRef,
+    focus,
+    attach,
+    onAttach,
+    onKeyDownCapture,
+    onPasteCapture,
+    caret,
+  } = useComposer(props.composerRef);
   const drop = useFileDrop(attach);
   const settled = isSettled(value);
   const renderChip = useCallback(
@@ -421,11 +433,11 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
       }
     },
   });
-  useEffect(() => {
-    if (autoFocus && !window.matchMedia?.("(pointer: coarse)").matches) {
-      actionsRef.current?.focus();
+  usePaneFocus(autoFocus, promptRef, () => {
+    if (!window.matchMedia?.("(pointer: coarse)").matches) {
+      focus();
     }
-  }, [actionsRef, autoFocus]);
+  });
   const mobile = useMobile();
   const input = useRef<HTMLDivElement>(null);
   const expanded = useExpanded(value, input);
@@ -451,6 +463,7 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
       >
         <div className="composer-input" ref={input}>
           <Composer.Prompt
+            ref={promptRef}
             data-1p-ignore
             aria-label="Message"
             data-pane-input={autoFocus || undefined}

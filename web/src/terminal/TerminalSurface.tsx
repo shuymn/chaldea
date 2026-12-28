@@ -21,6 +21,7 @@ import { findCommandOf } from "../host/platform";
 import { useCoarsePointer, useMobile } from "../host/posture";
 import type { SurfaceProps } from "../host/panes";
 import { useImeGuard } from "../input/useImeGuard";
+import { usePaneFocus } from "../input/usePaneFocus";
 import type { TabOf } from "../state/workbench";
 import type { CellStyle, Cursor, Rgb, Row, Run, Underline } from "./frame";
 import { fitGrid, type CellSize } from "./geometry";
@@ -307,11 +308,7 @@ function TerminalScreen({ session, label, visible, focused }: ScreenProps) {
   const touched = useRef<number>(null);
 
   useEffect(() => session.setVisible(visible), [session, visible]);
-  useEffect(() => {
-    if (focused) {
-      input.current?.focus({ preventScroll: true });
-    }
-  }, [focused]);
+  usePaneFocus(focused, input, () => input.current?.focus({ preventScroll: true }));
 
   const scroll = (lines: number) => {
     pending.current += lines;
