@@ -483,6 +483,62 @@ test.describe("composer", () => {
     await expect(composer(page)).toBeVisible();
     await expect(log(page)).toContainText("sqlite");
   });
+
+  test("keeps a question of a read-only subagent out of the composer slot", async ({
+    page,
+    isolatedDaemon: daemon,
+  }) => {
+    await start(page, daemon, "native question");
+    await workspaceButton(page).click();
+    await drawer(page).getByRole("button", { name: "Counter" }).click();
+    await expect(title(page)).toHaveText("Counter");
+    const question = page.getByRole("region", { name: "Question" });
+    await expect(question).toBeVisible();
+    await expect(question).not.toHaveAttribute("data-docked");
+    await expect(question.locator(".dock-actions").getByRole("button")).toHaveText([
+      "Skip",
+      "Answer",
+    ]);
+    await expect(page.locator(".composer-dock .subagent-status")).toBeVisible();
+    await capture(page, "cover-question-read-only.png");
+    await question.getByRole("radio", { name: /SQLite/ }).click();
+    await question.getByRole("button", { name: "Answer" }).click();
+    await expect(question).toHaveCount(0);
+  });
+
+  test("answers several questions from the composer slot", async ({
+    page,
+    isolatedDaemon: daemon,
+  }) => {
+    await start(page, daemon, "form");
+    const question = page.getByRole("region", { name: "Question" });
+    const actions = question.locator(".dock-actions");
+    const surface = question.locator(".question-surface");
+    const header = surface.locator(".question-form-header");
+    const progress = header.locator(".question-progress");
+    await expect(progress).toHaveText("0/2");
+    await expect(composer(page)).toBeHidden();
+    await expect(header.locator(".question-form-title")).toHaveText("Questions");
+    await expect(header.locator("svg")).toBeVisible();
+    await expect(actions.getByRole("button", { name: "Attach" })).toBeDisabled();
+    await expect(actions).toHaveCSS("border-top-width", "1px");
+    expect((await box(actions)).height).toBe(52);
+    await expect(surface).toHaveCSS("border-top-width", "1px");
+    await expect(question.locator(".question-fields-scroll")).toHaveCSS(
+      "border-bottom-width",
+      "0px",
+    );
+    await expect(question.locator(".question-eyebrow")).toHaveText(["Channel", "Notes"]);
+    await expect(question.locator(".question-index")).toHaveText(["1.", "2."]);
+    await question.getByRole("radio", { name: "Beta" }).click();
+    await expect(progress).toHaveText("1/2");
+    await question.getByRole("textbox", { name: "Custom answer" }).fill("Faster resizing");
+    await expect(progress).toHaveText("2/2");
+    await capture(page, "cover-questions.png");
+    await actions.getByRole("button", { name: "Answer" }).click();
+    await expect(composer(page)).toBeVisible();
+    await expect(log(page)).toContainText("Faster resizing");
+  });
 });
 
 async function cite(page: Page, text: string): Promise<void> {

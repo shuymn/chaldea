@@ -2,13 +2,16 @@ import { ChevronRight, MessageSquare, ShieldAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
+import { holdsMod } from "../host/platform";
 import { useMobile } from "../host/posture";
 import { useImeGuard } from "../input/useImeGuard";
 import { awaitsOperator, needsTargets, waitingTargets } from "../state/interactions";
 import type { PermissionOption, Question, QuestionAnswers, Session } from "../state/protocol";
 import {
   answerOf,
+  answeredCount,
   isAnswerable,
+  isAnswered,
   submittedAnswers,
   toggleOption,
   writeAnswer,
@@ -121,59 +124,109 @@ function CustomAnswer({ question, answers, placeholder, onChange }: CustomAnswer
   );
 }
 
-type QuestionFieldProps = {
+type QuestionOptionsProps = {
   question: Question;
   answers: QuestionAnswers;
-  headed: boolean;
-  custom: boolean;
+  showKeys: boolean;
   onChange: (answers: QuestionAnswers) => void;
 };
 
-function QuestionField({ question, answers, headed, custom, onChange }: QuestionFieldProps) {
-  const { id: questionId, options, multiSelect, allowCustom } = question;
+function QuestionOptions({ question, answers, showKeys, onChange }: QuestionOptionsProps) {
+  const { options, multiSelect } = question;
   const { selectedIds } = answerOf(answers, question);
   return (
-    <div className="question-field" data-question={questionId}>
-      <header className="question-header">
-        {headed && <MessageSquare size={14} aria-hidden />}
-        <span className="question-title">{question.question}</span>
-      </header>
-      {options.length > 0 && (
-        <ScrollPane className="question-scroll">
-          <div
-            className="question-options"
-            role={multiSelect ? "group" : "radiogroup"}
-            aria-label={question.header || question.question}
-          >
-            {options.map(({ id, label, description }, index) => (
-              <button
-                key={id}
-                type="button"
-                role={multiSelect ? "checkbox" : "radio"}
-                aria-checked={selectedIds.includes(id)}
-                className="question-option"
-                onClick={() => onChange(toggleOption(answers, question, id))}
-              >
-                <span className="question-key" aria-hidden>
-                  {index + 1}
-                </span>
-                <span className="question-label">{label}</span>
-                {description && <span className="question-description">{description}</span>}
-              </button>
-            ))}
-          </div>
-        </ScrollPane>
-      )}
-      {allowCustom && custom && (
-        <CustomAnswer
-          question={question}
-          answers={answers}
-          placeholder={options.length > 0 ? "Or type your own answer…" : "Type an answer…"}
-          onChange={onChange}
-        />
-      )}
+    <div
+      className="question-options"
+      role={multiSelect ? "group" : "radiogroup"}
+      aria-label={question.header || question.question}
+    >
+      {options.map(({ id, label, description }, index) => (
+        <button
+          key={id}
+          type="button"
+          role={multiSelect ? "checkbox" : "radio"}
+          aria-checked={selectedIds.includes(id)}
+          className="question-option"
+          onClick={() => onChange(toggleOption(answers, question, id))}
+        >
+          <span className="question-key" data-inactive={!showKeys || undefined} aria-hidden>
+            {index + 1}
+          </span>
+          <span className="question-label">{label}</span>
+          {description && <span className="question-description">{description}</span>}
+        </button>
+      ))}
     </div>
   );
+}
+
+type QuestionFieldProps = {
+  question: Question;
+  index: number;
+  answers: QuestionAnswers;
+  headed: boolean;
+  multiple: boolean;
+  custom: boolean;
+  showKeys: boolean;
+  onActivate: (questionId: string) => void;
+  onChange: (answers: QuestionAnswers) => void;
+};
+
+function QuestionField(props: QuestionFieldProps) {
+  const { question, index, answers, headed, multiple, custom, showKeys, onActivate, onChange } =
+    props;
+  const { id: questionId, header, options, allowCustom } = question;
+  const optionList = options.length > 0 && (
+    <QuestionOptions
+      question={question}
+      answers={answers}
+      showKeys={showKeys}
+      onChange={onChange}
+    />
+  );
+  const customAnswer = allowCustom && custom && (
+    <CustomAnswer
+      question={question}
+      answers={answers}
+      placeholder={options.length > 0 ? "Or type your own answer…" : "Type an answer…"}
+      onChange={onChange}
+    />
+  );
+  const activate = options.length > 0 ? () => onActivate(questionId) : undefined;
+  return (
+    <div
+      className="question-field"
+      data-question={questionId}
+      onFocus={activate}
+      onPointerDown={activate}
+    >
+      {multiple && <span className="question-index" aria-hidden>{`${index + 1}.`}</span>}
+      <div className="question-body">
+        <header className="question-header">
+          {!multiple && headed && <MessageSquare size={14} aria-hidden />}
+          <div className="question-prompt">
+            {header !== "" && header !== question.question && (
+              <span className="question-eyebrow">{header}</span>
+            )}
+            <span className="question-title">{question.question}</span>
+          </div>
+        </header>
+        {multiple || !optionList ? (
+          optionList
+        ) : (
+          <ScrollPane className="question-scroll">{optionList}</ScrollPane>
+        )}
+        {customAnswer}
+      </div>
+    </div>
+  );
+}
+
+function focusQuestion(form: HTMLElement, { id }: Question) {
+  form
+    .querySelector(`[data-question="${CSS.escape(id)}"]`)
+    ?.querySelector<HTMLElement>(".question-option, .question-custom")
+    ?.focus();
 }
 
 type QuestionFormProps = {
@@ -188,6 +241,9 @@ function QuestionForm({ session, question: pending, headed, docked }: QuestionFo
   const daemon = useDaemon();
   const [answering, setAnswering] = useState(false);
   const [answers, setAnswers] = useState<QuestionAnswers>({});
+  const multiple = questions.length > 1;
+  const optionQuestions = questions.filter(({ options }) => options.length > 0);
+  const [activeOptionQuestionId, setActiveOptionQuestionId] = useState(optionQuestions[0]?.id);
   const answerable = !answering && isAnswerable(questions, answers);
 
   const respond = async (action: "accept" | "decline", submitted: QuestionAnswers) => {
@@ -202,22 +258,53 @@ function QuestionForm({ session, question: pending, headed, docked }: QuestionFo
       void respond("accept", submittedAnswers(questions, answers));
     }
   };
+  const advance = (form: HTMLElement, asked: string | undefined) => {
+    const current = questions.findIndex(({ id }) => id === asked);
+    const next = questions.slice(current + 1).find((question) => !isAnswered(answers, question));
+    if (!next && answerable) {
+      answer();
+      return;
+    }
+    const missing =
+      next ?? questions.find((question) => question.required && !isAnswered(answers, question));
+    if (missing) {
+      focusQuestion(form, missing);
+    }
+  };
   const ime = useImeGuard((event) => {
     const { key, metaKey, ctrlKey, altKey } = event;
     const target = event.target as HTMLElement;
     const typing = target instanceof HTMLInputElement;
-    if (key === "Enter" && (typing || (answerable && !target.closest(".dock-actions")))) {
-      event.preventDefault();
-      answer();
-      return;
-    }
-    if (typing || metaKey || ctrlKey || altKey || !/^[1-9]$/.test(key)) {
-      return;
-    }
     const asked = target.closest<HTMLElement>("[data-question]")?.dataset.question;
-    const question = questions.find(({ id, options }) =>
-      asked === undefined ? options.length > 0 : id === asked,
-    );
+    if (key === "Enter" && holdsMod(event)) {
+      if (answerable) {
+        event.preventDefault();
+        answer();
+      }
+      return;
+    }
+    if (metaKey || ctrlKey || altKey) {
+      return;
+    }
+    if (key === "Enter") {
+      if (typing) {
+        event.preventDefault();
+        advance(event.currentTarget, asked);
+        return;
+      }
+      if (answerable && !(target instanceof HTMLButtonElement)) {
+        event.preventDefault();
+        answer();
+      }
+      return;
+    }
+    if (typing || !/^[1-9]$/.test(key)) {
+      return;
+    }
+    const question =
+      optionQuestions.find(({ id }) => id === asked) ??
+      optionQuestions.find(({ id }) => id === activeOptionQuestionId) ??
+      optionQuestions[0];
     const option = question?.options[Number(key) - 1];
     if (question && option) {
       event.preventDefault();
@@ -226,20 +313,40 @@ function QuestionForm({ session, question: pending, headed, docked }: QuestionFo
   });
 
   const [only] = questions;
-  const noted = docked && questions.length === 1 && only?.allowCustom === true;
+  const noted = docked && !multiple && only?.allowCustom === true;
+  const fields = (
+    <div className="question-fields">
+      {questions.map((question, index) => (
+        <QuestionField
+          key={question.id}
+          question={question}
+          index={index}
+          answers={answers}
+          headed={headed}
+          multiple={multiple}
+          custom={!noted}
+          showKeys={optionQuestions.length <= 1 || question.id === activeOptionQuestionId}
+          onActivate={setActiveOptionQuestionId}
+          onChange={setAnswers}
+        />
+      ))}
+    </div>
+  );
   return (
     <div className="question-form" role="group" aria-label={pending.message} tabIndex={-1} {...ime}>
-      <div className="question-fields">
-        {questions.map((question, index) => (
-          <QuestionField
-            key={question.id}
-            question={question}
-            answers={answers}
-            headed={headed && index === 0}
-            custom={!noted}
-            onChange={setAnswers}
-          />
-        ))}
+      <div className="question-surface">
+        {multiple && (
+          <header className="question-header question-form-header">
+            <div className="question-form-heading">
+              {headed && <MessageSquare size={14} aria-hidden />}
+              <span className="question-form-title">Questions</span>
+            </div>
+            <span className="question-progress">
+              {`${answeredCount(questions, answers)}/${questions.length}`}
+            </span>
+          </header>
+        )}
+        {multiple ? <ScrollPane className="question-fields-scroll">{fields}</ScrollPane> : fields}
       </div>
       <div className="dock-actions">
         {docked && <AttachButton />}
@@ -316,7 +423,7 @@ export function InteractionDock({ session }: { session: Session }) {
   const { session: owner, interaction } = selected;
   const approving = interaction.kind === "approval";
   const targeted = needsTargets(waiting, session.id);
-  const docked = mobile && !approving && !targeted;
+  const docked = mobile && !session.readOnly && !approving && !targeted;
   const StatusIcon = approving ? ShieldAlert : MessageSquare;
   return (
     <section

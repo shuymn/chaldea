@@ -1,7 +1,15 @@
 import { describe, expect, test } from "vitest";
 
 import type { Question } from "./protocol";
-import { answerOf, isAnswerable, submittedAnswers, toggleOption, writeAnswer } from "./questions";
+import {
+  answerOf,
+  answeredCount,
+  isAnswerable,
+  isAnswered,
+  submittedAnswers,
+  toggleOption,
+  writeAnswer,
+} from "./questions";
 
 const question = (id: string, changes: Partial<Question> = {}): Question => ({
   id,
@@ -53,6 +61,19 @@ describe("questionnaires", () => {
     expect(isAnswerable(questions, writeAnswer({}, plan, "  "))).toBe(false);
     expect(isAnswerable(questions, writeAnswer({}, plan, "mine"))).toBe(true);
     expect(isAnswerable([areas], {})).toBe(false);
+  });
+
+  test("progress counts choices and written answers", () => {
+    expect(answeredCount(questions, {})).toBe(0);
+    const blank = writeAnswer({}, plan, "  ");
+    expect(isAnswered(blank, plan)).toBe(false);
+    expect(answeredCount(questions, blank)).toBe(0);
+    const chosen = toggleOption(toggleOption(blank, areas, "1"), areas, "2");
+    expect(isAnswered(chosen, areas)).toBe(true);
+    expect(answeredCount(questions, chosen)).toBe(1);
+    expect(answeredCount(questions, writeAnswer(chosen, token, "kept"))).toBe(2);
+    expect(answeredCount(questions, toggleOption(chosen, areas, "1"))).toBe(1);
+    expect(answeredCount([plan], chosen)).toBe(0);
   });
 
   test("only answered questions are sent", () => {

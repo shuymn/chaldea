@@ -34,6 +34,99 @@ test("answers or skips a form with several questions", async ({ isolatedDaemon: 
   ]);
 });
 
+const customAnswer = (field: Locator) => field.getByRole("textbox", { name: "Custom answer" });
+const activeKeys = (field: Locator) => field.locator(".question-key:not([data-inactive])");
+const inactiveKeys = (field: Locator) => field.locator(".question-key[data-inactive]");
+
+test("divides a form and walks it from the keyboard", async ({ isolatedDaemon: daemon, page }) => {
+  await openSession(page, daemon, "survey");
+  const form = page.getByRole("region", { name: "Question" });
+  const fields = form.locator(".question-field");
+  const progress = form.locator(".question-form-header .question-progress");
+  await expect(form.locator(".question-form-title")).toHaveText("Questions");
+  await expect(progress).toHaveText("0/5");
+  await expect(form.locator(".question-index")).toHaveText(["1.", "2.", "3.", "4.", "5."]);
+  await expect(form.locator(".question-index").first()).toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  const eyebrows = form.locator(".question-eyebrow");
+  await expect(eyebrows).toHaveText(["Owner", "Region", "Window", "Notes"]);
+  await expect(form.locator(".question-title")).toHaveText([
+    "Who approves the rollout?",
+    "Who is on call?",
+    "Which region goes first?",
+    "When should it start?",
+    "Anything else?",
+  ]);
+  const region = fields.nth(2);
+  const start = fields.nth(3);
+  const [index, heading, option] = [
+    await box(region.locator(".question-index")),
+    await box(region.locator(".question-prompt")),
+    await box(region.getByRole("radio").first()),
+  ];
+  expect(index.x + index.width).toBeLessThan(heading.x);
+  expect(Math.abs(index.y - heading.y)).toBeLessThan(4);
+  expect(option.x).toBeCloseTo(heading.x, 0);
+
+  await expect(activeKeys(region)).toHaveText(["1", "2"]);
+  await expect(inactiveKeys(start)).toHaveText(["1", "2", "3"]);
+  await expect(inactiveKeys(start).first()).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  await customAnswer(fields.nth(0)).fill("Release team");
+  await customAnswer(fields.nth(0)).press("Enter");
+  await expect(customAnswer(fields.nth(1))).toBeFocused();
+  await expect(progress).toHaveText("1/5");
+  await page.keyboard.type("Platform");
+  await page.keyboard.press("Enter");
+  await expect(region.getByRole("radio", { name: "East" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(region.getByRole("radio", { name: "East" })).toBeChecked();
+  await page.keyboard.press("2");
+  await expect(region.getByRole("radio", { name: "West" })).toBeChecked();
+
+  const morning = start.getByRole("radio", { name: "Morning" });
+  await start.scrollIntoViewIfNeeded();
+  const label = morning.locator(".question-label");
+  const before = await box(label);
+  await start.locator(".question-title").click();
+  await expect(inactiveKeys(region)).toHaveText(["1", "2"]);
+  await expect(activeKeys(start)).toHaveText(["1", "2", "3"]);
+  expect(await box(label)).toEqual(before);
+  await page.keyboard.press("3");
+  await expect(start.getByRole("radio", { name: "Night" })).toBeChecked();
+  await expect(region.getByRole("radio", { name: "West" })).toBeChecked();
+  await expect(progress).toHaveText("4/5");
+  await capture(page, "question-divided.png");
+
+  await customAnswer(fields.nth(4)).fill("Watch latency");
+  await customAnswer(fields.nth(4)).press("Enter");
+  await expect(form).toHaveCount(0);
+  await expect(page.locator(".answer").last()).toContainText(
+    '{"action":"accept","content":{"contact":"Platform","notes":"Watch latency",' +
+      '"owner":"Release team","region":"west","window":"night"}}',
+  );
+});
+
+test("returns to a required question or submits with the modifier", async ({
+  isolatedDaemon: daemon,
+  page,
+}) => {
+  await openSession(page, daemon, "form");
+  const form = page.getByRole("region", { name: "Question" });
+  const custom = form.getByRole("textbox", { name: "Custom answer" });
+  await custom.fill("Faster resizing");
+  await custom.press("Enter");
+  await expect(form.getByRole("radio", { name: "Stable" })).toBeFocused();
+  await page.keyboard.press("2");
+  await expect(form.getByRole("radio", { name: "Beta" })).toBeChecked();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(form).toHaveCount(0);
+  await expect(page.locator(".answer").last()).toContainText(
+    '{"action":"accept","content":{"channel":"beta","notes":"Faster resizing"}}',
+  );
+});
+
 test("answers a question from the keyboard, apart from the composer", async ({
   isolatedDaemon: daemon,
   page,
@@ -42,6 +135,7 @@ test("answers a question from the keyboard, apart from the composer", async ({
   const card = page.getByRole("region", { name: "Question" });
   const options = card.getByRole("radio");
   await expect(options).toHaveText(["1East", "2West"]);
+  await expect(card.locator(".question-eyebrow")).toHaveText("Region");
   const [cardBox, composerBox] = [await box(card), await box(composer(page))];
   expect(composerBox.y - cardBox.y - cardBox.height).toBeCloseTo(8, 0);
   await prompt(page).fill("a draft");
@@ -55,6 +149,16 @@ test("answers a question from the keyboard, apart from the composer", async ({
   await card.locator(".question-title").click();
   await page.keyboard.press("2");
   await expect(options.last()).toBeChecked();
+  await options.first().focus();
+  await page.keyboard.press("Enter");
+  await expect(options.first()).toBeChecked();
+  await expect(options.last()).not.toBeChecked();
+  await page.keyboard.press("Enter");
+  await expect(options.first()).not.toBeChecked();
+  await options.last().focus();
+  await page.keyboard.press("Enter");
+  await expect(options.last()).toBeChecked();
+  await expect(card).toBeVisible();
   await custom.click();
   await page.keyboard.type("12");
   await expect(custom).toHaveValue("12");
