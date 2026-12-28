@@ -1,24 +1,42 @@
 import { useSyncExternalStore } from "react";
 
 const prefix = "#/sessions/";
+const linkPrefix = "chaldea://sessions/";
+const sentinel = "/__chaldea_session__";
 
 export function sessionHash(sessionId: string | null): string {
   return sessionId === null ? "#/" : prefix + encodeURIComponent(sessionId);
 }
 
 export function sessionLink(sessionId: string): string {
-  return `chaldea://sessions/${encodeURIComponent(sessionId)}`;
+  return linkPrefix + encodeURIComponent(sessionId);
 }
 
-export function parseRoute(hash: string): string | null {
-  if (!hash.startsWith(prefix)) {
-    return null;
-  }
+function decodedId(encoded: string): string | null {
   try {
-    return decodeURIComponent(hash.slice(prefix.length)) || null;
+    return decodeURIComponent(encoded) || null;
   } catch {
     return null;
   }
+}
+
+export function parseSessionLink(url: string): string | null {
+  const encoded = url.startsWith(linkPrefix) ? url.slice(linkPrefix.length) : "";
+  return /[/?#]/.test(encoded) ? null : decodedId(encoded);
+}
+
+export function sessionAddress(sessionId: string): string {
+  return `${sentinel}?id=${encodeURIComponent(sessionId)}`;
+}
+
+export function addressedSession(href: string): string | null {
+  return href.startsWith(`${sentinel}?`)
+    ? new URLSearchParams(href.slice(sentinel.length)).get("id")
+    : null;
+}
+
+export function parseRoute(hash: string): string | null {
+  return hash.startsWith(prefix) ? decodedId(hash.slice(prefix.length)) : null;
 }
 
 const listeners = new Set<() => void>();

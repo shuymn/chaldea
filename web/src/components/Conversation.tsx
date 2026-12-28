@@ -20,7 +20,7 @@ import {
 import { attachmentsOf, copiedText, isCompactCommand, proseOf, quotesOf } from "../state/prompt";
 import type { Prompt, QuoteChip, Session } from "../state/protocol";
 import type { State } from "../state/reducer";
-import { isRunning, sessionTitle, writableSessionId } from "../state/sessions";
+import { handoffOrigin, isRunning, sessionTitle, writableSessionId } from "../state/sessions";
 import {
   compactionLabel,
   emptyTranscript,
@@ -333,9 +333,14 @@ function SessionComposer({ session, focused, onSend }: SessionComposerProps) {
     return (
       origin?.host === session.host &&
       origin.target === session.target &&
-      origin.acpSessionId !== ""
+      origin.cwd === session.cwd &&
+      origin.acpSessionId !== "" &&
+      !isRunning(origin)
     );
   });
+  const origin = useDaemonState((state) =>
+    handoffOrigin(state.sessions, state.transcripts, sessionId, session.pendingHandoffSession),
+  );
 
   useEffect(() => citations.registerComposer(sessionId, composer), [citations, sessionId]);
   const editQuote = useCallback(
@@ -367,8 +372,8 @@ function SessionComposer({ session, focused, onSend }: SessionComposerProps) {
           {session.pendingHandoffSession === ""
             ? `Switching from ${session.pendingHandoffFrom} — context will hand off on your next message`
             : branches
-              ? "Branches from the main chat on your first message"
-              : "Context from the main chat goes with your first message"}
+              ? `Branches from ${origin} on your first message`
+              : `Context from ${origin} goes with your first message`}
         </p>
       )}
       <QueueStack sessionId={sessionId} />

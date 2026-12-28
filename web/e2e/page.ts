@@ -59,6 +59,16 @@ export async function spawn(
   parentId: string,
   subagent: Subagent,
 ): Promise<string> {
+  return callTool(page, daemon, parentId, "subagent_spawn", { ...subagent, wait: false });
+}
+
+export async function callTool(
+  page: Page,
+  daemon: Daemon,
+  callerId: string,
+  name: string,
+  parameters: object,
+): Promise<string> {
   let tools: ReturnType<Daemon["tools"]>;
   await expect(async () => {
     const response = await page.request.post(`${daemon.url}api/queries`, {
@@ -68,17 +78,19 @@ export async function spawn(
     const { data } = (await response.json()) as {
       data: { sessions: { id: string; acpSessionId: string }[] };
     };
-    const parent = data.sessions.find(({ id }) => id === parentId);
-    tools = daemon.tools(parent?.acpSessionId ?? "");
+    const caller = data.sessions.find(({ id }) => id === callerId);
+    tools = daemon.tools(caller?.acpSessionId ?? "");
     expect(tools).toBeDefined();
   }).toPass();
   const response = await page.request.post(tools?.url ?? "", {
-    headers: Object.fromEntries((tools?.headers ?? []).map(({ name, value }) => [name, value])),
+    headers: Object.fromEntries(
+      (tools?.headers ?? []).map((header) => [header.name, header.value]),
+    ),
     data: {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
-      params: { name: "subagent_spawn", arguments: { ...subagent, wait: false } },
+      params: { name, arguments: parameters },
     },
   });
   const { result } = (await response.json()) as { result: { content: { text: string }[] } };

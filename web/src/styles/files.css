@@ -30,6 +30,12 @@
   vertical-align: -0.15em;
 }
 
+.session-link-icon {
+  display: inline-block;
+  margin-inline-end: 0.25em;
+  vertical-align: -0.15em;
+}
+
 .tab-icon {
   block-size: 14px;
   inline-size: 14px;
