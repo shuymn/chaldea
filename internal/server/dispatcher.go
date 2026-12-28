@@ -353,7 +353,12 @@ func (d *Dispatcher) savePreference(ctx context.Context, requestID string, p pre
 		return fmt.Errorf("%w: %w", ErrInvalidCommand, err)
 	}
 	_, err := d.Store.Apply(ctx, requestID, func(tx *store.Tx) error {
-		if err := tx.SavePreference(p.Key, p.Value); err != nil {
+		save := tx.SavePreference
+		if string(p.Value) == "null" {
+			p.Value = nil
+			save = func(key string, _ json.RawMessage) error { return tx.DeletePreference(key) }
+		}
+		if err := save(p.Key, p.Value); err != nil {
 			return err
 		}
 		return tx.Append(store.NewEvent{Kind: store.PreferencesUpdated, Payload: p})
