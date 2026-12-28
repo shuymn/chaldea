@@ -239,17 +239,52 @@ func (t *turn) compactedSilently(kind store.Kind) bool {
 }
 
 func (c *conversation) vacate() {
+	if c.vacatable() {
+		c.manager.spawn(c.release)
+	}
+}
+
+func (c *conversation) vacatable() bool {
 	if c.turn != nil || len(c.requests) > 0 {
-		return
+		return false
 	}
 	session, err := c.manager.Store.Session(context.Background(), c.id)
 	if err != nil {
 		slog.Error("the session could not be read", "session", c.id, "error", err)
-		return
+		return false
 	}
-	if session.Lifecycle != store.LifecycleActive {
-		c.manager.spawn(c.release)
+	return session.Lifecycle != store.LifecycleActive
+}
+
+func (c *conversation) setLifecycle(ctx context.Context, requestID string, lifecycle store.Lifecycle) error {
+	if lifecycle == store.LifecycleArchived {
+		_, err := c.cancel(ctx, requestID, func(e *editor) error {
+			e.session.Lifecycle = lifecycle
+			e.announce(nil)
+			return e.tx.ReplaceQueue(e.session.ID, nil)
+		})
+		return err
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	idle := c.turn == nil && lifecycle == store.LifecycleSettled
+	applied, err := c.apply(ctx, requestID, func(e *editor) error {
+		e.session.Lifecycle = lifecycle
+		e.announce(nil)
+		if idle {
+			return c.dismissRequests(e)
+		}
+		return nil
+	})
+	if err != nil || !applied {
+		return err
+	}
+	if idle {
+		c.takeRequests()
+		c.abort(errAborted)
+	}
+	c.vacate()
+	return nil
 }
 
 func (c *conversation) cancel(ctx context.Context, requestID string, change func(*editor) error) (bool, error) {
@@ -289,6 +324,7 @@ func (c *conversation) cancel(ctx context.Context, requestID string, change func
 		}
 	}
 	c.halt()
+	c.vacate()
 	return true, nil
 }
 
@@ -529,16 +565,11 @@ func (c *conversation) release() {
 	}
 	defer c.yield()
 	c.mu.Lock()
-	l := c.link
-	if c.turn != nil {
-		l = nil
-	} else {
-		if err := c.retract(maps.Clone(c.requests)); err != nil {
-			slog.Error("withdrawn requests could not be recorded", "session", c.id, "error", err)
-		}
-		c.link = nil
+	var l *link
+	if c.vacatable() {
+		l, c.link = c.link, nil
+		c.abandon()
 	}
-	c.abandon()
 	c.mu.Unlock()
 	if l != nil {
 		l.close()

@@ -456,7 +456,7 @@ func TestASettledSessionKeepsItsAgentWhileAQuestionIsOpen(t *testing.T) {
 	}
 	id := f.asked()
 	f.until(store.TurnCompleted)
-	time.Sleep(20 * time.Millisecond)
+	c.release()
 	if c.connected() == nil {
 		t.Fatal("the agent was released with an open question")
 	}
@@ -464,6 +464,58 @@ func TestASettledSessionKeepsItsAgentWhileAQuestionIsOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.eventually("releasing the agent", func() bool { return c.connected() == nil })
+}
+
+func TestAReactivatedSessionKeepsItsAgent(t *testing.T) {
+	setLifecycle := func(f *fixture, lifecycle store.Lifecycle) {
+		f.t.Helper()
+		if err := f.SetLifecycle(f.t.Context(), string(lifecycle), f.id, lifecycle); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	t.Run("settled while idle", func(t *testing.T) {
+		f := openSession(t, time.Hour)
+		c := f.conversation(f.id)
+		if err := c.acquire(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		l := c.connected()
+		setLifecycle(f, store.LifecycleSettled)
+		setLifecycle(f, store.LifecycleActive)
+		c.yield()
+		c.release()
+		if l == nil || c.connected() != l {
+			t.Error("the agent was released after the session was reactivated")
+		}
+	})
+	t.Run("settled during a turn", func(t *testing.T) {
+		f := openSession(t, time.Hour, acptest.ProfileEnv, acptest.Codex)
+		c := f.conversation(f.id)
+		f.prompt("prompt", "async question after a permission")
+		var permission struct {
+			PermissionID string `json:"permissionId"`
+		}
+		decode(t, f.until(store.PermissionRequested), &permission)
+		l := c.connected()
+		setLifecycle(f, store.LifecycleSettled)
+		if err := f.Respond(t.Context(), "respond", f.id, permission.PermissionID, "allow"); err != nil {
+			t.Fatal(err)
+		}
+		id := f.asked()
+		f.until(store.TurnCompleted)
+		setLifecycle(f, store.LifecycleActive)
+		c.release()
+		if f.status() != store.StatusInput {
+			t.Errorf("status = %s with an open question", f.status())
+		}
+		if err := f.Answer(t.Context(), "answer", f.id, id, "decline", nil); err != nil {
+			t.Fatal(err)
+		}
+		c.release()
+		if l == nil || c.connected() != l {
+			t.Error("the agent was released after the session was reactivated")
+		}
+	})
 }
 
 func TestStepListsBecomePlans(t *testing.T) {
