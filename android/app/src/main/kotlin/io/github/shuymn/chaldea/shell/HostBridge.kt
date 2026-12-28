@@ -10,7 +10,7 @@ import org.json.JSONException
 import org.json.JSONObject
 
 interface HostActions {
-    fun copyText(text: String)
+    fun copyText(text: String, html: String?)
 
     fun readClipboardText(): String
 
@@ -73,7 +73,7 @@ class HostBridge(
             return
         }
         when (request.optString("type")) {
-            "copyText" -> settle(request) { actions.copyText(request.getString("text")) }
+            "copyText" -> settle(request) { actions.copyText(request.getString("text"), request.opt("html") as? String) }
             "readClipboardText" -> settle(request) { actions.readClipboardText() }
             "disconnect" -> actions.disconnect()
             "daemonConnected" -> onConnection(true)

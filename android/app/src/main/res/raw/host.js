@@ -13,7 +13,7 @@
   window.host = {
     androidShell: true,
     pairedHost: __HOST_NAME__,
-    copyText: (text) => ask("copyText", { text }).then(() => {}),
+    copyText: (text, html) => ask("copyText", { text, html }).then(() => {}),
     readClipboardText: () => ask("readClipboardText"),
     disconnect: () => post("disconnect"),
     daemonConnected: () => post("daemonConnected"),

@@ -65,6 +65,11 @@ class MainActivity : ComponentActivity(), WorkbenchHost {
             if (granted) startScanning() else onboarding?.say(R.string.camera_denied)
         }
 
+    private val files =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            workbench?.filesChosen(it.resultCode, it.data)
+        }
+
     override val context: Context
         get() = this
 
@@ -240,8 +245,9 @@ class MainActivity : ComponentActivity(), WorkbenchHost {
         updateBack()
     }
 
-    override fun copyText(text: String) =
-        getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(null, text))
+    override fun copyText(text: String, html: String?) =
+        getSystemService(ClipboardManager::class.java)
+            .setPrimaryClip(if (html == null) ClipData.newPlainText(null, text) else ClipData.newHtmlText(null, text, html))
 
     override fun readClipboardText(): String =
         getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
@@ -259,6 +265,15 @@ class MainActivity : ComponentActivity(), WorkbenchHost {
             startActivity(intent)
         } catch (_: ActivityNotFoundException) {
             toast(getString(R.string.no_browser))
+        }
+
+    override fun chooseFiles(intent: Intent): Boolean =
+        try {
+            files.launch(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            toast(getString(R.string.no_file_picker))
+            false
         }
 
     override fun download(request: Request) {

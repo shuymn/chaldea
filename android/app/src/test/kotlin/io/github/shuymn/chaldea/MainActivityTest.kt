@@ -1,6 +1,7 @@
 package io.github.shuymn.chaldea
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -13,6 +14,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient.FileChooserParams
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -243,10 +245,96 @@ class MainActivityTest {
         val clipboard = activity.getSystemService(ClipboardManager::class.java)
         post("copyText", "id" to 1, "text" to "copied")
         assertEquals("copied", clipboard.primaryClip?.getItemAt(0)?.text)
+        assertNull(clipboard.primaryClip?.getItemAt(0)?.htmlText)
         assertEquals("""window.host?.receive?.settle?.(1, true, "")""", lastScript)
+        post("copyText", "id" to 3, "text" to "copied", "html" to "<b>copied</b>")
+        assertEquals("copied", clipboard.primaryClip?.getItemAt(0)?.text)
+        assertEquals("<b>copied</b>", clipboard.primaryClip?.getItemAt(0)?.htmlText)
+        assertTrue(clipboard.primaryClip?.description?.hasMimeType("text/html") == true)
+        post("readClipboardText", "id" to 4)
+        assertEquals("""window.host?.receive?.settle?.(4, true, "copied")""", lastScript)
         clipboard.setPrimaryClip(ClipData.newPlainText(null, "a\"\n\u2028b"))
         post("readClipboardText", "id" to 2)
         assertEquals("""window.host?.receive?.settle?.(2, true, "a\"\n\u2028b")""", lastScript)
+    }
+
+    private fun choosing(mode: Int) =
+        object : FileChooserParams() {
+            override fun getMode() = mode
+
+            override fun getAcceptTypes() = arrayOf("image/*")
+
+            override fun isCaptureEnabled() = false
+
+            override fun getTitle() = null
+
+            override fun getFilenameHint() = null
+
+            override fun createIntent() = Intent(Intent.ACTION_GET_CONTENT).setType("image/*")
+        }
+
+    private val answers = mutableListOf<List<String>?>()
+
+    private fun askForFiles(mode: Int = FileChooserParams.MODE_OPEN_MULTIPLE): Intent? {
+        val chrome = checkNotNull(shadowOf(webView).webChromeClient)
+        assertTrue(chrome.onShowFileChooser(webView, { uris -> answers += uris?.map(Uri::toString) }, choosing(mode)))
+        return shadowOf(activity).nextStartedActivity
+    }
+
+    private fun choose(intent: Intent?, resultCode: Int, data: Intent?) {
+        shadowOf(activity).receiveResult(checkNotNull(intent), resultCode, data)
+        idle()
+    }
+
+    private fun picked(vararg uris: String) =
+        Intent().apply {
+            clipData =
+                ClipData.newRawUri(null, Uri.parse(uris.first())).apply {
+                    uris.drop(1).forEach { addItem(ClipData.Item(Uri.parse(it))) }
+                }
+        }
+
+    @Test
+    fun `picked files are answered to the page`() {
+        launch()
+        val several = askForFiles()
+        assertEquals("image/*", several?.type)
+        assertTrue(several?.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) == true)
+        choose(several, Activity.RESULT_OK, picked("content://photos/1", "content://photos/2"))
+        choose(askForFiles(), Activity.RESULT_OK, picked("content://photos/1", "file:///data/data/io.github.shuymn.chaldea/files/a"))
+        val one = askForFiles(FileChooserParams.MODE_OPEN)
+        assertFalse(one?.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false) == true)
+        choose(one, Activity.RESULT_OK, Intent().setData(Uri.parse("content://photos/3")))
+        assertEquals(
+            listOf(listOf("content://photos/1", "content://photos/2"), listOf("content://photos/1"), listOf("content://photos/3")),
+            answers,
+        )
+    }
+
+    @Test
+    fun `a file choice that comes to nothing is still answered`() {
+        launch()
+        choose(askForFiles(), Activity.RESULT_CANCELED, null)
+        assertEquals(listOf(null), answers)
+        choose(askForFiles(), Activity.RESULT_OK, null)
+        assertEquals(listOf(null, null), answers)
+
+        askForFiles()
+        assertEquals(2, answers.size)
+        askForFiles()
+        assertEquals(listOf(null, null, null), answers)
+        pageStarts()
+        post("disconnect")
+        assertEquals(listOf(null, null, null, null), answers)
+    }
+
+    @Test
+    fun `a phone without a file picker answers at once`() {
+        launch()
+        shadowOf(app).checkActivities(true)
+        assertNull(askForFiles())
+        assertEquals(listOf(null), answers)
+        assertEquals(activity.getString(R.string.no_file_picker), ShadowToast.getTextOfLatestToast())
     }
 
     @Test
@@ -337,6 +425,9 @@ class MainActivityTest {
         desktop.enqueue(MockResponse.Builder().code(404).build())
         assertNull(leaves(request("${address}files/session?path=%2Fa&download=1", gesture = true)))
         assertEquals("/files/session?path=%2Fa&download=1", desktop.takeRequest().target)
+        desktop.enqueue(MockResponse.Builder().code(404).build())
+        assertNull(leaves(request("${address}attachments/a?download=1", gesture = true)))
+        assertEquals("/attachments/a?download=1", desktop.takeRequest().target)
         assertFalse(client.shouldOverrideUrlLoading(webView, request("${address}files/a?path=x", mainFrame = false)))
         assertFalse(client.shouldOverrideUrlLoading(webView, request("${address}widgets/a", mainFrame = false)))
         for (url in listOf("https://example.com/a", address.replace("_cap_", "_cap_0"))) {

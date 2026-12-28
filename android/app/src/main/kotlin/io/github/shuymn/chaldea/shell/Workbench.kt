@@ -1,6 +1,8 @@
 package io.github.shuymn.chaldea.shell
 
 import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -8,6 +10,9 @@ import android.net.Uri
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebChromeClient.FileChooserParams
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -35,6 +40,8 @@ interface WorkbenchHost : HostActions {
 
     fun open(intent: Intent)
 
+    fun chooseFiles(intent: Intent): Boolean
+
     fun download(request: Request)
 
     fun loaded()
@@ -52,6 +59,7 @@ class Workbench(credentials: Credentials, client: OkHttpClient, private val host
     private var bootstrapped = false
     private var failure: Failure? = null
     private var closed = false
+    private var choosing: ValueCallback<Array<Uri>>? = null
 
     val webView = WebView(host.context)
     val address = proxy.baseUrl
@@ -64,6 +72,7 @@ class Workbench(credentials: Credentials, client: OkHttpClient, private val host
         webView.setBackgroundColor(host.context.getColor(R.color.shell))
         webView.overScrollMode = View.OVER_SCROLL_NEVER
         webView.webViewClient = Client()
+        webView.webChromeClient = Chrome()
         webView.setDownloadListener { url, _, _, _, _ -> requestOf(url)?.let(host::download) }
         bridge.attach()
     }
@@ -88,8 +97,21 @@ class Workbench(credentials: Credentials, client: OkHttpClient, private val host
 
     override fun close() {
         closed = true
+        settleFiles(null)
         proxy.close()
         webView.destroy()
+    }
+
+    fun filesChosen(resultCode: Int, data: Intent?) {
+        val chosen = data?.clipData?.let { clip -> List(clip.itemCount) { clip.getItemAt(it).uri } } ?: listOf(data?.data)
+        val readable = chosen.filterNotNull().filter { it.scheme == ContentResolver.SCHEME_CONTENT }
+        settleFiles(readable.toTypedArray().takeIf { resultCode == Activity.RESULT_OK && it.isNotEmpty() })
+    }
+
+    private fun settleFiles(chosen: Array<Uri>?) {
+        val waiting = choosing
+        choosing = null
+        waiting?.onReceiveValue(chosen)
     }
 
     private fun connectionChanged(connected: Boolean) {
@@ -166,14 +188,27 @@ class Workbench(credentials: Credentials, client: OkHttpClient, private val host
             if (url.encodedQuery.isNullOrEmpty() && url.buildUpon().clearQuery().fragment(null).build().toString() in entries) {
                 return true
             }
-            if (url.toString().startsWith(address + "files/")) {
+            if (DOWNLOADED.any { url.toString().startsWith(address + it) }) {
                 requestOf(url.toString())?.let(host::download)
             }
             return false
         }
     }
 
+    internal inner class Chrome : WebChromeClient() {
+        override fun onShowFileChooser(view: WebView, chosen: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+            settleFiles(null)
+            choosing = chosen
+            val several = params.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+            if (!host.chooseFiles(params.createIntent().putExtra(Intent.EXTRA_ALLOW_MULTIPLE, several))) {
+                settleFiles(null)
+            }
+            return true
+        }
+    }
+
     private companion object {
         val WEB_SCHEMES = setOf("http", "https")
+        val DOWNLOADED = listOf("files/", "attachments/")
     }
 }

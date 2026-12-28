@@ -9,6 +9,7 @@
     <string name="empty" translatable="false" />
     <string name="invalid_link">This is not a Chaldea pairing code.</string>
     <string name="no_browser">No app can open this link</string>
+    <string name="no_file_picker">No app can choose files</string>
     <string name="pair">Pair</string>
     <string name="pairing">Pairing…</string>
     <string name="pairing_guide">Open Settings on your desktop, press Pair mobile, and scan the code.</string>
