@@ -28,6 +28,7 @@ func initialized() object {
 	if os.Getenv(MinimalEnv) != "" {
 		return result
 	}
+	capabilities["promptCapabilities"] = object{"image": true}
 	capabilities["mcpCapabilities"] = object{"http": true, "sse": false}
 	capabilities["sessionCapabilities"] = sessions
 	profile := os.Getenv(ProfileEnv)

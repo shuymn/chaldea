@@ -29,7 +29,7 @@ const (
 	farewellTimeout = 2 * time.Second
 	forwardTimeout  = 2 * time.Second
 
-	toolHint = "The chaldea MCP server provides history_search and history_read for recorded sessions.\n" +
+	toolHint = "The chaldea MCP server provides history_search, history_read, and attachment_read for recorded sessions.\n" +
 		"It also provides subagent_spawn for subagent sessions and artifact_upsert for documents shown to the operator."
 )
 
@@ -55,7 +55,10 @@ func (f *feature) UnmarshalJSON(raw []byte) error {
 }
 
 type capabilities struct {
-	LoadSession     bool `json:"loadSession"`
+	LoadSession        bool `json:"loadSession"`
+	PromptCapabilities struct {
+		Image bool `json:"image"`
+	} `json:"promptCapabilities"`
 	MCPCapabilities struct {
 		HTTP bool `json:"http"`
 		SSE  bool `json:"sse"`
@@ -102,12 +105,8 @@ func (c capabilities) introduceTools(params map[string]any) {
 		}
 		params["_meta"] = map[string]any{"antigravity": meta}
 	case bool(c.SessionCapabilities.SystemPrompt):
-		params["systemPrompt"] = map[string]any{"mode": "append", "content": textBlocks(toolHint)}
+		params["systemPrompt"] = map[string]any{"mode": "append", "content": []contentBlock{textBlock(toolHint)}}
 	}
-}
-
-func textBlocks(text string) []map[string]string {
-	return []map[string]string{{"type": "text", "text": text}}
 }
 
 func (c capabilities) acceptsMCPServer(server json.RawMessage) bool {

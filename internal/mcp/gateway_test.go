@@ -1,13 +1,18 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +20,7 @@ import (
 
 	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/acp/acptest"
+	"github.com/shuymn/chaldea/internal/attachments"
 	"github.com/shuymn/chaldea/internal/config"
 	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/store"
@@ -29,6 +35,7 @@ type fixture struct {
 	t       *testing.T
 	store   *store.Store
 	manager *acp.Manager
+	library *attachments.Library
 	token   string
 }
 
@@ -47,8 +54,9 @@ func open(t *testing.T, env ...string) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	library := attachments.New(filepath.Join(dataDir, "attachments"), st)
 	manager, err := acp.NewManager(t.Context(), acp.Options{
-		Store: st, Runner: hostrunner.New(hostrunner.Options{DataDir: dataDir}), Tools: gateway,
+		Store: st, Attachments: library, Runner: hostrunner.New(hostrunner.Options{DataDir: dataDir}), Tools: gateway,
 		Targets: map[string]config.Target{
 			"example": target,
 			"remote":  {Command: "agent", Hosts: []string{"devbox"}},
@@ -73,7 +81,7 @@ func open(t *testing.T, env ...string) *fixture {
 			t.Error(err)
 		}
 	})
-	f := &fixture{Gateway: gateway, t: t, store: st, manager: manager}
+	f := &fixture{Gateway: gateway, t: t, store: st, manager: manager, library: library}
 	if err := manager.Create(t.Context(), "create", acp.NewSession{ID: "main-1", Kind: store.KindMain, Title: "Main", Target: "example", Cwd: dataDir, Branch: "topic"}); err != nil {
 		t.Fatal(err)
 	}
@@ -113,8 +121,8 @@ func call(name, arguments string) string {
 
 type called struct {
 	Result struct {
-		Content []store.TextContent `json:"content"`
-		IsError bool                `json:"isError"`
+		Content []contentBlock `json:"content"`
+		IsError bool           `json:"isError"`
 	} `json:"result"`
 }
 
@@ -237,10 +245,10 @@ func TestProtocolMessages(t *testing.T) {
 			t.Errorf("%s is not always loaded", tool.Name)
 		}
 	}
-	if want := []string{"history_search", "history_read", "subagent_spawn", "artifact_upsert"}; !slices.Equal(names, want) {
+	if want := []string{"history_search", "history_read", "attachment_read", "subagent_spawn", "artifact_upsert"}; !slices.Equal(names, want) {
 		t.Errorf("tools = %q", names)
 	}
-	spawn := listed.Result.Tools[2].InputSchema.Properties
+	spawn := listed.Result.Tools[3].InputSchema.Properties
 	if !slices.Equal(spawn["target"].Enum, []string{"example"}) || spawn["model"].Type != "string" || spawn["effort"].Type != "string" {
 		t.Errorf("subagent_spawn takes %+v", spawn)
 	}
@@ -314,6 +322,57 @@ func TestToolsServeTheCallingSession(t *testing.T) {
 	}
 	if f.call("subagent_spawn", `{"prompt":"wait","wait":false}`, &spawned); spawned.Status != store.StatusWorking || spawned.SessionID == "" {
 		t.Errorf("spawned = %+v", spawned)
+	}
+}
+
+func TestSentAttachmentsAreReadable(t *testing.T) {
+	f := open(t, acptest.ProfileEnv, acptest.Claude)
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewGray(image.Rect(0, 0, 3, 2))); err != nil {
+		t.Fatal(err)
+	}
+	upload := func(name string) store.Attachment {
+		attachment, err := f.library.Save(t.Context(), name, picture.Bytes())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return attachment
+	}
+	sent, unsent := upload("sent.png"), upload("unsent.png")
+	if err := f.manager.Prompt(t.Context(), "prompt", "main-1", store.NewPrompt(store.PromptPart{Text: "see "}, store.PromptPart{Attachment: &sent})); err != nil {
+		t.Fatal(err)
+	}
+	f.token = f.Register("another-session")
+	var read struct {
+		Transcript string `json:"transcript"`
+	}
+	if failure := f.call("history_read", `{"sessionId":"main-1"}`, &read); failure != "" || !strings.Contains(read.Transcript, `[Image: sent.png (attachmentId: "`+sent.ID+`")]`) {
+		t.Errorf("read = %+v, %s", read, failure)
+	}
+
+	status, body := f.post(call("attachment_read", `{"attachmentId":"`+sent.ID+`"}`))
+	var answer struct {
+		Result map[string]any `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(body), &answer); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"content": []any{map[string]any{
+		"type": "image", "mimeType": "image/png", "data": base64.StdEncoding.EncodeToString(picture.Bytes()),
+	}}}
+	if status != http.StatusOK || !reflect.DeepEqual(answer.Result, want) {
+		t.Errorf("attachment_read = %d %s", status, body)
+	}
+
+	for arguments, want := range map[string]string{
+		`{"attachmentId":"` + unsent.ID + `"}`:  "attachment not found",
+		`{"attachmentId":"missing"}`:            "attachment not found",
+		`{"attachmentId":"../` + sent.ID + `"}`: "attachment not found",
+		`{}`:                                    "attachmentId is required",
+	} {
+		if failure := f.call("attachment_read", arguments, nil); failure != want {
+			t.Errorf("%s = %q", arguments, failure)
+		}
 	}
 }
 
