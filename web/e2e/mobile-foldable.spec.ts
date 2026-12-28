@@ -921,6 +921,70 @@ test("the Android shell goes back in four steps", async ({ page, isolatedDaemon:
   expect(await pressBack(page)).toBe(false);
 });
 
+test("the Android shell attaches a picture and goes back out of its preview", async ({
+  page,
+  isolatedDaemon: daemon,
+}) => {
+  await installHost(page);
+  await page.goto(daemon.url);
+  await home(page).getByRole("button", { name: "New session" }).click();
+  const picture = await page.evaluate(async () => {
+    const canvas = new OffscreenCanvas(400, 300);
+    canvas.getContext("2d")?.fillRect(0, 0, 400, 300);
+    const blob = await canvas.convertToBlob();
+    return [...new Uint8Array(await blob.arrayBuffer())];
+  });
+  const upload = Promise.withResolvers<void>();
+  await page.route("**/api/attachments?*", async (route) => {
+    await upload.promise;
+    await route.continue();
+  });
+  const choosing = page.waitForEvent("filechooser");
+  await attach(page).click();
+  const chooser = await choosing;
+  expect(chooser.isMultiple()).toBe(true);
+  await chooser.setFiles(
+    ["one.png", "two.png"].map((name) => ({
+      name,
+      mimeType: "image/png",
+      buffer: Buffer.from(picture),
+    })),
+  );
+  await expect(composer(page).locator("[data-upload-chip]")).toHaveCount(2);
+  await expect(send(page)).toBeDisabled();
+  await expect(send(page)).not.toHaveAttribute("data-ready");
+  upload.resolve();
+  const chips = composer(page).locator("[data-attachment-chip]");
+  await expect(chips).toHaveText(["one.png", "two.png"]);
+  expect((await box(chips.first())).height).toBe(30);
+  await expect(send(page)).toHaveAttribute("data-ready", "true");
+  await capture(page, "cover-attachments.png");
+
+  await send(page).click();
+  await expect(log(page)).toContainText("blocks:");
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty("--safe-top", "40px");
+    document.documentElement.style.setProperty("--bottom-dock-inset", "32px");
+  });
+  await page.getByRole("button", { name: "Preview two.png" }).click();
+  const viewer = page.getByRole("dialog", { name: "two.png" });
+  await expect(viewer.getByRole("img", { name: "two.png" })).toBeVisible();
+  const place = viewer.getByText("2 of 2", { exact: true });
+  const count = await box(place);
+  expect([count.x, count.y]).toEqual([16, 40]);
+  const zoom = await box(viewer.getByRole("button", { name: "Zoom in" }));
+  expect(zoom.y + zoom.height / 2).toBeLessThan(cover.height - 32);
+  await capture(page, "cover-preview.png");
+
+  expect(await canGoBack(page)).toBe(true);
+  expect(await pressBack(page)).toBe(true);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(log(page)).toBeVisible();
+  await expect(home(page)).toBeHidden();
+  expect(await pressBack(page)).toBe(true);
+  await expect(home(page)).toBeVisible();
+});
+
 test("settings hold only the paired desktop and the busy choice", async ({
   page,
   isolatedDaemon: daemon,

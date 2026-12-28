@@ -1,7 +1,7 @@
 :root[data-mobile] {
-  .shell {
-    --window-controls-inset: 0px;
+  --window-controls-inset: 0px;
 
+  .shell {
     position: relative;
     padding-block-start: var(--safe-top);
     background: var(--bg-shell);
@@ -527,7 +527,8 @@
     }
   }
 
-  .quote-chip {
+  .quote-chip,
+  .attachment-chip {
     block-size: 30px;
     max-inline-size: 100%;
   }
@@ -591,6 +592,11 @@
 
   :is(.host-chip, .scope-chip-label) > :first-child {
     color: var(--text-secondary);
+  }
+
+  .attachment-viewer {
+    --image-viewer-edge-block: max(var(--space-16), var(--safe-top));
+    --image-viewer-edge-block-end: max(var(--space-16), var(--bottom-dock-inset));
   }
 
   .greeting {

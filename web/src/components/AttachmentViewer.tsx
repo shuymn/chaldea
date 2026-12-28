@@ -1,8 +1,10 @@
 import { IconButton, ImageViewer } from "@earendil-works/elanor-react";
 import { Download } from "lucide-react";
+import { useState } from "react";
 
 import { useAttachmentViewer } from "../attach/context";
 import type { AttachmentPicture } from "../attach/picture";
+import { useBackLayer } from "../host/mobile";
 import { attachmentUrl } from "../state/files";
 
 function DownloadLink() {
@@ -21,9 +23,12 @@ function DownloadLink() {
 }
 
 export function AttachmentViewer() {
+  const viewer = useAttachmentViewer();
+  const [open, setOpen] = useState(false);
+  useBackLayer(open, viewer.close);
   return (
-    <ImageViewer.Root handle={useAttachmentViewer()}>
-      <ImageViewer.Popup zoom={{}}>
+    <ImageViewer.Root handle={viewer} onOpenChange={setOpen}>
+      <ImageViewer.Popup className="attachment-viewer" zoom={{}}>
         <ImageViewer.Picture />
         <ImageViewer.Previous />
         <ImageViewer.Next />
