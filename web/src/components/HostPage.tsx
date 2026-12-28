@@ -36,12 +36,15 @@ function HostInput({ label, saved, prose, onCommit }: HostInputProps) {
     }
     setEdited((current) => (current === edited ? null : current));
   };
-  const ime = useImeGuard((event) => {
-    if (event.key === "Enter") {
-      void commit();
-    } else if (event.key === "Escape") {
-      setEdited(null);
-    }
+  const ime = useImeGuard({
+    onBlur: () => void commit(),
+    onKeyDown: (event) => {
+      if (event.key === "Enter") {
+        void commit();
+      } else if (event.key === "Escape") {
+        setEdited(null);
+      }
+    },
   });
   return (
     <input
@@ -55,9 +58,7 @@ function HostInput({ label, saved, prose, onCommit }: HostInputProps) {
       autoCorrect="off"
       value={edited ?? saved}
       onChange={(event) => setEdited(event.target.value)}
-      onBlur={() => void commit()}
-      onCompositionEnd={ime.onCompositionEnd}
-      onKeyDown={ime.onKeyDown}
+      {...ime}
     />
   );
 }

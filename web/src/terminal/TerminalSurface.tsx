@@ -6,10 +6,8 @@ import {
   useState,
   useSyncExternalStore,
   type ClipboardEvent,
-  type CompositionEvent,
   type CSSProperties,
   type FormEvent,
-  type KeyboardEvent,
   type MouseEvent,
   type RefObject,
   type TouchEvent,
@@ -21,8 +19,8 @@ import { FindBar } from "../components/FindBar";
 import { nothingFound } from "../find/finder";
 import { findCommandOf } from "../host/platform";
 import { useCoarsePointer, useMobile } from "../host/posture";
-import { useImeGuard } from "../input/useImeGuard";
 import type { SurfaceProps } from "../host/panes";
+import { useImeGuard } from "../input/useImeGuard";
 import type { TabOf } from "../state/workbench";
 import type { CellStyle, Cursor, Rgb, Row, Run, Underline } from "./frame";
 import { fitGrid, type CellSize } from "./geometry";
@@ -193,47 +191,46 @@ function useFittedGrid(session: TerminalSession, visible: boolean) {
 function useTerminalInput(
   session: TerminalSession,
   latch: ModifierLatch,
-  input: RefObject<HTMLElement | null>,
+  input: RefObject<HTMLTextAreaElement | null>,
 ) {
-  const composing = useRef(false);
   const consumed = useRef("");
   const pressLatched = (text: string): boolean => {
     const modified = latch.typed(text);
     return modified !== null && session.pressKey(modified);
   };
-  const guard = useImeGuard((event: KeyboardEvent<HTMLElement>) => {
-    if (
-      event.metaKey ||
-      event.key === "Dead" ||
-      event.key === "Process" ||
-      findCommandOf(event.nativeEvent) !== undefined
-    ) {
-      return;
-    }
-    if (session.pressKey(latch.apply(event.nativeEvent))) {
-      event.preventDefault();
-      input.current?.focus({ preventScroll: true });
-    }
-  });
-  return {
-    onKeyDown: guard.onKeyDown,
-    onCompositionStart: (event: CompositionEvent<HTMLElement>) => {
-      composing.current = true;
-      consumed.current = "";
-      event.currentTarget.dataset.composing = "true";
+  const { onKeyDown, ...ime } = useImeGuard({
+    onKeyDown: (event) => {
+      if (
+        event.metaKey ||
+        event.key === "Dead" ||
+        event.key === "Process" ||
+        findCommandOf(event.nativeEvent) !== undefined
+      ) {
+        return;
+      }
+      if (session.pressKey(latch.apply(event.nativeEvent))) {
+        event.preventDefault();
+        input.current?.focus({ preventScroll: true });
+      }
     },
-    onCompositionEnd: (event: CompositionEvent<HTMLTextAreaElement>) => {
-      composing.current = false;
-      delete event.currentTarget.dataset.composing;
-      guard.onCompositionEnd(event);
-      const { data } = event;
+    onCompose: (composing, target) => {
+      consumed.current = "";
+      target.toggleAttribute("data-composing", composing);
+      if (!composing && target instanceof HTMLTextAreaElement) {
+        target.value = "";
+      }
+    },
+    onCommit: (data) => {
       const { current: sent } = consumed;
       session.insertText(data.startsWith(sent) ? data.slice(sent.length) : data);
-      event.currentTarget.value = "";
     },
-    onInput: (event: FormEvent<HTMLTextAreaElement>) => {
-      const { value } = event.currentTarget;
-      if (composing.current) {
+  });
+  return {
+    onKeyDown,
+    ...ime,
+    onInput: ({ currentTarget }: FormEvent<HTMLTextAreaElement>) => {
+      const { value } = currentTarget;
+      if (currentTarget.hasAttribute("data-composing")) {
         const typed = value.slice(consumed.current.length);
         if (pressLatched(typed)) {
           consumed.current = value;
@@ -243,7 +240,7 @@ function useTerminalInput(
       if (!pressLatched(value)) {
         session.insertText(value);
       }
-      event.currentTarget.value = "";
+      currentTarget.value = "";
     },
     onPaste: (event: ClipboardEvent<HTMLElement>) => {
       event.preventDefault();

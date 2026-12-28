@@ -74,8 +74,7 @@ function PickerPopup(props: { label: string; nameOf: NameOf; added?: Selection }
               className="picker-input"
               placeholder="Search repositories"
               aria-label="Search repositories"
-              onCompositionEnd={ime.onCompositionEnd}
-              onKeyDown={ime.onKeyDown}
+              {...ime}
             />
           </div>
           {added !== undefined && added.value.length > 0 && (

@@ -407,11 +407,19 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
     }
   };
   const alternate = useEnterWhileRunning() === "steer" ? "queue" : "steer";
-  const ime = useImeGuard((event) => {
-    if (busy && event.key === "Enter" && holdsMod(event)) {
-      event.preventDefault();
-      submit(actionsRef.current?.getValue() ?? value, alternate);
-    }
+  const ime = useImeGuard({
+    onBlur: caret.onBlur,
+    onKeyDown: (event) => {
+      if (
+        busy &&
+        event.key === "Enter" &&
+        holdsMod(event) &&
+        !event.currentTarget.hasAttribute("data-popup-open")
+      ) {
+        event.preventDefault();
+        submit(actionsRef.current?.getValue() ?? value, alternate);
+      }
+    },
   });
   useEffect(() => {
     if (autoFocus && !window.matchMedia?.("(pointer: coarse)").matches) {
@@ -448,10 +456,9 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
             data-pane-input={autoFocus || undefined}
             placeholder={props.placeholder}
             {...caret}
+            {...ime}
             onKeyDownCapture={onKeyDownCapture}
             onPasteCapture={onPasteCapture}
-            onCompositionEnd={ime.onCompositionEnd}
-            onKeyDown={ime.onKeyDown}
           />
         </div>
         <div className="composer-controls">

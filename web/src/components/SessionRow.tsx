@@ -91,13 +91,16 @@ export function RenameField(props: { title: string; onDone: (title: string | nul
       props.onDone(title);
     }
   };
-  const ime = useImeGuard((event) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      finish((event.target as HTMLInputElement).value);
-    } else if (event.key === "Escape") {
-      finish(null);
-    }
+  const ime = useImeGuard<HTMLInputElement>({
+    onBlur: (event) => finish(event.currentTarget.value),
+    onKeyDown: (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        finish(event.currentTarget.value);
+      } else if (event.key === "Escape") {
+        finish(null);
+      }
+    },
   });
   return (
     <input
@@ -107,9 +110,7 @@ export function RenameField(props: { title: string; onDone: (title: string | nul
       className="row-rename"
       aria-label="Session title"
       defaultValue={props.title}
-      onBlur={(event) => finish(event.target.value)}
-      onCompositionEnd={ime.onCompositionEnd}
-      onKeyDown={ime.onKeyDown}
+      {...ime}
     />
   );
 }

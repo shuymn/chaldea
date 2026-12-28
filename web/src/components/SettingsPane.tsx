@@ -218,8 +218,7 @@ function Settings() {
             aria-label="Search settings"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            onCompositionEnd={ime.onCompositionEnd}
-            onKeyDown={ime.onKeyDown}
+            {...ime}
           />
         </div>
         <ScrollPane className="settings-categories">

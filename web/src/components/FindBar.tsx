@@ -139,8 +139,7 @@ export function FindBar({
               clearTimeout(pending.current);
               pending.current = setTimeout(() => search(target.value), searchDelay);
             }}
-            onCompositionEnd={ime.onCompositionEnd}
-            onKeyDown={ime.onKeyDown}
+            {...ime}
           />
           <span className="find-count" role="status">
             {searched && query.trim() !== "" ? `${index}/${count}` : ""}

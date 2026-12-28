@@ -458,18 +458,69 @@ test("stops a running turn and reports a failed one", async ({ daemon, page }) =
   await settled();
 });
 
-test("keeps Enter with the input method while composing", async ({ daemon, page }) => {
+test("keeps Enter and Escape with the input method across delayed compositions", async ({
+  daemon,
+  page,
+}) => {
   await page.goto(daemon.url);
-  await prompt(page).fill("変換中");
-  await prompt(page).evaluate((element) => {
-    const enter = { key: "Enter", bubbles: true, cancelable: true };
-    element.dispatchEvent(new KeyboardEvent("keydown", { ...enter, isComposing: true }));
+
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("button", { name: "Add host" }).click();
+  const popover = page.getByRole("dialog", { name: "Add host" });
+  const hostName = popover.getByRole("textbox", { name: "Name" });
+  await hostName.fill("build-server");
+  const prevented = await hostName.evaluate(async (element) => {
+    element.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    const escape = new KeyboardEvent("keydown", {
+      key: "Escape",
+      keyCode: 27,
+      bubbles: true,
+      cancelable: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 45));
     element.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-    element.dispatchEvent(new KeyboardEvent("keydown", enter));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    element.dispatchEvent(escape);
+
+    element.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    element.dispatchEvent(
+      new CompositionEvent("compositionend", { bubbles: true, data: "build-server" }),
+    );
+    const enter = new KeyboardEvent("keydown", {
+      key: "Enter",
+      keyCode: 229,
+      bubbles: true,
+      cancelable: true,
+    });
+    element.dispatchEvent(enter);
+    return { escape: escape.defaultPrevented, enter: enter.defaultPrevented };
+  });
+  expect(prevented).toEqual({ escape: true, enter: true });
+  await expect(popover).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(popover).toHaveCount(0);
+  await page.getByRole("button", { name: "Close Settings" }).click();
+
+  await prompt(page).fill("変換確定");
+  await prompt(page).evaluate(async (element) => {
+    element.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    const delayedConfirm = new KeyboardEvent("keydown", {
+      key: "Enter",
+      keyCode: 13,
+      bubbles: true,
+      cancelable: true,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    element.dispatchEvent(
+      new CompositionEvent("compositionend", { bubbles: true, data: "変換確定" }),
+    );
+    element.dispatchEvent(delayedConfirm);
   });
   await expect(page.getByRole("heading", { name: "New session" })).toBeVisible();
-  await expect(prompt(page)).toHaveText("変換中");
-  await prompt(page).fill("");
+  await expect(prompt(page)).toHaveText("変換確定");
+
+  await prompt(page).press("Enter");
+  await expect(page.getByRole("log")).toContainText("echo: 変換確定");
 });
 
 test("copies a session link without the capability", async ({ daemon, page }) => {
