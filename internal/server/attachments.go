@@ -25,8 +25,11 @@ type attachmentHandler struct {
 
 func (h attachmentHandler) upload(w http.ResponseWriter, r *http.Request) {
 	content, err := io.ReadAll(http.MaxBytesReader(w, r.Body, attachments.MaxBytes))
+	if refuseRevoked(w, r) {
+		return
+	}
 	if tooLarge := (*http.MaxBytesError)(nil); errors.As(err, &tooLarge) {
-		writeAttachmentError(w, attachments.ErrTooLarge, "")
+		writeAttachmentError(w, r, attachments.ErrTooLarge, "")
 		return
 	}
 	if err != nil {
@@ -35,7 +38,7 @@ func (h attachmentHandler) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	attachment, err := h.library.Save(r.Context(), r.URL.Query().Get("name"), content)
 	if err != nil {
-		writeAttachmentError(w, err, "attachment could not be stored")
+		writeAttachmentError(w, r, err, "attachment could not be stored")
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]store.Attachment{"attachment": attachment})
@@ -46,7 +49,7 @@ func (h attachmentHandler) deliver(w http.ResponseWriter, r *http.Request) {
 	header.Set("Content-Security-Policy", fileContentSecurityPolicy)
 	attachment, file, err := h.library.Open(r.Context(), r.PathValue("id"))
 	if err != nil {
-		writeAttachmentError(w, err, "attachment could not be read")
+		writeAttachmentError(w, r, err, "attachment could not be read")
 		return
 	}
 	defer file.Close()
@@ -55,10 +58,16 @@ func (h attachmentHandler) deliver(w http.ResponseWriter, r *http.Request) {
 	}
 	header.Set("Content-Type", attachment.MimeType)
 	header.Set("Cache-Control", "private, max-age=31536000, immutable")
-	http.ServeContent(w, r, "", time.Time{}, file)
+	http.ServeContent(w, r, "", time.Time{}, struct {
+		cancellableReader
+		io.Seeker
+	}{cancellableReader{r.Context(), file}, file})
 }
 
-func writeAttachmentError(w http.ResponseWriter, err error, internal string) {
+func writeAttachmentError(w http.ResponseWriter, r *http.Request, err error, internal string) {
+	if refuseRevoked(w, r) {
+		return
+	}
 	status := commandStatus(err)
 	if status == http.StatusInternalServerError {
 		slog.Error(internal, "error", err)

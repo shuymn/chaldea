@@ -89,8 +89,7 @@ func (h commandHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "requestId and type are required")
 		return
 	}
-	if err := context.Cause(r.Context()); errors.Is(err, auth.ErrRevoked) {
-		writeError(w, http.StatusUnauthorized, err.Error())
+	if refuseRevoked(w, r) {
 		return
 	}
 	if err := h.sink.Submit(r.Context(), command); err != nil {
@@ -138,6 +137,15 @@ func readCommand(w http.ResponseWriter, r *http.Request) (command Command, ok bo
 		return command, false
 	}
 	return command, true
+}
+
+func refuseRevoked(w http.ResponseWriter, r *http.Request) bool {
+	err := context.Cause(r.Context())
+	if !errors.Is(err, auth.ErrRevoked) {
+		return false
+	}
+	writeError(w, http.StatusUnauthorized, err.Error())
+	return true
 }
 
 func commandStatus(err error) int {
