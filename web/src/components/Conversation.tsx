@@ -21,7 +21,6 @@ import {
   type TurnSegment,
 } from "../state/transcript";
 import { firstMention } from "../state/turn-window";
-import { SessionAddSheet } from "./AddSheet";
 import { AgentSummary } from "./AgentConfig";
 import { AnswerMarkdown } from "./AnswerMarkdown";
 import { CompactionFold } from "./CompactionFold";
@@ -352,7 +351,6 @@ function SessionComposer({ session, focused, onSend }: SessionComposerProps) {
         onSubmit={(submitted, dispatch) => void submit(submitted, dispatch)}
         onStop={() => void stop()}
         onEditQuote={editQuote}
-        add={<SessionAddSheet />}
         controls={<SessionControls session={session} />}
       />
     </>

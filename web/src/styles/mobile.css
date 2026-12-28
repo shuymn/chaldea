@@ -436,7 +436,7 @@
     grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 0 6px;
     min-block-size: var(--size-bar);
-    padding: 6px 10px;
+    padding: 7px 8px;
     border-radius: var(--radius-medium);
 
     &[data-expanded] {
@@ -465,20 +465,66 @@
     gap: var(--space-6);
   }
 
-  .composer-button {
+  .context-ring {
+    flex: none;
+    block-size: 16px;
+    inline-size: 16px;
+  }
+
+  :is(.composer-cluster, .dock-actions) > .context-ring {
+    margin-inline: 4px 2px;
+  }
+
+  .composer-button,
+  .composer-agent {
     position: relative;
-    block-size: 38px;
-    inline-size: 38px;
+    block-size: var(--size-medium);
 
     &::after {
       position: absolute;
-      inset: -7px 0;
+      inset: -8px -3px;
       content: "";
     }
   }
 
-  .composer-action[aria-label="Send"]:disabled {
-    opacity: 0.6;
+  .composer-button {
+    inline-size: var(--size-medium);
+  }
+
+  .composer-agent {
+    flex: none;
+    gap: 4px;
+    padding-inline: 10px 8px;
+    color: var(--text-code);
+
+    &:is(:active, [data-popup-open]) {
+      background: var(--ghost-active);
+      color: var(--text-primary);
+    }
+  }
+
+  .composer-action {
+    border: 1px solid var(--border-edge);
+    background: var(--bg-card-grouped);
+
+    &[aria-label="Send"] {
+      color: var(--text-secondary);
+      opacity: 0.55;
+    }
+
+    &[data-ready] {
+      background: var(--fill-primary);
+      color: var(--text-primary);
+      opacity: 1;
+
+      &:active {
+        background: var(--fill-primary-hover);
+      }
+    }
+
+    &[aria-label="Stop"]:active {
+      background: var(--fill-secondary-hover);
+    }
   }
 
   .quote-chip {

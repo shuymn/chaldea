@@ -1,10 +1,9 @@
-import { FolderGit2, Plus, Search, X } from "lucide-react";
+import { FolderGit2, FolderPlus, Plus, Search, X } from "lucide-react";
 import { useState } from "react";
 
 import { useImeGuard } from "../input/useImeGuard";
 import type { Repository, Worktree } from "../state/protocol";
 import { baseName } from "../state/sessions";
-import { AddSheet } from "./AddSheet";
 import { repositoryNames } from "./RepositoryPicker";
 import { ScrollPane } from "./ScrollPane";
 import { Sheet, SheetOption } from "./Sheet";
@@ -106,7 +105,6 @@ type ScopeChipProps = {
   repositories: readonly Repository[];
   worktrees: readonly Worktree[];
   repository: string;
-  additional: number;
   choice: WorktreeChoice;
   onRepository: (path: string) => void;
   onWorktree: (choice: WorktreeChoice) => void;
@@ -114,13 +112,12 @@ type ScopeChipProps = {
 };
 
 export function ScopeChip(props: ScopeChipProps) {
-  const { repositories, worktrees, repository, additional, choice } = props;
+  const { repositories, worktrees, repository, choice } = props;
   const [open, setOpen] = useState(false);
   const chosen = repository !== "";
   const selected = selectedWorktree(worktrees, choice);
   const branch = choice.newWorktree ? "New worktree" : selected && worktreeName(selected);
-  const name = `${baseName(repository)}${additional > 0 ? ` +${additional}` : ""}`;
-  const label = chosen ? [name, branch].filter(Boolean).join(" · ") : "No project";
+  const label = chosen ? [baseName(repository), branch].filter(Boolean).join(" · ") : "No project";
   return (
     <div className="scope-chip">
       <button
@@ -173,20 +170,38 @@ type DirectorySheetProps = {
 };
 
 export function DirectorySheet({ repositories, value, onChange }: DirectorySheetProps) {
+  const [open, setOpen] = useState(false);
+  const added = value.length;
   return (
-    <AddSheet label="Add directory">
-      <h2 className="sheet-title">Add directory</h2>
-      <RepositoryList
-        label="Additional directories"
-        role="checkbox"
-        repositories={repositories}
-        selected={value}
-        onSelect={(path) =>
-          onChange(
-            value.includes(path) ? value.filter((other) => other !== path) : [...value, path],
-          )
-        }
-      />
-    </AddSheet>
+    <>
+      <button
+        type="button"
+        className="host-chip"
+        aria-label={added > 0 ? `Add directory, ${added} added` : "Add directory"}
+        onClick={() => setOpen(true)}
+      >
+        {added > 0 ? (
+          <>
+            <FolderPlus size={14} aria-hidden />+{added}
+          </>
+        ) : (
+          <Plus size={14} aria-hidden />
+        )}
+      </button>
+      <Sheet label="Add directory" open={open} onOpenChange={setOpen}>
+        <h2 className="sheet-title">Add directory</h2>
+        <RepositoryList
+          label="Additional directories"
+          role="checkbox"
+          repositories={repositories}
+          selected={value}
+          onSelect={(path) =>
+            onChange(
+              value.includes(path) ? value.filter((other) => other !== path) : [...value, path],
+            )
+          }
+        />
+      </Sheet>
+    </>
   );
 }

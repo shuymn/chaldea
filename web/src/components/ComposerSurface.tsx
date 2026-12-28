@@ -42,21 +42,30 @@ type ComposerSurfaceProps = {
   disabled?: boolean;
   composerRef?: RefObject<ComposerHandle | null>;
   controls: ReactNode;
-  add?: ReactNode;
   onChange: (value: Message) => void;
   onSubmit: (message: Message, dispatch?: EnterWhileRunning) => void;
   onStop?: () => void;
   onEditQuote?: (chip: QuoteChip) => void;
 };
 
+export function AttachButton() {
+  return (
+    <button type="button" className="icon-button composer-button" aria-label="Attach" disabled>
+      <Plus size={14} aria-hidden />
+    </button>
+  );
+}
+
 type SendButtonProps = {
   busy: boolean;
+  submittable: boolean;
   disabled: boolean;
   onSend: (event: Event) => void;
   onDispatch: (dispatch: EnterWhileRunning) => void;
 };
 
-function SendButton({ busy, disabled, onSend, onDispatch }: SendButtonProps) {
+function SendButton(props: SendButtonProps) {
+  const { busy, submittable, disabled, onSend, onDispatch } = props;
   const button = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const mobile = useMobile();
@@ -70,6 +79,7 @@ function SendButton({ busy, disabled, onSend, onDispatch }: SendButtonProps) {
         data-click-guard
         aria-label="Send"
         disabled={disabled}
+        data-ready={(submittable && !disabled) || undefined}
         data-popup-open={open || undefined}
         {...hold}
         onClick={(event) => onSend(event.nativeEvent)}
@@ -246,6 +256,7 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
   const mobile = useMobile();
   const input = useRef<HTMLDivElement>(null);
   const expanded = useExpanded(value, input);
+  const submittable = isSubmittable(value);
   return (
     <Composer.Root
       value={value}
@@ -275,19 +286,10 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
           />
         </div>
         <div className="composer-controls">
-          {(mobile && props.add) || (
-            <button
-              type="button"
-              className="icon-button composer-button"
-              aria-label="Attach"
-              disabled
-            >
-              <Plus size={14} aria-hidden />
-            </button>
-          )}
+          <AttachButton />
           <div className="composer-cluster">
             {props.controls}
-            {busy && !isSubmittable(value) ? (
+            {busy && !submittable ? (
               <button
                 type="button"
                 className="icon-button composer-button composer-action"
@@ -300,6 +302,7 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
             ) : (
               <SendButton
                 busy={busy}
+                submittable={submittable}
                 disabled={disabled}
                 onSend={(event) => actionsRef.current?.submit(event)}
                 onDispatch={(dispatch) => submit(actionsRef.current?.getValue() ?? value, dispatch)}

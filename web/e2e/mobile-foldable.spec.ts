@@ -24,6 +24,7 @@ const composer = (page: Page) => page.locator(".composer");
 const log = (page: Page) => page.getByRole("log");
 const send = (page: Page) => page.getByRole("button", { name: "Send" });
 const stop = (page: Page) => page.getByRole("button", { name: "Stop" });
+const attach = (page: Page) => page.getByRole("button", { name: "Attach" });
 const keys = (page: Page) => page.getByRole("toolbar", { name: "Terminal keys" });
 const terminalInput = (page: Page) => page.getByRole("textbox", { name: "Terminal input" });
 const citation = (page: Page) => page.getByRole("region", { name: "Citation" });
@@ -279,9 +280,7 @@ test.describe("composer", () => {
     await expect(send(page)).toBeVisible();
     await expect(composer(page)).toHaveCSS("border-radius", "8px");
     expect((await box(composer(page))).height).toBe(52);
-    const placeholderRow = await Promise.all(
-      [page.getByRole("button", { name: "Add" }), prompt(page), send(page)].map(box),
-    );
+    const placeholderRow = await Promise.all([attach(page), prompt(page), send(page)].map(box));
     expect(placeholderRow.every(({ y }) => y >= 590 && y < 643)).toBe(true);
     await expect(composer(page).getByRole("img", { name: "Context 24%" })).toBeVisible();
 
@@ -351,15 +350,47 @@ test.describe("composer", () => {
     await expect(texts).toHaveText(["two", "one", "three"]);
   });
 
-  test("adds a side chat or a terminal", async ({ page, isolatedDaemon: daemon }) => {
-    await startFinished(page, daemon);
-    await page.getByRole("button", { name: "Add" }).click();
-    await sheet(page, "Add").getByRole("button", { name: "New terminal" }).click();
-    await expect(keys(page)).toBeVisible();
-    await back(page).click();
-    await page.getByRole("button", { name: "Add" }).click();
-    await sheet(page, "Add").getByRole("button", { name: "New side chat" }).click();
-    await expect(title(page)).toHaveText("Side chat");
+  test("lines up its controls and fills in Send once there is text", async ({
+    page,
+    isolatedDaemon: daemon,
+  }) => {
+    await start(page, daemon, "tour");
+    await expect(page.locator(".answer")).toContainText("最後のサイズだけを送信します。");
+    await expect(send(page)).toBeVisible();
+    await expect(attach(page)).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Add", exact: true })).toHaveCount(0);
+
+    const agent = page.getByRole("button", { name: "Agent configuration" });
+    await expect(agent.locator(".harness-glyph")).toBeVisible();
+    await expect(agent.locator(".chevron")).toBeVisible();
+    const ring = await box(page.locator(".context-ring"));
+    expect([ring.width, ring.height]).toEqual([16, 16]);
+    const [left, picker, right] = [
+      await box(attach(page)),
+      await box(agent),
+      await box(send(page)),
+    ];
+    expect([left.width, left.height, right.width, right.height]).toEqual([36, 36, 36, 36]);
+    expect(picker.height).toBe(36);
+    expect(picker.width).toBeGreaterThan(picker.height);
+    expect([left.y, picker.y, right.y]).toEqual([left.y, left.y, left.y]);
+    expect(picker.x - (ring.x + ring.width)).toBe(8);
+
+    await expect(send(page)).not.toHaveAttribute("data-ready");
+    await expect(send(page)).toHaveCSS("background-color", "rgb(34, 34, 34)");
+    await prompt(page).fill("   ");
+    await expect(send(page)).not.toHaveAttribute("data-ready");
+    await prompt(page).fill("hold");
+    await expect(send(page)).toHaveAttribute("data-ready", "true");
+    await expect(send(page)).toHaveCSS("background-color", "rgb(42, 101, 129)");
+    await expect(send(page)).toHaveCSS("opacity", "1");
+    await capture(page, "composer-ready.png");
+    await send(page).click();
+    await expect(stop(page)).toBeVisible();
+    await expect(stop(page)).toHaveCSS("background-color", "rgb(34, 34, 34)");
+    await expect(stop(page)).toHaveCSS("color", "rgb(120, 181, 212)");
+    expect(await box(stop(page))).toEqual(right);
+    await capture(page, "composer-running.png");
   });
 
   test("chooses the scope and the agent of a new session in sheets", async ({
@@ -373,6 +404,9 @@ test.describe("composer", () => {
     const project = page.getByRole("button", { name: /^Project/ });
     await expect(project).toHaveText("No project");
     expect((await box(page.locator(".scope-chip"))).height).toBe(34);
+    await expect(attach(page)).toBeDisabled();
+    const add = page.getByRole("button", { name: "Add directory" });
+    await expect(add).toHaveCount(0);
     await project.click();
     const scope = sheet(page, "Project");
     await scope.getByRole("searchbox").fill("demo-app");
@@ -386,11 +420,17 @@ test.describe("composer", () => {
     await scope.getByRole("radio", { name: "New worktree" }).click();
     await expect(project).toHaveText("demo-app · New worktree");
 
-    await page.getByRole("button", { name: "Add directory" }).click();
+    await expect(page.locator(".scope-bar").getByRole("button").last()).toHaveAccessibleName(
+      "Add directory",
+    );
+    expect((await box(add)).height).toBe(34);
+    await add.click();
     const directories = sheet(page, "Add directory");
     await directories.getByRole("checkbox", { name: "repositories/demo-library" }).click();
     await page.keyboard.press("Escape");
-    await expect(project).toHaveText("demo-app +1 · New worktree");
+    await expect(add).toHaveText("+1");
+    await expect(project).toHaveText("demo-app · New worktree");
+    await expect(attach(page)).toBeDisabled();
     await capture(page, "cover-new-session.png");
 
     await page.getByRole("button", { name: "Agent configuration" }).click();
@@ -406,6 +446,7 @@ test.describe("composer", () => {
 
     await page.getByRole("button", { name: "Work without a project" }).click();
     await expect(project).toHaveText("No project");
+    await expect(add).toHaveCount(0);
   });
 
   test("offers steering or queueing after a long press", async ({
@@ -433,6 +474,7 @@ test.describe("composer", () => {
     const question = page.getByRole("region", { name: "Question" });
     await expect(question).toBeVisible();
     await expect(composer(page)).toBeHidden();
+    await expect(question.getByRole("button", { name: "Attach" })).toBeDisabled();
     const answer = question.getByRole("button", { name: "Answer" });
     await expect(answer).toBeDisabled();
     await question.getByRole("radio", { name: /SQLite/ }).click();

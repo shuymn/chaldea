@@ -16,7 +16,7 @@ import {
 import { sessionTitle } from "../state/sessions";
 import { permissionWarnings, presentStep } from "../state/steps";
 import type { PendingPermission, PendingQuestion } from "../state/transcript";
-import { SessionAddSheet } from "./AddSheet";
+import { AttachButton } from "./ComposerSurface";
 import { useOpenBeside } from "./FileCard";
 import { HarnessGlyph } from "./HarnessGlyph";
 import { ScrollPane } from "./ScrollPane";
@@ -242,7 +242,7 @@ function QuestionForm({ session, question: pending, headed, docked }: QuestionFo
         ))}
       </div>
       <div className="dock-actions">
-        {docked && <SessionAddSheet />}
+        {docked && <AttachButton />}
         {noted && only && (
           <CustomAnswer
             question={only}

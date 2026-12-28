@@ -1,5 +1,5 @@
 import { Popover } from "@base-ui/react/popover";
-import { Check, ChevronRight } from "lucide-react";
+import { Check, ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { useDaemon } from "../client/context";
@@ -309,11 +309,13 @@ export function ComposerAgent({ scope }: { scope: AgentConfigScope }) {
     <>
       <button
         type="button"
-        className="icon-button composer-button"
+        className="ghost-trigger composer-agent"
         aria-label="Agent configuration"
+        data-popup-open={open || undefined}
         onClick={show}
       >
         <HarnessGlyph target={target} />
+        <ChevronDown size={12} className="chevron" aria-hidden />
       </button>
       <Sheet label="Agent configuration" open={open} onOpenChange={setOpen}>
         {target === "" ? (

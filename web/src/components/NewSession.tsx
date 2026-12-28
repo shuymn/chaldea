@@ -152,14 +152,12 @@ function HostChip({ host, hosts, change }: Scope) {
   );
 }
 
-function AddedDirectories({ draft, repositories, change }: Scope) {
-  return (
-    <AdditionalDirectories
-      repositories={repositories.filter(({ path }) => path !== draft.repository)}
-      value={draft.additionalDirectories}
-      onChange={(additionalDirectories) => change({ additionalDirectories })}
-    />
-  );
+function addedDirectories({ draft, repositories, change }: Scope) {
+  return {
+    repositories: repositories.filter(({ path }) => path !== draft.repository),
+    value: draft.additionalDirectories,
+    onChange: (additionalDirectories: string[]) => change({ additionalDirectories }),
+  };
 }
 
 function ScopeBar(scope: Scope) {
@@ -189,7 +187,7 @@ function ScopeBar(scope: Scope) {
             onClear={() => change(noProject)}
           />
           <WorktreePicker worktrees={worktrees} choice={draft} onChange={change} />
-          <AddedDirectories {...scope} />
+          <AdditionalDirectories {...addedDirectories(scope)} />
         </>
       )}
     </div>
@@ -205,12 +203,12 @@ function ScopeChips(scope: Scope) {
         repositories={repositories}
         worktrees={worktrees}
         repository={draft.repository}
-        additional={draft.additionalDirectories.length}
         choice={draft}
         onRepository={openRepository}
         onWorktree={change}
         onClear={() => change(noProject)}
       />
+      {draft.repository !== "" && <DirectorySheet {...addedDirectories(scope)} />}
     </div>
   );
 }
@@ -300,17 +298,6 @@ export function NewSession({ focused }: { focused: boolean }) {
           <ComposerSurface
             {...composer}
             placeholder="Ask or build anything…"
-            add={
-              <DirectorySheet
-                repositories={scope.repositories.filter(({ path }) => path !== draft.repository)}
-                value={draft.additionalDirectories}
-                onChange={(additionalDirectories) =>
-                  draft.repository === ""
-                    ? scope.openRepository(additionalDirectories[0] ?? "")
-                    : change({ additionalDirectories })
-                }
-              />
-            }
             controls={<ComposerAgent scope={agentScope} />}
           />
         </div>
