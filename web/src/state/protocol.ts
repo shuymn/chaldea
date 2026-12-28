@@ -251,6 +251,8 @@ type EventPayloads = {
   "acp/usage.updated": Usage;
   "acp/turn.completed": TurnResult;
   "acp/turn.failed": TurnResult;
+  "acp/turn.suspended": { delivered: boolean; undelivered?: Prompt };
+  "acp/turn.resumed": { delivered?: boolean };
   "artifact/registered": Artifact;
   "draft/updated": { key: string; payload: unknown };
   "ui/preferences.updated": { key: string; value: unknown };

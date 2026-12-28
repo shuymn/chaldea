@@ -6,6 +6,75 @@ import Testing
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct ShellControllerTests {
+    private func controller(
+        in directory: TemporaryDirectory, daemon: String,
+        retries: @escaping @MainActor (any Error) -> Bool
+    ) throws -> ShellController {
+        _ = NSApplication.shared
+        let binary = try directory.script("daemon", daemon)
+        return ShellController(
+            options: ShellOptions(
+                environment: [
+                    "CHALDEA_DATA_DIR": directory.url.appendingPathComponent("data").path,
+                    "CHALDEA_CONFIG_DIR": directory.url.appendingPathComponent("config").path,
+                    "CHALDEA_DAEMON_BIN": binary.path, "HOME": directory.url.path,
+                    "PATH": "/usr/bin:/bin", "SHELL": "/bin/sh",
+                ], bundle: directory.url,
+                makeWindow: { MainWindow(autosaveName: nil) }, downloads: .directory(directory.url),
+                pasteboard: .withUniqueName(), notifies: false, openExternally: { _ in },
+                retries: retries))
+    }
+
+    @Test func aLockHeldByAStoppingDaemonIsWaitedOut() async throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let attempts = directory.url.appendingPathComponent("attempts")
+        let controller = try controller(
+            in: directory,
+            daemon: """
+                echo attempt >> '\(attempts.path)'
+                if [ "$(wc -l < '\(attempts.path)')" -lt 3 ]; then
+                    echo 'chaldea: another daemon is using /workspace/data' >&2
+                    exit 1
+                fi
+                echo http://127.0.0.1:1/\(exampleCapability)/
+                exec sleep 30
+                """,
+            retries: { error in
+                Issue.record(error)
+                return false
+            })
+        defer { controller.supervisor?.stop() }
+        await controller.connect()
+        #expect(controller.connection?.owned == true)
+        #expect(try String(contentsOf: attempts, encoding: .utf8) == "attempt\nattempt\nattempt\n")
+    }
+
+    @Test func anotherFailureIsReportedAtOnce() async throws {
+        let directory = try TemporaryDirectory()
+        defer { directory.remove() }
+        let repaired = directory.url.appendingPathComponent("repaired")
+        var failures: [DaemonError?] = []
+        let controller = try controller(
+            in: directory,
+            daemon: """
+                if [ ! -e '\(repaired.path)' ]; then
+                    echo 'chaldea: broken settings' >&2
+                    exit 1
+                fi
+                echo http://127.0.0.1:1/\(exampleCapability)/
+                exec sleep 30
+                """,
+            retries: { error in
+                failures.append(error as? DaemonError)
+                return FileManager.default.createFile(atPath: repaired.path, contents: nil)
+            })
+        defer { controller.supervisor?.stop() }
+        await controller.connect()
+        #expect(failures == [.failed("chaldea: broken settings")])
+        #expect(controller.connection?.owned == true)
+    }
+
     @Test(.enabled(if: daemonBinary != nil))
     func aRestartedDaemonIsFollowedOnTheSameRoute() async throws {
         _ = NSApplication.shared

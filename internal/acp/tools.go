@@ -1,12 +1,16 @@
 package acp
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 const lastTitleRunes = 160
 
 type toolState struct {
-	kind  string
-	title string
+	kind   string
+	title  string
+	status string
 }
 
 type toolCounts struct {
@@ -22,7 +26,7 @@ type toolLog struct {
 	lastTitle string
 }
 
-func (l *toolLog) observe(id, kind, title string) {
+func (l *toolLog) observe(id, kind, title, status string) {
 	if l.calls == nil {
 		l.calls = map[string]toolState{}
 	}
@@ -34,7 +38,21 @@ func (l *toolLog) observe(id, kind, title string) {
 		state.title = title
 		l.lastTitle = boundedLine(title, lastTitleRunes)
 	}
+	if status != "" {
+		state.status = status
+	}
 	l.calls[id] = state
+}
+
+func (l *toolLog) unsettled() []string {
+	var ids []string
+	for id, call := range l.calls {
+		if call.status != "completed" && call.status != "failed" {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 func (l *toolLog) counts() toolCounts {

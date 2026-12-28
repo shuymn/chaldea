@@ -112,7 +112,7 @@ func (r remote) agent(process Process) (*exec.Cmd, error) {
 	}
 	script := "cd -- " + quote(process.Cwd) + " && "
 	for _, name := range slices.Sorted(maps.Keys(process.Target.Env)) {
-		if name == config.DeviceTokenVariable {
+		if config.WithheldFromChildren(name) {
 			continue
 		}
 		if !environmentName.MatchString(name) {

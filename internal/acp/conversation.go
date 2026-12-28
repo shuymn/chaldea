@@ -44,6 +44,9 @@ type turn struct {
 	cancelled bool
 	tools     toolLog
 
+	resumed      bool
+	wasDelivered bool
+
 	steered    int
 	superseded bool
 
@@ -116,7 +119,7 @@ func (c *conversation) exchange(t *turn) error {
 	c.mu.Unlock()
 
 	var reply *reply
-	content, refusal := l.contentOf(c.manager.ctx, t.preface(), carried.Then(t.prompt))
+	content, refusal := l.contentOf(c.manager.ctx, t.preface(), carried.Then(t.request(l.agent.capabilities.PromptCapabilities.Image)))
 	if err = refusal; err == nil {
 		l.agent.dispatching(func() { reply, err = l.prompt(content) })
 	}
@@ -124,7 +127,7 @@ func (c *conversation) exchange(t *turn) error {
 		_, carriedRefusal := l.contentOf(c.manager.ctx, "", carried)
 		c.mu.Lock()
 		t.delivered, t.refused = false, refusal != nil
-		if (t.superseded || !t.cancelled) && carriedRefusal == nil {
+		if (t.superseded || !t.cancelled) && (carriedRefusal == nil || c.manager.ctx.Err() != nil) {
 			c.undelivered = carried
 		}
 		c.mu.Unlock()
@@ -155,6 +158,8 @@ func (c *conversation) end(t *turn, err error) {
 		err = c.complete(t, t.stopReason)
 	case t.cancelled:
 		err = c.complete(t, "cancelled")
+	case errors.Is(context.Cause(c.manager.ctx), errStopped):
+		err = c.suspend(t)
 	default:
 		err = c.finish(t, store.TurnFailed, map[string]any{"error": err.Error()})
 	}
@@ -190,7 +195,7 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 	if t.failed {
 		status = store.StatusFailed
 	}
-	if !t.delivered && !t.refused && (t.superseded || len(c.undelivered.Parts) > 0) {
+	if !t.delivered && !t.wasDelivered && !t.refused && (t.superseded || len(c.undelivered.Parts) > 0) {
 		c.undelivered = c.undelivered.Then(t.prompt)
 	}
 	var next continuation
@@ -235,7 +240,7 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 }
 
 func (t *turn) compactedSilently(kind store.Kind) bool {
-	return kind == store.TurnCompleted && !t.cancelled && t.stopReason == endTurn && !t.answered && compacts(t.prompt)
+	return kind == store.TurnCompleted && !t.cancelled && t.stopReason == endTurn && !t.answered && !t.wasDelivered && compacts(t.prompt)
 }
 
 func (c *conversation) vacate() {

@@ -49,6 +49,8 @@ package struct ShellOptions {
 package final class ShellController: NSObject {
     // A daemon that shuts down keeps its data directory locked for up to ten seconds.
     private static let lockTimeout: Duration = .seconds(12)
+    private static let lockRetryInterval: Duration = .milliseconds(250)
+    private static let retryInterval: Duration = .seconds(1)
 
     package let window: MainWindow
     package let page: WorkbenchPage
@@ -94,17 +96,20 @@ package final class ShellController: NSObject {
     }
 
     private func establish(retryingFor patience: Duration) async -> DaemonConnection? {
-        var deadline = ContinuousClock.now + patience
+        var started = ContinuousClock.now
         while true {
             do {
                 let connection = try await reachDaemon()
                 self.connection = connection
                 return connection
             } catch {
-                if .now < deadline {
-                    try? await Task.sleep(for: .seconds(1))
+                let isLocked = (error as? DaemonError)?.isLockContention ?? false
+                let limit = isLocked ? max(patience, Self.lockTimeout) : patience
+                if .now < started + limit {
+                    try? await Task.sleep(
+                        for: isLocked ? Self.lockRetryInterval : Self.retryInterval)
                 } else if options.retries(error) {
-                    deadline = .now + patience
+                    started = .now
                 } else {
                     NSApp.terminate(nil)
                     return nil

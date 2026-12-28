@@ -126,8 +126,8 @@ func TestRemoteAgentReceivesItsEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := config.Target{
-		Command: "sh", Args: []string{"-c", `printf '%s|' "$(pwd)" "$MODE" "$CHALDEA_DEVICE_TOKEN" "$REMOTE" "$1"`, "agent", "a 'b' $HOME"},
-		Env: map[string]string{"MODE": "it's $(acp)", config.DeviceTokenVariable: "configured-token"},
+		Command: "sh", Args: []string{"-c", `printf '%s|' "$(pwd)" "$MODE" "$CHALDEA_DEVICE_TOKEN$OSC7577_TOKEN" "$REMOTE" "$1"`, "agent", "a 'b' $HOME"},
+		Env: map[string]string{"MODE": "it's $(acp)", config.DeviceTokenVariable: "configured-token", config.ResumeTokenVariable: "configured-token"},
 	}
 	runner := remoteRunner(t, ssh, store.Host{}, Commands{})
 	cmd, err := runner.Agent(Process{SessionID: "session-1", Cwd: cwd, Target: target})

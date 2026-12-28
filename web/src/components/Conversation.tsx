@@ -37,6 +37,7 @@ import { ComposerSurface } from "./ComposerSurface";
 import { ContextRing } from "./ContextRing";
 import { FileCard } from "./FileCard";
 import { FindBar } from "./FindBar";
+import { ContextDivider } from "./ContextDivider";
 import { HandoffDivider } from "./HandoffDivider";
 import { HarnessGlyph } from "./HarnessGlyph";
 import { InteractionDock } from "./InteractionDock";
@@ -138,6 +139,12 @@ function Segment(props: { turn: Turn; segment: TurnSegment; place: Place }) {
         <p className="question-trace truncate" title={segment.summary}>
           ↳ {questionOutcomes[segment.outcome]} · {segment.summary}
         </p>
+      );
+    case "resumed":
+      return (
+        <ContextDivider time={segment.createdAt}>
+          <span className="truncate">Resumed after daemon restart</span>
+        </ContextDivider>
       );
     case "compaction":
       return (

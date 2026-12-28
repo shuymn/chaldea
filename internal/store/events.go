@@ -28,6 +28,8 @@ const (
 	UsageUpdated        Kind = "acp/usage.updated"
 	TurnCompleted       Kind = "acp/turn.completed"
 	TurnFailed          Kind = "acp/turn.failed"
+	TurnSuspended       Kind = "acp/turn.suspended"
+	TurnResumed         Kind = "acp/turn.resumed"
 	HandoffRecorded     Kind = "acp/handoff"
 	QuestionRequested   Kind = "acp/question.requested"
 	QuestionResolved    Kind = "acp/question.resolved"
@@ -129,6 +131,55 @@ func (t *Tx) UnfinishedTurn(sessionID string) (string, error) {
 		turnID = ""
 	}
 	return turnID, err
+}
+
+type SuspendedTurn struct {
+	Delivered   bool    `json:"delivered"`
+	Undelivered *Prompt `json:"undelivered,omitempty"`
+}
+
+type InterruptedTurn struct {
+	StartedAt string
+	Suspended SuspendedTurn
+	Prompt    Prompt
+	Tools     []json.RawMessage
+}
+
+func (t *Tx) InterruptedTurn(sessionID, turnID string) (turn InterruptedTurn, resumable bool, err error) {
+	events, err := listEvents(t.ctx, t.tx, `SELECT `+eventColumns+` FROM events
+		WHERE session_id = ? AND turn_id = ? AND kind IN (?, ?, ?, ?, ?, ?) ORDER BY seq`,
+		sessionID, turnID, TurnStarted, UserMessage, ToolCall, ToolUpdate, TurnSuspended, TurnResumed)
+	if err != nil {
+		return InterruptedTurn{}, false, err
+	}
+	for _, event := range events {
+		switch event.Kind {
+		case TurnStarted:
+			turn.StartedAt = event.CreatedAt
+		case UserMessage:
+			var prompt Prompt
+			if err := json.Unmarshal(event.Payload, &prompt); err != nil {
+				return InterruptedTurn{}, false, fmt.Errorf("decode event %d: %w", event.Seq, err)
+			}
+			turn.Prompt = turn.Prompt.Then(prompt)
+		case ToolCall, ToolUpdate:
+			turn.Tools = append(turn.Tools, event.Payload)
+		case TurnSuspended:
+			if err := json.Unmarshal(event.Payload, &turn.Suspended); err != nil {
+				return InterruptedTurn{}, false, fmt.Errorf("decode event %d: %w", event.Seq, err)
+			}
+			resumable = true
+		case TurnResumed:
+			return InterruptedTurn{}, false, nil
+		}
+	}
+	if !resumable {
+		return InterruptedTurn{}, false, nil
+	}
+	if carried := turn.Suspended.Undelivered; carried != nil {
+		turn.Prompt = carried.Then(turn.Prompt)
+	}
+	return turn, true, nil
 }
 
 func (t *Tx) HasTurn(sessionID, turnID string) (bool, error) {
