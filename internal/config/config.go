@@ -17,6 +17,7 @@ const (
 	Version = "0.1.0"
 
 	DeviceTokenVariable = "CHALDEA_DEVICE_TOKEN"
+	ResumeTokenVariable = "OSC7577_TOKEN"
 )
 
 const (
@@ -99,10 +100,14 @@ func Load(configDir string) (Config, error) {
 	return cfg, err
 }
 
+func WithheldFromChildren(variable string) bool {
+	return variable == DeviceTokenVariable || variable == ResumeTokenVariable
+}
+
 func ChildEnviron(environ []string) []string {
 	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {
 		name, _, _ := strings.Cut(entry, "=")
-		return name == DeviceTokenVariable
+		return WithheldFromChildren(name)
 	})
 }
 
