@@ -55,6 +55,9 @@ Configures the listen address and remote mobile access.
     "audience": "0123456789abcdef",
     "clientId": "service-token-id.access",
     "clientSecretAgeFile": "cf-access-secret.age"
+  },
+  "tunnel": {
+    "tokenAgeFile": "cf-tunnel-token.age"
   }
 }
 ```
@@ -69,6 +72,17 @@ Configures the listen address and remote mobile access.
 | `access.clientId` | Service token ID delivered to the paired mobile client. |
 | `access.clientSecretAgeFile`, `access.clientSecretAge` | [age](https://age-encryption.org)-encrypted service token secret (file path relative to `<config-dir>`, or inline ASCII-armored text). Mutually exclusive; plaintext `clientSecret` is rejected on startup and decrypted only when displaying a pairing code. |
 | `access.ageKeyFile` | age identity file used for decryption. Defaults to `CHALDEA_AGE_KEY_FILE`, then `~/.config/age/key.txt`. |
+| `tunnel` | Optional daemon-managed Cloudflare Tunnel. Requires an `https://` `publicUrl`. |
+| `tunnel.tokenAgeFile`, `tunnel.tokenAge` | age-encrypted tunnel token (file path relative to `<config-dir>`, or inline ASCII-armored text). Mutually exclusive and required when `tunnel` is set; plaintext `token` is rejected on startup and decrypted when the daemon starts. |
+| `tunnel.ageKeyFile` | age identity file used for decryption. Same defaults as `access.ageKeyFile`. |
+
+#### Cloudflare Tunnel
+
+When `tunnel` is configured, the daemon supervises `cloudflared` as a child process and stops it on exit (including when the daemon terminates abnormally). No separate `cloudflared` installation or LaunchAgent is required.
+
+- **Cloudflare setup**: Create the tunnel, DNS record, and Access application in Cloudflare beforehand, and point the tunnel ingress at the fixed port configured in `listen` (e.g. `http://127.0.0.1:7420`). Omitting `listen` picks a random port on each launch and cannot be reached through the tunnel.
+- **Binary management**: On first launch, the daemon downloads a pinned `cloudflared` release from GitHub Releases, verifies its SHA-256 checksum, and caches it at `<data-dir>/tools/cloudflared/<version>/<os>-<arch>/cloudflared` (macOS and Linux, `arm64` and `amd64`). Any `cloudflared` on `PATH` is ignored.
+- **Failure handling**: Download failures, process exits, and sustained disconnections from Cloudflare retry with exponential backoff from `1s` to `60s`. Token decryption failures do not retry. All tunnel errors are logged while the daemon and desktop UI continue running.
 
 ## macOS App
 
@@ -158,5 +172,6 @@ All persistent state lives under `<data-dir>` (`~/.local/share/chaldea` by defau
 - `chaldea.db`: Sessions, messages, drafts, send queues, attachment metadata, host settings, UI preferences, and cached agent configuration options.
 - `widgets/`, `artifacts/`: Copies of registered HTML widgets and Markdown artifacts.
 - `attachments/`: Uploaded image files (stored on the daemon host even for SSH sessions; not automatically pruned).
+- `tools/cloudflared/`: Cached pinned `cloudflared` binaries downloaded when `tunnel` is configured (older versions are not automatically removed).
 - **Restart, crash & restore boundaries**: Streaming replies are committed at message boundaries or turn completion. On graceful daemon shutdown, running turns in main chats and side chats save their output so far and automatically resume once on the next startup. If the daemon crashes, or if a resumed turn is interrupted again, the turn fails and any uncommitted streaming tail chunk is lost. If an agent cannot restore a prior ACP session, Chaldea injects a conversation handoff summary into the next turn.
 - **Terminals**: Kept in daemon memory with the latest `256 KiB` of output and terminated with their child processes on daemon exit. Terminals whose shell exits with status `0` close automatically; non-zero exits stay open to preserve output.

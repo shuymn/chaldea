@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"github.com/shuymn/chaldea/internal/mcp"
 	"github.com/shuymn/chaldea/internal/server"
 	"github.com/shuymn/chaldea/internal/store"
+	"github.com/shuymn/chaldea/internal/tunnel"
 	"github.com/shuymn/chaldea/web"
 )
 
@@ -216,6 +218,9 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 	if _, err := fmt.Fprintln(stdout, url); err != nil {
 		return err
 	}
+	if cfg.Server.Tunnel != nil {
+		defer startTunnel(ctx, opts.dataDir, *cfg.Server.Tunnel)()
+	}
 
 	select {
 	case err := <-served:
@@ -228,4 +233,22 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 	shutdown, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return httpServer.Shutdown(shutdown)
+}
+
+func startTunnel(ctx context.Context, dataDir string, settings config.Tunnel) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		token, err := settings.Token()
+		if err != nil {
+			slog.Error("the tunnel could not be started", "error", err)
+			return
+		}
+		tunnel.New(tunnel.Options{DataDir: dataDir, Token: token, Command: hostrunner.Cloudflared}).Run(ctx)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }

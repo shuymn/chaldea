@@ -159,6 +159,9 @@ func TestServerRejectsInvalidSettings(t *testing.T) {
 	access := func(fields string) string {
 		return `{"access":{"teamDomain":"example-team","audience":"a"` + fields + `}}`
 	}
+	tunnel := func(fields string) string {
+		return `{"publicUrl":"https://chaldea.example.com","tunnel":{` + fields + `}}`
+	}
 	armored := encoded(t, armorHeader+"\n")
 	for name, content := range map[string]string{
 		"malformed":             `{`,
@@ -186,6 +189,12 @@ func TestServerRejectsInvalidSettings(t *testing.T) {
 		"fragment":              `{"publicUrl":"https://example.com/#a"}`,
 		"empty fragment":        `{"publicUrl":"https://example.com/#"}`,
 		"user information":      `{"publicUrl":"https://user@example.com"}`,
+		"no token":              tunnel(``),
+		"both tokens":           tunnel(`"tokenAgeFile":"x.age","tokenAge":` + armored),
+		"plaintext token":       tunnel(`"token":"plaintext"`),
+		"plaintext token armor": tunnel(`"tokenAge":"plaintext"`),
+		"tunnel without URL":    `{"tunnel":{"tokenAgeFile":"x.age"}}`,
+		"tunnel to loopback":    `{"publicUrl":"http://127.0.0.1:7420","tunnel":{"tokenAgeFile":"x.age"}}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -221,6 +230,36 @@ func TestClientSecretIsDecrypted(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestTunnelToken(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv(ageKeyFileVariable, "~/key.txt")
+	key := identity(t)
+	write(t, filepath.Join(home, "key.txt"), key.String())
+	write(t, filepath.Join(home, "other.txt"), identity(t).String())
+	sealed := seal(t, key.Recipient(), true, "synthetic-tunnel-token\n")
+	load := func(fields map[string]string) Tunnel {
+		t.Helper()
+		dir := t.TempDir()
+		write(t, filepath.Join(dir, "token.age"), sealed)
+		write(t, filepath.Join(dir, "server.json"), encoded(t, map[string]any{"publicUrl": "https://chaldea.example.com", "tunnel": fields}))
+		cfg, err := Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *cfg.Server.Tunnel
+	}
+	for _, fields := range []map[string]string{{"tokenAgeFile": "token.age"}, {"tokenAge": sealed}} {
+		if token, err := load(fields).Token(); err != nil || token != "synthetic-tunnel-token" {
+			t.Errorf("token = %q, %v", token, err)
+		}
+	}
+	token, err := load(map[string]string{"tokenAgeFile": "token.age", "ageKeyFile": "~/other.txt"}).Token()
+	if err == nil || token != "" || !strings.Contains(err.Error(), "tunnel token") {
+		t.Errorf("token = %q, %v", token, err)
 	}
 }
 

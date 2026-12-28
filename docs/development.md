@@ -59,3 +59,4 @@ mise exec -- gradle -p android assembleDebug lintDebug testDebugUnitTest
 
 - **Terminal engine (`libghostty-vt`)**: Replace `web/src/terminal/ghostty-vt-1.0.1-small.wasm` with the upstream WebAssembly release and update the expected SHA-256 in `web/src/terminal/ghostty-vt.test.ts`. Struct layouts and enum values are resolved at runtime from the binary.
 - **Terminal icons**: `web/src/assets/fonts/SymbolsNerdFontMono.woff2` (Nerd Fonts 3.5.1).
+- **Managed tunnel (`cloudflared`)**: Update the pinned version and all four platform SHA-256 checksums together in `internal/tunnel/install.go`. Older cached binaries under `<data-dir>/tools/cloudflared/` are not automatically removed.
