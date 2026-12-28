@@ -49,6 +49,7 @@ func TestSubagentsInheritTheSettingsOfTheirParent(t *testing.T) {
 		{"selected", `{"selections":{"model":"large"},"selectedModeId":"ask",` + modes + `}`, map[string]string{"model": "large"}, "ask"},
 		{"current", `{"selections":{},"selectedModeId":"",` + modes + `}`, map[string]string{}, "code"},
 		{"current option", `{"configOptions":[{"id":"permissions","category":"mode","currentValue":"plan"}],` + modes + `}`, map[string]string{"permissions": "plan"}, ""},
+		{"collaboration option", `{"configOptions":[{"id":"collaboration_mode","category":"other","currentValue":"plan"}],` + modes + `}`, map[string]string{"collaboration_mode": "plan"}, "code"},
 		{"selected option", `{"configOptions":[{"id":"mode","currentValue":"full"}],"selections":{"mode":"plan"},` + modes + `}`, map[string]string{"mode": "plan"}, ""},
 		{"nothing", `{}`, map[string]string{}, ""},
 	} {
@@ -195,7 +196,22 @@ func TestAnotherTargetDoesNotEscalateItsParent(t *testing.T) {
 	}{
 		{"ask", modes, `{"modeId":"bypassPermissions"}`, "default"},
 		{"plan", modes, `{"modeId":"bypassPermissions"}`, "plan"},
-		{"plan", modes, `{"modeId":"default"}`, "default"},
+		{"plan", modes, `{"modeId":"default"}`, "plan"},
+		{"dontAsk", modes, `{"modeId":"acceptEdits"}`, "plan"},
+		{"default", modes, `{"modeId":"plan"}`, "plan"},
+		{"default", modes, `{"modeId":"acceptEdits"}`, "default"},
+		{"acceptEdits", modes, `{"modeId":"acceptEdits"}`, "acceptEdits"},
+		{"acceptEdits", modes, `{"modeId":"bypassPermissions"}`, "acceptEdits"},
+		{"acceptEdits", modes, `{"modeId":"default"}`, "default"},
+		{"accept-edits", modes, `{"modeId":"bypassPermissions"}`, "acceptEdits"},
+		{"acceptEdits", fmt.Sprintf(option, "auto"), `{}`, "read-only"},
+		{"acceptEdits", fmt.Sprintf(option, "read-only"), `{"configOptions":{"mode":"full-access"}}`, "read-only"},
+		{"acceptEdits", `{"modes":{"currentModeId":"workspace-write","availableModes":[{"id":"workspace-write"},{"id":"ask"}]}}`, `{}`, "ask"},
+		{"auto", modes, `{"modeId":"bypassPermissions"}`, "acceptEdits"},
+		{"workspace-write", modes, `{"modeId":"bypassPermissions"}`, "acceptEdits"},
+		{"workspace-write", fmt.Sprintf(option, "full-access"), `{}`, "auto"},
+		{"auto", fmt.Sprintf(option, "read-only"), `{"configOptions":{"mode":"full-access"}}`, "auto"},
+		{"bypassPermissions", fmt.Sprintf(option, "full-access"), `{}`, "full-access"},
 		{"read-only", modes, `{}`, "default"},
 		{"unheard-of", modes, `{"modeId":"acceptEdits"}`, "default"},
 		{"full-access", modes, `{"modeId":"bypassPermissions"}`, "bypassPermissions"},
@@ -212,7 +228,8 @@ func TestAnotherTargetDoesNotEscalateItsParent(t *testing.T) {
 		}
 		f.cache(example, baselineKey, offered)
 		child := NewSession{Target: "example", ConfigOptions: defaults.ConfigOptions, ModeID: defaults.ModeID}
-		if err := f.confine(t.Context(), tt.parent, &child); err != nil {
+		parent := newSessionConfig(nil, tt.parent)
+		if err := f.confine(t.Context(), &parent, &child, true); err != nil {
 			t.Fatal(err)
 		}
 		cfg := newSessionConfig(child.ConfigOptions, child.ModeID)

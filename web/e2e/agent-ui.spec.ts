@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { expect, type Locator } from "@playwright/test";
 
 import { test } from "./daemon";
-import { box, capture, command, composer, openSession, paneWith, prompt } from "./page";
+import { box, callTool, capture, command, composer, openSession, paneWith, prompt } from "./page";
 import { observeProblems } from "./problems";
 
 test("answers or skips a form with several questions", async ({ isolatedDaemon: daemon, page }) => {
@@ -687,6 +687,34 @@ test("drags a side chat out of its list and a view out of the menus", async ({
   await expect(page.locator(".pane")).toHaveCount(3);
   await expect(page.locator(".pane").first().locator(".band-tab")).toHaveText(["aside"]);
   await expect(list).toBeVisible();
+});
+
+test("opens a created session from its link", async ({ isolatedDaemon: daemon, page }) => {
+  const main = await openSession(page, daemon, "main work");
+  await expect(page.locator(".answer")).toContainText("echo: main work");
+  const created = await callTool(page, daemon, main, "session_create", {
+    prompt: "carry on",
+    title: "Created work",
+    handoff: true,
+  });
+  await prompt(page).fill(
+    `see [the new session](chaldea://sessions/${created}) and [a lost one](chaldea://sessions/gone)`,
+  );
+  await prompt(page).press("Enter");
+  const links = page.locator(".answer .file-link");
+  await expect(links).toHaveText(["the new session", "a lost one"]);
+  await expect(links.first().locator(".harness-glyph")).toHaveCount(1);
+  await expect(links.last().locator(".lucide-message-square")).toHaveCount(1);
+  await capture(page, "session-links.png");
+  await links.first().focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`#/sessions/${created}$`));
+  await expect(page.locator(".handoff-row")).toContainText("Context from main work");
+  await capture(page, "created-session.png");
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`#/sessions/${main}$`));
+  await links.first().click();
+  await expect(page).toHaveURL(new RegExp(`#/sessions/${created}$`));
 });
 
 test.describe("forking", () => {

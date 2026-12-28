@@ -218,7 +218,7 @@ type EventPayloads = {
     error?: string;
   };
   "session/queue.updated": { items: QueueItem[]; returned?: Prompt[] };
-  "acp/turn.started": { requestId: string; status?: Status };
+  "acp/turn.started": { requestId: string; status?: Status; spawnedBy?: string };
   "acp/user.message": Prompt;
   "acp/handoff": Handoff;
   "acp/agent.message": TextPayload;

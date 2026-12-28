@@ -2,7 +2,14 @@ import { expect, test } from "vitest";
 
 import { reduceAll, sequence } from "../__tests__/traces";
 import type { QueueItem, Session } from "./protocol";
-import { descendantsOf, isUntouched, lineageOf, rootOf, writableSessionId } from "./sessions";
+import {
+  descendantsOf,
+  handoffOrigin,
+  isUntouched,
+  lineageOf,
+  rootOf,
+  writableSessionId,
+} from "./sessions";
 import { emptyTranscript } from "./transcript";
 
 const side: Session = {
@@ -89,4 +96,15 @@ test("a family reaches every generation and survives cycles", () => {
   const cycle = tree({ a: "b", b: "a" });
   expect(ids("a", cycle)).toEqual(["b"]);
   expect(lineageOf(cycle, "a")).toEqual(["a", "b"]);
+});
+
+test("a handoff names the session it came from", () => {
+  const main = (id: string, title = ""): Session => ({ ...side, id, title, kind: "main" });
+  const sessions = { side, titled: main("titled", "Resizing"), untitled: main("untitled") };
+  const origin = (sessionId: string, from: string, transcripts = {}) =>
+    handoffOrigin(sessions, transcripts, sessionId, from);
+  expect(origin("side", "titled")).toBe("the main chat");
+  expect(origin("untitled", "titled")).toBe("Resizing");
+  expect(origin("titled", "untitled", { untitled: prompted })).toBe("hi");
+  expect(origin("titled", "gone")).toBe("another session");
 });

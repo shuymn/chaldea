@@ -10,6 +10,7 @@ import { memo, useMemo } from "react";
 
 import type { CiteOrigin } from "../cite/citations";
 import { useCiteSource } from "../cite/context";
+import { parseSessionLink, sessionAddress } from "../client/route";
 import { fileLink, fileReference } from "../state/files";
 import { AnswerLink, FileScopeContext, type FileScope } from "./FileLink";
 
@@ -30,8 +31,15 @@ function ChatHeading({ depth, align, children }: MarkdownHeadingProps) {
 const components = { ...imageLinks, heading: ChatHeading, link: AnswerLink };
 
 function linkFiles(url: string, kind: "link" | "image", defaultUrl: string | null) {
-  const file = kind === "link" && defaultUrl === null ? fileReference(url) : null;
-  return file ? fileLink(file) : defaultUrl;
+  if (kind !== "link" || defaultUrl !== null) {
+    return defaultUrl;
+  }
+  const sessionId = parseSessionLink(url);
+  if (sessionId !== null) {
+    return sessionAddress(sessionId);
+  }
+  const file = fileReference(url);
+  return file && fileLink(file);
 }
 
 type AnswerMarkdownProps = { text: string; writing: boolean };

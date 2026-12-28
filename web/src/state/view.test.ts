@@ -1,6 +1,13 @@
 import { describe, expect, test } from "vitest";
 
-import { parseRoute, sessionHash, sessionLink } from "../client/route";
+import {
+  addressedSession,
+  parseRoute,
+  parseSessionLink,
+  sessionAddress,
+  sessionHash,
+  sessionLink,
+} from "../client/route";
 import { socketUrl } from "../client/daemon";
 import {
   agentColumns,
@@ -176,6 +183,25 @@ test.each(["#/sessions/%", "#/sessions/%E0%A4%A", "#/sessions/", "#/other"])(
 
 test("session links are independent of the page address", () => {
   expect(sessionLink("A/B")).toBe("chaldea://sessions/A%2FB");
+});
+
+test.each(["S1", "A/B", "a?b#c d%"])("the link and address of session %s lead back to it", (id) => {
+  expect(parseSessionLink(sessionLink(id))).toBe(id);
+  expect(addressedSession(sessionAddress(id))).toBe(id);
+});
+
+test.each([
+  "chaldea://sessions/",
+  "chaldea://sessions/%",
+  "chaldea://sessions/a/b",
+  "chaldea://sessions/a?b",
+  "chaldea://sessions/a#b",
+  "chaldea://settings/a",
+  "https://example.com/sessions/a",
+  "a",
+])("%s links to no session", (url) => {
+  expect(parseSessionLink(url)).toBeNull();
+  expect(addressedSession(url)).toBeNull();
 });
 
 test("held sidebar rows stay in their shelf until interaction ends", () => {

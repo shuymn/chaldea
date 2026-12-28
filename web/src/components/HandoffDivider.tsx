@@ -4,6 +4,7 @@ import { useDaemonState } from "../client/context";
 import { modelName } from "../state/agent-config";
 import type { Handoff } from "../state/protocol";
 import { targetInfo } from "../state/reducer";
+import { handoffOrigin } from "../state/sessions";
 import { ContextDivider } from "./ContextDivider";
 import { HarnessGlyph } from "./HarnessGlyph";
 
@@ -20,12 +21,15 @@ export function HandoffDivider({ sessionId, handoff, time }: HandoffDividerProps
   const { fromSession, fromTarget, fromModel, toTarget, toModel, turns, summary, forked } = handoff;
   const from = useModelName(sessionId, fromTarget, fromModel);
   const to = useModelName(sessionId, toTarget, toModel);
+  const origin = useDaemonState((state) =>
+    fromSession ? handoffOrigin(state.sessions, state.transcripts, sessionId, fromSession) : null,
+  );
   if (forked || summary === "") {
     return (
       <ContextDivider time={time}>
         <HarnessGlyph target={toTarget} />
         <span className="truncate">
-          {fromSession ? "Forked from the main chat" : `${from || fromTarget} → ${to || toTarget}`}
+          {origin !== null ? `Forked from ${origin}` : `${from || fromTarget} → ${to || toTarget}`}
         </span>
       </ContextDivider>
     );
@@ -36,8 +40,8 @@ export function HandoffDivider({ sessionId, handoff, time }: HandoffDividerProps
       <ArrowRight size={12} aria-hidden />
       <HarnessGlyph target={toTarget} />
       <span className="truncate">
-        {fromSession
-          ? "Context from the main chat"
+        {origin !== null
+          ? `Context from ${origin}`
           : `${from || fromTarget} → ${to || toTarget} · Context handed off`}{" "}
         ({turns} {turns === 1 ? "turn" : "turns"})
       </span>

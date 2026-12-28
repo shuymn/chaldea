@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/shuymn/chaldea/internal/config"
@@ -88,7 +90,10 @@ type Options struct {
 	Hosts     func(ctx context.Context, id string) (store.Host, error)
 }
 
-type Runner struct{ Options }
+type Runner struct {
+	Options
+	creatingWorktree sync.Mutex
+}
 
 func New(options Options) *Runner {
 	if options.SSHBinary == "" {
@@ -120,7 +125,7 @@ func (r *Runner) Host(ctx context.Context, id string) (*HostRunner, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &HostRunner{host: host, preferred: r.Commands, transport: remote{binary: r.SSHBinary, host: host}}
+	h := &HostRunner{host: host, preferred: r.Commands, creatingWorktree: &r.creatingWorktree, transport: remote{binary: r.SSHBinary, host: host}}
 	if id == store.LocalHost.ID {
 		h.transport = local{runner: r, host: host}
 	}
@@ -150,6 +155,8 @@ type HostRunner struct {
 	transport
 	host      store.Host
 	preferred func(context.Context) (Commands, error)
+
+	creatingWorktree *sync.Mutex
 }
 
 func (h *HostRunner) commands(ctx context.Context) (commands Commands, err error) {
@@ -246,6 +253,18 @@ func (h *HostRunner) Worktrees(ctx context.Context, repository string) ([]Worktr
 	return parseWorktrees(output), nil
 }
 
+func (h *HostRunner) MainRepository(ctx context.Context, directory string) (string, error) {
+	worktrees, err := h.Worktrees(ctx, directory)
+	if err != nil {
+		return "", err
+	}
+	if len(worktrees) == 0 {
+		return "", fmt.Errorf("%w: %s has no usable checkout", ErrInvalidWorkspace, directory)
+	}
+	main := max(0, slices.IndexFunc(worktrees, func(worktree Worktree) bool { return worktree.IsMain }))
+	return worktrees[main].Path, nil
+}
+
 func parseWorktrees(porcelain string) []Worktree {
 	worktrees := []Worktree{}
 	for index, block := range strings.Split(strings.TrimSpace(porcelain), "\n\n") {
@@ -304,6 +323,8 @@ func (h *HostRunner) Resolve(ctx context.Context, workspace Workspace) (Location
 }
 
 func (h *HostRunner) createWorktree(ctx context.Context, repository string) (Location, error) {
+	h.creatingWorktree.Lock()
+	defer h.creatingWorktree.Unlock()
 	if _, err := h.Worktrees(ctx, repository); err != nil {
 		return Location{}, err
 	}

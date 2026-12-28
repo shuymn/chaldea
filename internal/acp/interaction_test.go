@@ -300,6 +300,8 @@ func TestOnlyHarmlessChaldeaToolsAreTrusted(t *testing.T) {
 			{"subagent_spawn", `{"prompt":"x","target":"other"}`, false},
 			{"subagent_spawn", `{"prompt":"x","target":1}`, false},
 			{"subagent_spawn", `{}`, false},
+			{"session_create", `{}`, false},
+			{"session_create", `{"prompt":"x"}`, false},
 			{"unknown", `{}`, false},
 		} {
 			expect(shape(tt.tool, tt.input), tt.want)

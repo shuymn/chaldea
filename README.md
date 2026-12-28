@@ -27,7 +27,7 @@ Chaldea runs a local Go daemon that hosts [ACP](https://agentclientprotocol.com)
 
 - **Multi-agent ACP v1 host** — Run multiple coding agents side by side with unified approvals, questions, model/effort controls, and turn steering/queueing.
 - **Split-pane workspace** — Chat, read-only file previews with line highlights and citations, Markdown/HTML artifacts, and an embedded terminal powered by `libghostty-vt`.
-- **Built-in MCP server** — Exposes session history search/read, attachment reading, nested subagent spawning, and artifact registration to local and remote agents without remote installation.
+- **Built-in MCP server** — Exposes session history search/read, attachment reading, nested subagent spawning, creation of independent sessions, and artifact registration to local and remote agents without remote installation.
 - **Local and SSH hosts** — Start sessions and terminals on remote machines over `/usr/bin/ssh` using your existing `~/.ssh/config`.
 - **Native macOS & Android shells** — Standalone `Chaldea.app` on macOS, plus an Android app with QR pairing, Android Keystore encryption, and optional Cloudflare Access verification.
 

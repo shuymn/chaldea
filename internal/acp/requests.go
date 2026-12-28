@@ -344,7 +344,7 @@ func (c *conversation) respond(ctx context.Context, requestID, id string, questi
 		if !r.async || c.turn != nil || answer.Outcome != answered || e.session.ReadOnly {
 			return nil
 		}
-		t, err := c.begin(e, requestID, r.transcribed(answer), c.statusOver(store.StatusWorking, id))
+		t, err := c.begin(e, requestID, r.transcribed(answer), c.statusOver(store.StatusWorking, id), operator)
 		if err != nil {
 			return err
 		}

@@ -117,10 +117,14 @@ func (c *conversation) reopening(ctx context.Context, l *link, session store.Ses
 		return "", nil
 	}
 	origin, err := c.manager.Store.Session(ctx, session.PendingHandoffSession)
-	if err != nil || origin.Host != session.Host || origin.Target != session.Target || origin.ACPSessionID == "" {
+	if err != nil || !forkable(origin, session) || c.manager.busy(origin.ID) {
 		return "", nil
 	}
 	return forkMethod, func() error { return l.open(ctx, session, origin.ACPSessionID) }
+}
+
+func forkable(origin, session store.Session) bool {
+	return origin.Host == session.Host && origin.Target == session.Target && origin.Cwd == session.Cwd && origin.ACPSessionID != ""
 }
 
 func (c *conversation) launch(ctx context.Context, session store.Session) (*link, error) {

@@ -10,7 +10,10 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"maps"
 	"net/http"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -228,9 +231,11 @@ func TestProtocolMessages(t *testing.T) {
 				Meta        map[string]bool `json:"_meta"`
 				InputSchema struct {
 					Properties map[string]struct {
-						Type string   `json:"type"`
-						Enum []string `json:"enum"`
+						Type  string         `json:"type"`
+						Enum  []string       `json:"enum"`
+						Items map[string]any `json:"items"`
 					} `json:"properties"`
+					Required []string `json:"required"`
 				} `json:"inputSchema"`
 			} `json:"tools"`
 		} `json:"result"`
@@ -245,12 +250,21 @@ func TestProtocolMessages(t *testing.T) {
 			t.Errorf("%s is not always loaded", tool.Name)
 		}
 	}
-	if want := []string{"history_search", "history_read", "attachment_read", "subagent_spawn", "artifact_upsert"}; !slices.Equal(names, want) {
+	if want := []string{"history_search", "history_read", "attachment_read", "subagent_spawn", "session_create", "artifact_upsert"}; !slices.Equal(names, want) {
 		t.Errorf("tools = %q", names)
 	}
 	spawn := listed.Result.Tools[3].InputSchema.Properties
 	if !slices.Equal(spawn["target"].Enum, []string{"example"}) || spawn["model"].Type != "string" || spawn["effort"].Type != "string" {
 		t.Errorf("subagent_spawn takes %+v", spawn)
+	}
+	create := listed.Result.Tools[4].InputSchema
+	if names := slices.Sorted(maps.Keys(create.Properties)); len(create.Required) != 0 || !slices.Equal(names, []string{
+		"additionalDirectories", "effort", "handoff", "mode", "model", "newWorktree", "prompt", "repository", "target", "title", "worktree",
+	}) {
+		t.Errorf("session_create takes %q and requires %q", names, create.Required)
+	}
+	if directories := create.Properties["additionalDirectories"]; !slices.Equal(create.Properties["target"].Enum, []string{"example"}) || directories.Type != "array" || directories.Items["type"] != "string" {
+		t.Errorf("session_create takes %+v", create.Properties)
 	}
 	if err := f.store.Update(t.Context(), func(tx *store.Tx) error {
 		_, err := tx.CreateSession(store.Session{ID: "on-devbox", Kind: store.KindMain, Host: "devbox", Target: "remote", Status: store.StatusIdle, Lifecycle: store.LifecycleActive, Config: json.RawMessage(`{}`)})
@@ -322,6 +336,128 @@ func TestToolsServeTheCallingSession(t *testing.T) {
 	}
 	if f.call("subagent_spawn", `{"prompt":"wait","wait":false}`, &spawned); spawned.Status != store.StatusWorking || spawned.SessionID == "" {
 		t.Errorf("spawned = %+v", spawned)
+	}
+}
+
+func git(t *testing.T, directory string, arguments ...string) {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", directory, "-c", "user.name=Operator", "-c", "user.email=operator@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"}, arguments...)...)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v\n%s", arguments, err, output)
+	}
+}
+
+func (f *fixture) createFrom(sessionID, arguments string) (created acp.CreatedSession, failure string) {
+	f.t.Helper()
+	f.token = f.Register(sessionID)
+	failure = f.call("session_create", arguments, &created)
+	return created, failure
+}
+
+func (f *fixture) answered(sessionID, reply string) {
+	f.t.Helper()
+	f.eventually("answering "+reply, func() bool {
+		session, err := f.store.Session(f.t.Context(), sessionID)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		transcript, err := f.manager.Transcript(f.t.Context(), sessionID, 0, 1)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		text, err := transcript.Text()
+		return err == nil && session.Status == store.StatusIdle && strings.HasSuffix(text, reply)
+	})
+}
+
+func TestSessionsAreCreatedByTheCallingSession(t *testing.T) {
+	f := open(t)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	main, linked := filepath.Join(root, "demo-app"), filepath.Join(root, "linked")
+	if err := os.Mkdir(main, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git(t, main, "init", "--initial-branch=main")
+	git(t, main, "commit", "--allow-empty", "--message=initial")
+	git(t, main, "worktree", "add", "-b", "topic", linked)
+	for id, cwd := range map[string]string{"in-main": main, "in-linked": linked} {
+		if err := f.manager.Create(t.Context(), id, acp.NewSession{ID: id, Kind: store.KindMain, Target: "example", Cwd: cwd, ModeID: "ask"}); err != nil {
+			t.Fatal(err)
+		}
+		created, failure := f.createFrom(id, `{"prompt":"remember the walrus","title":"Topic","newWorktree":true}`)
+		if failure != "" {
+			t.Fatal(failure)
+		}
+		session, err := f.store.Session(t.Context(), created.SessionID)
+		if err != nil || session.Kind != store.KindMain || session.ParentID != "" || session.Title != "Topic" || !strings.HasPrefix(filepath.Base(session.Cwd), "demo-app-") || session.Cwd != created.Cwd || session.Branch != created.Branch {
+			t.Errorf("session = %+v, %v", session, err)
+		}
+		if created.Link != "chaldea://sessions/"+created.SessionID || created.Status != store.StatusWorking || created.Target != "example" || !strings.HasPrefix(created.Branch, "chaldea/") {
+			t.Errorf("created = %+v", created)
+		}
+		f.answered(created.SessionID, "echo: remember the walrus")
+
+		if hop, failure := f.createFrom(created.SessionID, `{}`); !strings.Contains(failure, "started by an agent") {
+			t.Errorf("the second hop = %+v, %s", hop, failure)
+		}
+		if err := f.manager.Prompt(t.Context(), "human "+id, created.SessionID, store.TextPrompt("hello")); err != nil {
+			t.Fatal(err)
+		}
+		if hop, failure := f.createFrom(created.SessionID, `{}`); failure != "" || hop.Status != store.StatusIdle || hop.Cwd != created.Cwd {
+			t.Errorf("after a human turn = %+v, %s", hop, failure)
+		}
+	}
+}
+
+func TestCreatedSessionsReceiveTheContextOfTheirCaller(t *testing.T) {
+	f := open(t, acptest.ProfileEnv, acptest.Claude)
+	if err := f.manager.Prompt(t.Context(), "prompt", "main-1", store.TextPrompt("remember the walrus")); err != nil {
+		t.Fatal(err)
+	}
+	f.answered("main-1", "echo: remember the walrus")
+	for arguments, handed := range map[string]bool{`{"prompt":"what animal?","handoff":true}`: true, `{"prompt":"what animal?"}`: false} {
+		created, failure := f.createFrom("main-1", arguments)
+		if failure != "" {
+			t.Fatal(failure)
+		}
+		f.answered(created.SessionID, "what animal?")
+		transcript, err := f.manager.Transcript(t.Context(), created.SessionID, 0, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.ContainsFunc(transcript.Events, func(event store.Event) bool {
+			return event.Kind == store.HandoffRecorded && strings.Contains(string(event.Payload), `"fromSession":"main-1"`)
+		}); got != handed {
+			t.Errorf("%s handed off = %t", arguments, got)
+		}
+	}
+}
+
+func TestSessionsAreNotCreatedBeyondTheCaller(t *testing.T) {
+	f := open(t)
+	if created, failure := f.createFrom("main-1", `{}`); failure != "" || created.Status != store.StatusIdle || created.Branch != "topic" {
+		t.Errorf("created = %+v, %s", created, failure)
+	}
+	for arguments, want := range map[string]string{
+		`{"mode":"code"}`:                      "exceeds the permission mode",
+		`{"target":"remote"}`:                  "enabled targets: example",
+		`{"prompt":" "}`:                       "prompt cannot be blank",
+		`{"additionalDirectories":["shared"]}`: "absolute paths",
+		`{"newWorktree":true}`:                 "specify repository",
+	} {
+		if _, failure := f.createFrom("main-1", arguments); !strings.Contains(failure, want) {
+			t.Errorf("%s = %q", arguments, failure)
+		}
+	}
+	var spawned acp.Subagent
+	if failure := f.call("subagent_spawn", `{"prompt":"hello"}`, &spawned); failure != "" {
+		t.Fatal(failure)
+	}
+	if _, failure := f.createFrom(spawned.SessionID, `{}`); !strings.Contains(failure, "a subagent cannot") {
+		t.Errorf("a subagent = %q", failure)
 	}
 }
 
