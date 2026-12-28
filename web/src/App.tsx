@@ -21,12 +21,7 @@ import { DragContext, DragCoordinator } from "./host/drag";
 import { MobileContext, MobileShell, trackBack, useMobileState } from "./host/mobile";
 import { trackMenuState } from "./host/native-shell";
 import { usePosture } from "./host/posture";
-import {
-  useSettingsOpen,
-  useWorkspace,
-  WorkspaceContext,
-  WorkspaceController,
-} from "./host/workspace";
+import { useWorkspace, WorkspaceContext, WorkspaceController } from "./host/workspace";
 import { focusedSession } from "./state/workspace";
 
 function useRouteSync(workspace: WorkspaceController, focused: string | null): void {
@@ -58,7 +53,6 @@ function Shell() {
   const [finder] = useState(() => new Finder());
   const layout = useWorkspace(workspace);
   const selected = focusedSession(layout);
-  const settingsOpen = useSettingsOpen(workspace);
   const openSessions = useMemo(
     () => new Set(Object.values(layout.slots).map(({ sessionId }) => sessionId)),
     [layout.slots],
@@ -98,10 +92,6 @@ function Shell() {
                         selected={selected}
                         openSessions={openSessions}
                         collapsed={collapsed}
-                        settingsOpen={settingsOpen}
-                        onOpenSession={workspace.show}
-                        onNewSession={workspace.newSession}
-                        onToggleSettings={workspace.toggleSettings}
                       />
                     ) : (
                       <SessionsRail

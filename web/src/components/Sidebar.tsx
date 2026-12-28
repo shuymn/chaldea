@@ -4,7 +4,10 @@ import { flushSync } from "react-dom";
 
 import { useDaemon } from "../client/context";
 import type { DaemonClient } from "../client/daemon";
+import { useDrag } from "../host/drag";
+import { useSettingsOpen, useWorkspaceController } from "../host/workspace";
 import { useImeGuard } from "../input/useImeGuard";
+import { sessionDrag } from "./drag-items";
 import { FilterPopover } from "./FilterPopover";
 import { collapsedPreference } from "./preferences";
 import { SessionList } from "./SessionList";
@@ -38,14 +41,12 @@ type SidebarProps = {
   selected: string | null;
   openSessions: ReadonlySet<string | null>;
   collapsed: boolean;
-  settingsOpen: boolean;
-  onOpenSession: (sessionId: string) => void;
-  onNewSession: () => void;
-  onToggleSettings: () => void;
 };
 
-export function Sidebar(props: SidebarProps) {
-  const { selected, openSessions, collapsed } = props;
+export function Sidebar({ selected, openSessions, collapsed }: SidebarProps) {
+  const workspace = useWorkspaceController();
+  const settingsOpen = useSettingsOpen(workspace);
+  const drag = useDrag();
   const [query, setQuery] = useState("");
   const ime = useImeGuard((event) => {
     if (event.key === "Escape") {
@@ -78,7 +79,8 @@ export function Sidebar(props: SidebarProps) {
             className="icon-button new-session"
             aria-label="New session"
             aria-pressed={selected === null}
-            onClick={props.onNewSession}
+            onClick={workspace.newSession}
+            {...drag.source(() => sessionDrag(workspace))}
           >
             <SquarePen size={14} aria-hidden />
           </button>
@@ -88,15 +90,15 @@ export function Sidebar(props: SidebarProps) {
         query={query}
         selected={selected}
         openSessions={openSessions}
-        onOpen={props.onOpenSession}
+        onOpen={workspace.show}
       />
       <footer className="sidebar-footer">
         <button
           type="button"
           className="icon-button"
           aria-label="Settings"
-          aria-pressed={props.settingsOpen}
-          onClick={props.onToggleSettings}
+          aria-pressed={settingsOpen}
+          onClick={workspace.toggleSettings}
         >
           <Settings size={16} aria-hidden />
         </button>

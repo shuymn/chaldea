@@ -177,15 +177,24 @@ export function openBeside(workbench: Workbench, sessionId: string, tab: Tab): W
   return openTab(focusPane(workbench, beside), tab, { beside });
 }
 
+function sameTab(a: Tab, b: Tab): boolean {
+  const left: Readonly<Record<string, unknown>> = a;
+  const right: Readonly<Record<string, unknown>> = b;
+  return [...new Set([...Object.keys(left), ...Object.keys(right)])].every(
+    (key) => left[key] === right[key],
+  );
+}
+
 export function updateTab(workbench: Workbench, tab: Tab): Workbench {
   const id = tabId(tab);
   const paneId = paneOf(workbench, id);
   const pane = paneId === undefined ? undefined : workbench.panes[paneId];
-  return paneId === undefined || !pane
+  const existing = pane?.tabs.find((candidate) => tabId(candidate) === id);
+  return paneId === undefined || !pane || !existing || sameTab(existing, tab)
     ? workbench
     : withPane(workbench, paneId, {
         ...pane,
-        tabs: pane.tabs.map((existing) => (tabId(existing) === id ? tab : existing)),
+        tabs: pane.tabs.map((candidate) => (candidate === existing ? tab : candidate)),
       });
 }
 

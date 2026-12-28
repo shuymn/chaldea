@@ -148,7 +148,6 @@ export class WorkspaceController {
   };
 
   readonly newSession = (): void => {
-    this.workbench(null).open({ kind: "chat", sessionId: null });
     this.show(null);
   };
 
@@ -238,6 +237,7 @@ export class WorkspaceController {
 
   #rootSlot(sessionId: string | null): Slot {
     if (sessionId === null) {
+      this.workbench(null).open({ kind: "chat", sessionId: null });
       return this.#slot(null);
     }
     const root = rootOf(this.daemon.getState().sessions, sessionId);

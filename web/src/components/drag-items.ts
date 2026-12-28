@@ -25,8 +25,8 @@ export function tabDrag(
 
 export function sessionDrag(
   workspace: WorkspaceController,
-  session: Session | undefined,
-  label: string,
+  session?: Session,
+  label = "New session",
 ): DragItem {
   const sessionId = session?.id ?? null;
   return {

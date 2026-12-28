@@ -83,6 +83,8 @@ describe("tabs", () => {
 test("leaves the layout alone when the active tab is activated again", () => {
   const workbench = open(canvas);
   expect(activateTab(workbench, "canvas:a")).toBe(workbench);
+  expect(updateTab(workbench, { ...canvas })).toBe(workbench);
+  expect(openTab(workbench, { ...canvas })).toBe(workbench);
   expect(activateTab(workbench, "missing")).toBe(workbench);
 });
 
