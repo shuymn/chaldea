@@ -827,7 +827,7 @@ test("the Android shell goes back in four steps", async ({ page, isolatedDaemon:
   expect(await pressBack(page)).toBe(false);
 });
 
-test("settings show the paired desktop and its defaults", async ({
+test("settings hold only the paired desktop and the busy choice", async ({
   page,
   isolatedDaemon: daemon,
 }) => {
@@ -838,21 +838,12 @@ test("settings show the paired desktop and its defaults", async ({
   await expect(paired).toContainText("workstation");
   await expect(paired.getByRole("status")).toHaveText("Connected");
   const general = page.getByRole("region", { name: "General" });
-  const model = general.getByRole("button", { name: "Agent configuration" });
-  await expect(model).toContainText("Swift 1 · Medium");
-  expect((await box(model)).height).toBe(52);
-
-  await model.click();
-  const agent = sheet(page, "Agent configuration");
-  await agent.getByRole("radio", { name: "Deep 2" }).click();
-  await agent.getByRole("button", { name: "Close" }).click();
-  await expect(model).toContainText("Deep 2 · Medium");
-  await general.getByRole("button", { name: /^Default permission/ }).click();
-  await sheet(page, "Default permission").getByRole("radio", { name: "Auto-accept edits" }).click();
-  await expect(general).toContainText("Auto-accept edits");
-  await general.getByRole("button", { name: /^When busy/ }).click();
+  await expect(general.getByRole("button")).toHaveText(["When busySteer"]);
+  const busy = general.getByRole("button", { name: /^When busy/ });
+  expect((await box(busy)).height).toBe(52);
+  await busy.click();
   await sheet(page, "When busy").getByRole("radio", { name: "Queue" }).click();
-  await expect(general.getByRole("button", { name: /^When busy/ })).toContainText("Queue");
+  await expect(busy).toContainText("Queue");
   await capture(page, "cover-settings.png");
 
   await paired.getByRole("button", { name: "Disconnect" }).click();

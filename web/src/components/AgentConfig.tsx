@@ -1,6 +1,6 @@
 import { Popover } from "@base-ui/react/popover";
 import { Check, ChevronRight } from "lucide-react";
-import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { useDaemon } from "../client/context";
 import { useEnabledTargets, useTargetProjection } from "../client/useTargetProjection";
@@ -232,29 +232,25 @@ function PermissionSelect({ column, onSelect }: { column: Column; onSelect: OnSe
   );
 }
 
-export type DefaultPermissionProps = {
+type DefaultPermissionProps = {
   host: string;
   agent: AgentChoice;
   onChange: (agent: AgentChoice) => void;
 };
 
-export function usePermission({ host, agent, onChange }: DefaultPermissionProps) {
+export function DefaultPermission({ host, agent, onChange }: DefaultPermissionProps) {
   const { target, selections } = agent;
   const { projection } = useTargetProjection(host, target, selections.configOptions);
-  const column = projection && agentColumns(projection, selections).permission;
-  const choose = (value: string) =>
-    column && onChange({ target, selections: select(selections, column.setting, value) });
-  return { column, choose };
-}
-
-export function DefaultPermission(props: DefaultPermissionProps) {
-  const { column, choose } = usePermission(props);
+  const permission = projection && agentColumns(projection, selections).permission;
   return (
     <GhostSelect
       label="Permission"
-      choices={column?.choices ?? []}
-      value={column?.current ?? ""}
-      onChange={choose}
+      choices={permission?.choices ?? []}
+      value={permission?.current ?? ""}
+      onChange={(value) =>
+        permission &&
+        onChange({ target, selections: select(selections, permission.setting, value) })
+      }
     />
   );
 }
@@ -267,12 +263,6 @@ export function AgentSummary({ session }: { session: Session }) {
       <span className="agent-model truncate">{agentName(session)}</span>
       {effort !== "" && <span className="agent-effort">{effort}</span>}
     </span>
-  );
-}
-
-export function ComposerAgent({ scope }: { scope: AgentConfigScope }) {
-  return (
-    <AgentSheet scope={scope} className="icon-button composer-button" Trigger={HarnessGlyph} />
   );
 }
 
@@ -304,14 +294,7 @@ function AgentFooter({ columns, onSelect }: { columns: AgentColumns; onSelect: O
   );
 }
 
-export type AgentTriggerProps = { target: string; model: string; effort: string };
-type AgentSheetProps = {
-  scope: AgentConfigScope;
-  className: string;
-  Trigger: ComponentType<AgentTriggerProps>;
-};
-
-export function AgentSheet({ scope, className, Trigger }: AgentSheetProps) {
+export function ComposerAgent({ scope }: { scope: AgentConfigScope }) {
   const [open, setOpen] = useState(false);
   const configuration = useConfiguration(scope);
   const { target, probe, projection, selections, loading, onSelect } = configuration;
@@ -324,12 +307,13 @@ export function AgentSheet({ scope, className, Trigger }: AgentSheetProps) {
   };
   return (
     <>
-      <button type="button" className={className} aria-label="Agent configuration" onClick={show}>
-        <Trigger
-          target={target}
-          model={choiceName(columns.model)}
-          effort={choiceName(columns.effort)}
-        />
+      <button
+        type="button"
+        className="icon-button composer-button"
+        aria-label="Agent configuration"
+        onClick={show}
+      >
+        <HarnessGlyph target={target} />
       </button>
       <Sheet label="Agent configuration" open={open} onOpenChange={setOpen}>
         {target === "" ? (

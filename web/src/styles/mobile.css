@@ -799,10 +799,6 @@
   }
 
   .card-value {
-    display: flex;
-    align-items: center;
-    gap: var(--space-6);
-    min-inline-size: 0;
     color: var(--text-secondary);
   }
 

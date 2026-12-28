@@ -3,20 +3,9 @@ import type { ReactNode } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { useQuery } from "../client/useQuery";
-import { choiceName } from "../state/agent-config";
-import {
-  AgentSheet,
-  usePermission,
-  type AgentTriggerProps,
-  type DefaultPermissionProps,
-} from "./AgentConfig";
-import { HarnessGlyph } from "./HarnessGlyph";
-import { useHostAgent } from "./HostPage";
 import {
   enterWhileRunningPreference,
-  useDefaultHost,
   useEnterWhileRunning,
-  useHostSelections,
   type EnterWhileRunning,
 } from "./preferences";
 import { ScrollPane } from "./ScrollPane";
@@ -35,16 +24,6 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
       <h2 className="card-title">{title}</h2>
       <div className="card">{children}</div>
     </section>
-  );
-}
-
-function ChoiceRow({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <>
-      <span className="card-label">{label}</span>
-      <span className="card-value">{value}</span>
-      <ChevronRight size={12} className="chevron" aria-hidden />
-    </>
   );
 }
 
@@ -90,53 +69,11 @@ function PairedDesktop() {
   );
 }
 
-function DefaultPermissionRow(props: DefaultPermissionProps) {
-  const { column, choose } = usePermission(props);
-  return (
-    <SelectSheet
-      label="Default permission"
-      choices={column?.choices ?? []}
-      value={column?.current ?? ""}
-      onChange={choose}
-      trigger={
-        <button type="button" className="card-row" disabled={column === undefined}>
-          <ChoiceRow label="Default permission" value={choiceName(column) || "—"} />
-        </button>
-      }
-    />
-  );
-}
-
-function DefaultModel({ target, model, effort }: AgentTriggerProps) {
-  return (
-    <ChoiceRow
-      label="Default model"
-      value={
-        <>
-          {target !== "" && <HarnessGlyph target={target} />}
-          <span className="truncate">
-            {[model || target, effort].filter(Boolean).join(" · ") || "No agent"}
-          </span>
-        </>
-      }
-    />
-  );
-}
-
 function General() {
   const daemon = useDaemon();
-  const host = useDefaultHost();
-  const { agent, save } = useHostAgent(host);
-  const defaultsOf = useHostSelections(host);
   const whenBusy = useEnterWhileRunning();
   return (
     <Card title="General">
-      <AgentSheet
-        className="card-row"
-        scope={{ kind: "draft", host, ...agent, defaultsOf, onChange: save }}
-        Trigger={DefaultModel}
-      />
-      <DefaultPermissionRow host={host} agent={agent} onChange={save} />
       <SelectSheet
         label="When busy"
         choices={busyChoices}
@@ -144,10 +81,11 @@ function General() {
         onChange={(value) => daemon.savePreference(enterWhileRunningPreference, value)}
         trigger={
           <button type="button" className="card-row">
-            <ChoiceRow
-              label="When busy"
-              value={busyChoices.find(({ value }) => value === whenBusy)?.name}
-            />
+            <span className="card-label">When busy</span>
+            <span className="card-value">
+              {busyChoices.find(({ value }) => value === whenBusy)?.name}
+            </span>
+            <ChevronRight size={12} className="chevron" aria-hidden />
           </button>
         }
       />
