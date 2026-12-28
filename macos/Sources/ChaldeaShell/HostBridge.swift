@@ -30,7 +30,7 @@ struct Attention: Decodable, Equatable {
 }
 
 enum HostMessage: Equatable {
-    case copyText(String)
+    case copyText(String, html: String? = nil)
     case menuState(canCloseTab: Bool)
     case chromeRegions(ChromeRegions)
     case attention(Attention)
@@ -43,7 +43,10 @@ enum HostMessage: Equatable {
 }
 
 extension HostMessage: Decodable {
-    private struct CopyText: Decodable { var text: String }
+    private struct CopyText: Decodable {
+        var text: String
+        var html: String?
+    }
     private struct MenuState: Decodable { var canCloseTab: Bool }
     private enum Kind: String, Decodable {
         case copyText, menuState, chromeRegions, attention, daemonDisconnected
@@ -56,7 +59,8 @@ extension HostMessage: Decodable {
         let container = try decoder.container(keyedBy: Keys.self)
         switch try container.decode(Kind.self, forKey: .type) {
         case .copyText:
-            self = .copyText(try container.decode(CopyText.self, forKey: .value).text)
+            let copied = try container.decode(CopyText.self, forKey: .value)
+            self = .copyText(copied.text, html: copied.html)
         case .menuState:
             self = .menuState(
                 canCloseTab: try container.decode(MenuState.self, forKey: .value).canCloseTab)
@@ -111,7 +115,8 @@ enum HostScript {
           let requestedSession;
           window.host = Object.freeze({
             nativeShell: true,
-            copyText: (text) => post("copyText")({ text }),
+            copyText: (text, html) =>
+              post("copyText")(html === undefined ? { text } : { text, html }),
             onMenuCommand(listener) {
               listeners.add(listener);
               return () => listeners.delete(listener);
