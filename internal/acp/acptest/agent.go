@@ -388,6 +388,8 @@ func (a *agent) prompt(m Message) error {
 		}
 	case text == "slow tool":
 		stopReason, err = a.runSlowTool()
+	case strings.HasSuffix(text, HoldPrompt):
+		stopReason, err = "cancelled", a.awaitCancel()
 	case strings.HasPrefix(text, "/compact"):
 		err = a.compact(strings.TrimSpace(strings.TrimPrefix(text, "/compact")))
 	case text == "hold steering":
@@ -397,8 +399,6 @@ func (a *agent) prompt(m Message) error {
 	case strings.HasPrefix(text, toolPrefix):
 		err = a.callTool(strings.TrimPrefix(text, toolPrefix))
 	case text == "wait":
-		stopReason, err = "cancelled", a.awaitCancel()
-	case strings.HasSuffix(text, HoldPrompt):
 		stopReason, err = "cancelled", a.awaitCancel()
 	case text == "ignore cancel":
 		for {

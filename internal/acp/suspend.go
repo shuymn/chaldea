@@ -70,7 +70,7 @@ func (c *conversation) suspend(t *turn) error {
 		return nil
 	}
 	session, err := c.manager.Store.Session(context.Background(), c.id)
-	if err != nil || t.resumed || !c.canSuspend(session) {
+	if err != nil || !c.canSuspend(session) {
 		return c.finish(t, store.TurnFailed, map[string]any{"error": errStopped.Error()})
 	}
 	c.turn = nil
@@ -80,8 +80,12 @@ func (c *conversation) suspend(t *turn) error {
 	c.withdraw(open)
 	streamed := c.live.all(c.id, t.id)
 	c.live = liveBuffer{}
-	suspended := store.SuspendedTurn{Delivered: t.delivered}
-	if carried := c.undelivered; !t.delivered && len(carried.Parts) > 0 {
+	delivered := t.delivered || t.wasDelivered
+	suspended := store.SuspendedTurn{Delivered: delivered, SinceSeq: t.sinceSeq}
+	if t.delivered && t.reportsInterrupted() {
+		suspended.SinceSeq = max(t.sinceSeq, t.notifiedSeq)
+	}
+	if carried := c.undelivered; !delivered && len(carried.Parts) > 0 {
 		suspended.Undelivered = &carried
 	}
 	c.undelivered = store.Prompt{}
@@ -145,7 +149,8 @@ func revive(tx *store.Tx, sessionID, turnID string) (*turn, error) {
 	}
 	t := &turn{
 		id: turnID, prompt: interrupted.Prompt, startedAt: startedAt, sent: make(chan struct{}), done: make(chan struct{}),
-		resumed: true, wasDelivered: interrupted.Suspended.Delivered, startSeq: interrupted.StartSeq,
+		wasDelivered: interrupted.Suspended.Delivered, undelivered: interrupted.Suspended.Undelivered,
+		sinceSeq: cmp.Or(interrupted.Suspended.SinceSeq, interrupted.StartSeq),
 	}
 	for _, raw := range interrupted.Tools {
 		var call toolCall
@@ -162,18 +167,30 @@ func (e *editor) resumeTurn(t *turn) error {
 		return err
 	}
 	e.touch()
-	return e.append(store.TurnResumed, t.id, "", map[string]any{"delivered": t.wasDelivered})
+	if err := e.append(store.TurnResumed, t.id, "", map[string]any{"delivered": t.wasDelivered}); err != nil {
+		return err
+	}
+	t.notifiedSeq = max(t.sinceSeq, e.tx.LastAppendedSeq())
+	return nil
 }
 
 func (c *conversation) resume(t *turn) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if t.undelivered != nil {
+		c.undelivered = t.undelivered.Then(c.undelivered)
+		t.undelivered = nil
+	}
 	c.proceed(continuation{turn: t})
+}
+
+func (t *turn) reportsInterrupted() bool {
+	return t.wasDelivered || !compacts(t.prompt)
 }
 
 func (t *turn) request(images bool) store.Prompt {
 	switch {
-	case !t.wasDelivered && (len(t.interrupted) == 0 || compacts(t.prompt)):
+	case !t.wasDelivered && (!t.reportsInterrupted() || len(t.interrupted) == 0):
 		return t.prompt
 	case !t.wasDelivered:
 		return t.prompt.Then(store.TextPrompt("---\n\n" + strings.TrimPrefix(interruptedSubagentsNotice(t.interrupted), "\n\n")))
@@ -196,14 +213,14 @@ type interruptedSubagent struct {
 	seq       int64
 }
 
-func (m *Manager) interruptedSubagents(ctx context.Context, descendants []store.Session, startSeq int64) ([]interruptedSubagent, error) {
+func (m *Manager) interruptedSubagents(ctx context.Context, descendants []store.Session, sinceSeq int64) ([]interruptedSubagent, error) {
 	var interrupted []interruptedSubagent
 	for _, child := range descendants {
 		seq, err := m.Store.StoppedTurnSeq(ctx, child.ID, errStopped.Error())
 		if err != nil {
 			return nil, err
 		}
-		if seq > startSeq {
+		if seq > sinceSeq {
 			interrupted = append(interrupted, interruptedSubagent{
 				id: child.ID, title: child.Title, target: child.Target, createdAt: child.CreatedAt, seq: seq,
 			})

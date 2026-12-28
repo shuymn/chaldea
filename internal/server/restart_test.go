@@ -17,6 +17,8 @@ import (
 const (
 	resumptionNotice = "The Chaldea daemon restarted while this turn was in progress"
 	subagentNotice   = "The following subagent sessions were stopped by the daemon restart"
+
+	startDelay = "1s"
 )
 
 func (d *daemon) expectStatus(id string, want store.Status) {
@@ -135,32 +137,80 @@ func TestRestartKeepsStreamedOutput(t *testing.T) {
 	}
 }
 
-func TestUndeliveredPromptsSurviveARestart(t *testing.T) {
+func TestUndeliveredPromptsSurviveRestarts(t *testing.T) {
+	for name, undeliveredRestarts := range map[string]int{"once": 1, "twice": 2, "three times": 3} {
+		t.Run(name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			target := acptest.Target(t, filepath.Join(dataDir, "journal"), acptest.LoadUnsupported)
+			target.Env[acptest.DelayEnv] = startDelay
+			options := daemonOptions{dataDir: dataDir, targets: map[string]config.Target{"example": target}}
+			first := startDaemon(t, options)
+			s := first.connect(0)
+			id := first.createSession(s, object{}).ID
+			first.command("session.prompt", prompt(id, "first"))
+			first.command("session.steer", prompt(id, "second"))
+			s.untilPrompt("second")
+			first.stop()
+			for range undeliveredRestarts - 1 {
+				startDaemon(t, options).stop()
+			}
+
+			delete(target.Env, acptest.DelayEnv)
+			last := startDaemon(t, options)
+			last.connect(s.last).until(store.TurnCompleted)
+			suspensions := last.history(id, store.TurnSuspended)
+			if len(suspensions) != undeliveredRestarts || len(last.history(id, store.TurnResumed)) != undeliveredRestarts {
+				t.Errorf("suspended = %+v", suspensions)
+			}
+			for _, event := range suspensions {
+				if suspended := field[store.SuspendedTurn](t, event); suspended.Delivered || suspended.Undelivered == nil || suspended.Undelivered.AgentText() != "first" {
+					t.Errorf("suspended = %+v", suspended)
+				}
+			}
+			if sent := last.sent(); !slices.Equal(sent, []string{"first\n\nsecond"}) {
+				t.Errorf("sent = %q", sent)
+			}
+			if got := last.prompts(id); !slices.Equal(got, []string{"first", "second"}) {
+				t.Errorf("prompts = %q", got)
+			}
+		})
+	}
+}
+
+func TestADeliveredTurnStaysDeliveredWhenItsResumptionIsNot(t *testing.T) {
 	dataDir := t.TempDir()
-	target := acptest.Target(t, filepath.Join(dataDir, "journal"), acptest.LoadUnsupported)
-	target.Env[acptest.DelayEnv] = "1s"
+	target := acptest.Target(t, filepath.Join(dataDir, "journal"), acptest.LoadSucceeds)
 	options := daemonOptions{dataDir: dataDir, targets: map[string]config.Target{"example": target}}
 	first := startDaemon(t, options)
 	s := first.connect(0)
 	id := first.createSession(s, object{}).ID
-	first.command("session.prompt", prompt(id, "first"))
-	first.command("session.steer", prompt(id, "second"))
-	s.untilPrompt("second")
+	first.command("session.prompt", prompt(id, "wait"))
+	s.untilLive(store.AgentMessageChunk)
 	first.stop()
 
-	delete(target.Env, acptest.DelayEnv)
+	target.Env[acptest.DelayEnv] = startDelay
 	second := startDaemon(t, options)
-	resumed := second.connect(s.last)
-	if suspended := field[store.SuspendedTurn](t, resumed.until(store.TurnSuspended)); suspended.Delivered || suspended.Undelivered == nil || suspended.Undelivered.Summary() != "first" {
-		t.Errorf("suspended = %+v", suspended)
+	second.stop()
+	if sent := second.sent(); !slices.Equal(sent, []string{"wait"}) {
+		t.Fatalf("sent = %q", sent)
 	}
-	resumed.until(store.TurnCompleted)
-	if sent := second.sent(); !slices.Equal(sent, []string{"first\n\nsecond"}) {
+
+	delete(target.Env, acptest.DelayEnv)
+	third := startDaemon(t, options)
+	third.connect(s.last).until(store.TurnCompleted)
+	suspensions := third.history(id, store.TurnSuspended)
+	if len(suspensions) != 2 || len(third.history(id, store.TurnResumed)) != 2 {
+		t.Errorf("suspended = %+v", suspensions)
+	}
+	for _, event := range suspensions {
+		if suspended := field[store.SuspendedTurn](t, event); !suspended.Delivered || suspended.Undelivered != nil {
+			t.Errorf("suspended = %+v", suspended)
+		}
+	}
+	if sent := third.sent(); len(sent) != 2 || !strings.HasPrefix(sent[1], resumptionNotice) || !strings.HasSuffix(sent[1], "\n\nwait") {
 		t.Errorf("sent = %q", sent)
 	}
-	if got := second.prompts(id); !slices.Equal(got, []string{"first", "second"}) {
-		t.Errorf("prompts = %q", got)
-	}
+	third.expectStatus(id, store.StatusIdle)
 }
 
 func TestOpenRequestsAreCancelledByARestart(t *testing.T) {
@@ -198,29 +248,43 @@ func TestOpenRequestsAreCancelledByARestart(t *testing.T) {
 	}
 }
 
-func TestATurnResumesAtMostOnce(t *testing.T) {
-	options := daemonOptions{dataDir: t.TempDir(), load: acptest.LoadSucceeds}
+func TestATurnSurvivesEveryGracefulRestart(t *testing.T) {
+	dataDir := t.TempDir()
+	target := acptest.Target(t, filepath.Join(dataDir, "journal"), acptest.LoadSucceeds)
+	options := daemonOptions{dataDir: dataDir, targets: map[string]config.Target{"example": target}}
 	first := startDaemon(t, options)
 	s := first.connect(0)
 	id := first.createSession(s, object{}).ID
 	first.command("session.prompt", prompt(id, acptest.HoldPrompt))
+	turnID := s.until(store.TurnStarted).TurnID
+	first.command("session.queue.add", prompt(id, "queued"))
 	s.untilLive(store.AgentMessageChunk)
 	first.stop()
 
 	second := startDaemon(t, options)
-	resumed := second.connect(0)
-	if len(resumed.live) == 0 {
-		resumed.untilLive(store.AgentMessageChunk)
-	}
+	second.connect(0).untilLive(store.AgentMessageChunk)
 	second.expectStatus(id, store.StatusWorking)
 	second.stop()
 
+	target.Env[acptest.LoadEnv] = string(acptest.LoadUnsupported)
 	third := startDaemon(t, options)
-	third.expectFailure(id)
-	if suspended, again := third.history(id, store.TurnSuspended), third.history(id, store.TurnResumed); len(suspended) != 1 || len(again) != 1 {
-		t.Errorf("suspended %d times and resumed %d times", len(suspended), len(again))
+	resumed := third.connect(s.last)
+	if completed := resumed.until(store.TurnCompleted); completed.TurnID != turnID {
+		t.Errorf("completed = %+v", completed)
 	}
-	if sent := third.sent(); len(sent) != 2 {
+	resumed.untilPrompt("queued")
+	resumed.until(store.TurnCompleted)
+	third.expectStatus(id, store.StatusIdle)
+	for _, kind := range []store.Kind{store.TurnSuspended, store.TurnResumed} {
+		recorded := third.history(id, kind)
+		if len(recorded) != 2 || recorded[0].TurnID != turnID || recorded[1].TurnID != turnID {
+			t.Errorf("%s = %+v", kind, recorded)
+		}
+	}
+	if got := third.prompts(id); !slices.Equal(got, []string{acptest.HoldPrompt, "queued"}) || len(third.queue(id)) != 0 {
+		t.Errorf("prompts = %q, queue = %+v", got, third.queue(id))
+	}
+	if sent := third.sent(); len(sent) != 4 || !strings.Contains(sent[1], resumptionNotice) || !strings.Contains(sent[2], resumptionNotice) {
 		t.Errorf("sent = %q", sent)
 	}
 }
@@ -251,7 +315,7 @@ func recordTurn(t *testing.T, dataDir string, session store.Session, events ...s
 	}
 }
 
-func TestOnlyAnUnresumedActiveChatResumes(t *testing.T) {
+func TestOnlyASuspendedActiveChatResumes(t *testing.T) {
 	started := store.NewEvent{Kind: store.TurnStarted}
 	asked := store.NewEvent{Kind: store.UserMessage, Payload: store.TextPrompt("hello")}
 	suspended := store.NewEvent{Kind: store.TurnSuspended, Payload: store.SuspendedTurn{Delivered: true}}
@@ -267,10 +331,11 @@ func TestOnlyAnUnresumedActiveChatResumes(t *testing.T) {
 		events  []store.NewEvent
 		parent  []store.NewEvent
 	}{
-		"crashed while running":  {chat, []store.NewEvent{started, asked}, nil},
-		"crashed after resuming": {chat, []store.NewEvent{started, asked, suspended, resumed}, nil},
-		"settled":                {with(func(s *store.Session) { s.Lifecycle = store.LifecycleSettled }), []store.NewEvent{started, asked, suspended}, nil},
-		"orphan subagent":        {with(func(s *store.Session) { s.Kind = store.KindSubagent }), []store.NewEvent{started, asked, suspended}, nil},
+		"crashed while running":           {chat, []store.NewEvent{started, asked}, nil},
+		"crashed after resuming":          {chat, []store.NewEvent{started, asked, suspended, resumed}, nil},
+		"crashed after second resumption": {chat, []store.NewEvent{started, asked, suspended, resumed, suspended, resumed}, nil},
+		"settled":                         {with(func(s *store.Session) { s.Lifecycle = store.LifecycleSettled }), []store.NewEvent{started, asked, suspended}, nil},
+		"orphan subagent":                 {with(func(s *store.Session) { s.Kind = store.KindSubagent }), []store.NewEvent{started, asked, suspended}, nil},
 		"read-only subagent": {
 			with(func(s *store.Session) { s.Kind, s.ParentID, s.ReadOnly = store.KindSubagent, "parent-1", true }),
 			[]store.NewEvent{started, asked, suspended}, []store.NewEvent{started, asked, {Kind: store.TurnCompleted}},
@@ -289,8 +354,10 @@ func TestOnlyAnUnresumedActiveChatResumes(t *testing.T) {
 			}
 			recordTurn(t, dataDir, tt.session, tt.events...)
 			before := 0
-			if slices.ContainsFunc(tt.events, func(event store.NewEvent) bool { return event.Kind == store.TurnResumed }) {
-				before = 1
+			for _, event := range tt.events {
+				if event.Kind == store.TurnResumed {
+					before++
+				}
 			}
 			d := startDaemon(t, daemonOptions{dataDir: dataDir})
 			d.expectFailure("session-1")
@@ -434,34 +501,170 @@ func TestASideChatsSubagentResumesBesideABusyMainChat(t *testing.T) {
 	}
 }
 
-func TestASubagentDoesNotOutliveItsParentsOnlyResumption(t *testing.T) {
+func (d *daemon) spawnBusyChild(s *stream, parentID, target string) string {
+	d.t.Helper()
+	spawned, err := d.dispatcher.Manager.Spawn(d.t.Context(), parentID, acp.SpawnRequest{Prompt: "slow tool", Target: target, Title: "Worker"})
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	s.untilMatch(func(event store.Event) bool {
+		return event.SessionID == spawned.SessionID && event.Kind == store.ToolCall
+	})
+	return spawned.SessionID
+}
+
+func (d *daemon) resumptions() []string {
+	d.t.Helper()
+	return slices.DeleteFunc(d.sent(), func(sent string) bool { return !strings.Contains(sent, resumptionNotice) })
+}
+
+func (d *daemon) expectReported(resumption string, reported, omitted []string) {
+	d.t.Helper()
+	_, notice, _ := strings.Cut(resumption, subagentNotice)
+	for _, id := range reported {
+		if strings.Count(notice, "- `"+id+"`") != 1 {
+			d.t.Errorf("%s is not reported once in %q", id, resumption)
+		}
+	}
+	for _, id := range omitted {
+		if strings.Contains(notice, id) {
+			d.t.Errorf("%s is reported in %q", id, resumption)
+		}
+	}
+}
+
+func TestEachStoppedSubagentIsReportedOnce(t *testing.T) {
+	dataDir := t.TempDir()
+	target := acptest.Target(t, filepath.Join(dataDir, "journal"), acptest.LoadSucceeds)
+	options := daemonOptions{dataDir: dataDir, targets: map[string]config.Target{"example": target}}
+	first := startDaemon(t, options)
+	s := first.connect(0)
+	parent := first.createSession(s, object{}).ID
+	first.command("session.prompt", prompt(parent, acptest.HoldPrompt))
+	s.untilLive(store.AgentMessageChunk)
+	earlier := first.spawnBusyChild(s, parent, "example")
+	first.stop()
+
+	second := startDaemon(t, options)
+	resumed := second.connect(0)
+	resumed.untilLive(store.AgentMessageChunk)
+	later := second.spawnBusyChild(resumed, parent, "example")
+	second.stop()
+
+	target.Env[acptest.LoadEnv] = string(acptest.LoadUnsupported)
+	third := startDaemon(t, options)
+	third.connect(resumed.last).until(store.TurnCompleted)
+	resumptions := third.resumptions()
+	if len(resumptions) != 2 {
+		t.Fatalf("resumptions = %q", resumptions)
+	}
+	third.expectReported(resumptions[0], []string{earlier}, []string{later})
+	third.expectReported(resumptions[1], []string{later}, []string{earlier})
+	third.expectFailure(earlier)
+	third.expectFailure(later)
+	third.expectStatus(parent, store.StatusIdle)
+}
+
+func TestAnUndeliveredSubagentReportIsRepeated(t *testing.T) {
+	dataDir := t.TempDir()
+	target := acptest.Target(t, filepath.Join(dataDir, "journal"), acptest.LoadSucceeds)
+	options := daemonOptions{dataDir: dataDir, targets: map[string]config.Target{"example": target}}
+	first := startDaemon(t, options)
+	s := first.connect(0)
+	parent := first.createSession(s, object{}).ID
+	first.command("session.prompt", prompt(parent, "wait"))
+	s.untilLive(store.AgentMessageChunk)
+	child := first.spawnBusyChild(s, parent, "example")
+	first.stop()
+
+	target.Env[acptest.DelayEnv] = startDelay
+	second := startDaemon(t, options)
+	second.stop()
+	if resumptions := second.resumptions(); len(resumptions) != 0 {
+		t.Fatalf("resumptions = %q", resumptions)
+	}
+
+	delete(target.Env, acptest.DelayEnv)
+	third := startDaemon(t, options)
+	third.connect(s.last).until(store.TurnCompleted)
+	resumptions := third.resumptions()
+	if len(resumptions) != 1 {
+		t.Fatalf("resumptions = %q", resumptions)
+	}
+	third.expectReported(resumptions[0], []string{child}, nil)
+	if again := third.history(parent, store.TurnResumed); len(again) != 2 {
+		t.Errorf("the parent resumed %d times", len(again))
+	}
+}
+
+func TestACompactionLeavesTheSubagentReportToItsResumption(t *testing.T) {
+	const compaction = "/compact " + acptest.HoldPrompt
+	dataDir := t.TempDir()
+	target := acptest.Target(t, filepath.Join(dataDir, "journal"), acptest.LoadUnsupported)
+	target.Env[acptest.DelayEnv] = startDelay
+	worker := acptest.Target(t, filepath.Join(dataDir, "journal"), acptest.LoadUnsupported)
+	options := daemonOptions{dataDir: dataDir, targets: map[string]config.Target{"example": target, "worker": worker}}
+	first := startDaemon(t, options)
+	s := first.connect(0)
+	parent := first.createSession(s, object{}).ID
+	child := first.spawnBusyChild(s, parent, "worker")
+	first.command("session.prompt", prompt(parent, compaction))
+	turnID := s.untilMatch(func(event store.Event) bool { return event.SessionID == parent && event.Kind == store.TurnStarted }).TurnID
+	first.expectStatus(child, store.StatusWorking)
+	first.stop()
+	if sent := first.sent(); !slices.Equal(sent, []string{"slow tool"}) {
+		t.Fatalf("sent = %q", sent)
+	}
+
+	delete(target.Env, acptest.DelayEnv)
+	second := startDaemon(t, options)
+	second.expectFailure(child)
+	second.connect(s.last).untilLive(store.AgentMessageChunk)
+	second.stop()
+	if sent := second.sent(); !slices.Equal(sent, []string{"slow tool", compaction}) {
+		t.Fatalf("sent = %q", sent)
+	}
+
+	third := startDaemon(t, options)
+	if completed := third.connect(s.last).until(store.TurnCompleted); completed.TurnID != turnID {
+		t.Errorf("completed = %+v", completed)
+	}
+	var delivered []bool
+	for _, event := range third.history(parent, store.TurnSuspended) {
+		delivered = append(delivered, field[store.SuspendedTurn](t, event).Delivered)
+	}
+	if !slices.Equal(delivered, []bool{false, true}) {
+		t.Errorf("delivered = %t", delivered)
+	}
+	resumptions := third.resumptions()
+	if len(resumptions) != 1 {
+		t.Fatalf("resumptions = %q", resumptions)
+	}
+	third.expectReported(resumptions[0], []string{child}, nil)
+	third.expectStatus(parent, store.StatusIdle)
+}
+
+func TestASubagentStopsWithAParentThatCannotSuspend(t *testing.T) {
 	options := daemonOptions{dataDir: t.TempDir(), load: acptest.LoadSucceeds}
 	first := startDaemon(t, options)
 	s := first.connect(0)
 	parent := first.createSession(s, object{}).ID
 	first.command("session.prompt", prompt(parent, acptest.HoldPrompt))
 	s.untilLive(store.AgentMessageChunk)
+	child := first.spawnBusyChild(s, parent, "example")
+	first.command("session.lifecycle.set", object{"sessionId": parent, "lifecycle": store.LifecycleSettled})
+	first.expectStatus(parent, store.StatusWorking)
+	first.expectStatus(child, store.StatusWorking)
 	first.stop()
 
 	second := startDaemon(t, options)
-	resumed := second.connect(0)
-	spawned, err := second.dispatcher.Manager.Spawn(t.Context(), parent, acp.SpawnRequest{Prompt: "slow tool", Title: "Worker"})
-	if err != nil {
-		t.Fatal(err)
+	for _, id := range []string{parent, child} {
+		second.expectFailure(id)
+		if len(second.history(id, store.TurnSuspended)) != 0 || len(second.history(id, store.TurnResumed)) != 0 {
+			t.Errorf("%s was suspended", id)
+		}
 	}
-	resumed.untilMatch(func(event store.Event) bool {
-		return event.SessionID == spawned.SessionID && event.Kind == store.ToolCall
-	})
-	second.expectStatus(parent, store.StatusWorking)
-	second.stop()
-
-	third := startDaemon(t, options)
-	third.expectFailure(parent)
-	third.expectFailure(spawned.SessionID)
-	if len(third.history(spawned.SessionID, store.TurnSuspended)) != 0 || len(third.history(spawned.SessionID, store.TurnResumed)) != 0 {
-		t.Error("the subagent was resumed")
-	}
-	if again := third.history(parent, store.TurnResumed); len(again) != 1 {
-		t.Errorf("the parent resumed %d times", len(again))
+	if stored, _ := second.session(child); stored.Lifecycle != store.LifecycleActive {
+		t.Errorf("child lifecycle = %s", stored.Lifecycle)
 	}
 }
