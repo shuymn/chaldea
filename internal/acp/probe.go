@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -21,11 +23,41 @@ type probe struct {
 	idle    *time.Timer
 	retired atomic.Bool
 
+	mu           sync.Mutex
+	verified     bool
+	revalidating bool
+	retryAfter   time.Time
+
 	agent        *agent
 	cwd          string
 	acpSessionID string
 	baseline     projection
 	current      projection
+}
+
+func (p *probe) beginRevalidation() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.verified || p.revalidating || time.Now().Before(p.retryAfter) {
+		return false
+	}
+	p.revalidating = true
+	return true
+}
+
+func (p *probe) endRevalidation(retryAfter time.Time) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.revalidating = false
+	if !p.verified {
+		p.retryAfter = retryAfter
+	}
+}
+
+func (p *probe) verify() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.verified, p.retryAfter = true, time.Time{}
 }
 
 func (m *Manager) probe(key targetKey) (*probe, error) {
@@ -68,6 +100,7 @@ func (p *probe) project(ctx context.Context, selections map[string]json.RawMessa
 		return projection{}, err
 	}
 	if cached, ok := p.manager.cached(p.key, key); ok {
+		p.revalidate()
 		return cached, nil
 	}
 	return p.consult(ctx, key, selections)
@@ -76,6 +109,20 @@ func (p *probe) project(ctx context.Context, selections map[string]json.RawMessa
 func (p *probe) refresh(ctx context.Context) error {
 	_, err := p.consult(ctx, baselineKey, nil)
 	return err
+}
+
+func (p *probe) revalidate() {
+	if !p.manager.revalidates.Load() || p.retired.Load() || !p.beginRevalidation() {
+		return
+	}
+	p.manager.spawn(func() {
+		var retryAfter time.Time
+		if err := p.refresh(p.manager.ctx); err != nil && p.manager.ctx.Err() == nil {
+			retryAfter = time.Now().Add(p.manager.probeIdleTTL)
+			slog.Warn("target could not be warmed", "host", p.key.host, "target", p.key.target, "error", err)
+		}
+		p.endRevalidation(retryAfter)
+	})
 }
 
 func (p *probe) consult(ctx context.Context, key string, selections map[string]json.RawMessage) (projection, error) {
@@ -190,7 +237,11 @@ func (p *probe) open(ctx context.Context) error {
 	if p.retired.Load() {
 		return errRetired
 	}
-	return p.manager.rememberBaseline(p.key, p.baseline)
+	if err := p.manager.rememberBaseline(p.key, p.baseline); err != nil {
+		return err
+	}
+	p.verify()
+	return nil
 }
 
 func (p *probe) openSession(ctx context.Context) error {

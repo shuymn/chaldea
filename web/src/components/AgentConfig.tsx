@@ -13,6 +13,7 @@ import {
   noSelections,
   offeredSelections,
   select,
+  sessionProjection,
   sessionSelections,
   type AgentChoice,
   type AgentColumns,
@@ -59,7 +60,7 @@ function pruned(before: Selections, after: Selections): boolean {
   );
 }
 
-function useConfiguration(scope: AgentConfigScope): Configuration {
+function useConfiguration(scope: AgentConfigScope, open = false): Configuration {
   const daemon = useDaemon();
   const config = scope.kind === "session" ? scope.session.config : null;
   const { host, target } = scope.kind === "session" ? scope.session : scope;
@@ -67,9 +68,10 @@ function useConfiguration(scope: AgentConfigScope): Configuration {
   const requested =
     scope.kind === "session" ? sessionSelections(scope.session.config) : scope.selections;
   const applied = config !== null && hasProjection(config) && appliesSelections(config);
+  const consultsTarget = scope.kind === "draft" || !applied || (open && !isRunning(scope.session));
   const { projection, settled, loading } = useTargetProjection(
     host,
-    applied ? "" : target,
+    consultsTarget ? target : "",
     requested.configOptions,
   );
   const offered = projection && settled ? offeredSelections(projection, requested) : requested;
@@ -92,12 +94,7 @@ function useConfiguration(scope: AgentConfigScope): Configuration {
       target,
       probe,
       targets: [...new Set([...targets, target])],
-      projection:
-        settled && projection
-          ? { ...projection, modes: session.config.modes ?? projection.modes }
-          : hasProjection(session.config)
-            ? session.config
-            : projection,
+      projection: sessionProjection(session.config, projection, settled),
       selections: requested,
       loading,
       ...(isRunning(session)
@@ -296,7 +293,7 @@ function AgentFooter({ columns, onSelect }: { columns: AgentColumns; onSelect: O
 
 export function ComposerAgent({ scope }: { scope: AgentConfigScope }) {
   const [open, setOpen] = useState(false);
-  const configuration = useConfiguration(scope);
+  const configuration = useConfiguration(scope, open);
   const { target, probe, projection, selections, loading, onSelect } = configuration;
   const columns = projection ? agentColumns(projection, selections) : {};
   const show = () => {
@@ -341,18 +338,20 @@ export function ComposerAgent({ scope }: { scope: AgentConfigScope }) {
 }
 
 export function AgentConfig({ scope, side, locked = false, indicator }: AgentConfigProps) {
+  const [open, setOpen] = useState(false);
   const { target, probe, targets, projection, selections, loading, onTarget, onSelect } =
-    useConfiguration(scope);
+    useConfiguration(scope, open);
   const columns = projection ? agentColumns(projection, selections) : {};
   const model = choiceName(columns.model);
   const effort = choiceName(columns.effort);
-  const retry = (open: boolean) => {
-    if (open && target !== "" && !hasProjection(projection)) {
+  const show = (next: boolean) => {
+    if (next && target !== "" && !hasProjection(projection)) {
       probe(target);
     }
+    setOpen(next);
   };
   return (
-    <Popover.Root onOpenChange={retry}>
+    <Popover.Root open={open} onOpenChange={show}>
       <Popover.Trigger className="ghost-trigger agent-trigger" aria-label="Agent configuration">
         {target !== "" && !locked && <HarnessGlyph target={target} />}
         <span className="agent-model truncate">

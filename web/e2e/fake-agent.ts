@@ -94,6 +94,7 @@ const modes = () => ({
   availableModes: [
     { id: "ask", name: "Ask first" },
     { id: "edit", name: "Auto-accept edits" },
+    ...(process.env.FAKE_AGENT_FULL_ACCESS ? [{ id: "full-access", name: "Full access" }] : []),
   ],
 });
 

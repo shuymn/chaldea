@@ -727,3 +727,28 @@ test.describe("forking", () => {
     await settled();
   });
 });
+
+test("offers modes the target gained to an idle session once its settings open", async ({
+  isolatedDaemon: daemon,
+  page,
+}) => {
+  const session = await openSession(page, daemon, "hello");
+  await expect(page.locator(".answer")).toContainText("echo: hello");
+  await daemon.restart({ FAKE_AGENT_FULL_ACCESS: "1" });
+  let probes = 0;
+  page.on("request", (request) => {
+    probes += Number(request.postData()?.includes("target.probe") ?? false);
+  });
+  await page.goto(`${daemon.url}#/sessions/${encodeURIComponent(session)}`);
+  const trigger = page.getByRole("button", { name: "Agent configuration" });
+  await expect(trigger).toHaveText("Swift 1Medium");
+  expect(probes).toBe(0);
+  await trigger.click();
+  const permission = page.getByRole("button", { name: "Permission" });
+  await expect(permission).toHaveText("Ask first");
+  await expect.poll(() => probes).toBeGreaterThan(0);
+  await permission.click();
+  await page.getByRole("menuitemradio", { name: "Full access" }).click();
+  await expect(permission).toHaveText("Full access");
+  await expect(trigger).toHaveText("Swift 1Medium");
+});

@@ -1,6 +1,7 @@
 import type {
   ConfigOption,
   Host,
+  Modes,
   Projection,
   Scalar,
   SelectChoice,
@@ -107,7 +108,17 @@ export function select(selections: Selections, setting: Setting, value: string):
 }
 
 export function sessionSelections(config: SessionConfig): Selections {
-  return { configOptions: config.selections ?? {}, modeId: config.selectedModeId };
+  const currentValues = Object.fromEntries(
+    (config.configOptions ?? []).flatMap(({ id, currentValue }) =>
+      typeof currentValue === "string" || typeof currentValue === "boolean"
+        ? [[id, currentValue]]
+        : [],
+    ),
+  );
+  return {
+    configOptions: { ...currentValues, ...config.selections },
+    modeId: config.selectedModeId || config.modes?.currentModeId || "",
+  };
 }
 
 export function appliesSelections({ configOptions, selections }: SessionConfig): boolean {
@@ -121,6 +132,28 @@ export function hasProjection(projection: Projection | undefined): projection is
     projection !== undefined &&
     ((projection.configOptions?.length ?? 0) > 0 || projection.modes !== null)
   );
+}
+
+function sessionModes(session: Modes | null, target: Modes | null): Modes | null {
+  if (!target) {
+    return session;
+  }
+  const current = target.availableModes?.find(({ id }) => id === session?.currentModeId);
+  return { ...target, currentModeId: current?.id ?? target.currentModeId };
+}
+
+export function sessionProjection(
+  sessionConfig: SessionConfig,
+  targetProjection: Projection | undefined,
+  settled: boolean,
+): Projection | undefined {
+  if (settled && targetProjection) {
+    return {
+      configOptions: targetProjection.configOptions,
+      modes: sessionModes(sessionConfig.modes, targetProjection.modes),
+    };
+  }
+  return hasProjection(sessionConfig) ? sessionConfig : targetProjection;
 }
 
 export function withPermission(

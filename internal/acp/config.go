@@ -347,6 +347,22 @@ func (c *SessionConfig) offersOption(id string) bool {
 	return slices.ContainsFunc(c.options(), func(option configOption) bool { return option.ID == id })
 }
 
+type catalogs []*SessionConfig
+
+func (offers catalogs) option(id string) bool {
+	return slices.ContainsFunc(offers, func(c *SessionConfig) bool { return c.offersOption(id) }) ||
+		!slices.ContainsFunc(offers, func(c *SessionConfig) bool { return len(c.ConfigOptions) > 0 })
+}
+
+func (offers catalogs) mode(id string) bool {
+	return slices.ContainsFunc(offers, func(c *SessionConfig) bool { return c.offersMode(id) }) ||
+		!slices.ContainsFunc(offers, func(c *SessionConfig) bool { return c.Modes != nil })
+}
+
+func (offers catalogs) isModeOption(id string) bool {
+	return slices.ContainsFunc(offers, func(c *SessionConfig) bool { return c.isModeOption(id) })
+}
+
 func (c *SessionConfig) offersMode(id string) bool {
 	if c.Modes == nil {
 		return false
