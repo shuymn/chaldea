@@ -392,7 +392,10 @@ func (l *link) recipient(acpSessionID string) *conversation {
 	return l.child(acpSessionID)
 }
 
-func (c *conversation) attached(l *link) bool { return c.link == l || c.owner == l }
+func (c *conversation) attached(l *link) bool {
+	stopped := c.turn == nil && c.manager.ctx.Err() != nil
+	return !stopped && (c.link == l || c.owner == l)
+}
 
 func (l *link) notification(method string, params json.RawMessage) error {
 	switch method {
@@ -544,7 +547,7 @@ func (l *link) tool(c *conversation, sessionUpdate string, call toolCall, raw js
 		l.trustedCalls[call.ID] = call.callsTrustedTool(l.target)
 	}
 	if c.turn != nil {
-		c.turn.tools.observe(call.ID, call.Kind, call.Title)
+		c.turn.tools.observe(call.ID, call.Kind, call.Title, call.Status)
 	}
 	return c.tool(kind, call.ID, call.Title, raw)
 }

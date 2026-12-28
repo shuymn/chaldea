@@ -70,6 +70,9 @@ func (t *turn) preface() string {
 	if t.handoff == nil {
 		return ""
 	}
+	if t.wasDelivered {
+		return t.handoff.briefing + "\n\n---\n"
+	}
 	return t.handoff.briefing + "\n\n---\nThe user's new message follows.\n\n"
 }
 
@@ -110,7 +113,9 @@ func (c *conversation) proceed(next continuation) {
 	if t := next.turn; t != nil {
 		t.ctx, t.stop = context.WithCancel(c.manager.ctx)
 		c.turn = t
-		c.manager.spawn(func() { c.run(t) })
+		if !c.manager.spawn(func() { c.run(t) }) {
+			c.end(t, errStopped)
+		}
 	}
 }
 
@@ -171,7 +176,11 @@ func (c *conversation) handOff(e *editor, t *turn) error {
 			return err
 		}
 	}
-	preview, err := e.tx.HandoffPreview(origin, t.id, store.HandoffBytes)
+	exceptTurnID := t.id
+	if t.wasDelivered {
+		exceptTurnID = ""
+	}
+	preview, err := e.tx.HandoffPreview(origin, exceptTurnID, store.HandoffBytes)
 	if err != nil {
 		return err
 	}

@@ -61,6 +61,8 @@ func transcriptBlock(kind store.Kind, raw json.RawMessage) (string, error) {
 		}) string {
 			return fmt.Sprintf("Artifact: %s (%s)", payload.Title, payload.Path)
 		})
+	case store.TurnResumed:
+		return "Resumed after daemon restart.", nil
 	case store.TurnFailed:
 		return described(raw, func(payload struct {
 			Error string `json:"error"`
