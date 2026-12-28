@@ -118,6 +118,7 @@ test("sending a message follows at once, even during a gesture", () => {
   end.scrolled();
   end.pin();
   expect(view.scrollTop).toBe(600);
+  expect(end.guarding).toBe(false);
 });
 
 test("a correction that the scrolling thread overwrites is made again", () => {
@@ -138,4 +139,50 @@ test("a correction that the scrolling thread overwrites is made again", () => {
   view.scrollTop = 0;
   end.scrolled();
   expect(view.scrollTop).toBe(0);
+});
+
+function correctedAtRest() {
+  const { view, end } = followed();
+  end.wheel(-40);
+  view.scrollTop = 100;
+  end.scrolled();
+  end.rest();
+  view.scrollHeight = 3000;
+  end.moveBy(2000);
+  return { view, end };
+}
+
+test("a correction made at rest survives a stale position", () => {
+  const { view, end } = correctedAtRest();
+  view.scrollTop = 100;
+  expect(end.scrolled()).toBe(false);
+  expect(view.scrollTop).toBe(2100);
+});
+
+test("a jump to the start after an observed correction is kept", () => {
+  const { view, end } = correctedAtRest();
+  expect(end.scrolled()).toBe(false);
+  view.scrollTop = 0;
+  expect(end.scrolled()).toBe(true);
+  expect(view.scrollTop).toBe(0);
+});
+
+test("a jump back is kept once the correction is no longer guarded", () => {
+  const { view, end } = correctedAtRest();
+  end.unguard();
+  view.scrollTop = 100;
+  expect(end.scrolled()).toBe(true);
+  expect(view.scrollTop).toBe(100);
+});
+
+test("a jump after a correction without a gesture is kept", () => {
+  const { view, end } = followed();
+  end.release();
+  view.scrollTop = 100;
+  end.scrolled();
+  view.scrollHeight = 3000;
+  end.moveBy(2000);
+  view.scrollTop = 100;
+  expect(end.scrolled()).toBe(true);
+  expect(view.scrollTop).toBe(100);
 });
