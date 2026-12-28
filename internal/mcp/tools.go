@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/store"
@@ -67,6 +69,9 @@ func (b Backend) tools(ctx context.Context, sessionID string) ([]tool, error) {
 			"turns":     property("integer", fmt.Sprintf("Number of turns (%d by default)", defaultTurns)),
 			"beforeSeq": property("integer", "Read the turns before this position, as returned by an earlier call"),
 		}),
+		newTool("attachment_read", "Read an attachment from a recorded message by its attachmentId.", object{
+			"attachmentId": property("string", "Attachment ID from history_read or a handoff summary"),
+		}, "attachmentId"),
 		newTool("subagent_spawn", "Start a subagent session in this workspace and return its answer.", object{
 			"prompt": property("string", "Task for the subagent"),
 			"target": target,
@@ -84,9 +89,18 @@ func (b Backend) tools(ctx context.Context, sessionID string) ([]tool, error) {
 	}, nil
 }
 
+type contentBlock struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     []byte `json:"data,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+}
+
+func textBlock(text string) contentBlock { return contentBlock{Type: "text", Text: text} }
+
 type toolResult struct {
-	Content []store.TextContent `json:"content"`
-	IsError bool                `json:"isError,omitempty"`
+	Content []contentBlock `json:"content"`
+	IsError bool           `json:"isError,omitempty"`
 }
 
 func (b Backend) call(ctx context.Context, sessionID string, raw json.RawMessage) (any, error) {
@@ -103,6 +117,7 @@ func (b Backend) call(ctx context.Context, sessionID string, raw json.RawMessage
 	run := map[string]func(context.Context, string, json.RawMessage) (any, error){
 		"history_search":  with(b.search),
 		"history_read":    with(b.read),
+		"attachment_read": with(b.readAttachment),
 		"subagent_spawn":  with(b.spawn),
 		"artifact_upsert": with(b.register),
 	}[params.Name]
@@ -111,10 +126,13 @@ func (b Backend) call(ctx context.Context, sessionID string, raw json.RawMessage
 	}
 	result, err := run(ctx, sessionID, params.Arguments)
 	if err != nil {
-		return toolResult{Content: []store.TextContent{{Type: "text", Text: err.Error()}}, IsError: true}, nil
+		return toolResult{Content: []contentBlock{textBlock(err.Error())}, IsError: true}, nil
+	}
+	if block, ok := result.(contentBlock); ok {
+		return toolResult{Content: []contentBlock{block}}, nil
 	}
 	encoded, err := json.Marshal(result)
-	return toolResult{Content: []store.TextContent{{Type: "text", Text: string(encoded)}}}, err
+	return toolResult{Content: []contentBlock{textBlock(string(encoded))}}, err
 }
 
 func with[A any](run func(context.Context, string, A) (any, error)) func(context.Context, string, json.RawMessage) (any, error) {
@@ -189,6 +207,27 @@ func (b Backend) read(ctx context.Context, sessionID string, a readArguments) (a
 		"sessionId": transcript.SessionID, "transcript": text,
 		"hasEarlier": transcript.HasEarlier, "beforeSeq": transcript.BeforeSeq,
 	}, err
+}
+
+type attachmentArguments struct {
+	AttachmentID string `json:"attachmentId"`
+}
+
+func (b Backend) readAttachment(ctx context.Context, _ string, a attachmentArguments) (any, error) {
+	if a.AttachmentID == "" {
+		return nil, errors.New("attachmentId is required")
+	}
+	attachment, data, err := b.Manager.ReadAttachment(ctx, a.AttachmentID)
+	switch {
+	case err != nil:
+		return nil, err
+	case strings.HasPrefix(attachment.MimeType, "image/"):
+		return contentBlock{Type: "image", Data: data, MimeType: attachment.MimeType}, nil
+	case utf8.Valid(data):
+		return textBlock(string(data)), nil
+	default:
+		return nil, fmt.Errorf("an attachment of type %s cannot be shown", attachment.MimeType)
+	}
 }
 
 type spawnArguments struct {

@@ -144,6 +144,30 @@ extension WorkbenchPage: WKNavigationDelegate, WKUIDelegate {
         return nil
     }
 
+    static func openPanel(allowsDirectories: Bool, allowsMultipleSelection: Bool) -> NSOpenPanel {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = allowsDirectories
+        panel.allowsMultipleSelection = allowsMultipleSelection
+        return panel
+    }
+
+    package func webView(
+        _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+        initiatedByFrame frame: WKFrameInfo
+    ) async -> [URL]? {
+        let panel = Self.openPanel(
+            allowsDirectories: parameters.allowsDirectories,
+            allowsMultipleSelection: parameters.allowsMultipleSelection)
+        let response =
+            if let window = webView.window {
+                await panel.beginSheetModal(for: window)
+            } else {
+                await panel.begin()
+            }
+        return response == .OK ? panel.urls : nil
+    }
+
     package func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationResponse: WKNavigationResponse

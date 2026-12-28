@@ -1,5 +1,6 @@
-import { sessionDraftKey } from "../state/message";
+import { hasUploads, sessionDraftKey, storedDraft } from "../state/message";
 import type {
+  Attachment,
   DaemonEvent,
   LiveFrame,
   QueryResults,
@@ -31,6 +32,7 @@ const shortestRetry = 250;
 const longestRetry = 5000;
 const keepaliveLimit = 60_000;
 const commandPath = "./api/commands";
+const attachmentPath = "./api/attachments";
 const queryPath = "./api/queries";
 const hostQueries: ReadonlySet<keyof QueryResults> = new Set([
   "target.probe",
@@ -64,6 +66,10 @@ async function post(path: string, message: object): Promise<unknown> {
     body,
     keepalive: path === commandPath && body.length * 3 < keepaliveLimit,
   });
+  return answerOf(response);
+}
+
+async function answerOf(response: Response): Promise<unknown> {
   const answer: unknown = await response.json().catch(() => null);
   if (response.ok) {
     return answer;
@@ -120,13 +126,18 @@ export class DaemonClient {
   readonly #creations = new Map<string, Waiter<Session>>();
   readonly #terminals = new Map<string, Waiter<Terminal>>();
   readonly #drafts = new WriteBehind(async (key, payload) => {
-    await send("draft.save", { key, payload }, crypto.randomUUID());
+    await send("draft.save", { key, payload: storedDraft(payload) }, crypto.randomUUID());
     this.#flush();
   }, 300);
   readonly #preferences = new WriteBehind(async (key, value) => {
     await send("preferences.save", { key, value }, crypto.randomUUID());
   }, 0);
-  readonly #unsaved: Unsaved = { drafts: this.#drafts, preferences: this.#preferences };
+  readonly #unsaved: Unsaved = {
+    drafts: {
+      has: (key) => this.#drafts.has(key) || hasUploads(this.#state.drafts[key]),
+    },
+    preferences: this.#preferences,
+  };
 
   readonly getState = (): State => this.#state;
 
@@ -276,6 +287,16 @@ export class DaemonClient {
     });
   }
 
+  async upload(file: File): Promise<Attachment> {
+    const response = await fetch(`${attachmentPath}?name=${encodeURIComponent(file.name)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    });
+    const { attachment } = (await answerOf(response)) as { attachment: Attachment };
+    return attachment;
+  }
+
   saveDraft(key: string, payload: unknown): void {
     this.#drafts.set(key, payload);
     this.#update({ ...this.#state, drafts: withValue(this.#state.drafts, key, payload) });
@@ -376,7 +397,7 @@ export class DaemonClient {
         "type" in update ? applyLive(state, update) : applyEvent(state, update, this.#unsaved);
       if (update.kind === "session/queue.updated" && state.drafts !== drafts) {
         const key = sessionDraftKey(update.sessionId);
-        if (this.#drafts.has(key)) {
+        if (this.#unsaved.drafts.has(key)) {
           this.#drafts.set(key, state.drafts[key]);
         }
       }

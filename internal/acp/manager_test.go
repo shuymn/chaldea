@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/shuymn/chaldea/internal/acp/acptest"
+	"github.com/shuymn/chaldea/internal/attachments"
 	"github.com/shuymn/chaldea/internal/config"
 	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/store"
@@ -26,6 +27,7 @@ type fixture struct {
 	t       *testing.T
 	dataDir string
 	journal string
+	library *attachments.Library
 	events  chan store.Event
 	live    chan LiveFrame
 	id      string
@@ -48,9 +50,11 @@ func openManager(t *testing.T, dataDir string, env ...string) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	f.library = attachments.New(filepath.Join(dataDir, "attachments"), st)
 	f.Manager, err = NewManager(t.Context(), Options{
-		Store:   st,
-		Targets: map[string]config.Target{"example": target},
+		Store:       st,
+		Attachments: f.library,
+		Targets:     map[string]config.Target{"example": target},
 
 		Runner: hostrunner.New(hostrunner.Options{DataDir: dataDir}),
 

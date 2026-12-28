@@ -357,7 +357,7 @@ test.describe("composer", () => {
     await start(page, daemon, "tour");
     await expect(page.locator(".answer")).toContainText("最後のサイズだけを送信します。");
     await expect(send(page)).toBeVisible();
-    await expect(attach(page)).toBeDisabled();
+    await expect(attach(page)).toBeEnabled();
     await expect(page.getByRole("button", { name: "Add", exact: true })).toHaveCount(0);
 
     const agent = page.getByRole("button", { name: "Agent configuration" });
@@ -404,7 +404,7 @@ test.describe("composer", () => {
     const project = page.getByRole("button", { name: /^Project/ });
     await expect(project).toHaveText("No project");
     expect((await box(page.locator(".scope-chip"))).height).toBe(34);
-    await expect(attach(page)).toBeDisabled();
+    await expect(attach(page)).toBeEnabled();
     const add = page.getByRole("button", { name: "Add directory" });
     await expect(add).toHaveCount(0);
     await project.click();
@@ -430,7 +430,7 @@ test.describe("composer", () => {
     await page.keyboard.press("Escape");
     await expect(add).toHaveText("+1");
     await expect(project).toHaveText("demo-app · New worktree");
-    await expect(attach(page)).toBeDisabled();
+    await expect(attach(page)).toBeEnabled();
     await capture(page, "cover-new-session.png");
 
     await page.getByRole("button", { name: "Agent configuration" }).click();

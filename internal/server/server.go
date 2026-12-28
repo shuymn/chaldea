@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/shuymn/chaldea/internal/acp"
+	"github.com/shuymn/chaldea/internal/attachments"
 	"github.com/shuymn/chaldea/internal/auth"
 	"github.com/shuymn/chaldea/internal/hostrunner"
 	"github.com/shuymn/chaldea/internal/pty"
@@ -36,13 +37,14 @@ type QuerySource interface {
 }
 
 type Options struct {
-	Assets   fs.FS
-	Widgets  WidgetProvider
-	Commands CommandSink
-	Queries  QuerySource
-	Files    FileSource
-	Events   http.Handler
-	PTY      http.Handler
+	Assets      fs.FS
+	Widgets     WidgetProvider
+	Commands    CommandSink
+	Queries     QuerySource
+	Files       FileSource
+	Attachments AttachmentLibrary
+	Events      http.Handler
+	PTY         http.Handler
 }
 
 func New(opts Options) http.Handler {
@@ -54,6 +56,11 @@ func New(opts Options) http.Handler {
 	}
 	if opts.Files != nil {
 		mux.Handle("GET /files/{sessionId}", fileHandler{source: opts.Files})
+	}
+	if opts.Attachments != nil {
+		handler := attachmentHandler{library: opts.Attachments}
+		mux.HandleFunc("POST /api/attachments", handler.upload)
+		mux.HandleFunc("GET /attachments/{id}", handler.deliver)
 	}
 	mux.Handle("GET /ws", socketHandler(opts.Events))
 	mux.Handle("GET /ws/pty", socketHandler(opts.PTY))
@@ -139,10 +146,14 @@ func commandStatus(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, ErrForbidden):
 		return http.StatusForbidden
-	case errors.Is(err, store.ErrSessionNotFound), errors.Is(err, store.ErrArtifactNotFound), errors.Is(err, pty.ErrNotFound), errors.Is(err, hostrunner.ErrFileNotFound):
+	case errors.Is(err, store.ErrSessionNotFound), errors.Is(err, store.ErrArtifactNotFound), errors.Is(err, store.ErrAttachmentNotFound), errors.Is(err, pty.ErrNotFound), errors.Is(err, hostrunner.ErrFileNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, acp.ErrBusy):
 		return http.StatusConflict
+	case errors.Is(err, attachments.ErrTooLarge):
+		return http.StatusRequestEntityTooLarge
+	case errors.Is(err, attachments.ErrInvalid):
+		return http.StatusUnsupportedMediaType
 	default:
 		return http.StatusInternalServerError
 	}

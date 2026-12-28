@@ -11,6 +11,7 @@ import (
 func TestASilentCompactionIsRecorded(t *testing.T) {
 	f := openSession(t, time.Hour, acptest.ProfileEnv, acptest.Antigravity)
 	quoted := store.NewPrompt(store.PromptPart{Text: "/compact"}, store.PromptPart{Quote: &store.Quote{Excerpt: "x", EndOffset: 1}})
+	attached := store.NewPrompt(store.PromptPart{Text: "/compact"}, f.attach("plan.png"))
 	for name, tt := range map[string]struct {
 		prompt store.Prompt
 		want   string
@@ -20,6 +21,7 @@ func TestASilentCompactionIsRecorded(t *testing.T) {
 		"answered":     {store.TextPrompt("/compact reply"), ""},
 		"announced":    {store.TextPrompt("/compact announce"), "native"},
 		"quoted":       {quoted, ""},
+		"attached":     {attached, ""},
 		"another":      {store.TextPrompt("/compaction"), ""},
 	} {
 		if err := f.Prompt(t.Context(), name, f.id, tt.prompt); err != nil {

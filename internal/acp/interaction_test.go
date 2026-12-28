@@ -289,6 +289,7 @@ func TestOnlyHarmlessChaldeaToolsAreTrusted(t *testing.T) {
 		}{
 			{"history_search", `{"query":"x"}`, true},
 			{"history_read", `{}`, true},
+			{"attachment_read", `{"attachmentId":"x"}`, true},
 			{"artifact_upsert", `{"kind":"markdown","title":"x"}`, true},
 			{"artifact_upsert", `{"kind":"widget","title":"x"}`, false},
 			{"artifact_upsert", `{"kind":"markdown","Kind":"widget"}`, false},

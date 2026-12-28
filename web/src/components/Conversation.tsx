@@ -1,6 +1,8 @@
 import { ArrowLeft, ArrowUpRight } from "lucide-react";
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { promptClipboardHtml } from "../attach/paste";
+import { pictureOf } from "../attach/picture";
 import type { CiteOrigin, ComposerHandle } from "../cite/citations";
 import { useCitations, useCiteSource } from "../cite/context";
 import { useNow } from "../client/clock";
@@ -8,8 +10,14 @@ import { useDaemon, useDaemonState } from "../client/context";
 import { useTextFind } from "../find/useTextFind";
 import { useMobile } from "../host/posture";
 import { formatElapsed } from "../state/format";
-import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
-import { isCompactCommand, proseOf } from "../state/prompt";
+import {
+  promptOf,
+  readMessage,
+  sessionDraftKey,
+  type Message,
+  type SettledMessage,
+} from "../state/message";
+import { attachmentsOf, copiedText, isCompactCommand, proseOf, quotesOf } from "../state/prompt";
 import type { Prompt, QuoteChip, Session } from "../state/protocol";
 import type { State } from "../state/reducer";
 import { isRunning, sessionTitle, writableSessionId } from "../state/sessions";
@@ -22,6 +30,7 @@ import {
 } from "../state/transcript";
 import { firstMention } from "../state/turn-window";
 import { AgentSummary } from "./AgentConfig";
+import { MessageImage } from "./AttachmentImage";
 import { AnswerMarkdown } from "./AnswerMarkdown";
 import { CompactionFold } from "./CompactionFold";
 import { ComposerSurface } from "./ComposerSurface";
@@ -200,8 +209,10 @@ function AssistantMessage({ turn, place }: { turn: Turn; place: Place }) {
         <MessageFooter
           text={text}
           time={turn.endedAt}
-          onQuote={() =>
-            answer && citations.citeWhole(messageOrigin(place, turn.id, answer.id).sourceId)
+          onQuote={
+            answer
+              ? () => citations.citeWhole(messageOrigin(place, turn.id, answer.id).sourceId)
+              : undefined
           }
         />
       )}
@@ -221,6 +232,7 @@ function UserMessage({ prompt, turnId, id, time, place }: UserMessageProps) {
   const citations = useCitations();
   const origin = messageOrigin(place, turnId, id);
   const source = useCiteSource(origin);
+  const pictures = useMemo(() => attachmentsOf(prompt).map(pictureOf), [prompt]);
   return (
     <div className="user-message">
       <div className="user-bubble" {...source}>
@@ -228,6 +240,17 @@ function UserMessage({ prompt, turnId, id, time, place }: UserMessageProps) {
           if ("quote" in part) {
             // oxlint-disable-next-line react/no-array-index-key -- Sent parts never reorder and may repeat.
             return <MessageQuote key={index} sessionId={place.sessionId} quote={part.quote} />;
+          }
+          if ("attachment" in part) {
+            return (
+              <MessageImage
+                // oxlint-disable-next-line react/no-array-index-key -- Sent parts never reorder and may repeat.
+                key={index}
+                attachment={part.attachment}
+                pictures={pictures}
+                index={attachmentsOf({ parts: prompt.parts.slice(0, index) }).length}
+              />
+            );
           }
           return (
             part.text.trim() !== "" && (
@@ -240,9 +263,14 @@ function UserMessage({ prompt, turnId, id, time, place }: UserMessageProps) {
         })}
       </div>
       <MessageFooter
-        text={proseOf(prompt)}
+        text={copiedText(prompt)}
+        html={
+          quotesOf(prompt).length > 0 || attachmentsOf(prompt).length > 0
+            ? promptClipboardHtml(prompt, window.location.href)
+            : undefined
+        }
         time={time}
-        onQuote={() => citations.citeWhole(origin.sourceId)}
+        onQuote={proseOf(prompt) !== "" ? () => citations.citeWhole(origin.sourceId) : undefined}
       />
     </div>
   );
@@ -309,7 +337,10 @@ function SessionComposer({ session, focused, onSend }: SessionComposerProps) {
   );
 
   const save = (next: Message) => daemon.saveDraft(draftKey, next.length === 0 ? null : next);
-  const submit = async (submitted: Message, dispatch: EnterWhileRunning = enterWhileRunning) => {
+  const submit = async (
+    submitted: SettledMessage,
+    dispatch: EnterWhileRunning = enterWhileRunning,
+  ) => {
     save([]);
     onSend();
     const command = running ? dispatchCommands[dispatch] : "session.prompt";

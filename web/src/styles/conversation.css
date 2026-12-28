@@ -160,7 +160,7 @@
   white-space: pre-wrap;
 }
 
-.user-text + .message-quote {
+:is(.user-text, .message-quote, .message-image) + :is(.user-text, .message-quote, .message-image) {
   margin-block-start: var(--space-8);
 }
 
@@ -171,9 +171,19 @@
   inline-size: 100%;
   padding: 6px 8px;
   background: var(--bg-surface);
+}
 
-  & + :is(&, .user-text) {
-    margin-block-start: var(--space-8);
+.message-image {
+  display: block;
+  max-inline-size: 100%;
+  cursor: zoom-in;
+
+  img {
+    display: block;
+    max-block-size: 240px;
+    max-inline-size: 100%;
+    border-radius: var(--radius-small);
+    object-fit: contain;
   }
 }
 

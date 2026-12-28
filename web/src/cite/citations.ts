@@ -4,7 +4,7 @@ import { isMobile } from "../host/posture";
 import { showBeside } from "../host/workbench";
 import type { WorkspaceController } from "../host/workspace";
 import {
-  chipsOf,
+  quoteChipsOf,
   quoteChip,
   readMessage,
   sessionDraftKey,
@@ -94,7 +94,7 @@ export function quoteAnchor({ root }: CiteSource, quote: Quote) {
 function citedQuotes(drafts: Readonly<Record<string, unknown>>): string {
   return JSON.stringify(
     Object.entries(drafts).flatMap(([key, draft]) =>
-      chipsOf(readMessage(draft)).map(({ id, quote }) => [
+      quoteChipsOf(readMessage(draft)).map(({ id, quote }) => [
         key,
         id,
         quote.sourceId,
@@ -378,7 +378,7 @@ export class Citations {
   }
 
   #activeQuotes({ sessionId, sourceId }: CiteSource): Quote[] {
-    const cited = chipsOf(this.#read(sessionId)).map(({ quote }) => quote);
+    const cited = quoteChipsOf(this.#read(sessionId)).map(({ quote }) => quote);
     return [...cited, ...(this.#pulse ? [this.#pulse] : [])].filter(
       (quote) => quote.sourceId === sourceId,
     );

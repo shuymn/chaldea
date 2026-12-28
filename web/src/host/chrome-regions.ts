@@ -18,7 +18,8 @@ const barSelector = ".sidebar-chrome, .band";
 const barControls = '.band-tab, .band-status, button, a, input, [role="button"]';
 const controlSelector = `:is(${barSelector}) :is(${barControls}), .splitter`;
 const actionSelector = "[data-click-guard]";
-const popupSelector = '.floating :is([role="menu"], [role="dialog"], [role="listbox"])';
+const popupSelector =
+  '.floating :is([role="menu"], [role="dialog"], [role="listbox"]), [role="dialog"]';
 const chromeSelector = `${barSelector}, .splitter`;
 const popupLayerSelector = ".floating, .floating > *";
 const layoutSelector =
@@ -103,7 +104,7 @@ function listen(type: string, listener: (event: Event) => void): void {
 }
 
 const holdsChrome = (node: Node): boolean =>
-  node instanceof Element && node.matches(`${chromeSelector}, .floating`);
+  node instanceof Element && node.matches(`${chromeSelector}, .floating, [role="dialog"]`);
 
 function shapesChrome(target: EventTarget | null): boolean {
   const element = target instanceof Text ? target.parentElement : target;

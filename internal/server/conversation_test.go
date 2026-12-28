@@ -21,6 +21,7 @@ import (
 
 	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/acp/acptest"
+	"github.com/shuymn/chaldea/internal/attachments"
 	"github.com/shuymn/chaldea/internal/auth"
 	"github.com/shuymn/chaldea/internal/config"
 	"github.com/shuymn/chaldea/internal/hostrunner"
@@ -76,12 +77,14 @@ func startDaemon(t *testing.T, options daemonOptions) *daemon {
 	if err != nil {
 		t.Fatal(err)
 	}
+	library := attachments.New(filepath.Join(options.dataDir, "attachments"), st)
 	manager, err := acp.NewManager(t.Context(), acp.Options{
-		Tools:      gateway,
-		Store:      st,
-		Targets:    options.targets,
-		MCPServers: []json.RawMessage{json.RawMessage(`{"name":"docs","command":"docs-server","args":[],"env":[]}`)},
-		Runner:     runner,
+		Tools:       gateway,
+		Store:       st,
+		Attachments: library,
+		Targets:     options.targets,
+		MCPServers:  []json.RawMessage{json.RawMessage(`{"name":"docs","command":"docs-server","args":[],"env":[]}`)},
+		Runner:      runner,
 
 		PublishLive: d.hub.PublishLive,
 	})
@@ -102,13 +105,14 @@ func startDaemon(t *testing.T, options daemonOptions) *daemon {
 		served <- gateway.Serve(mcp.Backend{Store: st, Manager: manager, RegisterArtifact: d.dispatcher.RegisterArtifact})
 	}()
 	httpServer := httptest.NewServer(New(Options{
-		Assets:   fstest.MapFS{},
-		Widgets:  FileWidgets{Root: os.DirFS(filepath.Join(options.dataDir, "widgets"))},
-		Commands: d.dispatcher,
-		Queries:  d.dispatcher,
-		Files:    d.dispatcher,
-		PTY:      TerminalStream{Terminals: terminals},
-		Events:   &Stream{Hub: d.hub, Store: st, Manager: manager, Terminals: terminals, ScratchDir: runner.ScratchDir, DefaultScratchDir: runner.DefaultScratchDir(), heartbeat: 20 * time.Millisecond},
+		Assets:      fstest.MapFS{},
+		Widgets:     FileWidgets{Root: os.DirFS(filepath.Join(options.dataDir, "widgets"))},
+		Commands:    d.dispatcher,
+		Queries:     d.dispatcher,
+		Files:       d.dispatcher,
+		Attachments: library,
+		PTY:         TerminalStream{Terminals: terminals},
+		Events:      &Stream{Hub: d.hub, Store: st, Manager: manager, Terminals: terminals, ScratchDir: runner.ScratchDir, DefaultScratchDir: runner.DefaultScratchDir(), heartbeat: 20 * time.Millisecond},
 	}))
 	d.url = httpServer.URL
 	stopped := false

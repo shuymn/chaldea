@@ -1,12 +1,14 @@
-.shell {
+:root {
   --window-controls-inset: 78px;
-
-  display: flex;
-  block-size: 100dvh;
 }
 
-:root[data-fullscreen="true"] .shell {
+:root[data-fullscreen="true"] {
   --window-controls-inset: 0px;
+}
+
+.shell {
+  display: flex;
+  block-size: 100dvh;
 }
 
 .workspace {

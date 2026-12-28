@@ -22,9 +22,9 @@ type reply struct {
 	stopReason string
 }
 
-func (l *link) prompt(text string) (*reply, error) {
+func (l *link) prompt(content []contentBlock) (*reply, error) {
 	r := &reply{}
-	params := map[string]any{"sessionId": l.acpSessionID, "prompt": textBlocks(text)}
+	params := map[string]any{"sessionId": l.acpSessionID, "prompt": content}
 	pending, err := l.agent.send("session/prompt", params, func(raw json.RawMessage) error {
 		var result struct {
 			StopReason string `json:"stopReason"`
@@ -37,10 +37,10 @@ func (l *link) prompt(text string) (*reply, error) {
 	return r, err
 }
 
-func (l *link) inject(s *steer) (*call, error) {
+func (l *link) inject(s *steer, content []contentBlock) (*call, error) {
 	c := l.conversation
 	params := map[string]any{
-		"sessionId": l.acpSessionID, "prompt": textBlocks(s.item.Prompt.AgentText()),
+		"sessionId": l.acpSessionID, "prompt": content,
 		"_meta": map[string]any{"steering": map[string]string{"idleBehavior": "promptRequired"}},
 	}
 	return l.agent.send(steeringMethod, params, func(raw json.RawMessage) error {
@@ -214,8 +214,12 @@ func (c *conversation) deliverSteers(t *turn) {
 }
 
 func (c *conversation) sendSteer(t *turn, s *steer) (await func()) {
+	content, err := t.link.contentOf(c.manager.ctx, "", s.item.Prompt)
+	if err != nil {
+		return func() { c.steered(t, s, err, "") }
+	}
 	if t.link.agent.capabilities.steering {
-		pending, err := t.link.inject(s)
+		pending, err := t.link.inject(s, content)
 		return func() {
 			if err == nil {
 				err = pending.wait(c.manager.ctx)
@@ -223,7 +227,7 @@ func (c *conversation) sendSteer(t *turn, s *steer) (await func()) {
 			c.steered(t, s, err, "")
 		}
 	}
-	r, err := t.link.prompt(s.item.Prompt.AgentText())
+	r, err := t.link.prompt(content)
 	if err == nil {
 		c.mu.Lock()
 		if landErr := c.landSteers(s); landErr != nil {

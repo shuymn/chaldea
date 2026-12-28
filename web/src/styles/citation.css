@@ -3,25 +3,6 @@
   color: var(--text-on-tint-info);
 }
 
-.quote-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-4);
-  block-size: var(--size-small);
-  max-inline-size: 280px;
-  margin-inline: var(--space-2);
-  padding-inline: var(--space-6);
-  background: var(--tint-info);
-  color: var(--text-on-tint-info);
-  font: 500 var(--type-primary) / 1 var(--font-ui);
-  user-select: none;
-  vertical-align: middle;
-
-  .truncate {
-    line-height: 1.43;
-  }
-}
-
 .cite-trigger {
   min-inline-size: 0;
 }

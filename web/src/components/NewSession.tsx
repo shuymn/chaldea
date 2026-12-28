@@ -8,7 +8,13 @@ import { useMobile } from "../host/posture";
 import { useWorkspaceController } from "../host/workspace";
 import { useEnabledTargets } from "../client/useTargetProjection";
 import { firstEnabled } from "../state/agent-config";
-import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
+import {
+  promptOf,
+  readMessage,
+  sessionDraftKey,
+  type Message,
+  type SettledMessage,
+} from "../state/message";
 import type { Host, Repository, Worktree } from "../state/protocol";
 import { baseName } from "../state/sessions";
 import { AgentConfig, ComposerAgent, type AgentConfigScope } from "./AgentConfig";
@@ -235,7 +241,7 @@ export function NewSession({ focused }: { focused: boolean }) {
 
   const change = (changes: Partial<Draft>) => daemon.saveDraft(draftKey, { ...draft, ...changes });
 
-  const submit = async (message: Message) => {
+  const submit = async (message: SettledMessage) => {
     if (agent.target === "") {
       daemon.report(new Error("No agent is configured"));
       return;
@@ -283,7 +289,7 @@ export function NewSession({ focused }: { focused: boolean }) {
     value: draft.message,
     disabled: submitting,
     onChange: (message: Message) => change({ message }),
-    onSubmit: (message: Message) => void submit(message),
+    onSubmit: (message: SettledMessage) => void submit(message),
   };
 
   if (mobile) {

@@ -1,11 +1,12 @@
-import { GripVertical, Pencil, Quote as QuoteMark, X } from "lucide-react";
+import { GripVertical, Image, Pencil, Quote as QuoteMark, X } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 
 import { useDaemon, useDaemonState } from "../client/context";
 import { useImeGuard } from "../input/useImeGuard";
-import { normalized, quotesOf, summaryOf } from "../state/prompt";
+import { attachmentsOf, normalized, quotesOf, summaryOf } from "../state/prompt";
 import type { QueueItem } from "../state/protocol";
 import { inOrder, moved } from "../state/queue";
+import { AttachmentSummary } from "./AttachmentImage";
 import { QuoteSummary } from "./QuoteSummary";
 import { ScrollPane } from "./ScrollPane";
 
@@ -50,11 +51,16 @@ function QueueEditor({ item, onClose }: { item: QueueItem; onClose: () => void }
         }
       }}
     >
-      {parts.map((part, index) =>
-        "quote" in part ? (
+      {parts.map((part, index) => {
+        if ("quote" in part) {
           // oxlint-disable-next-line react/no-array-index-key -- Parts keep their places while they are edited.
-          <QuoteSummary key={index} quote={part.quote} />
-        ) : (
+          return <QuoteSummary key={index} quote={part.quote} />;
+        }
+        if ("attachment" in part) {
+          // oxlint-disable-next-line react/no-array-index-key -- Parts keep their places while they are edited.
+          return <AttachmentSummary key={index} attachment={part.attachment} />;
+        }
+        return (
           <input
             autoComplete="off"
             data-1p-ignore
@@ -66,8 +72,8 @@ function QueueEditor({ item, onClose }: { item: QueueItem; onClose: () => void }
             onChange={({ target }) => setParts(parts.with(index, { text: target.value }))}
             {...ime}
           />
-        ),
-      )}
+        );
+      })}
     </div>
   );
 }
@@ -91,6 +97,7 @@ function QueueRow(props: QueueRowProps) {
   const grabbed = useRef(0);
   const { id: itemId, sessionId, prompt } = item;
   const quotes = quotesOf(prompt);
+  const attachments = attachmentsOf(prompt);
   const dragged = drag?.id === itemId;
   const drop =
     drag?.to === index && !dragged ? (drag.from < index ? "after" : "before") : undefined;
@@ -157,6 +164,16 @@ function QueueRow(props: QueueRowProps) {
         <span className="queue-quotes" role="img" aria-label={`Quotes: ${quotes.length}`}>
           <QuoteMark size={12} aria-hidden />
           {quotes.length}
+        </span>
+      )}
+      {attachments.length > 0 && (
+        <span
+          className="queue-attachments"
+          role="img"
+          aria-label={`Attachments: ${attachments.length}`}
+        >
+          <Image size={12} aria-hidden />
+          {attachments.length}
         </span>
       )}
       <button

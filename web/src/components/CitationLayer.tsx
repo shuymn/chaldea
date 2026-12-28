@@ -6,7 +6,7 @@ import { quoteAnchor, type Editing } from "../cite/citations";
 import { useCitations } from "../cite/context";
 import { useDaemonState } from "../client/context";
 import { useMobile } from "../host/posture";
-import { chipsOf, readMessage, sessionDraftKey } from "../state/message";
+import { quoteChipsOf, readMessage, sessionDraftKey } from "../state/message";
 import type { QuoteChip } from "../state/protocol";
 import { CiteEditor } from "./CiteEditor";
 
@@ -85,7 +85,7 @@ export function useEditedChip(editing: Editing | null): QuoteChip | null | undef
   return useDaemonState(
     ({ drafts }) =>
       editing &&
-      chipsOf(readMessage(drafts[sessionDraftKey(editing.sessionId)])).find(
+      quoteChipsOf(readMessage(drafts[sessionDraftKey(editing.sessionId)])).find(
         ({ id }) => id === editing.chipId,
       ),
   );

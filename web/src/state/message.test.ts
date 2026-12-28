@@ -2,6 +2,8 @@ import { describe, expect, test } from "vitest";
 
 import {
   followedBy,
+  hasUploads,
+  isSettled,
   isSubmittable,
   layoutOf,
   messageOf,
@@ -9,12 +11,15 @@ import {
   promptOf,
   quoteChip,
   readMessage,
+  storedDraft,
   withChip,
   withComment,
+  withLanded,
   withoutChip,
+  type SettledMessage,
 } from "./message";
-import { proseOf, summaryOf } from "./prompt";
-import type { Quote } from "./protocol";
+import { copiedText, proseOf, summaryOf } from "./prompt";
+import type { Attachment, Quote, UploadChip } from "./protocol";
 
 const quote = (excerpt: string, changes: Partial<Quote> = {}): Quote => ({
   sourceId: "turn:answer",
@@ -25,6 +30,83 @@ const quote = (excerpt: string, changes: Partial<Quote> = {}): Quote => ({
   excerpt,
   comment: "",
   ...changes,
+});
+
+function readSettled(draft: unknown): SettledMessage {
+  const message = readMessage(draft);
+  if (!isSettled(message)) {
+    throw new Error("the message still has uploads");
+  }
+  return message;
+}
+
+const attachment: Attachment = {
+  id: "attachment-1",
+  name: "diagram.png",
+  mimeType: "image/png",
+  size: 12,
+  width: 4,
+  height: 3,
+};
+const attached = { id: "a", label: "diagram.png", attachment };
+const upload: UploadChip = { id: "u", label: "photo.png", uploadId: "upload-1" };
+
+describe("attachments", () => {
+  test("carry their place through prompts and stored drafts", () => {
+    const message = ["Compare ", attached, " with ", quoteChip(quote("one"), "q")];
+    const parts = [
+      { text: "Compare " },
+      { attachment },
+      { text: " with " },
+      { quote: quote("one") },
+    ];
+    expect(promptOf(readSettled(JSON.parse(JSON.stringify(message))))).toEqual({ parts });
+    expect(promptOf(messageOf({ parts }))).toEqual({ parts });
+    expect(readMessage([{ ...attached, attachment: { id: "x" } }])).toEqual(["diagram.png"]);
+  });
+
+  test("name themselves in summaries", () => {
+    expect(summaryOf(promptOf(["See ", attached, " now"]))).toBe("See [diagram.png] now");
+    expect(summaryOf(promptOf([attached]))).toBe("diagram.png");
+    expect(summaryOf(promptOf([attached, quoteChip(quote("one"))]))).toBe("one");
+    expect(proseOf(promptOf([attached]))).toBe("");
+    expect(isSubmittable([attached])).toBe(true);
+  });
+
+  test("copy as text wherever they stand", () => {
+    const cited = quoteChip(quote("one"));
+    expect(copiedText(promptOf([attached, " and ", cited, " differ\n"]))).toBe(
+      "[diagram.png] and “one” differ",
+    );
+    expect(copiedText(promptOf([attached]))).toBe("[diagram.png]");
+    expect(copiedText(promptOf([" plain "]))).toBe("plain");
+  });
+
+  test("replace their upload in place once they land", () => {
+    const message = ["a ", upload, " b"];
+    expect(withLanded(message, new Map())).toBe(message);
+    const landed = withLanded(message, new Map([["upload-1", attachment]]));
+    expect(landed).toEqual(["a ", { ...attached, id: "u" }, " b"]);
+    expect(layoutOf(landed)).toBe(layoutOf(message));
+    expect([isSettled(message), isSettled(landed)]).toEqual([false, true]);
+  });
+
+  test("stay out of stored drafts while they upload", () => {
+    const message = ["a", upload, "b", attached];
+    const draft = { message, host: "devbox" };
+    expect(storedDraft(message)).toEqual(["ab", attached]);
+    expect(storedDraft(draft)).toEqual({ message: ["ab", attached], host: "devbox" });
+    expect(storedDraft([upload])).toBeNull();
+    expect([message, draft, [attached], null, { host: "" }].map(hasUploads)).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+    const settled = { message: [attached], host: "" };
+    expect(storedDraft(settled)).toBe(settled);
+  });
 });
 
 describe("stored drafts", () => {
@@ -48,7 +130,7 @@ describe("stored drafts", () => {
     ];
     const message = readMessage(restored);
     expect(message).toBe(restored);
-    expect(promptOf(message)).toEqual({
+    expect(promptOf(readSettled(restored))).toEqual({
       parts: [
         { text: "typed\n\none\n\n" },
         { quote: quote("text", { title: "Answer" }) },
@@ -72,7 +154,7 @@ describe("stored drafts", () => {
 
   test("reads earlier prompts as quotes followed by their text", () => {
     const quotes = [quote("one"), quote("two")];
-    expect(promptOf(readMessage({ text: "text", quotes }))).toEqual({
+    expect(promptOf(readSettled({ text: "text", quotes }))).toEqual({
       parts: [...quotes.map((item) => ({ quote: item })), { text: "text" }],
     });
   });
@@ -92,9 +174,9 @@ describe("messages and prompts", () => {
   ])("carry $message both ways", ({ message }) => {
     const prompt = promptOf(message);
     expect(promptOf(messageOf(prompt))).toEqual(prompt);
-    expect(promptOf(readMessage(JSON.parse(JSON.stringify(prompt))))).toEqual(prompt);
-    expect(messageOf(prompt).map((part) => (typeof part === "string" ? part : part.quote))).toEqual(
-      message.map((part) => (typeof part === "string" ? part : part.quote)),
+    expect(promptOf(readSettled(JSON.parse(JSON.stringify(prompt))))).toEqual(prompt);
+    expect(messageOf(prompt).map((part) => (typeof part === "string" ? part : part.label))).toEqual(
+      message.map((part) => (typeof part === "string" ? part : part.label)),
     );
   });
 

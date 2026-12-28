@@ -113,6 +113,33 @@ struct HostBridgeTests {
             ])
     }
 
+    @Test func copiedTextKeepsItsRichForm() async throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let controller = ShellController(
+            options: ShellOptions(
+                environment: [:], bundle: FileManager.default.temporaryDirectory,
+                makeWindow: { MainWindow(autosaveName: nil) }, downloads: .savePanel,
+                pasteboard: pasteboard, notifies: false, openExternally: { _ in },
+                retries: { _ in false }))
+        let home = URL(string: "http://127.0.0.1:1/")!
+        controller.page.load(home)
+        var isLoaded = false
+        controller.page.onLoad = { isLoaded = true }
+        controller.page.webView.loadHTMLString("", baseURL: home)
+        try await wait(for: "the page") { isLoaded }
+        let copy = { (call: String) in
+            _ = try await controller.page.webView.callAsyncJavaScript(
+                "await window.host.copyText(\(call))", contentWorld: .page)
+        }
+        try await copy("'plain', '<b>rich</b>'")
+        #expect(pasteboard.string(forType: .string) == "plain")
+        #expect(pasteboard.string(forType: .html) == "<b>rich</b>")
+        try await copy("'plain'")
+        #expect(pasteboard.string(forType: .string) == "plain")
+        #expect(pasteboard.string(forType: .html) == nil)
+    }
+
     @Test func aRequestedSessionWaitsForItsListener() async throws {
         _ = try await evaluate(
             """

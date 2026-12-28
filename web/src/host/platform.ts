@@ -10,6 +10,13 @@ export function holdsMod(event: Modifiers, mac = isMac): boolean {
   return mod && !other && !shiftKey && !altKey;
 }
 
+type PlainPasteKey = Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "shiftKey" | "key" | "code">;
+
+export function isPlainPaste(event: PlainPasteKey, mac = isMac): boolean {
+  const { metaKey, ctrlKey, shiftKey, key, code } = event;
+  return (mac ? metaKey : ctrlKey) && shiftKey && (key.toLowerCase() === "v" || code === "KeyV");
+}
+
 const findCommands: Readonly<Record<string, FindCommand>> = {
   f: "find",
   g: "find-next",

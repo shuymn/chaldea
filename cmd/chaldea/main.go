@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/shuymn/chaldea/internal/acp"
+	"github.com/shuymn/chaldea/internal/attachments"
 	"github.com/shuymn/chaldea/internal/auth"
 	"github.com/shuymn/chaldea/internal/config"
 	"github.com/shuymn/chaldea/internal/hostrunner"
@@ -136,8 +137,9 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, gateway.Close()) }()
+	library := attachments.New(filepath.Join(opts.dataDir, "attachments"), st)
 	manager, err := acp.NewManager(ctx, acp.Options{
-		Store: st, Targets: cfg.Targets, MCPServers: cfg.MCPServers, Runner: runner, Tools: gateway,
+		Store: st, Attachments: library, Targets: cfg.Targets, MCPServers: cfg.MCPServers, Runner: runner, Tools: gateway,
 		PublishLive: hub.PublishLive,
 	})
 	if err != nil {
@@ -180,13 +182,14 @@ func run(ctx context.Context, opts options, stdout io.Writer) (err error) {
 
 	capability := auth.NewCapability()
 	api := server.New(server.Options{
-		Assets:   web.DistFS,
-		Widgets:  server.FileWidgets{Root: os.DirFS(filepath.Join(opts.dataDir, "widgets"))},
-		Commands: dispatcher,
-		Queries:  dispatcher,
-		Files:    dispatcher,
-		Events:   &server.Stream{Hub: hub, Store: st, Manager: manager, Terminals: terminals, ScratchDir: runner.ScratchDir, DefaultScratchDir: runner.DefaultScratchDir()},
-		PTY:      server.TerminalStream{Terminals: terminals},
+		Assets:      web.DistFS,
+		Widgets:     server.FileWidgets{Root: os.DirFS(filepath.Join(opts.dataDir, "widgets"))},
+		Commands:    dispatcher,
+		Queries:     dispatcher,
+		Files:       dispatcher,
+		Attachments: library,
+		Events:      &server.Stream{Hub: hub, Store: st, Manager: manager, Terminals: terminals, ScratchDir: runner.ScratchDir, DefaultScratchDir: runner.DefaultScratchDir()},
+		PTY:         server.TerminalStream{Terminals: terminals},
 	})
 	httpServer := &http.Server{ReadHeaderTimeout: readHeaderTimeout, Handler: auth.Middleware(auth.Config{
 		Capability:     capability,

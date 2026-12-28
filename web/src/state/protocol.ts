@@ -59,7 +59,18 @@ export type Quote = {
   comment: string;
 };
 export type QuoteChip = { id: string; label: string; quote: Quote };
-export type PromptPart = { text: string } | { quote: Quote };
+export type Attachment = {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  width?: number;
+  height?: number;
+};
+export type AttachmentChip = { id: string; label: string; attachment: Attachment };
+export type UploadChip = { id: string; label: string; uploadId: string };
+export type MessageChip = QuoteChip | AttachmentChip | UploadChip;
+export type PromptPart = { text: string } | { quote: Quote } | { attachment: Attachment };
 export type Prompt = { parts: PromptPart[] };
 export type QueueItem = {
   id: string;

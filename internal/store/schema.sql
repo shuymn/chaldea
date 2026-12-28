@@ -52,6 +52,8 @@ CREATE INDEX IF NOT EXISTS events_by_session_seq ON events (session_id, seq);
 
 CREATE INDEX IF NOT EXISTS events_of_artifacts ON events (session_id) WHERE kind = 'artifact/registered';
 
+CREATE INDEX IF NOT EXISTS events_of_messages ON events (seq) WHERE kind = 'acp/user.message';
+
 CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(
   search_text, content='events', content_rowid='seq', tokenize='trigram'
 );
@@ -107,5 +109,15 @@ CREATE TABLE IF NOT EXISTS target_projections (
 CREATE TABLE IF NOT EXISTS paired_device (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   token_hash BLOB NOT NULL CHECK (length(token_hash) = 32),
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS attachments (
+  id TEXT PRIMARY KEY CHECK (id <> ''),
+  name TEXT NOT NULL CHECK (name <> ''),
+  mime_type TEXT NOT NULL CHECK (mime_type <> ''),
+  size INTEGER NOT NULL CHECK (size >= 0),
+  width INTEGER NOT NULL CHECK (width > 0),
+  height INTEGER NOT NULL CHECK (height > 0),
   created_at TEXT NOT NULL
 ) STRICT;
