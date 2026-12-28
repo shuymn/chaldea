@@ -109,6 +109,10 @@ export function resolvePath(directory: string, path: string): string {
   return home ? `~${resolved === "/" ? "" : resolved}` : resolved;
 }
 
+export function attachmentUrl(id: string, download = false): string {
+  return `./attachments/${encodeURIComponent(id)}${download ? "?download=1" : ""}`;
+}
+
 export function fileUrl(sessionId: string, path: string, download = false): string {
   const url = `./files/${encodeURIComponent(sessionId)}?path=${encodeURIComponent(path)}`;
   return download ? `${url}&download=1` : url;

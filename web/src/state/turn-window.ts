@@ -26,7 +26,12 @@ export function trimmedStart(order: Order, start: number, held: ReadonlySet<stri
 }
 
 const promptText = (prompt: Prompt | null): string[] =>
-  (prompt?.parts ?? []).map((part) => ("text" in part ? part.text : part.quote.excerpt));
+  (prompt?.parts ?? []).flatMap((part) => {
+    if ("quote" in part) {
+      return [part.quote.excerpt];
+    }
+    return "text" in part ? [part.text] : [];
+  });
 
 function textOf({ prompt, segments, plans, artifacts, result }: Turn): string {
   return [

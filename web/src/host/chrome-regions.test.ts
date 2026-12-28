@@ -75,7 +75,7 @@ class FakeElement {
     this.rect = rect;
   }
   matches(selectors: string): boolean {
-    return selectors.split(", ").includes(this.selector);
+    return selectors.split(/, (?![^(]*\))/).includes(this.selector);
   }
   closest(selectors: string): FakeElement | null {
     return this.matches(selectors) ? this : null;
@@ -97,7 +97,7 @@ describe("tracking", () => {
   const transcript = new FakeElement(".scroll-viewport", box(0, 36, 900, 600));
   const answer = new FakeElement(".answer");
   const root = new FakeElement("html", box(0, 0, 900, 700));
-  const elements = [band, approve];
+  const elements: FakeElement[] = [];
   const listeners = new Map<string, (event: object) => void>();
   const query = vi.fn((selectors: string) =>
     elements.filter((element) => element.matches(selectors)),
@@ -131,6 +131,7 @@ describe("tracking", () => {
     vi.useFakeTimers();
     focused = true;
     reports = [];
+    elements.splice(0, elements.length, band, approve);
     listeners.clear();
     const listen = (type: string, listener: (event: object) => void) =>
       listeners.set(type, listener);
@@ -199,6 +200,18 @@ describe("tracking", () => {
       expect(query.mock.calls.flat()).not.toContain("[data-click-guard]");
       expect(work().queries).toBeGreaterThan(0);
     }
+  });
+
+  test("a portaled dialog takes the bars until it closes", () => {
+    const dialog = new FakeElement('[role="dialog"]', box(0, 0, 900, 700));
+    elements.push(dialog);
+    change(answer, [dialog]);
+    vi.advanceTimersByTime(20);
+    expect(reports.at(-1)?.dragRegions).toEqual([]);
+    elements.splice(elements.indexOf(dialog), 1);
+    mutate([{ target: answer, addedNodes: [], removedNodes: [dialog] }]);
+    vi.advanceTimersByTime(20);
+    expect(reports.at(-1)?.dragRegions).toEqual([band.rect]);
   });
 
   test("a change during a scroll waits for its rest", () => {

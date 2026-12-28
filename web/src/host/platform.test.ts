@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { findCommandOf, holdsMod } from "./platform";
+import { findCommandOf, holdsMod, isPlainPaste } from "./platform";
 
 const none = { metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
 
@@ -12,6 +12,17 @@ test("the main modifier follows the platform and stands alone", () => {
   for (const extra of ["shiftKey", "altKey", "ctrlKey"] as const) {
     expect(holdsMod({ ...none, metaKey: true, [extra]: true }, true)).toBe(false);
   }
+});
+
+test("plain paste is recognized by its letter or its place", () => {
+  const press = { ...none, shiftKey: true, key: "V", code: "KeyV" };
+  expect(isPlainPaste({ ...press, metaKey: true }, true)).toBe(true);
+  expect(isPlainPaste({ ...press, metaKey: true, key: "◊" }, true)).toBe(true);
+  expect(isPlainPaste({ ...press, metaKey: true, code: "Period" }, true)).toBe(true);
+  expect(isPlainPaste({ ...press, ctrlKey: true }, true)).toBe(false);
+  expect(isPlainPaste({ ...press, ctrlKey: true }, false)).toBe(true);
+  expect(isPlainPaste({ ...press, metaKey: true, shiftKey: false }, true)).toBe(false);
+  expect(isPlainPaste({ ...press, metaKey: true, key: "b", code: "KeyB" }, true)).toBe(false);
 });
 
 const command = (key: string, held: Partial<typeof none>, { mac = true, terminal = false } = {}) =>

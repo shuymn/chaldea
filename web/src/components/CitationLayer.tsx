@@ -6,7 +6,7 @@ import { quoteAnchor, type Editing } from "../cite/citations";
 import { useCitations } from "../cite/context";
 import { useDaemonState } from "../client/context";
 import { useImeGuard } from "../input/useImeGuard";
-import { chipsOf, readMessage, sessionDraftKey } from "../state/message";
+import { quoteChipsOf, readMessage, sessionDraftKey } from "../state/message";
 import type { QuoteChip } from "../state/protocol";
 import { QuoteSummary } from "./QuoteSummary";
 
@@ -132,7 +132,7 @@ export function CitationLayer() {
   const chip = useDaemonState(
     ({ drafts }) =>
       editing &&
-      chipsOf(readMessage(drafts[sessionDraftKey(editing.sessionId)])).find(
+      quoteChipsOf(readMessage(drafts[sessionDraftKey(editing.sessionId)])).find(
         ({ id }) => id === editing.chipId,
       ),
   );

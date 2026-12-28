@@ -63,24 +63,48 @@
   place-items: center;
   block-size: 16px;
   inline-size: 16px;
-  color: var(--text-secondary);
 
-  .chip:is(:hover, :has(:focus-visible)) & {
-    background: var(--ghost-active);
-    color: var(--text-primary);
+  .chip & {
+    color: var(--text-secondary);
   }
-}
 
-.chip-icon {
-  .chip:is(:hover, :has(:focus-visible)) & {
-    display: none;
+  &:enabled:focus-visible {
+    background: var(--ghost-active);
+
+    .chip & {
+      color: var(--text-primary);
+    }
+
+    .chip-icon {
+      display: none;
+    }
+
+    .chip-clear-icon {
+      display: block;
+    }
+  }
+
+  @media (hover: hover) {
+    :is(.chip, .attachment-chip):hover &:enabled {
+      background: var(--ghost-active);
+
+      .chip-icon {
+        display: none;
+      }
+
+      .chip-clear-icon {
+        display: block;
+      }
+    }
+
+    .chip:hover & {
+      color: var(--text-primary);
+    }
   }
 }
 
 .chip-clear-icon {
-  .chip:not(:hover, :has(:focus-visible)) & {
-    display: none;
-  }
+  display: none;
 }
 
 .chip-label {
@@ -125,12 +149,37 @@
   &[data-variant="draft"] {
     gap: var(--space-24);
   }
+
+  &[data-drag-over] {
+    border-color: var(--fill-selected);
+    background: var(--tint-info);
+  }
 }
 
 .composer-input > * {
   --composer-padding: 0px;
   --composer-indent: 6px;
   --composer-prompt-padding: 0px;
+}
+
+.quote-chip,
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  block-size: var(--size-small);
+  max-inline-size: 280px;
+  margin-inline: var(--space-2);
+  padding-inline: var(--space-6);
+  background: var(--tint-info);
+  color: var(--text-on-tint-info);
+  font: 500 var(--type-primary) / 1 var(--font-ui);
+  user-select: none;
+  vertical-align: middle;
+
+  .truncate {
+    line-height: 1.43;
+  }
 }
 
 .composer-controls,

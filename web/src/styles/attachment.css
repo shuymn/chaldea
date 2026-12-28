@@ -1,0 +1,70 @@
+.attachment-chip {
+  position: relative;
+  padding-inline: var(--space-4) var(--space-6);
+
+  &[data-failed] {
+    background: var(--tint-negative);
+    color: var(--text-negative);
+  }
+
+  .chip-clear {
+    position: relative;
+    z-index: 1;
+
+    @media (hover: none) {
+      &:not(:focus-visible) {
+        pointer-events: none;
+      }
+    }
+  }
+}
+
+.attachment-open {
+  display: flex;
+  min-inline-size: 0;
+}
+
+button.attachment-open {
+  cursor: pointer;
+  outline: 0;
+
+  &::before {
+    position: absolute;
+    inset: 0;
+    content: "";
+  }
+}
+
+.attachment-thumbnail {
+  flex: none;
+  block-size: 16px;
+  inline-size: 16px;
+  border-radius: var(--radius-small);
+  object-fit: cover;
+}
+
+.attachment-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-inline-size: 0;
+  color: var(--text-secondary);
+}
+
+.attachment-count {
+  inset-inline-start: max(var(--space-16), var(--window-controls-inset));
+}
+
+.upload-spinner {
+  animation: upload-spin 1s linear infinite;
+
+  @media (prefers-reduced-motion: reduce) {
+    animation: none;
+  }
+}
+
+@keyframes upload-spin {
+  to {
+    rotate: 360deg;
+  }
+}

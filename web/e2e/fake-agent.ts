@@ -382,6 +382,7 @@ async function handle({ id, method, params = {}, result }: Message): Promise<voi
         protocolVersion: 1,
         agentCapabilities: {
           loadSession: false,
+          promptCapabilities: { image: true },
           mcpCapabilities: { http: true },
           sessionCapabilities: {
             additionalDirectories: {},
@@ -404,7 +405,13 @@ async function handle({ id, method, params = {}, result }: Message): Promise<voi
       modeId = String(params.modeId);
       return respond({});
     case "session/prompt": {
-      const [{ text }] = params.prompt as [{ text: string }];
+      const blocks = params.prompt as { type: string; text?: string; mimeType?: string }[];
+      const [{ text = "" } = {}] = blocks;
+      if (blocks.some(({ type }) => type === "image")) {
+        const received = blocks.map((block) => block.text ?? `<${block.mimeType}>`).join("|");
+        update("agent_message_chunk", { content: { type: "text", text: `blocks: ${received}` } });
+        return respond({ stopReason: "end_turn" });
+      }
       return respond({ stopReason: await prompt(text) });
     }
     case "session/cancel":

@@ -80,7 +80,7 @@
   gap: var(--space-8);
 }
 
-.queue-editor .quote-summary {
+.queue-editor :is(.quote-summary, .attachment-summary) {
   flex: 0 1 auto;
 }
 
@@ -95,7 +95,8 @@
   outline: 0;
 }
 
-.queue-quotes {
+.queue-quotes,
+.queue-attachments {
   display: flex;
   flex: none;
   align-items: center;
