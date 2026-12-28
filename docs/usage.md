@@ -19,7 +19,7 @@ Operator configuration is read exclusively from `<config-dir>` (`~/.config/chald
 
 ### `targets.json`
 
-Defines stdio ACP v1 agents. `env` entries are merged into the agent process environment; `CHALDEA_DEVICE_TOKEN` is stripped from all child processes (agents, `git`, `ssh`, and terminal shells).
+Defines stdio ACP v1 agents. `env` entries are merged into the agent process environment; `CHALDEA_DEVICE_TOKEN` and `OSC7577_TOKEN` are stripped from all child processes (agents, `git`, `ssh`, and terminal shells).
 
 ```json
 {
@@ -158,5 +158,5 @@ All persistent state lives under `<data-dir>` (`~/.local/share/chaldea` by defau
 - `chaldea.db`: Sessions, messages, drafts, send queues, attachment metadata, host settings, UI preferences, and cached agent configuration options.
 - `widgets/`, `artifacts/`: Copies of registered HTML widgets and Markdown artifacts.
 - `attachments/`: Uploaded image files (stored on the daemon host even for SSH sessions; not automatically pruned).
-- **Crash & restore boundaries**: Streaming replies are committed at message boundaries or turn completion, so an unexpected daemon crash drops uncommitted tail chunks. If an agent cannot restore a prior ACP session, Chaldea injects a conversation handoff summary into the next turn.
+- **Restart, crash & restore boundaries**: Streaming replies are committed at message boundaries or turn completion. On graceful daemon shutdown, running turns in main chats and side chats save their output so far and automatically resume once on the next startup. If the daemon crashes, or if a resumed turn is interrupted again, the turn fails and any uncommitted streaming tail chunk is lost. If an agent cannot restore a prior ACP session, Chaldea injects a conversation handoff summary into the next turn.
 - **Terminals**: Kept in daemon memory with the latest `256 KiB` of output and terminated with their child processes on daemon exit. Terminals whose shell exits with status `0` close automatically; non-zero exits stay open to preserve output.

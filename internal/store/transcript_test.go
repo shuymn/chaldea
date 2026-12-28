@@ -128,3 +128,66 @@ func TestTranscriptPagesWholeTurns(t *testing.T) {
 		t.Errorf("empty = %+v", empty)
 	}
 }
+
+func TestTranscriptShowsResumptionsButNotSuspensions(t *testing.T) {
+	s := open(t, nil)
+	create(t, s, session("session-1"))
+	record(t, s,
+		NewEvent{TurnID: "a", Kind: TurnStarted},
+		NewEvent{TurnID: "a", Kind: TurnSuspended, Payload: SuspendedTurn{Delivered: true}},
+		NewEvent{TurnID: "a", Kind: TurnResumed},
+	)
+	var got []Kind
+	for _, event := range s.transcript(t, 0, 0).Events {
+		got = append(got, event.Kind)
+	}
+	if want := []Kind{TurnStarted, TurnResumed}; !slices.Equal(got, want) {
+		t.Errorf("kinds = %v, want %v", got, want)
+	}
+	if TurnSuspended.InHandoff() || TurnResumed.InHandoff() {
+		t.Error("a restart is part of handoffs")
+	}
+}
+
+func TestOnlyASuspendedTurnIsResumable(t *testing.T) {
+	carried := TextPrompt("carried")
+	started := NewEvent{TurnID: "a", Kind: TurnStarted}
+	asked := NewEvent{TurnID: "a", Kind: UserMessage, Payload: TextPrompt("first")}
+	steered := NewEvent{TurnID: "a", Kind: UserMessage, Payload: TextPrompt("second")}
+	called := NewEvent{TurnID: "a", Kind: ToolCall, Payload: map[string]string{"toolCallId": "t"}}
+	updated := NewEvent{TurnID: "a", Kind: ToolUpdate, Payload: map[string]string{"toolCallId": "t", "status": "failed"}}
+	delivered := NewEvent{TurnID: "a", Kind: TurnSuspended, Payload: SuspendedTurn{Delivered: true}}
+	undelivered := NewEvent{TurnID: "a", Kind: TurnSuspended, Payload: SuspendedTurn{Undelivered: &carried}}
+	resumed := NewEvent{TurnID: "a", Kind: TurnResumed}
+	other := NewEvent{TurnID: "b", Kind: UserMessage, Payload: TextPrompt("other turn")}
+	for name, tt := range map[string]struct {
+		events    []NewEvent
+		resumable bool
+		prompt    string
+		tools     int
+	}{
+		"running":                 {[]NewEvent{started, asked}, false, "", 0},
+		"delivered":               {[]NewEvent{started, asked, called, other, steered, updated, delivered}, true, "first\n\nsecond", 2},
+		"undelivered":             {[]NewEvent{started, asked, undelivered}, true, "carried\n\nfirst", 0},
+		"resumed":                 {[]NewEvent{started, asked, delivered, resumed}, false, "", 0},
+		"suspended a second time": {[]NewEvent{started, asked, delivered, resumed, delivered}, false, "", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := open(t, nil)
+			create(t, s, session("session-1"))
+			record(t, s, tt.events...)
+			if err := s.Update(t.Context(), func(tx *Tx) error {
+				turn, resumable, err := tx.InterruptedTurn("session-1", "a")
+				if err != nil {
+					return err
+				}
+				if resumable != tt.resumable || turn.Prompt.AgentText() != tt.prompt || len(turn.Tools) != tt.tools || (turn.StartedAt != "") != tt.resumable {
+					t.Errorf("turn = %+v, %t", turn, resumable)
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

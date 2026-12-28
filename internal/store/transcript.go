@@ -94,7 +94,7 @@ func CoalesceEvents(events []Event) []Event {
 				run = &textRun{last: event, messageID: messageID, startedAt: event.CreatedAt}
 				run.text.WriteString(text)
 			}
-		case SessionCreated, SessionUpdated, QueueUpdated:
+		case SessionCreated, SessionUpdated, QueueUpdated, TurnSuspended:
 		default:
 			settle()
 			coalesced = append(coalesced, event)

@@ -147,16 +147,16 @@ func TestPlanRemovalAndNoticesAreTranscribed(t *testing.T) {
 func TestToolLogSeparatesSearchesAndBoundsTitles(t *testing.T) {
 	var log toolLog
 	for _, kind := range []string{"read", "fetch", "search", "edit", "delete", "move", "execute", "think"} {
-		log.observe(kind, kind, kind)
+		log.observe(kind, kind, kind, "")
 	}
 	if want := (toolCounts{Read: 2, Search: 1, Edit: 3, Execute: 1, Other: 1}); log.counts() != want {
 		t.Errorf("counts = %+v", log.counts())
 	}
-	log.observe("long", "execute", "\n  "+strings.Repeat("検", 200)+"\nsecond line")
+	log.observe("long", "execute", "\n  "+strings.Repeat("検", 200)+"\nsecond line", "")
 	if utf8.RuneCountInString(log.lastTitle) != 160 || strings.Contains(log.lastTitle, "\n") {
 		t.Errorf("last title = %q", log.lastTitle)
 	}
-	log.observe("heredoc", "execute", "python3 - <<'PY' \nprint(1)\nPY")
+	log.observe("heredoc", "execute", "python3 - <<'PY' \nprint(1)\nPY", "")
 	if log.lastTitle != "python3 - <<'PY'" {
 		t.Errorf("last title = %q", log.lastTitle)
 	}

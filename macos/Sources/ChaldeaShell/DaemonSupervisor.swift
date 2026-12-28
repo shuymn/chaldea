@@ -23,6 +23,11 @@ enum DaemonError: LocalizedError, Equatable {
         case .failed(let output): output.isEmpty ? "The chaldea daemon did not start." : output
         }
     }
+
+    var isLockContention: Bool {
+        guard case .failed(let message) = self else { return false }
+        return message.contains("another daemon is using")
+    }
 }
 
 @MainActor
