@@ -60,19 +60,61 @@ function createRepositories(root: string): Repositories {
   return repositories;
 }
 
-async function savePreference(url: string, key: string, value: unknown): Promise<void> {
+async function sendCommand(url: string, type: string, payload: object): Promise<void> {
   const response = await fetch(new URL("api/commands", url), {
     method: "POST",
     headers: { Origin: new URL(url).origin },
-    body: JSON.stringify({
-      requestId: crypto.randomUUID(),
-      type: "preferences.save",
-      payload: { key, value },
-    }),
+    body: JSON.stringify({ requestId: crypto.randomUUID(), type, payload }),
   });
   if (response.status !== 202) {
-    throw new Error(`preference was rejected with ${response.status}`);
+    throw new Error(`${type} was rejected with ${response.status}`);
   }
+}
+
+type Bootstrap = { drafts: Record<string, unknown>; preferences: Record<string, unknown> };
+
+function repositoryListing(repositories: Repositories): string[] {
+  return ["printf", "%s\\n", ...Object.values(repositories)];
+}
+
+async function readBootstrap({ url, origin }: Daemon): Promise<Bootstrap> {
+  const endpoint = new URL("ws?since=0", url);
+  endpoint.protocol = "ws:";
+  const Socket = WebSocket as unknown as new (
+    url: URL,
+    options: { headers: Record<string, string> },
+  ) => WebSocket;
+  const socket = new Socket(endpoint, { headers: { Origin: origin } });
+  try {
+    return await new Promise<Bootstrap>((done, fail) => {
+      socket.addEventListener("message", ({ data }) => done(JSON.parse(String(data))), {
+        once: true,
+      });
+      socket.addEventListener("error", () => fail(new Error("bootstrap could not be read")), {
+        once: true,
+      });
+    });
+  } finally {
+    socket.close();
+  }
+}
+
+async function resetInterface(daemon: Daemon): Promise<void> {
+  const { url, repositories } = daemon;
+  const { drafts, preferences } = await readBootstrap(daemon);
+  const listing = repositoryListing(repositories);
+  const updates = [
+    ...Object.keys(drafts).map((key) => sendCommand(url, "draft.save", { key, payload: null })),
+    ...Object.keys(preferences)
+      .filter((key) => key !== "repositoryCommand")
+      .map((key) => sendCommand(url, "preferences.save", { key, value: null })),
+  ];
+  if (JSON.stringify(preferences.repositoryCommand) !== JSON.stringify(listing)) {
+    updates.push(
+      sendCommand(url, "preferences.save", { key: "repositoryCommand", value: listing }),
+    );
+  }
+  await Promise.all(updates);
 }
 
 type Process = { url: string; stop: () => Promise<void> };
@@ -144,8 +186,10 @@ async function withDaemon(
     const command = [binary, ...flags];
     let running = await launch(command, { ...baseEnvironment, ...environment });
     try {
-      const listing = ["printf", "%s\\n", ...Object.values(repositories)];
-      await savePreference(running.url, "repositoryCommand", listing);
+      await sendCommand(running.url, "preferences.save", {
+        key: "repositoryCommand",
+        value: repositoryListing(repositories),
+      });
       await use({
         get url() {
           return running.url;
@@ -177,9 +221,10 @@ type TestFixtures = {
   agentEnvironment: Environment;
   targets: Targets;
   server: object | null;
+  daemon: Daemon;
   isolatedDaemon: Daemon;
 };
-type WorkerFixtures = { binary: string; daemon: Daemon };
+type WorkerFixtures = { binary: string; sharedDaemon: Daemon };
 
 export const test = base.extend<TestFixtures, WorkerFixtures>({
   binary: [
@@ -194,12 +239,16 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     },
     { scope: "worker" },
   ],
-  daemon: [
+  sharedDaemon: [
     async ({ binary }, use) => {
       await withDaemon(binary, { environment: {}, targets: everywhere }, use);
     },
     { scope: "worker" },
   ],
+  daemon: async ({ sharedDaemon }, use) => {
+    await resetInterface(sharedDaemon);
+    await use(sharedDaemon);
+  },
   agentEnvironment: [{}, { option: true }],
   targets: [everywhere, { option: true }],
   server: [null, { option: true }],

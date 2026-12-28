@@ -36,7 +36,7 @@ type Subagent struct {
 func (m *Manager) Spawn(ctx context.Context, parentID string, request SpawnRequest) (Subagent, error) {
 	parent, err := m.Store.Session(ctx, parentID)
 	if err != nil {
-		return Subagent{}, err
+		return Subagent{}, causeOf(ctx, err)
 	}
 	prompt := store.TextPrompt(request.Prompt)
 	if err := prompt.Validate(); err != nil {
@@ -44,7 +44,7 @@ func (m *Manager) Spawn(ctx context.Context, parentID string, request SpawnReque
 	}
 	depth, err := m.subagentDepth(ctx, parent)
 	if err != nil {
-		return Subagent{}, err
+		return Subagent{}, causeOf(ctx, err)
 	}
 	if depth >= maxSubagentDepth {
 		return Subagent{}, fmt.Errorf("%w: subagents nest at most %d levels deep", ErrInvalid, maxSubagentDepth)
@@ -59,7 +59,10 @@ func (m *Manager) Spawn(ctx context.Context, parentID string, request SpawnReque
 		return Subagent{}, fmt.Errorf("%w: target %q is not enabled on this host; enabled targets: %s", ErrInvalid, child.Target, strings.Join(enabled, ", "))
 	}
 	if err := m.configureChild(ctx, parent, &child, request); err != nil {
-		return Subagent{}, err
+		return Subagent{}, causeOf(ctx, err)
+	}
+	if ctx.Err() != nil {
+		return Subagent{}, context.Cause(ctx)
 	}
 	if err := m.Create(context.WithoutCancel(ctx), rand.Text(), child); err != nil {
 		return Subagent{}, err
@@ -69,21 +72,34 @@ func (m *Manager) Spawn(ctx context.Context, parentID string, request SpawnReque
 	if err != nil {
 		return Subagent{}, err
 	}
-	if err := m.stopWithCaller(ctx, id); err != nil {
-		return Subagent{}, err
+	stopped := func() error {
+		waiting := fmt.Errorf("stopped waiting for subagent session %s: %w", id, context.Cause(ctx))
+		return errors.Join(waiting, m.stopWithCaller(ctx, id))
+	}
+	if errors.Is(context.Cause(ctx), ErrTurnStopped) {
+		return Subagent{}, stopped()
 	}
 	if !request.Wait || t == nil {
 		return Subagent{SessionID: id, Status: store.StatusWorking}, nil
 	}
 	select {
 	case <-t.done:
+		if ctx.Err() != nil {
+			return Subagent{}, stopped()
+		}
 	case <-ctx.Done():
-		waiting := fmt.Errorf("stopped waiting for subagent session %s: %w", id, context.Cause(ctx))
-		return Subagent{}, errors.Join(waiting, m.stopWithCaller(ctx, id))
+		return Subagent{}, stopped()
 	case <-m.ctx.Done():
 		return Subagent{}, context.Cause(m.ctx)
 	}
-	return c.outcome(ctx, t)
+	return c.outcome(context.WithoutCancel(ctx), t)
+}
+
+func causeOf(ctx context.Context, err error) error {
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		return context.Cause(ctx)
+	}
+	return err
 }
 
 func (m *Manager) configureChild(ctx context.Context, parent store.Session, child *NewSession, request SpawnRequest) error {

@@ -35,6 +35,19 @@ export function useTranscriptWindow(options: Options) {
   const follower = useRef<EndFollower>(null);
   const anchor = useRef<Anchor>(null);
   const requested = useRef<number>(null);
+  const unguarding = useRef<ReturnType<typeof setTimeout>>(undefined);
+
+  const expireGuard = useCallback(() => {
+    const { current: end } = follower;
+    if (end?.guarding && !end.gesturing) {
+      clearTimeout(unguarding.current);
+      unguarding.current = setTimeout(() => {
+        if (!end.gesturing) {
+          end.unguard();
+        }
+      }, restDelay);
+    }
+  }, []);
 
   const mountFrom = useCallback(
     (index: number) => {
@@ -61,9 +74,10 @@ export function useTranscriptWindow(options: Options) {
       const moved = kept.turn.getBoundingClientRect().top - kept.top;
       if (Math.abs(moved) >= 1) {
         end.moveBy(moved);
+        expireGuard();
       }
     }
-  }, []);
+  }, [expireGuard]);
 
   const extend = useCallback(
     (commit: (change: () => void) => void) => {
@@ -112,6 +126,7 @@ export function useTranscriptWindow(options: Options) {
         end.rest();
         trim();
         extend(flushSync);
+        expireGuard();
       }
     };
     const wait = () => {
@@ -145,10 +160,9 @@ export function useTranscriptWindow(options: Options) {
     listen("pointerdown", ({ target }) => target === scroller && hold());
     window.addEventListener("pointerup", release, { signal: attachment.signal });
     listen("scroll", () => {
-      if (end.moved) {
+      if (end.scrolled()) {
         anchor.current = null;
       }
-      end.scrolled();
       wait();
       if (end.gesturing) {
         extend(flushSync);
@@ -164,10 +178,11 @@ export function useTranscriptWindow(options: Options) {
     end.stick();
     return () => {
       clearTimeout(resting);
+      clearTimeout(unguarding.current);
       attachment.abort();
       observer.disconnect();
     };
-  }, [viewport, column, extend, keepPlace, trim]);
+  }, [viewport, column, expireGuard, extend, keepPlace, trim]);
 
   useLayoutEffect(() => {
     const { start: previousStart, transcript: previous } = latest.current;
@@ -193,6 +208,7 @@ export function useTranscriptWindow(options: Options) {
         }
         follower.current?.release();
         flushSync(() => mountFrom(index));
+        follower.current?.unguard();
         return true;
       },
       [mountFrom],

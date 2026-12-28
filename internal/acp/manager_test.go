@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -29,6 +30,7 @@ type fixture struct {
 	journal string
 	library *attachments.Library
 	events  chan store.Event
+	observe atomic.Pointer[func(store.Event)]
 	live    chan LiveFrame
 	id      string
 	pid     int
@@ -43,6 +45,9 @@ func openManager(t *testing.T, dataDir string, env ...string) *fixture {
 	f := &fixture{t: t, dataDir: dataDir, journal: filepath.Join(dataDir, "journal"), events: make(chan store.Event, 64), live: make(chan LiveFrame, 1024)}
 	st, err := store.Open(t.Context(), dataDir, func(committed []store.Event) {
 		for _, event := range committed {
+			if observe := f.observe.Load(); observe != nil {
+				(*observe)(event)
+			}
 			f.events <- event
 		}
 	})

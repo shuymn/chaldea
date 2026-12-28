@@ -38,6 +38,11 @@ func (t *Tx) SavePreference(key string, value json.RawMessage) error {
 	return err
 }
 
+func (t *Tx) DeletePreference(key string) error {
+	_, err := t.tx.ExecContext(t.ctx, `DELETE FROM preferences WHERE key = ?`, key)
+	return err
+}
+
 func (s *Store) Preference(ctx context.Context, key string) (value json.RawMessage, found bool, err error) {
 	var raw string
 	err = s.reader.QueryRowContext(ctx, `SELECT value_json FROM preferences WHERE key = ?`, key).Scan(&raw)

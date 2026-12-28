@@ -331,3 +331,37 @@ func TestAStoppedCallStopsTheSubagentItStarted(t *testing.T) {
 		t.Errorf("spawn = %v", err)
 	}
 }
+
+func TestACallStoppedWhileItsSubagentIsCreatedFails(t *testing.T) {
+	for _, wait := range []bool{true, false} {
+		t.Run(fmt.Sprintf("wait=%t", wait), func(t *testing.T) {
+			f := openSession(t, time.Hour)
+			ctx, stop := context.WithCancelCause(t.Context())
+			defer stop(nil)
+			var child string
+			observe := func(event store.Event) {
+				if event.Kind == store.SessionCreated {
+					child = event.SessionID
+					stop(ErrTurnStopped)
+				}
+			}
+			f.observe.Store(&observe)
+			if spawned, err := f.Spawn(ctx, f.id, SpawnRequest{Prompt: "wait", Wait: wait}); !errors.Is(err, ErrTurnStopped) || spawned != (Subagent{}) {
+				t.Errorf("spawn = %+v, %v", spawned, err)
+			}
+			f.untilCancelled()
+			if session, err := f.Store.Session(t.Context(), child); err != nil || session.Status != store.StatusIdle {
+				t.Errorf("subagent = %+v, %v", session, err)
+			}
+		})
+	}
+}
+
+func TestACallStoppedBeforeItsSubagentIsCreatedReportsTheCause(t *testing.T) {
+	f := openSession(t, time.Hour)
+	ctx, stop := context.WithCancelCause(t.Context())
+	stop(ErrTurnStopped)
+	if _, err := f.Spawn(ctx, f.id, SpawnRequest{Prompt: "wait"}); !errors.Is(err, ErrTurnStopped) {
+		t.Errorf("spawn = %v", err)
+	}
+}
