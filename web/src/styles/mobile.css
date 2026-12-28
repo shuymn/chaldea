@@ -413,12 +413,16 @@
     line-height: 18px;
   }
 
-  .composer-dock {
+  .composer-dock,
+  .cite-dock {
     padding: var(--space-8) var(--space-16) 14px;
   }
 
-  .stage:has(.cite-editor) .composer-dock :is(.composer, .queue, .handoff-armed) {
-    display: none;
+  .stage:has(:is(.cite-editor, .cite-picked)) {
+    & .composer-dock:not(:has(.dock-card)),
+    & .composer-dock :is(.composer, .queue, .handoff-armed) {
+      display: none;
+    }
   }
 
   .composer-dock:has(.dock-card[data-docked]) > :is(.composer, .queue, .handoff-armed) {
@@ -569,7 +573,6 @@
     inline-size: 100%;
     max-inline-size: 832px;
     margin-inline: auto;
-    padding: 0 var(--space-16) 14px;
   }
 
   .cite-picked {

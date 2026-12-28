@@ -59,7 +59,7 @@ export function CiteDock() {
           <button
             type="button"
             className="button"
-            data-variant="secondary"
+            data-variant="primary"
             onPointerDown={(event) => event.preventDefault()}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => citations.cite()}

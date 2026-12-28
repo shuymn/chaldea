@@ -451,6 +451,58 @@ async function cite(page: Page, text: string): Promise<void> {
 }
 
 test.describe("citations", () => {
+  for (const [name, viewport] of [
+    ["cover", cover],
+    ["unfolded", unfolded],
+  ] as const) {
+    test(`replace the composer without moving the chat when ${name}`, async ({
+      page,
+      isolatedDaemon: daemon,
+    }) => {
+      await page.setViewportSize(viewport);
+      await start(page, daemon, "tour");
+      await expect(page.locator(".answer")).toContainText("最後のサイズだけを送信します。");
+      await expect(send(page)).toBeVisible();
+      const scroll = page.locator(".conversation-scroll");
+      const [place, chat, cited] = [
+        await box(composer(page)),
+        await box(scroll),
+        await box(passage(page)),
+      ];
+
+      await page.mouse.move(0, 0);
+      await passage(page).selectText();
+      const picked = page.locator(".cite-picked");
+      await expect(picked).toBeVisible();
+      await expect(composer(page)).toBeHidden();
+      expect(await box(picked)).toEqual(place);
+      expect(await box(scroll)).toEqual(chat);
+      expect(await box(passage(page))).toEqual(cited);
+      await expect(picked.getByRole("button", { name: "Cite" })).toHaveCSS(
+        "background-color",
+        "rgb(42, 101, 129)",
+      );
+      await capture(page, `${name}-picked.png`);
+
+      await page.evaluate(() => getSelection()?.removeAllRanges());
+      await expect(picked).toHaveCount(0);
+      expect(await box(composer(page))).toEqual(place);
+      expect(await box(scroll)).toEqual(chat);
+    });
+  }
+
+  test("leave a waiting approval in reach", async ({ page, isolatedDaemon: daemon }) => {
+    const id = await start(page, daemon, "tour");
+    await expect(page.locator(".answer")).toContainText("最後のサイズだけを送信します。");
+    await spawn(page, daemon, id, { title: "Waiting child", prompt: "permit deploy" });
+    const approve = page.getByRole("button", { name: "Approve" });
+    await expect(approve).toBeVisible();
+    await passage(page).selectText();
+    await expect(page.locator(".cite-picked")).toBeVisible();
+    await expect(composer(page)).toBeHidden();
+    await expect(approve).toBeVisible();
+  });
+
   test("are edited in the composer slot and saved on every way out", async ({
     page,
     isolatedDaemon: daemon,
