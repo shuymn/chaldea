@@ -26,6 +26,11 @@ describe("file links", () => {
     ["src/main.ts#L0", { path: "src/main.ts" }],
     ["src/main.ts:18", { path: "src/main.ts", line: 18 }],
     ["main.ts:18:5", { path: "main.ts", line: 18 }],
+    ["main.roc:12", { path: "main.roc", line: 12 }],
+    ["lib.mbt:8", { path: "lib.mbt", line: 8 }],
+    ["pkg.generated.mbti:4", { path: "pkg.generated.mbti", line: 4 }],
+    ["script.mbtx:2", { path: "script.mbtx", line: 2 }],
+    ["build.zig.zon:5", { path: "build.zig.zon", line: 5 }],
     ["README.md#usage", { path: "README.md" }],
     ["docs/%E9%A1%8C%20one.md", { path: "docs/題 one.md" }],
     ["100%.txt", { path: "100%.txt" }],
@@ -69,11 +74,31 @@ test("paths resolve like POSIX paths", () => {
 });
 
 test("files are recognized by their extension", () => {
-  const paths = ["a.tar.gz", "b.PNG", "c.md", "d.ts", "e", ".env", "f.bin"];
+  const paths = [
+    "a.tar.gz",
+    "b.PNG",
+    "c.md",
+    "d.ts",
+    "e.roc",
+    "f.mbt",
+    "g.mbti",
+    "h.mbtx",
+    "i.zig",
+    "build.zig.zon",
+    "j",
+    ".env",
+    "k.bin",
+  ];
   expect(paths.map(fileCategory)).toEqual([
     "archive",
     "image",
     "text",
+    "code",
+    "code",
+    "code",
+    "code",
+    "code",
+    "code",
     "code",
     "file",
     "code",
