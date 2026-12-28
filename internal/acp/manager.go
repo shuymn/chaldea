@@ -361,6 +361,7 @@ type NewSession struct {
 	ID                    string
 	Host                  string
 	ParentID              string
+	HandoffFrom           string
 	Kind                  store.SessionKind
 	Title                 string
 	Target                string
@@ -401,6 +402,13 @@ func (m *Manager) Validate(ctx context.Context, request NewSession) error {
 	return validateSelections(request.ConfigOptions)
 }
 
+func (s NewSession) briefedBy() string {
+	if s.Kind == store.KindSide {
+		return s.ParentID
+	}
+	return s.HandoffFrom
+}
+
 func newSessionConfig(selections map[string]json.RawMessage, modeID string) SessionConfig {
 	if selections == nil {
 		selections = map[string]json.RawMessage{}
@@ -414,12 +422,13 @@ func (m *Manager) Create(ctx context.Context, requestID string, request NewSessi
 	}
 	cfg := newSessionConfig(request.ConfigOptions, request.ModeID)
 	var source briefingSource
-	if request.Kind == store.KindSide {
-		parent, err := m.Store.Session(ctx, request.ParentID)
+	originID := request.briefedBy()
+	if originID != "" {
+		origin, err := m.Store.Session(ctx, originID)
 		if err != nil {
 			return err
 		}
-		if source, err = m.briefingFrom(parent); err != nil {
+		if source, err = m.briefingFrom(origin); err != nil {
 			return err
 		}
 		baseline, _ := m.cached(targetKey{request.Host, request.Target}, baselineKey)
@@ -454,7 +463,7 @@ func (m *Manager) Create(ctx context.Context, requestID string, request NewSessi
 			PendingHandoffSession: source.session,
 		})
 	})
-	if err != nil || !applied || request.Kind == store.KindSide {
+	if err != nil || !applied || originID != "" {
 		return err
 	}
 	c := m.conversation(id)

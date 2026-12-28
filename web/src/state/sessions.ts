@@ -137,6 +137,19 @@ export function sessionTitle(session: Session, transcript: Transcript | undefine
   );
 }
 
+export function handoffOrigin(
+  sessions: SessionMap,
+  transcripts: Readonly<Record<string, Transcript>>,
+  sessionId: string,
+  fromSession: string,
+): string {
+  if (sessions[sessionId]?.kind === "side") {
+    return "the main chat";
+  }
+  const origin = sessions[fromSession];
+  return origin ? sessionTitle(origin, transcripts[fromSession]) : "another session";
+}
+
 type Traces = {
   transcript: Transcript | undefined;
   queue: readonly QueueItem[] | undefined;

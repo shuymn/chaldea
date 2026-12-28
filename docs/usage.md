@@ -137,14 +137,28 @@ Agents that advertise HTTP MCP support receive a built-in loopback MCP server na
 | `history_read` | Read recorded turns verbatim. |
 | `attachment_read` | Read a recorded message attachment by `attachmentId`. |
 | `subagent_spawn` | Spawn a subagent in the same working directory (`target`, `model`, `effort` accept IDs or display names; up to 3 nesting levels). |
+| `session_create` | Create an independent main session on the caller's host and return its `chaldea://sessions/<id>` link. See [Creating sessions](#creating-sessions). |
 | `artifact_upsert` | Register or update an HTML widget or Markdown artifact (upserts by file path, or by title when no path is given). |
 
 Approval and inheritance rules:
 
 - `history_search`, `history_read`, `attachment_read`, Markdown `artifact_upsert`, and same-target `subagent_spawn` are auto-approved.
-- HTML widget registration and cross-target `subagent_spawn` show an approval card when the agent requests permission.
-- Same-target subagents inherit the caller's model and permission mode; cross-target subagents use the host's configured defaults for that target. If the caller runs in a restricted permission mode (read-only, plan, ask-first, etc.), a subagent will not escalate to an unprompted execution mode.
-- Stopping a session stops its spawned subagents.
+- HTML widget registration, `session_create`, and cross-target `subagent_spawn` show an approval card when the agent requests permission.
+- Same-target subagents inherit the caller's model and permission mode; cross-target subagents use the host's configured defaults for that target. Created sessions follow the same rule unless `model`, `effort`, or `mode` is given.
+- Permission modes rank as plan < supervised (`default`, `ask`, `read-only`) < accept edits < auto (`auto`, `workspace-write`, `code`) < full access. Cross-target subagents and created sessions never start above the caller's rank; an unknown mode counts as supervised for the caller and is never chosen for the new session. The call fails if the target offers no permitted mode.
+- A caller in plan mode can start supervised subagents on targets without a plan mode, but can create only plan sessions, and no worktrees.
+- Stopping a session stops its spawned subagents, but not the sessions it created.
+
+### Creating sessions
+
+`session_create` takes only optional arguments:
+
+- **Message**: `prompt` starts the first turn without waiting for its answer; without it the session stays idle. `title` names the session.
+- **Workspace**: The session shares the caller's working directory by default. `newWorktree` creates a worktree of the caller's repository (also when the caller runs in a linked worktree), `worktree` selects an existing one, and `repository` selects another repository. `additionalDirectories` replaces the directories inherited within the same repository.
+- **Context**: `handoff` passes on the caller's conversation with the first message. It forks the agent session when the target, host, and working directory match and the caller is idle; otherwise it attaches a handoff summary.
+- **Agent**: `target`, `model`, `effort`, and `mode` accept IDs, and all but `target` also accept display names.
+
+Subagents cannot create sessions. Neither can a session whose latest turn was started by `session_create`; it can once the operator starts a turn there.
 
 ## Workspace Behavior & Shortcuts
 
@@ -162,8 +176,8 @@ Additional behaviors:
 
 - **Responsive mobile layout**: Browser viewports under `1200px` switch to the foldable mobile layout (single-screen below `768px`, side-by-side list + chat at `768px–1199px`). Open sessions, tabs, filters, and disclosure states are stored separately from desktop; conversations, drafts, and terminals are shared. The mobile terminal includes a key bar where `Ctrl` and `Alt` latch for the next key press.
 - **Image attachments**: Images exceeding `2000 px` on the long edge, exceeding `3.5 MiB`, or outside PNG/JPEG/WebP are resized or converted in the browser before upload. Sending an image to an agent that does not advertise ACP image support fails the turn.
-- **File links**: Markdown links in answers open read-only preview tabs beside the chat. Relative paths resolve from the session working directory, `~/` from the host home directory, and `#L18`, `#L18-L32`, or `:18` suffixes highlight those lines (opening Markdown files in source view). Preview renders Markdown, UTF-8 text up to `1 MiB`, and images; other files offer download only.
-- **Side chats & subagents**: Side chats inherit settings when using the same target, fork via ACP `session/fork` when supported (otherwise attach a handoff summary), and are discarded if left without sending a message (unless open in the other layout). Citing text from a read-only subagent inserts the quote into the nearest writable ancestor session.
+- **File links**: Markdown links in answers open read-only preview tabs beside the chat. Relative paths resolve from the session working directory, `~/` from the host home directory, and `#L18`, `#L18-L32`, or `:18` suffixes highlight those lines (opening Markdown files in source view). `chaldea://sessions/<id>` links open that session. Preview renders Markdown, UTF-8 text up to `1 MiB`, and images; other files offer download only.
+- **Side chats & subagents**: Side chats inherit settings when using the same target, fork via ACP `session/fork` when supported and the parent is idle (otherwise attach a handoff summary), and are discarded if left without sending a message (unless open in the other layout). Citing text from a read-only subagent inserts the quote into the nearest writable ancestor session.
 
 ## Data & Persistence
 

@@ -279,15 +279,12 @@ func (c *SessionConfig) next(attempted map[selectionKey]bool) (selection, bool) 
 
 func (c *SessionConfig) inherited() (selections map[string]json.RawMessage, modeID string) {
 	selections = maps.Clone(c.Selections)
-	if c.SelectedModeID != "" {
-		return selections, c.SelectedModeID
-	}
 	offersMode := false
 	for _, option := range c.options() {
-		if !option.isMode() {
+		if !option.isCollaborationMode() && (c.SelectedModeID != "" || !option.isMode()) {
 			continue
 		}
-		offersMode = true
+		offersMode = offersMode || option.isPermissionMode()
 		if _, selected := selections[option.ID]; !selected && scalar(option.CurrentValue) != nil {
 			if selections == nil {
 				selections = map[string]json.RawMessage{}
@@ -295,8 +292,8 @@ func (c *SessionConfig) inherited() (selections map[string]json.RawMessage, mode
 			selections[option.ID] = option.CurrentValue
 		}
 	}
-	if offersMode || c.Modes == nil {
-		return selections, ""
+	if c.SelectedModeID != "" || offersMode || c.Modes == nil {
+		return selections, c.SelectedModeID
 	}
 	return selections, c.Modes.CurrentModeID
 }
@@ -321,7 +318,7 @@ func InheritedDefaults(parent store.Session) (Defaults, error) {
 func (c *SessionConfig) mode() string {
 	selections, modeID := c.inherited()
 	for _, option := range c.options() {
-		if modeID == "" && option.isMode() {
+		if modeID == "" && option.isPermissionMode() {
 			modeID = stringOf(selections[option.ID])
 		}
 	}
@@ -371,17 +368,27 @@ func (c *SessionConfig) offersMode(id string) bool {
 }
 
 func (m *Modes) ids() []string {
+	choices := m.choices()
+	ids := make([]string, len(choices))
+	for i, mode := range choices {
+		ids[i] = *mode.Value
+	}
+	return ids
+}
+
+func (m *Modes) choices() []choice {
 	var modes []struct {
-		ID string `json:"id"`
+		ID   string `json:"id"`
+		Name string `json:"name"`
 	}
 	if json.Unmarshal(m.AvailableModes, &modes) != nil {
 		return nil
 	}
-	ids := make([]string, len(modes))
+	choices := make([]choice, len(modes))
 	for i, mode := range modes {
-		ids[i] = mode.ID
+		choices[i] = choice{Value: &mode.ID, Name: mode.Name}
 	}
-	return ids
+	return choices
 }
 
 func (c *SessionConfig) adopt(ids ...string) {
