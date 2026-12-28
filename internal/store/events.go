@@ -111,8 +111,12 @@ func (s *Store) LastMessage(ctx context.Context, sessionID, turnID string) (stri
 }
 
 func (t *Tx) LatestTurn(sessionID string) (string, error) {
+	return latestTurn(t.ctx, t.tx, sessionID)
+}
+
+func latestTurn(ctx context.Context, db querier, sessionID string) (string, error) {
 	var turnID string
-	err := t.tx.QueryRowContext(t.ctx,
+	err := db.QueryRowContext(ctx,
 		`SELECT coalesce((SELECT turn_id FROM events WHERE session_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1), '')`,
 		sessionID, TurnStarted).Scan(&turnID)
 	return turnID, err
@@ -128,12 +132,20 @@ func (s *Store) LatestTurnSpawned(ctx context.Context, sessionID string) (bool, 
 }
 
 func (t *Tx) UnfinishedTurn(sessionID string) (string, error) {
-	turnID, err := t.LatestTurn(sessionID)
+	return unfinishedTurn(t.ctx, t.tx, sessionID)
+}
+
+func (s *Store) UnfinishedTurn(ctx context.Context, sessionID string) (string, error) {
+	return unfinishedTurn(ctx, s.reader, sessionID)
+}
+
+func unfinishedTurn(ctx context.Context, db querier, sessionID string) (string, error) {
+	turnID, err := latestTurn(ctx, db, sessionID)
 	if err != nil {
 		return "", err
 	}
 	var finished bool
-	err = t.tx.QueryRowContext(t.ctx,
+	err = db.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ? AND turn_id = ? AND kind IN (?, ?))`,
 		sessionID, turnID, TurnCompleted, TurnFailed).Scan(&finished)
 	if finished {
@@ -142,12 +154,24 @@ func (t *Tx) UnfinishedTurn(sessionID string) (string, error) {
 	return turnID, err
 }
 
+func (s *Store) StoppedTurnSeq(ctx context.Context, sessionID, reason string) (int64, error) {
+	var seq int64
+	err := s.reader.QueryRowContext(ctx, `
+		SELECT coalesce((SELECT seq FROM events
+			WHERE session_id = ?1 AND kind = ?3 AND payload_json ->> '$.error' = ?4
+				AND turn_id = (SELECT turn_id FROM events WHERE session_id = ?1 AND kind = ?2 ORDER BY seq DESC LIMIT 1)
+			ORDER BY seq DESC LIMIT 1), 0)`,
+		sessionID, TurnStarted, TurnFailed, reason).Scan(&seq)
+	return seq, err
+}
+
 type SuspendedTurn struct {
 	Delivered   bool    `json:"delivered"`
 	Undelivered *Prompt `json:"undelivered,omitempty"`
 }
 
 type InterruptedTurn struct {
+	StartSeq  int64
 	StartedAt string
 	Suspended SuspendedTurn
 	Prompt    Prompt
@@ -164,7 +188,7 @@ func (t *Tx) InterruptedTurn(sessionID, turnID string) (turn InterruptedTurn, re
 	for _, event := range events {
 		switch event.Kind {
 		case TurnStarted:
-			turn.StartedAt = event.CreatedAt
+			turn.StartSeq, turn.StartedAt = event.Seq, event.CreatedAt
 		case UserMessage:
 			var prompt Prompt
 			if err := json.Unmarshal(event.Payload, &prompt); err != nil {

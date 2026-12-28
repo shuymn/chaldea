@@ -181,12 +181,51 @@ func TestOnlyASuspendedTurnIsResumable(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				if resumable != tt.resumable || turn.Prompt.AgentText() != tt.prompt || len(turn.Tools) != tt.tools || (turn.StartedAt != "") != tt.resumable {
+				if resumable != tt.resumable || turn.Prompt.AgentText() != tt.prompt || len(turn.Tools) != tt.tools || (turn.StartedAt != "") != tt.resumable || (turn.StartSeq > 0) != tt.resumable {
 					t.Errorf("turn = %+v, %t", turn, resumable)
 				}
 				return nil
 			}); err != nil {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestStoppedTurnSeqReadsTheLatestTurn(t *testing.T) {
+	event := func(turnID string, kind Kind, reason string) NewEvent {
+		return NewEvent{TurnID: turnID, Kind: kind, Payload: map[string]string{"error": reason}}
+	}
+	for name, tt := range map[string]struct {
+		events     []NewEvent
+		stopped    bool
+		unfinished string
+	}{
+		"never started":        {nil, false, ""},
+		"running":              {[]NewEvent{event("a", TurnStarted, "")}, false, "a"},
+		"completed":            {[]NewEvent{event("a", TurnStarted, ""), event("a", TurnCompleted, "")}, false, ""},
+		"failed otherwise":     {[]NewEvent{event("a", TurnStarted, ""), event("a", TurnFailed, "crashed")}, false, ""},
+		"stopped":              {[]NewEvent{event("a", TurnStarted, ""), event("a", TurnFailed, "stopped")}, true, ""},
+		"stopped before":       {[]NewEvent{event("a", TurnStarted, ""), event("a", TurnFailed, "stopped"), event("b", TurnStarted, "")}, false, "b"},
+		"stopped after others": {[]NewEvent{event("a", TurnStarted, ""), event("a", TurnCompleted, ""), event("b", TurnStarted, ""), event("b", TurnFailed, "stopped")}, true, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := open(t, nil)
+			create(t, s, session("session-1"))
+			record(t, s, tt.events...)
+			want := int64(0)
+			if tt.stopped {
+				events, err := s.EventsAfter(t.Context(), 0, 100)
+				if err != nil {
+					t.Fatal(err)
+				}
+				want = events[len(events)-1].Seq
+			}
+			if seq, err := s.StoppedTurnSeq(t.Context(), "session-1", "stopped"); err != nil || seq != want {
+				t.Errorf("seq = %d, %v, want %d", seq, err, want)
+			}
+			if turnID, err := s.UnfinishedTurn(t.Context(), "session-1"); err != nil || turnID != tt.unfinished {
+				t.Errorf("unfinished = %q, %v", turnID, err)
 			}
 		})
 	}

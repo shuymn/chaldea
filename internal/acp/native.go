@@ -185,6 +185,7 @@ func (c *conversation) beginNative() error {
 		return err
 	}
 	c.turn = t
+	c.running.Store(true)
 	return nil
 }
 

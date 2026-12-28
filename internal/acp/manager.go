@@ -102,14 +102,29 @@ func NewManager(ctx context.Context, options Options) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
+	byID, unfinished, err := m.unfinishedSessions(ctx, sessions)
+	if err != nil {
+		return nil, err
+	}
+	lookup := func(id string) (store.Session, bool) {
+		session, ok := byID[id]
+		return session, ok
+	}
 	resumed := map[*conversation]*turn{}
 	for _, session := range sessions {
-		t, err := m.recover(ctx, session)
+		allowResume := resumable(session) && independent(session, lookup, func(id string) bool { return unfinished[id] })
+		t, err := m.recover(ctx, session, allowResume)
 		if err != nil {
 			return nil, err
 		}
 		if t != nil {
 			resumed[m.conversation(session.ID)] = t
+		}
+	}
+	tree := subagentsByParent(sessions)
+	for c, t := range resumed {
+		if t.interrupted, err = m.interruptedSubagents(ctx, tree.descendants(c.id), t.startSeq); err != nil {
+			return nil, err
 		}
 	}
 	for c, t := range resumed {
@@ -118,7 +133,33 @@ func NewManager(ctx context.Context, options Options) (*Manager, error) {
 	return m, nil
 }
 
-func (m *Manager) recover(ctx context.Context, session store.Session) (resumed *turn, err error) {
+func (m *Manager) unfinishedSessions(ctx context.Context, sessions []store.Session) (byID map[string]store.Session, unfinished map[string]bool, err error) {
+	byID = make(map[string]store.Session, len(sessions))
+	unfinished = map[string]bool{}
+	for _, session := range sessions {
+		byID[session.ID] = session
+		if !underway(session.Status) {
+			continue
+		}
+		turnID, err := m.Store.UnfinishedTurn(ctx, session.ID)
+		if err != nil {
+			return nil, nil, err
+		}
+		unfinished[session.ID] = turnID != ""
+	}
+	return byID, unfinished, nil
+}
+
+func underway(status store.Status) bool {
+	switch status {
+	case store.StatusWorking, store.StatusApproval, store.StatusInput:
+		return true
+	default:
+		return false
+	}
+}
+
+func (m *Manager) recover(ctx context.Context, session store.Session, allowResume bool) (resumed *turn, err error) {
 	if session.CanCancel {
 		if err := m.Store.Update(ctx, func(tx *store.Tx) error {
 			session.CanCancel = false
@@ -127,9 +168,7 @@ func (m *Manager) recover(ctx context.Context, session store.Session) (resumed *
 			return nil, err
 		}
 	}
-	switch session.Status {
-	case store.StatusWorking, store.StatusApproval, store.StatusInput:
-	default:
+	if !underway(session.Status) {
 		return nil, nil
 	}
 	err = m.Store.Update(ctx, func(tx *store.Tx) error {
@@ -141,8 +180,10 @@ func (m *Manager) recover(ctx context.Context, session store.Session) (resumed *
 		if err != nil {
 			return err
 		}
-		if resumed, err = revive(tx, session, turnID); err != nil {
-			return err
+		if allowResume {
+			if resumed, err = revive(tx, session.ID, turnID); err != nil {
+				return err
+			}
 		}
 		return edit(tx, session.ID, func(e *editor) error {
 			e.session.Status = store.StatusIdle
@@ -456,6 +497,12 @@ func (m *Manager) conversation(id string) *conversation {
 	return c
 }
 
+func (m *Manager) conversationIfExists(id string) *conversation {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.conversations[id]
+}
+
 type Transcript struct {
 	store.TranscriptPage
 	Live []LiveFrame `json:"live"`
@@ -478,10 +525,7 @@ func (m *Manager) Transcript(ctx context.Context, sessionID string, beforeSeq in
 
 func (m *Manager) LiveSnapshot(sessionID string) []LiveFrame {
 	frames := []LiveFrame{}
-	m.mu.Lock()
-	c := m.conversations[sessionID]
-	m.mu.Unlock()
-	if c != nil {
+	if c := m.conversationIfExists(sessionID); c != nil {
 		c.deliverLive(func(frame LiveFrame) { frames = append(frames, frame) })
 	}
 	return frames

@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/shuymn/chaldea/internal/store"
@@ -46,6 +47,8 @@ type turn struct {
 
 	resumed      bool
 	wasDelivered bool
+	startSeq     int64
+	interrupted  []interruptedSubagent
 
 	steered    int
 	superseded bool
@@ -63,6 +66,7 @@ type conversation struct {
 	manager  *Manager
 	id       string
 	starting chan struct{}
+	running  atomic.Bool
 
 	mu          sync.Mutex
 	link        *link
@@ -178,6 +182,7 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 	}
 	c.turn = nil
 	t.failed = kind == store.TurnFailed
+	c.running.Store(t.failed && !t.cancelled && errors.Is(context.Cause(c.manager.ctx), errStopped))
 	t.stop()
 	close(t.done)
 	payload["durationMs"] = time.Since(t.startedAt).Milliseconds()
