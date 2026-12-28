@@ -11,6 +11,7 @@ export class EndFollower {
   #position: number;
   #pinned = true;
   #gesturing = false;
+  #guarding = false;
   #correction = 0;
 
   constructor(scroller: Scroller) {
@@ -26,6 +27,10 @@ export class EndFollower {
     return this.#gesturing;
   }
 
+  get guarding(): boolean {
+    return this.#guarding;
+  }
+
   get moved(): boolean {
     return this.#top() !== this.#position;
   }
@@ -36,6 +41,7 @@ export class EndFollower {
 
   begin(): void {
     this.#gesturing = true;
+    this.#guarding = true;
   }
 
   wheel(delta: number): void {
@@ -47,10 +53,12 @@ export class EndFollower {
     }
   }
 
-  scrolled(): void {
+  scrolled(): boolean {
     const previous = this.#position;
     if (this.#losesCorrection(previous)) {
       this.#scroller.scrollTop += this.#correction;
+    } else {
+      this.#correction = 0;
     }
     const top = this.#top();
     this.#position = top;
@@ -59,6 +67,7 @@ export class EndFollower {
     } else if (top > previous && this.#remaining() <= atEnd) {
       this.#pinned = true;
     }
+    return top !== previous;
   }
 
   rest(): void {
@@ -67,8 +76,14 @@ export class EndFollower {
     this.stick();
   }
 
+  unguard(): void {
+    this.#guarding = false;
+    this.#correction = 0;
+  }
+
   pin(): void {
     this.#pinned = true;
+    this.unguard();
     this.rest();
   }
 
@@ -86,14 +101,12 @@ export class EndFollower {
   moveBy(distance: number): void {
     this.#scroller.scrollTop += distance;
     this.#position = this.#top();
-    this.#correction = distance;
+    this.#correction = this.#guarding ? distance : 0;
   }
 
   // The scrolling thread of WebKit can answer a write with the place it had before.
   #losesCorrection(previous: number): boolean {
-    return (
-      this.#gesturing && this.#correction > 0 && previous - this.#top() >= this.#correction / 2
-    );
+    return this.#correction > 0 && previous - this.#top() >= this.#correction / 2;
   }
 
   #end(): number {

@@ -883,9 +883,11 @@ func TestSettingsAndQueries(t *testing.T) {
 	d.command("draft.save", map[string]any{"key": "new", "payload": map[string]string{"text": "下書き"}})
 	d.command("draft.save", map[string]any{"key": "sent", "payload": "x"})
 	d.command("draft.save", map[string]any{"key": "sent", "payload": nil})
+	d.command("preferences.save", map[string]any{"key": "sidebar.collapsed", "value": true})
+	d.command("preferences.save", map[string]any{"key": "sidebar.collapsed", "value": nil})
 	d.command("preferences.save", map[string]any{"key": "repositoryCommand", "value": []string{"echo", "/workspace/example/demo-app"}})
-	b := d.connect(4).bootstrap
-	if b.Seq != 4 || len(b.Drafts) != 1 || string(b.Drafts["new"]) != `{"text":"下書き"}` || len(b.Preferences) != 1 {
+	b := d.connect(6).bootstrap
+	if b.Seq != 6 || len(b.Drafts) != 1 || string(b.Drafts["new"]) != `{"text":"下書き"}` || len(b.Preferences) != 1 {
 		t.Errorf("bootstrap = %+v", b)
 	}
 
@@ -908,7 +910,7 @@ func TestSettingsAndQueries(t *testing.T) {
 	if invalid := d.query("target.probe", map[string]any{"target": "example", "configOptions": map[string]int{"model": 1}}); invalid.Error == "" {
 		t.Errorf("invalid probe = %+v", invalid)
 	}
-	if announced := s.until(store.TargetUpdated); announced.Seq != 5 || announced.Kind != store.TargetUpdated || announced.SessionID != "" {
+	if announced := s.until(store.TargetUpdated); announced.Seq != 7 || announced.Kind != store.TargetUpdated || announced.SessionID != "" {
 		t.Errorf("announced = %+v", announced)
 	} else if updated := field[acp.TargetInfo](t, announced); updated.ID != "example" || len(updated.ConfigOptions) != 3 || updated.Modes == nil {
 		t.Errorf("updated target = %+v", updated)
@@ -917,7 +919,7 @@ func TestSettingsAndQueries(t *testing.T) {
 	if !strings.Contains(string(after.bootstrap.Targets[0].ConfigOptions[1]), "persistent") {
 		t.Errorf("a configured probe replaced the baseline: %+v", after.bootstrap.Targets)
 	}
-	if after.bootstrap.Seq != 5 || len(after.bootstrap.Targets[0].ConfigOptions) != 3 {
+	if after.bootstrap.Seq != 7 || len(after.bootstrap.Targets[0].ConfigOptions) != 3 {
 		t.Errorf("queries were persisted or the baseline was not projected: %+v", after.bootstrap)
 	}
 }

@@ -645,24 +645,7 @@ func (m *Manager) SetLifecycle(ctx context.Context, requestID, sessionID string,
 	if err != nil {
 		return err
 	}
-	change := func(e *editor) error {
-		e.session.Lifecycle = lifecycle
-		e.announce(nil)
-		if lifecycle == store.LifecycleArchived {
-			return e.tx.ReplaceQueue(e.session.ID, nil)
-		}
-		return nil
-	}
-	var applied bool
-	if lifecycle == store.LifecycleArchived {
-		applied, err = c.cancel(ctx, requestID, change)
-	} else {
-		applied, err = c.apply(ctx, requestID, change)
-	}
-	if applied && lifecycle != store.LifecycleActive {
-		m.spawn(c.release)
-	}
-	return err
+	return c.setLifecycle(ctx, requestID, lifecycle)
 }
 
 func (m *Manager) Rename(ctx context.Context, requestID, sessionID, title string) error {
