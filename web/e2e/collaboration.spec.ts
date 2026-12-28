@@ -438,6 +438,13 @@ test("steers, queues, reorders and restores follow-ups", async ({
   expect(stack).toMatchObject({ x: surface.x, width: surface.width });
   expect(stack.y + stack.height).toBe(surface.y);
 
+  let unanswered = 2;
+  const reordered = page.waitForResponse((response) => {
+    if (response.request().postData()?.includes("session.queue.reorder")) {
+      unanswered -= 1;
+    }
+    return unanswered === 0;
+  });
   const grip = await box(rows(page).nth(1).locator(".queue-grip"));
   await page.mouse.move(grip.x + 8, grip.y + 8);
   await page.mouse.down();
@@ -449,6 +456,7 @@ test("steers, queues, reorders and restores follow-ups", async ({
   await last.press("ArrowUp");
   await expect(texts(page)).toHaveText(["second follow-up", "third follow-up", "first follow-up"]);
   await expect(page.getByRole("button", { name: "Reorder queued message 2" })).toBeFocused();
+  await reordered;
   await page.reload();
   await expect(texts(page)).toHaveText(["second follow-up", "third follow-up", "first follow-up"]);
 
