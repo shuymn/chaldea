@@ -160,20 +160,45 @@ test("starts a session in its slot and closes the slot of an archived one", asyn
   page,
 }) => {
   const first = await openSession(page, daemon, "first");
-  await finished(page, "second");
-  await drop(page, row(page, "first"), await within(slot(page), 0.05, 0.5), "left");
-  await page.getByRole("button", { name: "New session", exact: true }).click();
+  const newSession = page.getByRole("button", { name: "New session", exact: true });
+  await dragTo(page, newSession, await within(slot(page), 0.9, 0.5));
+  await expect(pill(page)).toContainText("New session");
+  await expect(pill(page)).toContainText("Split right");
+  await expect(preview(page)).toHaveAttribute("data-zone", "right");
+  await page.mouse.up();
+  await expect(slot(page)).toHaveCount(2);
+  await expect(slot(page).nth(0).locator(".band-tab")).toHaveText("first");
+  await expect(slot(page).nth(1).getByRole("heading")).toHaveText("New session");
+  await expect(newSession).toHaveAttribute("aria-pressed", "true");
+  await expect(slot(page).nth(1).getByRole("textbox", { name: "Message" })).toBeFocused();
+
+  await dragTo(page, newSession, await within(slot(page).nth(1), 0.9, 0.5));
+  await expect(preview(page)).toHaveCount(0);
+  const leftEdge = await within(slot(page).nth(0), 0.05, 0.5);
+  await page.mouse.move(leftEdge.x, leftEdge.y, { steps: 4 });
+  await expect(preview(page)).toHaveAttribute("data-zone", "left");
+  await page.mouse.up();
+  await expect(slot(page)).toHaveCount(2);
   await expect(slot(page).nth(0).getByRole("heading")).toHaveText("New session");
-  await expect(slot(page).nth(1).locator(".band-tab")).toHaveText("second");
-  await prompt(page).first().fill("third");
+  await expect(slot(page).nth(1).locator(".band-tab")).toHaveText("first");
+
+  await prompt(page).first().fill("second");
   await prompt(page).first().press("Enter");
-  await expect(slot(page).nth(0).locator(".band-tab")).toHaveText("third");
-  await expect(slot(page).nth(1).locator(".band-tab")).toHaveText("second");
+  await expect(slot(page).nth(0).locator(".band-tab")).toHaveText("second");
+  await expect(slot(page).nth(1).locator(".band-tab")).toHaveText("first");
+
+  await slot(page).nth(1).getByRole("textbox", { name: "Message" }).click();
+  await newSession.click();
+  await expect(slot(page).nth(1).getByRole("heading")).toHaveText("New session");
+  await slot(page).nth(1).getByRole("textbox", { name: "Message" }).fill("third");
+  await slot(page).nth(1).getByRole("textbox", { name: "Message" }).press("Enter");
+  await expect(slot(page).nth(0).locator(".band-tab")).toHaveText("second");
+  await expect(slot(page).nth(1).locator(".band-tab")).toHaveText("third");
 
   await page.evaluate((id) => {
     window.location.hash = `#/sessions/${id}`;
   }, first);
-  await expect(slot(page).nth(0).locator(".band-tab")).toHaveText("first");
+  await expect(slot(page).nth(1).locator(".band-tab")).toHaveText("first");
   await command(page, daemon, "session.lifecycle.set", { sessionId: first, lifecycle: "archived" });
   await expect(slot(page)).toHaveCount(1);
   await expect(page.getByRole("heading", { name: "Chat" })).toBeVisible();

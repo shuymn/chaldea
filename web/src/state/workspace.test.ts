@@ -67,6 +67,14 @@ describe("slots", () => {
     expect(layout).toEqual(focusSlot(pair, placement.id));
   });
 
+  test("a new session splits beside an open session and moves instead of opening twice", () => {
+    const split = placeSession(start, { sessionId: null }, at(start, "a", "right"));
+    expect([shown(split), focusedSession(split)]).toEqual([["a", null], null]);
+    expect(takesSession(split, null, at(split, null, "right"))).toBe(false);
+    const moved = placeSession(split, { sessionId: null }, at(split, "a", "left"));
+    expect([shown(moved), focusedSession(moved)]).toEqual([[null, "a"], null]);
+  });
+
   test("showing a session focuses its slot or replaces the focused one", () => {
     const focused = showSession(pair, { sessionId: "a" });
     expect([shown(focused), focusedSession(focused)]).toEqual([["a", "b"], "a"]);
