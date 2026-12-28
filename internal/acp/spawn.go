@@ -231,33 +231,45 @@ func (m *Manager) cancelSubagents(parentID string) {
 		}
 		return
 	}
-	children := map[string][]string{}
-	for _, session := range sessions {
-		if session.Kind == store.KindSubagent && !session.ReadOnly {
-			children[session.ParentID] = append(children[session.ParentID], session.ID)
-		}
-	}
-	visited := map[string]bool{parentID: true}
-	for pending := children[parentID]; len(pending) > 0; pending = pending[1:] {
-		id := pending[0]
-		if visited[id] {
+	for _, subagent := range subagentsByParent(sessions).descendants(parentID) {
+		if !m.busy(subagent.ID) {
 			continue
 		}
-		visited[id] = true
-		pending = append(pending, children[id]...)
-		if !m.busy(id) {
-			continue
-		}
-		if err := m.Cancel(m.ctx, rand.Text(), id); err != nil && m.ctx.Err() == nil {
-			slog.Error("a subagent could not be stopped", "session", id, "error", err)
+		if err := m.Cancel(m.ctx, rand.Text(), subagent.ID); err != nil && m.ctx.Err() == nil {
+			slog.Error("a subagent could not be stopped", "session", subagent.ID, "error", err)
 		}
 	}
 }
 
+type subagentTree map[string][]store.Session
+
+func subagentsByParent(sessions []store.Session) subagentTree {
+	tree := subagentTree{}
+	for _, session := range sessions {
+		if session.Kind == store.KindSubagent && !session.ReadOnly {
+			tree[session.ParentID] = append(tree[session.ParentID], session)
+		}
+	}
+	return tree
+}
+
+func (tree subagentTree) descendants(parentID string) []store.Session {
+	var found []store.Session
+	visited := map[string]bool{parentID: true}
+	for pending := slices.Clone(tree[parentID]); len(pending) > 0; pending = pending[1:] {
+		session := pending[0]
+		if visited[session.ID] {
+			continue
+		}
+		visited[session.ID] = true
+		found = append(found, session)
+		pending = append(pending, tree[session.ID]...)
+	}
+	return found
+}
+
 func (m *Manager) busy(sessionID string) bool {
-	m.mu.Lock()
-	c := m.conversations[sessionID]
-	m.mu.Unlock()
+	c := m.conversationIfExists(sessionID)
 	if c == nil {
 		return false
 	}

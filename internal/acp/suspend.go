@@ -1,9 +1,14 @@
 package acp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/shuymn/chaldea/internal/store"
@@ -19,7 +24,45 @@ const (
 )
 
 func resumable(session store.Session) bool {
-	return !session.ReadOnly && (session.Kind == store.KindMain || session.Kind == store.KindSide) && session.Lifecycle == store.LifecycleActive
+	return !session.ReadOnly && (session.Kind == store.KindMain || session.Kind == store.KindSide || session.Kind == store.KindSubagent) && session.Lifecycle == store.LifecycleActive
+}
+
+func independent(session store.Session, lookup func(string) (store.Session, bool), busy func(string) bool) bool {
+	if session.Kind == store.KindMain || session.Kind == store.KindSide {
+		return true
+	}
+	visited := map[string]bool{session.ID: true}
+	for current := session; current.Kind == store.KindSubagent; {
+		if current.ParentID == "" || visited[current.ParentID] {
+			return false
+		}
+		parent, ok := lookup(current.ParentID)
+		if !ok || busy(parent.ID) {
+			return false
+		}
+		if parent.Kind == store.KindMain || parent.Kind == store.KindSide {
+			return true
+		}
+		visited[parent.ID] = true
+		current = parent
+	}
+	return false
+}
+
+func (c *conversation) canSuspend(session store.Session) bool {
+	lookup := func(id string) (store.Session, bool) {
+		ancestor, err := c.manager.Store.Session(context.Background(), id)
+		return ancestor, err == nil
+	}
+	return resumable(session) && independent(session, lookup, c.manager.ranAtStop)
+}
+
+func (m *Manager) ranAtStop(sessionID string) bool {
+	if c := m.conversationIfExists(sessionID); c != nil {
+		return c.running.Load()
+	}
+	turnID, err := m.Store.UnfinishedTurn(context.Background(), sessionID)
+	return err != nil || turnID != ""
 }
 
 func (c *conversation) suspend(t *turn) error {
@@ -27,7 +70,7 @@ func (c *conversation) suspend(t *turn) error {
 		return nil
 	}
 	session, err := c.manager.Store.Session(context.Background(), c.id)
-	if err != nil || t.resumed || !resumable(session) {
+	if err != nil || t.resumed || !c.canSuspend(session) {
 		return c.finish(t, store.TurnFailed, map[string]any{"error": errStopped.Error()})
 	}
 	c.turn = nil
@@ -88,11 +131,11 @@ func (e *editor) failTools(t *turn) error {
 	return nil
 }
 
-func revive(tx *store.Tx, session store.Session, turnID string) (*turn, error) {
-	if turnID == "" || !resumable(session) {
+func revive(tx *store.Tx, sessionID, turnID string) (*turn, error) {
+	if turnID == "" {
 		return nil, nil
 	}
-	interrupted, suspended, err := tx.InterruptedTurn(session.ID, turnID)
+	interrupted, suspended, err := tx.InterruptedTurn(sessionID, turnID)
 	if err != nil || !suspended {
 		return nil, err
 	}
@@ -102,7 +145,7 @@ func revive(tx *store.Tx, session store.Session, turnID string) (*turn, error) {
 	}
 	t := &turn{
 		id: turnID, prompt: interrupted.Prompt, startedAt: startedAt, sent: make(chan struct{}), done: make(chan struct{}),
-		resumed: true, wasDelivered: interrupted.Suspended.Delivered,
+		resumed: true, wasDelivered: interrupted.Suspended.Delivered, startSeq: interrupted.StartSeq,
 	}
 	for _, raw := range interrupted.Tools {
 		var call toolCall
@@ -130,16 +173,66 @@ func (c *conversation) resume(t *turn) {
 
 func (t *turn) request(images bool) store.Prompt {
 	switch {
-	case !t.wasDelivered:
+	case !t.wasDelivered && (len(t.interrupted) == 0 || compacts(t.prompt)):
 		return t.prompt
+	case !t.wasDelivered:
+		return t.prompt.Then(store.TextPrompt("---\n\n" + strings.TrimPrefix(interruptedSubagentsNotice(t.interrupted), "\n\n")))
 	case t.handoff != nil:
-		return store.TextPrompt(resumedTurnPrompt)
+		return store.TextPrompt(t.resumedNotice())
 	}
-	parts := []store.PromptPart{{Text: resumedTurnPrompt + repeatedRequestPreface + t.prompt.AgentText()}}
+	parts := []store.PromptPart{{Text: t.resumedNotice() + repeatedRequestPreface + t.prompt.AgentText()}}
 	for _, part := range t.prompt.Parts {
 		if images && part.Attachment != nil {
 			parts = append(parts, part)
 		}
 	}
 	return store.NewPrompt(parts...)
+}
+
+type interruptedSubagent struct {
+	id, title, target string
+
+	createdAt string
+	seq       int64
+}
+
+func (m *Manager) interruptedSubagents(ctx context.Context, descendants []store.Session, startSeq int64) ([]interruptedSubagent, error) {
+	var interrupted []interruptedSubagent
+	for _, child := range descendants {
+		seq, err := m.Store.StoppedTurnSeq(ctx, child.ID, errStopped.Error())
+		if err != nil {
+			return nil, err
+		}
+		if seq > startSeq {
+			interrupted = append(interrupted, interruptedSubagent{
+				id: child.ID, title: child.Title, target: child.Target, createdAt: child.CreatedAt, seq: seq,
+			})
+		}
+	}
+	slices.SortFunc(interrupted, func(a, b interruptedSubagent) int {
+		return cmp.Or(cmp.Compare(a.createdAt, b.createdAt), cmp.Compare(a.seq, b.seq), cmp.Compare(a.id, b.id))
+	})
+	return interrupted, nil
+}
+
+func interruptedSubagentsNotice(subagents []interruptedSubagent) string {
+	if len(subagents) == 0 {
+		return ""
+	}
+	var notice strings.Builder
+	notice.WriteString("\n\nThe following subagent sessions were stopped by the daemon restart and did not resume automatically:\n")
+	for _, subagent := range subagents {
+		title := ""
+		if subagent.title != "" {
+			title = strconv.Quote(subagent.title) + ", "
+		}
+		fmt.Fprintf(&notice, "- `%s` (%starget `%s`)\n", subagent.id, title, subagent.target)
+	}
+	notice.WriteString("\nInspect each subagent's progress with the chaldea MCP tool `history_read` (passing `sessionId`) " +
+		"and check the workspace before repeating its work or spawning a new subagent.")
+	return notice.String()
+}
+
+func (t *turn) resumedNotice() string {
+	return resumedTurnPrompt + interruptedSubagentsNotice(t.interrupted)
 }

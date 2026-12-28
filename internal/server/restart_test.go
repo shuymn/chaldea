@@ -1,18 +1,23 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/shuymn/chaldea/internal/acp"
 	"github.com/shuymn/chaldea/internal/acp/acptest"
 	"github.com/shuymn/chaldea/internal/config"
 	"github.com/shuymn/chaldea/internal/store"
 )
 
-const resumptionNotice = "The Chaldea daemon restarted while this turn was in progress"
+const (
+	resumptionNotice = "The Chaldea daemon restarted while this turn was in progress"
+	subagentNotice   = "The following subagent sessions were stopped by the daemon restart"
+)
 
 func (d *daemon) expectStatus(id string, want store.Status) {
 	d.t.Helper()
@@ -227,7 +232,8 @@ func recordTurn(t *testing.T, dataDir string, session store.Session, events ...s
 		t.Fatal(err)
 	}
 	defer st.Close()
-	session.ID, session.Target, session.Cwd = "session-1", "example", t.TempDir()
+	session.Target, session.Cwd = "example", t.TempDir()
+	session.ID = cmp.Or(session.ID, "session-1")
 	session.Config = json.RawMessage(`{}`)
 	if err := st.Update(t.Context(), func(tx *store.Tx) error {
 		if _, err := tx.CreateSession(session); err != nil {
@@ -259,15 +265,28 @@ func TestOnlyAnUnresumedActiveChatResumes(t *testing.T) {
 	for name, tt := range map[string]struct {
 		session store.Session
 		events  []store.NewEvent
+		parent  []store.NewEvent
 	}{
-		"crashed while running":  {chat, []store.NewEvent{started, asked}},
-		"crashed after resuming": {chat, []store.NewEvent{started, asked, suspended, resumed}},
-		"settled":                {with(func(s *store.Session) { s.Lifecycle = store.LifecycleSettled }), []store.NewEvent{started, asked, suspended}},
-		"subagent":               {with(func(s *store.Session) { s.Kind = store.KindSubagent }), []store.NewEvent{started, asked, suspended}},
-		"read-only subagent":     {with(func(s *store.Session) { s.Kind, s.ReadOnly = store.KindSubagent, true }), []store.NewEvent{started, asked, suspended}},
+		"crashed while running":  {chat, []store.NewEvent{started, asked}, nil},
+		"crashed after resuming": {chat, []store.NewEvent{started, asked, suspended, resumed}, nil},
+		"settled":                {with(func(s *store.Session) { s.Lifecycle = store.LifecycleSettled }), []store.NewEvent{started, asked, suspended}, nil},
+		"orphan subagent":        {with(func(s *store.Session) { s.Kind = store.KindSubagent }), []store.NewEvent{started, asked, suspended}, nil},
+		"read-only subagent": {
+			with(func(s *store.Session) { s.Kind, s.ParentID, s.ReadOnly = store.KindSubagent, "parent-1", true }),
+			[]store.NewEvent{started, asked, suspended}, []store.NewEvent{started, asked, {Kind: store.TurnCompleted}},
+		},
+		"subagent with unfinished parent": {
+			with(func(s *store.Session) { s.Kind, s.ParentID = store.KindSubagent, "parent-1" }),
+			[]store.NewEvent{started, asked, suspended}, []store.NewEvent{started, asked, suspended},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dataDir := t.TempDir()
+			if tt.session.ParentID != "" {
+				parent := chat
+				parent.ID = tt.session.ParentID
+				recordTurn(t, dataDir, parent, tt.parent...)
+			}
 			recordTurn(t, dataDir, tt.session, tt.events...)
 			before := 0
 			if slices.ContainsFunc(tt.events, func(event store.NewEvent) bool { return event.Kind == store.TurnResumed }) {
@@ -323,6 +342,15 @@ func TestSubagentsDoNotResumeOnTheirOwn(t *testing.T) {
 			second := startDaemon(t, options)
 			resumed := second.connect(s.last)
 			resumed.untilMatch(func(event store.Event) bool { return event.SessionID == parent && event.Kind == store.TurnCompleted })
+			notified := slices.ContainsFunc(second.sent(), func(sent string) bool {
+				return strings.Contains(sent, resumptionNotice) && strings.Contains(sent, "- `"+child+"` (\"Child\", target `example`)")
+			})
+			if spawned := tt.name == "spawned"; notified != spawned {
+				t.Errorf("sent = %q", second.sent())
+			}
+			if mentioned := strings.Contains(strings.Join(second.sent(), "\n"), subagentNotice); mentioned != notified {
+				t.Errorf("a subagent notice was sent: %t", mentioned)
+			}
 			failed := second.history(child, store.TurnFailed)
 			if len(failed) != 1 || !strings.Contains(string(failed[0].Payload), tt.failure) {
 				t.Errorf("failed = %+v", failed)
@@ -333,5 +361,107 @@ func TestSubagentsDoNotResumeOnTheirOwn(t *testing.T) {
 			second.expectStatus(child, store.StatusFailed)
 			second.expectStatus(parent, store.StatusIdle)
 		})
+	}
+}
+
+func (d *daemon) spawnWorker(s *stream, parentID string) (childID, turnID string) {
+	d.t.Helper()
+	d.command("session.prompt", prompt(parentID, `tool subagent_spawn {"prompt":"slow tool","title":"Worker","wait":false}`))
+	childID = s.created().ID
+	pending := map[string]store.Kind{childID: store.ToolCall, parentID: store.TurnCompleted}
+	for len(pending) > 0 {
+		event := s.untilMatch(func(event store.Event) bool { return pending[event.SessionID] == event.Kind })
+		if event.SessionID == childID {
+			turnID = event.TurnID
+		}
+		delete(pending, event.SessionID)
+	}
+	return childID, turnID
+}
+
+func (d *daemon) expectResumed(s *stream, id, turnID string) {
+	d.t.Helper()
+	for _, kind := range []store.Kind{store.TurnResumed, store.TurnCompleted} {
+		if len(d.history(id, kind)) == 0 {
+			s.untilMatch(func(event store.Event) bool { return event.SessionID == id && event.Kind == kind })
+		}
+		if recorded := d.history(id, kind); recorded[len(recorded)-1].TurnID != turnID {
+			d.t.Errorf("%s = %+v", kind, recorded)
+		}
+	}
+	d.expectStatus(id, store.StatusIdle)
+}
+
+func TestAStandaloneSubagentResumes(t *testing.T) {
+	options := daemonOptions{dataDir: t.TempDir()}
+	first := startDaemon(t, options)
+	s := first.connect(0)
+	parent := first.createSession(s, object{}).ID
+	child, turnID := first.spawnWorker(s, parent)
+	first.expectStatus(parent, store.StatusIdle)
+	first.stop()
+
+	second := startDaemon(t, options)
+	second.expectStatus(parent, store.StatusIdle)
+	second.expectResumed(second.connect(s.last), child, turnID)
+	second.expectStatus(parent, store.StatusIdle)
+	if len(second.history(parent, store.TurnStarted)) != 1 || len(second.history(parent, store.TurnResumed)) != 0 {
+		t.Error("the idle parent ran again")
+	}
+}
+
+func TestASideChatsSubagentResumesBesideABusyMainChat(t *testing.T) {
+	options := daemonOptions{dataDir: t.TempDir()}
+	first := startDaemon(t, options)
+	s := first.connect(0)
+	root := first.createSession(s, object{}).ID
+	side := first.createSession(s, object{"kind": "side", "parentId": root}).ID
+	child, childTurn := first.spawnWorker(s, side)
+	first.command("session.prompt", prompt(root, "wait"))
+	rootTurn := s.untilMatch(func(event store.Event) bool { return event.SessionID == root && event.Kind == store.TurnStarted }).TurnID
+	if len(s.live) == 0 || s.live[len(s.live)-1].SessionID != root {
+		s.untilLive(store.AgentMessageChunk)
+	}
+	first.stop()
+
+	second := startDaemon(t, options)
+	resumed := second.connect(s.last)
+	second.expectResumed(resumed, root, rootTurn)
+	second.expectResumed(resumed, child, childTurn)
+	second.expectStatus(side, store.StatusIdle)
+	if sent := strings.Join(second.sent(), "\n"); strings.Contains(sent, subagentNotice) {
+		t.Errorf("a resumed subagent was reported as stopped: %q", sent)
+	}
+}
+
+func TestASubagentDoesNotOutliveItsParentsOnlyResumption(t *testing.T) {
+	options := daemonOptions{dataDir: t.TempDir(), load: acptest.LoadSucceeds}
+	first := startDaemon(t, options)
+	s := first.connect(0)
+	parent := first.createSession(s, object{}).ID
+	first.command("session.prompt", prompt(parent, acptest.HoldPrompt))
+	s.untilLive(store.AgentMessageChunk)
+	first.stop()
+
+	second := startDaemon(t, options)
+	resumed := second.connect(0)
+	spawned, err := second.dispatcher.Manager.Spawn(t.Context(), parent, acp.SpawnRequest{Prompt: "slow tool", Title: "Worker"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resumed.untilMatch(func(event store.Event) bool {
+		return event.SessionID == spawned.SessionID && event.Kind == store.ToolCall
+	})
+	second.expectStatus(parent, store.StatusWorking)
+	second.stop()
+
+	third := startDaemon(t, options)
+	third.expectFailure(parent)
+	third.expectFailure(spawned.SessionID)
+	if len(third.history(spawned.SessionID, store.TurnSuspended)) != 0 || len(third.history(spawned.SessionID, store.TurnResumed)) != 0 {
+		t.Error("the subagent was resumed")
+	}
+	if again := third.history(parent, store.TurnResumed); len(again) != 1 {
+		t.Errorf("the parent resumed %d times", len(again))
 	}
 }

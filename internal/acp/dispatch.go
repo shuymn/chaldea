@@ -113,6 +113,7 @@ func (c *conversation) proceed(next continuation) {
 	if t := next.turn; t != nil {
 		t.ctx, t.stop = context.WithCancel(c.manager.ctx)
 		c.turn = t
+		c.running.Store(true)
 		if !c.manager.spawn(func() { c.run(t) }) {
 			c.end(t, errStopped)
 		}
