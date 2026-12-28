@@ -720,11 +720,16 @@
       gap: var(--space-8);
     }
 
-    .question-fields {
+    .question-surface {
       padding: var(--space-12);
       border: 1px solid var(--border-edge);
       border-radius: var(--radius-medium);
       background: var(--bg-surface);
+    }
+
+    .question-fields-scroll {
+      padding-block-end: 0;
+      border-block-end: 0;
     }
 
     .dock-actions {

@@ -596,7 +596,40 @@
   color: var(--text-warning);
 }
 
+.question-header {
+  align-items: flex-start;
+
+  > svg {
+    margin-block-start: 3px;
+  }
+}
+
+.dock-targets,
+.question-form-header {
+  align-items: center;
+
+  > svg {
+    margin-block-start: 0;
+  }
+}
+
+.question-form-header {
+  justify-content: space-between;
+}
+
+.question-form-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.question-progress {
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
+}
+
 .approval-title,
+.question-form-title,
 .question-title {
   color: var(--text-primary);
   font-weight: 500;
@@ -642,8 +675,8 @@
 }
 
 .question-form,
-.question-fields,
-.question-field {
+.question-surface,
+.question-fields {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -658,6 +691,50 @@
 
 .question-scroll {
   max-block-size: 40dvh;
+}
+
+.question-fields-scroll {
+  max-block-size: 48dvh;
+  padding-block: 10px;
+  border-block: 1px solid var(--border-edge);
+}
+
+.question-field {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-8);
+
+  & + & {
+    padding-block-start: 10px;
+    border-block-start: 1px solid var(--border-edge);
+  }
+}
+
+.question-index {
+  flex: none;
+  min-inline-size: 16px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.question-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-8);
+  min-inline-size: 0;
+}
+
+.question-prompt {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.question-eyebrow {
+  margin-inline-end: var(--space-8);
+  color: var(--text-secondary);
+  font-size: var(--type-tertiary);
+  font-weight: 500;
 }
 
 .question-options {
@@ -678,6 +755,10 @@
     background: var(--ghost-hover);
   }
 
+  &:focus-visible {
+    outline-offset: -2px;
+  }
+
   &[aria-checked="true"] {
     border-color: var(--fill-selected);
     background: var(--tint-info);
@@ -695,6 +776,11 @@
   color: var(--text-secondary);
   font-size: var(--type-tertiary);
   line-height: 1;
+
+  &[data-inactive] {
+    background: none;
+    color: var(--text-receded);
+  }
 }
 
 .question-label {

@@ -5,10 +5,14 @@ export function answerOf(answers: QuestionAnswers, { id }: Question): Required<Q
   return { selectedIds, customText };
 }
 
-const isAnswered = (answers: QuestionAnswers, question: Question): boolean => {
+export function isAnswered(answers: QuestionAnswers, question: Question): boolean {
   const { selectedIds, customText } = answerOf(answers, question);
   return selectedIds.length > 0 || customText.trim() !== "";
-};
+}
+
+export function answeredCount(questions: readonly Question[], answers: QuestionAnswers): number {
+  return questions.filter((question) => isAnswered(answers, question)).length;
+}
 
 export function toggleOption(
   answers: QuestionAnswers,

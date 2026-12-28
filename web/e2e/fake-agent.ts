@@ -193,6 +193,35 @@ const askForm = () =>
     },
   });
 
+const choice = (names: readonly string[]) =>
+  names.map((name) => ({ const: name.toLowerCase(), title: name }));
+
+const askSurvey = () =>
+  request("elicitation/create", {
+    mode: "form",
+    message: "Rollout details",
+    requestedSchema: {
+      type: "object",
+      properties: {
+        owner: { type: "string", title: "Owner", description: "Who approves the rollout?" },
+        contact: { type: "string", title: "Who is on call?" },
+        region: {
+          type: "string",
+          title: "Region",
+          description: "Which region goes first?",
+          oneOf: choice(["East", "West"]),
+        },
+        window: {
+          type: "string",
+          title: "Window",
+          description: "When should it start?",
+          oneOf: choice(["Morning", "Evening", "Night"]),
+        },
+        notes: { type: "string", title: "Notes", description: "Anything else?" },
+      },
+    },
+  });
+
 const askNoted = () =>
   request("elicitation/create", {
     mode: "form",
@@ -330,8 +359,9 @@ async function prompt(text: string): Promise<string> {
     update("agent_message_chunk", { content: { type: "text", text: JSON.stringify(result) } });
     return "end_turn";
   }
-  if (text === "form" || text === "noted") {
-    const result = await (text === "form" ? askForm() : askNoted());
+  const ask = { form: askForm, noted: askNoted, survey: askSurvey }[text];
+  if (ask) {
+    const result = await ask();
     update("agent_message_chunk", { content: { type: "text", text: JSON.stringify(result) } });
     return "end_turn";
   }
@@ -356,6 +386,15 @@ async function prompt(text: string): Promise<string> {
   }
   if (text === "plan") {
     return plan();
+  }
+  if (text === "native question") {
+    update("subagent_update", {
+      sessionId: childId,
+      title: "Counter",
+      state: { state: "running" },
+    });
+    await askQuestion({ sessionId: childId });
+    return "end_turn";
   }
   if (text === "native") {
     return native();
