@@ -11,16 +11,32 @@ import {
   useImperativeHandle,
   useRef,
   useState,
+  type ClipboardEvent,
+  type KeyboardEvent,
   type ReactNode,
   type RefObject,
 } from "react";
-import { flushSync } from "react-dom";
 
+import { useUploads } from "../attach/context";
+import { isImageFile } from "../attach/image";
+import { pastesAsText, readCopiedPrompt } from "../attach/paste";
 import type { ComposerHandle } from "../cite/citations";
-import { holdsMod } from "../host/platform";
+import { useDaemon } from "../client/context";
+import { holdsMod, isPlainPaste } from "../host/platform";
 import { useImeGuard } from "../input/useImeGuard";
-import { chipsOf, isSubmittable, layoutOf, messageText, type Message } from "../state/message";
-import type { QuoteChip } from "../state/protocol";
+import {
+  chipsOf,
+  isSettled,
+  isSubmittable,
+  layoutOf,
+  messageOf,
+  messageText,
+  withoutChip,
+  type Message,
+  type SettledMessage,
+} from "../state/message";
+import type { MessageChip, QuoteChip } from "../state/protocol";
+import { AttachmentChipView, UploadChipView } from "./AttachmentChip";
 import { useEnterWhileRunning, type EnterWhileRunning } from "./preferences";
 import { QuoteChipView } from "./QuoteChip";
 
@@ -41,7 +57,7 @@ type ComposerSurfaceProps = {
   composerRef?: RefObject<ComposerHandle | null>;
   controls: ReactNode;
   onChange: (value: Message) => void;
-  onSubmit: (message: Message, dispatch?: EnterWhileRunning) => void;
+  onSubmit: (message: SettledMessage, dispatch?: EnterWhileRunning) => void;
   onStop?: () => void;
   onEditQuote?: (chip: QuoteChip) => void;
 };
@@ -138,12 +154,90 @@ function SendButton({ busy, disabled, onSend, onDispatch }: SendButtonProps) {
 
 const reportSelection = () => document.dispatchEvent(new Event("selectionchange"));
 
+function useFileDrop(onFiles: (files: File[]) => void) {
+  const [dragOver, setDragOver] = useState(false);
+  const ref = useCallback(
+    (surface: HTMLDivElement) => {
+      let own = false;
+      const attachment = new AbortController();
+      const listen = <K extends keyof HTMLElementEventMap>(
+        type: K,
+        listener: (event: HTMLElementEventMap[K]) => void,
+      ) => surface.addEventListener(type, listener, { signal: attachment.signal });
+      const carriesFiles = ({ dataTransfer }: DragEvent) =>
+        !own && dataTransfer?.types.includes("Files") === true;
+      listen("dragstart", () => {
+        own = true;
+      });
+      listen("dragend", () => {
+        own = false;
+      });
+      listen("dragover", (event) => {
+        if (carriesFiles(event) && event.dataTransfer) {
+          event.preventDefault();
+          event.dataTransfer.dropEffect = "copy";
+          setDragOver(true);
+        }
+      });
+      listen("dragleave", ({ relatedTarget }) => {
+        if (!(relatedTarget instanceof Node && surface.contains(relatedTarget))) {
+          setDragOver(false);
+        }
+      });
+      listen("drop", (event) => {
+        setDragOver(false);
+        if (carriesFiles(event)) {
+          event.preventDefault();
+          onFiles([...(event.dataTransfer?.files ?? [])]);
+        }
+        own = false;
+      });
+      return () => attachment.abort();
+    },
+    [onFiles],
+  );
+  return { ref, dragOver };
+}
+
+function AttachButton(props: { disabled: boolean; onFiles: (files: File[]) => void }) {
+  const picker = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={picker}
+        type="file"
+        hidden
+        accept="image/*"
+        multiple
+        autoComplete="off"
+        data-1p-ignore
+        aria-label="Images"
+        onChange={({ currentTarget }) => {
+          const files = [...(currentTarget.files ?? [])];
+          currentTarget.value = "";
+          props.onFiles(files);
+        }}
+      />
+      <button
+        type="button"
+        className="icon-button composer-button"
+        aria-label="Attach"
+        disabled={props.disabled}
+        onClick={() => picker.current?.click()}
+      >
+        <Plus size={14} aria-hidden />
+      </button>
+    </>
+  );
+}
+
 function useComposer(composerRef: RefObject<ComposerHandle | null> | undefined) {
-  const actionsRef = useRef<ComposerActions<QuoteChip>>(null);
-  const [citing, setCiting] = useState<QuoteChip | null>(null);
-  const placed = useRef(false);
+  const daemon = useDaemon();
+  const uploads = useUploads();
+  const actionsRef = useRef<ComposerActions<MessageChip>>(null);
   const layoutWhenLeft = useRef<string>(null);
   const focused = useRef(false);
+  const plainPaste = useRef(false);
   useEffect(() => {
     const leave = () => {
       if (focused.current) {
@@ -154,38 +248,89 @@ function useComposer(composerRef: RefObject<ComposerHandle | null> | undefined) 
     return () => document.removeEventListener("pointerdown", leave, { capture: true });
   }, []);
   const layout = () => layoutOf(actionsRef.current?.getValue() ?? []);
-  useImperativeHandle(composerRef, () => {
-    const caretIsStale = () =>
-      layoutWhenLeft.current !== null && layoutWhenLeft.current !== layout();
-    const place = (actions: ComposerActions<QuoteChip>, chip: QuoteChip) => {
-      if (caretIsStale()) {
-        return actions.insert(chip, { at: "end", space: true });
+  const caretIsStale = () => layoutWhenLeft.current !== null && layoutWhenLeft.current !== layout();
+  const keepCaret = () => {
+    if (layoutWhenLeft.current !== null) {
+      layoutWhenLeft.current = layout();
+    }
+  };
+  const leaveSelection = () => {
+    if (focused.current) {
+      reportSelection();
+    } else {
+      actionsRef.current?.focus({ at: "caret" });
+    }
+    const selection = document.getSelection();
+    if (selection && selection.rangeCount > 0) {
+      selection.collapseToEnd();
+      reportSelection();
+    }
+  };
+  useImperativeHandle(composerRef, () => ({
+    focus: () => actionsRef.current?.focus({ at: caretIsStale() ? "end" : "caret" }),
+    insertChip: (chip) => {
+      const at = caretIsStale() ? "end" : "caret";
+      if (at === "caret") {
+        leaveSelection();
       }
-      placed.current = false;
-      flushSync(() => setCiting(chip));
-      actions.attach([new File([], "citation")]);
-      flushSync(() => setCiting(null));
-      return placed.current;
-    };
-    return {
-      focus: () => actionsRef.current?.focus({ at: caretIsStale() ? "end" : "caret" }),
-      insertChip: (chip) => {
-        const cited = actionsRef.current !== null && place(actionsRef.current, chip);
-        if (layoutWhenLeft.current !== null) {
-          layoutWhenLeft.current = layout();
-        }
-        return cited;
-      },
-    };
-  }, []);
+      const cited = actionsRef.current?.insert(chip, { at, space: true }) ?? false;
+      keepCaret();
+      return cited;
+    },
+  }));
   return {
     actionsRef,
-    onAttach:
-      citing === null
-        ? undefined
-        : (_files: File[], details: ComposerAttachDetails<QuoteChip>) => {
-            placed.current = details.insert(citing);
-          },
+    attach: useCallback((files: File[]) => actionsRef.current?.attach(files), []),
+    onAttach: (files: File[], details: ComposerAttachDetails<MessageChip>) => {
+      const images = files.filter(isImageFile);
+      if (images.length < files.length) {
+        daemon.report(new Error("Only images can be attached"));
+      }
+      if (images.length === 0) {
+        return;
+      }
+      const chips = uploads.start(images);
+      if (details.reason === "paste") {
+        details.insert(chips);
+        return;
+      }
+      if (caretIsStale()) {
+        actionsRef.current?.insert(chips, { at: "end", space: true });
+      } else {
+        details.insert(chips);
+      }
+      keepCaret();
+      actionsRef.current?.focus({ at: "caret" });
+    },
+    onKeyDownCapture: ({ nativeEvent }: KeyboardEvent) => {
+      plainPaste.current = isPlainPaste(nativeEvent);
+    },
+    onPasteCapture: (event: ClipboardEvent) => {
+      const { clipboardData, nativeEvent } = event;
+      const plain = plainPaste.current;
+      plainPaste.current = false;
+      const text = clipboardData.getData("text/plain");
+      const html = clipboardData.getData("text/html");
+      const restored = plain ? null : readCopiedPrompt(html, window.location.href);
+      if (restored) {
+        event.preventDefault();
+        event.stopPropagation();
+        actionsRef.current?.insert(messageOf(restored, crypto.randomUUID()), {
+          reason: "input-paste",
+          event: nativeEvent,
+        });
+        return;
+      }
+      const fileNames = [...clipboardData.files].map(({ name }) => name);
+      if (pastesAsText({ text, html, fileNames })) {
+        event.preventDefault();
+        event.stopPropagation();
+        actionsRef.current?.insert(text.replaceAll(/\r\n?/g, "\n"), {
+          reason: "input-paste",
+          event: nativeEvent,
+        });
+      }
+    },
     caret: {
       onFocus: () => {
         focused.current = true;
@@ -195,7 +340,10 @@ function useComposer(composerRef: RefObject<ComposerHandle | null> | undefined) 
         focused.current = false;
         layoutWhenLeft.current = layout();
       },
-      onKeyUp: reportSelection,
+      onKeyUp: () => {
+        plainPaste.current = false;
+        reportSelection();
+      },
       onMouseUp: reportSelection,
     },
   };
@@ -203,20 +351,43 @@ function useComposer(composerRef: RefObject<ComposerHandle | null> | undefined) 
 
 export function ComposerSurface(props: ComposerSurfaceProps) {
   const { value, autoFocus = false, busy = false, disabled = false } = props;
-  const { onEditQuote } = props;
-  const { actionsRef, onAttach, caret } = useComposer(props.composerRef);
-  const renderChip = useCallback(
-    (shown: QuoteChip) => (
-      <QuoteChipView
-        chip={chipsOf(value).find(({ id }) => id === shown.id) ?? shown}
-        onEdit={(edited) => onEditQuote?.(edited)}
-      />
-    ),
-    [value, onEditQuote],
+  const { onChange, onEditQuote } = props;
+  const daemon = useDaemon();
+  const uploads = useUploads();
+  const { actionsRef, attach, onAttach, onKeyDownCapture, onPasteCapture, caret } = useComposer(
+    props.composerRef,
   );
-  const submit = (message: Message, dispatch?: EnterWhileRunning) => {
-    if (isSubmittable(message)) {
+  const drop = useFileDrop(attach);
+  const settled = isSettled(value);
+  const renderChip = useCallback(
+    (shown: MessageChip) => {
+      const chip = chipsOf(value).find(({ id }) => id === shown.id) ?? shown;
+      if ("quote" in chip) {
+        return <QuoteChipView chip={chip} onEdit={(edited) => onEditQuote?.(edited)} />;
+      }
+      const onRemove = disabled
+        ? undefined
+        : () =>
+            onChange(
+              uploads.settled(withoutChip(actionsRef.current?.getValue() ?? value, chip.id)),
+            );
+      return "attachment" in chip ? (
+        <AttachmentChipView chip={chip} onRemove={onRemove} />
+      ) : (
+        <UploadChipView chip={chip} onRemove={onRemove} />
+      );
+    },
+    [value, disabled, uploads, actionsRef, onChange, onEditQuote],
+  );
+  const submit = (written: Message, dispatch?: EnterWhileRunning) => {
+    const message = uploads.settled(written);
+    if (!isSubmittable(message)) {
+      return;
+    }
+    if (isSettled(message)) {
       props.onSubmit(message, dispatch);
+    } else {
+      daemon.report(new Error("Wait for the images to upload, or remove the ones that failed"));
     }
   };
   const alternate = useEnterWhileRunning() === "steer" ? "queue" : "steer";
@@ -238,12 +409,17 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
       toText={messageText}
       disabled={disabled}
       actionsRef={actionsRef}
-      onValueChange={props.onChange}
+      onValueChange={(message) => onChange(uploads.settled(message))}
       renderChip={renderChip}
-      onAttach={onAttach}
+      onAttach={disabled ? undefined : onAttach}
       onSubmit={(message) => submit(message)}
     >
-      <div className="composer" data-variant={props.variant}>
+      <div
+        ref={drop.ref}
+        className="composer"
+        data-variant={props.variant}
+        data-drag-over={(drop.dragOver && !disabled) || undefined}
+      >
         <div className="composer-input">
           <Composer.Prompt
             data-1p-ignore
@@ -251,19 +427,14 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
             data-pane-input={autoFocus || undefined}
             placeholder={props.placeholder}
             {...caret}
+            onKeyDownCapture={onKeyDownCapture}
+            onPasteCapture={onPasteCapture}
             onCompositionEnd={ime.onCompositionEnd}
             onKeyDown={ime.onKeyDown}
           />
         </div>
         <div className="composer-controls">
-          <button
-            type="button"
-            className="icon-button composer-button"
-            aria-label="Attach"
-            disabled
-          >
-            <Plus size={14} aria-hidden />
-          </button>
+          <AttachButton disabled={disabled} onFiles={attach} />
           <div className="composer-cluster">
             {props.controls}
             {busy && !isSubmittable(value) ? (
@@ -279,7 +450,7 @@ export function ComposerSurface(props: ComposerSurfaceProps) {
             ) : (
               <SendButton
                 busy={busy}
-                disabled={disabled}
+                disabled={disabled || !settled}
                 onSend={(event) => actionsRef.current?.submit(event)}
                 onDispatch={(dispatch) => submit(actionsRef.current?.getValue() ?? value, dispatch)}
               />

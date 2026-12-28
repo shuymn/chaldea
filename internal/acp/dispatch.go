@@ -19,7 +19,7 @@ const (
 )
 
 func compacts(prompt store.Prompt) bool {
-	if slices.ContainsFunc(prompt.Parts, func(part store.PromptPart) bool { return part.Quote != nil }) {
+	if slices.ContainsFunc(prompt.Parts, func(part store.PromptPart) bool { return part.Quote != nil || part.Attachment != nil }) {
 		return false
 	}
 	command, _ := prompt.SplitCommand()
@@ -66,12 +66,11 @@ func (h *handoff) restore(e *editor) {
 	e.announce(nil)
 }
 
-func (t *turn) agentText(prompt store.Prompt) string {
-	text := prompt.AgentText()
+func (t *turn) preface() string {
 	if t.handoff == nil {
-		return text
+		return ""
 	}
-	return t.handoff.briefing + "\n\n---\nThe user's new message follows.\n\n" + text
+	return t.handoff.briefing + "\n\n---\nThe user's new message follows.\n\n"
 }
 
 func (c *conversation) submit(ctx context.Context, requestID string, decide func(*editor) (continuation, error)) error {

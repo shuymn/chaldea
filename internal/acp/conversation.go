@@ -40,6 +40,7 @@ type turn struct {
 	done      chan struct{}
 	link      *link
 	delivered bool
+	refused   bool
 	cancelled bool
 	tools     toolLog
 
@@ -115,11 +116,15 @@ func (c *conversation) exchange(t *turn) error {
 	c.mu.Unlock()
 
 	var reply *reply
-	l.agent.dispatching(func() { reply, err = l.prompt(t.agentText(carried.Then(t.prompt))) })
+	content, refusal := l.contentOf(c.manager.ctx, t.preface(), carried.Then(t.prompt))
+	if err = refusal; err == nil {
+		l.agent.dispatching(func() { reply, err = l.prompt(content) })
+	}
 	if err != nil {
+		_, carriedRefusal := l.contentOf(c.manager.ctx, "", carried)
 		c.mu.Lock()
-		t.delivered = false
-		if t.superseded || !t.cancelled {
+		t.delivered, t.refused = false, refusal != nil
+		if (t.superseded || !t.cancelled) && carriedRefusal == nil {
 			c.undelivered = carried
 		}
 		c.mu.Unlock()
@@ -185,7 +190,7 @@ func (c *conversation) finish(t *turn, kind store.Kind, payload map[string]any) 
 	if t.failed {
 		status = store.StatusFailed
 	}
-	if !t.delivered && (t.superseded || len(c.undelivered.Parts) > 0) {
+	if !t.delivered && !t.refused && (t.superseded || len(c.undelivered.Parts) > 0) {
 		c.undelivered = c.undelivered.Then(t.prompt)
 	}
 	var next continuation

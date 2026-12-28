@@ -50,7 +50,7 @@ func stringOf(raw json.RawMessage) (value string) {
 
 func autoApproved(tool string, arguments json.RawMessage, target string) bool {
 	switch tool {
-	case "history_search", "history_read":
+	case "history_search", "history_read", "attachment_read":
 		return true
 	case "artifact_upsert":
 		var input struct {

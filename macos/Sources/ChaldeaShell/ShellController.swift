@@ -170,9 +170,12 @@ package final class ShellController: NSObject {
 
     private func receive(_ message: HostMessage) {
         switch message {
-        case .copyText(let text):
+        case .copyText(let text, let html):
             options.pasteboard.clearContents()
             options.pasteboard.setString(text, forType: .string)
+            if let html {
+                options.pasteboard.setString(html, forType: .html)
+            }
         case .menuState(let canCloseTab):
             self.canCloseTab = canCloseTab
         case .chromeRegions(let regions):

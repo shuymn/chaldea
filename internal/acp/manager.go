@@ -37,11 +37,12 @@ var (
 )
 
 type Options struct {
-	Store      *store.Store
-	Targets    map[string]config.Target
-	MCPServers []json.RawMessage
-	Runner     *hostrunner.Runner
-	Tools      ToolGateway
+	Store       *store.Store
+	Attachments AttachmentSource
+	Targets     map[string]config.Target
+	MCPServers  []json.RawMessage
+	Runner      *hostrunner.Runner
+	Tools       ToolGateway
 
 	PublishLive func(LiveFrame)
 }

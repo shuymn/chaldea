@@ -7,7 +7,13 @@ import { useQuery } from "../client/useQuery";
 import { useWorkspaceController } from "../host/workspace";
 import { useEnabledTargets } from "../client/useTargetProjection";
 import { firstEnabled } from "../state/agent-config";
-import { promptOf, readMessage, sessionDraftKey, type Message } from "../state/message";
+import {
+  promptOf,
+  readMessage,
+  sessionDraftKey,
+  type Message,
+  type SettledMessage,
+} from "../state/message";
 import type { Repository } from "../state/protocol";
 import { baseName } from "../state/sessions";
 import { AgentConfig } from "./AgentConfig";
@@ -196,7 +202,7 @@ export function NewSession({ focused }: { focused: boolean }) {
 
   const change = (changes: Partial<Draft>) => daemon.saveDraft(draftKey, { ...draft, ...changes });
 
-  const submit = async (message: Message) => {
+  const submit = async (message: SettledMessage) => {
     if (agent.target === "") {
       daemon.report(new Error("No agent is configured"));
       return;

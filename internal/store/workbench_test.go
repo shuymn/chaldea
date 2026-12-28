@@ -208,7 +208,7 @@ func TestHandoffPreviewSummarizesHandoffEvents(t *testing.T) {
 		t.Errorf("preview = %+v", got)
 	}
 	at := -1
-	for _, wanted := range []string{"`history_search` and `history_read` (`sessionId: \"session-1\"`)", "User:\nfirst question", "- execute go test ./... (failed)", "Assistant:\nfirst answer", "Handed off from one to two.", "second question", "second answer"} {
+	for _, wanted := range []string{"`history_search` and `history_read` (`sessionId: \"session-1\"`), and attachments with `attachment_read`", "User:\nfirst question", "- execute go test ./... (failed)", "Assistant:\nfirst answer", "Handed off from one to two.", "second question", "second answer"} {
 		next := strings.Index(got.Summary, wanted)
 		if next <= at {
 			t.Errorf("%q is missing or out of order in\n%s", wanted, got.Summary)
@@ -268,7 +268,14 @@ func TestSnapshotsHoldTheLatestArtifactsOfEverySession(t *testing.T) {
 	if _, err := s.Artifact(t.Context(), "two", "b"); !errors.Is(err, ErrArtifactNotFound) {
 		t.Errorf("missing = %v", err)
 	}
-	rows, err := s.reader.QueryContext(t.Context(), `EXPLAIN QUERY PLAN `+latestArtifacts)
+	if plan := queryPlan(t, s, latestArtifacts); !strings.Contains(plan, "events_of_artifacts") {
+		t.Errorf("plan = %s", plan)
+	}
+}
+
+func queryPlan(t *testing.T, s *Store, query string, arguments ...any) string {
+	t.Helper()
+	rows, err := s.reader.QueryContext(t.Context(), `EXPLAIN QUERY PLAN `+query, arguments...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,9 +289,10 @@ func TestSnapshotsHoldTheLatestArtifactsOfEverySession(t *testing.T) {
 		}
 		plan = append(plan, detail)
 	}
-	if !strings.Contains(strings.Join(plan, "\n"), "events_of_artifacts") {
-		t.Errorf("plan = %q", plan)
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
+	return strings.Join(plan, "\n")
 }
 
 func TestSearchEventsStaysInTheSession(t *testing.T) {

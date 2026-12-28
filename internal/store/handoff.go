@@ -119,7 +119,7 @@ func handoffPreview(ctx context.Context, db querier, session Session, exceptTurn
 
 func handoffIntroduction(session Session) string {
 	return fmt.Sprintf("This conversation continues work that another agent session started. Its most recent turns follow, oldest first.\n"+
-		"Inspect earlier history verbatim with the chaldea MCP tools `history_search` and `history_read` (`sessionId: %q`).\n", session.ID)
+		"Inspect earlier history verbatim with the chaldea MCP tools `history_search` and `history_read` (`sessionId: %q`), and attachments with `attachment_read`.\n", session.ID)
 }
 
 type handoffRecord struct {
