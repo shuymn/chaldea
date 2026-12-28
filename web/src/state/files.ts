@@ -11,7 +11,7 @@ const extensions: Readonly<Record<Exclude<FileCategory, "file">, ReadonlySet<str
     (
       "ts mts cts tsx js mjs cjs jsx json jsonc ndjson go rs py rb java kt kts swift c h cc cpp hpp " +
       "cs php sh bash zsh fish lua sql html htm css scss xml yaml yml toml ini conf env diff patch " +
-      "proto graphql tf nix vue svelte zig dart ex exs erl hs ml scala clj r jl pl ps1 mod sum lock"
+      "proto graphql tf nix vue svelte zig zon roc mbt mbti mbtx dart ex exs erl hs ml scala clj r jl pl ps1 mod sum lock"
     ).split(" "),
   ),
 };
