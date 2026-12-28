@@ -55,8 +55,7 @@ function Field(props: {
         autoCorrect="off"
         value={props.value}
         onChange={(event) => props.onChange(event.target.value)}
-        onCompositionEnd={ime.onCompositionEnd}
-        onKeyDown={ime.onKeyDown}
+        {...ime}
       />
     </label>
   );

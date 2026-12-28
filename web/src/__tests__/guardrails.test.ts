@@ -53,8 +53,13 @@ describe("repository", () => {
     },
     {
       responsibility: "IME composition checks",
-      reference: /\bisComposing\b/,
+      reference: /\b(?:isComposing|compositionstart|compositionend)\b|\bkeyCode\b[^;\n]*\b229\b/,
       owners: ["src/input/ime.ts"],
+    },
+    {
+      responsibility: "IME composition event wiring",
+      reference: /\bonComposition(?:Start|Update|End)\b/,
+      owners: ["src/input/useImeGuard.ts"],
     },
     {
       responsibility: "browser history",

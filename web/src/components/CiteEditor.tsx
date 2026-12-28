@@ -1,5 +1,5 @@
 import { CornerDownLeft, Trash2 } from "lucide-react";
-import { useState, type KeyboardEvent, type RefObject } from "react";
+import { useState, type RefObject } from "react";
 
 import { useCitations } from "../cite/context";
 import { useMobile } from "../host/posture";
@@ -23,21 +23,13 @@ export function CiteEditor({ chip, input, onDone, onRemove }: CiteEditorProps) {
     const confirmed = event.key === "Enter" && !event.shiftKey && event.target === input.current;
     if (confirmed || event.key === "Escape") {
       event.preventDefault();
+      event.stopPropagation();
       onDone();
     }
   });
   const size = mobile ? 16 : 14;
   return (
-    <div
-      className="cite-editor"
-      onCompositionEnd={ime.onCompositionEnd}
-      onKeyDown={(event: KeyboardEvent<HTMLElement>) => {
-        if (event.key === "Escape") {
-          event.stopPropagation();
-        }
-        ime.onKeyDown(event);
-      }}
-    >
+    <div className="cite-editor" {...ime}>
       <header className="cite-header">
         <QuoteSummary quote={quote} />
         <button

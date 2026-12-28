@@ -70,8 +70,7 @@ export function Sidebar(props: SidebarProps) {
             aria-label="Search sessions"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            onCompositionEnd={ime.onCompositionEnd}
-            onKeyDown={ime.onKeyDown}
+            {...ime}
           />
           <FilterPopover />
           <button

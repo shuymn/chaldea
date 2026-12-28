@@ -433,3 +433,59 @@ test("answers a question after its turn has ended", async ({ isolatedDaemon: dae
   await expect(question).toHaveCount(0);
   await expect(page.locator(".answer")).toContainText("echo: > Which store");
 });
+
+test("preserves pane focus targets and mid-draft carets across split slots", async ({
+  isolatedDaemon: daemon,
+  page,
+}) => {
+  await openSession(page, daemon, "ask later");
+  await expect(page.getByRole("region", { name: "Question" })).toBeVisible();
+  await finished(page, "other slot");
+  await drop(page, row(page, "ask later"), await within(slot(page), 0.05, 0.5), "left");
+  await expect(slot(page)).toHaveCount(2);
+
+  const left = slot(page).nth(0);
+  const right = slot(page).nth(1);
+  const leftPrompt = left.getByRole("textbox", { name: "Message" });
+  const rightPrompt = right.getByRole("textbox", { name: "Message" });
+  const customAnswer = left.getByRole("textbox", { name: "Custom answer" });
+
+  await leftPrompt.fill("hello world");
+  await rightPrompt.click();
+  await expect(rightPrompt).toBeFocused();
+
+  await customAnswer.click();
+  await expect(customAnswer).toBeFocused();
+  await customAnswer.pressSequentially("duckdb");
+  await expect(customAnswer).toHaveValue("duckdb");
+
+  await rightPrompt.click();
+  await expect(rightPrompt).toBeFocused();
+
+  const midpoint = await leftPrompt.evaluate((element) => {
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let node: Node | null;
+    while ((node = walker.nextNode())) {
+      const index = (node.textContent ?? "").indexOf(" world");
+      if (index !== -1) {
+        const range = document.createRange();
+        range.setStart(node, index);
+        range.setEnd(node, index);
+        const rect = range.getBoundingClientRect();
+        return { x: rect.left, y: rect.top + rect.height / 2 };
+      }
+    }
+    throw new Error("Prompt text node not found");
+  });
+  await page.mouse.click(midpoint.x, midpoint.y);
+  await expect(leftPrompt).toBeFocused();
+  await page.keyboard.type(" brave");
+  await expect(leftPrompt).toHaveText("hello brave world");
+
+  await rightPrompt.click();
+  await expect(rightPrompt).toBeFocused();
+  await row(page, "ask later").getByRole("button", { name: "ask later" }).click();
+  await expect(leftPrompt).toBeFocused();
+  await page.keyboard.type(" new");
+  await expect(leftPrompt).toHaveText("hello brave new world");
+});
