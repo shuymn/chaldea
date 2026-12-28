@@ -80,6 +80,8 @@ spec:
               app: github-actions
             - context: web
               app: github-actions
+            - context: android
+              app: github-actions
   actions:
     enabled: true
     allowed_actions: selected
