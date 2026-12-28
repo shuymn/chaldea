@@ -1084,6 +1084,27 @@ func TestToolsReachLocalAndRemoteAgents(t *testing.T) {
 	}
 }
 
+func TestCreatedSessionsStayOnTheHostOfTheirCaller(t *testing.T) {
+	ssh := sshtest.Install(t)
+	d := startDaemon(t, daemonOptions{ssh: ssh.Binary})
+	s := d.connect(0)
+	d.command("host.save", object{"id": "devbox", "name": "Devbox", "address": sshtest.Address})
+	caller := d.createSession(s, object{"host": "devbox"})
+	d.command("session.prompt", prompt(caller.ID, `tool session_create {"prompt":"hello"}`))
+	created := s.created()
+	if created.Host != "devbox" || created.Kind != store.KindMain || created.ParentID != "" || created.Cwd != caller.Cwd || created.Target != caller.Target {
+		t.Errorf("created = %+v", created)
+	}
+	completed := map[string]bool{}
+	s.untilMatch(func(event store.Event) bool {
+		completed[event.SessionID] = completed[event.SessionID] || event.Kind == store.TurnCompleted
+		return completed[created.ID] && completed[caller.ID]
+	})
+	if replies := d.history(created.ID, store.AgentMessage); len(replies) != 1 || !strings.Contains(string(replies[0].Payload), "echo: hello") {
+		t.Errorf("replies = %+v", replies)
+	}
+}
+
 func TestRefusedForwardingLeavesTheSessionUsable(t *testing.T) {
 	ssh := sshtest.Install(t)
 	ssh.RefuseForwarding()

@@ -80,6 +80,22 @@ func (b Backend) tools(ctx context.Context, sessionID string) ([]tool, error) {
 			"title":  property("string", "Session title"),
 			"wait":   property("boolean", "Wait for the answer (true by default)"),
 		}, "prompt"),
+		newTool("session_create", "Create an independent main session on this host and return its link without waiting for an answer.", object{
+			"prompt":      property("string", "First message; the session stays idle when omitted"),
+			"title":       property("string", "Session title"),
+			"repository":  property("string", "Absolute repository path (the repository of this session by default)"),
+			"worktree":    property("string", "Absolute path of an existing worktree of the repository"),
+			"newWorktree": property("boolean", "Create a worktree on a new branch (not available in plan mode)"),
+			"additionalDirectories": object{
+				"type": "array", "items": property("string", "Absolute directory path"),
+				"description": "Further directories the session may use (those of this session by default in the same repository)",
+			},
+			"handoff": property("boolean", "Give the session the context of this session with its first message"),
+			"target":  target,
+			"model":   property("string", "Model ID or display name (inherited or target default when omitted)"),
+			"effort":  property("string", "Reasoning effort / thought level (inherited or model default when omitted)"),
+			"mode":    property("string", "Permission mode ID or display name, at most as permissive as that of this session"),
+		}),
 		newTool("artifact_upsert", "Show an HTML widget or a Markdown document to the operator.", object{
 			"kind":    object{"type": "string", "enum": []store.ArtifactKind{store.ArtifactWidget, store.ArtifactMarkdown}},
 			"title":   property("string", "Artifact title"),
@@ -119,6 +135,7 @@ func (b Backend) call(ctx context.Context, sessionID string, raw json.RawMessage
 		"history_read":    with(b.read),
 		"attachment_read": with(b.readAttachment),
 		"subagent_spawn":  with(b.spawn),
+		"session_create":  with(b.start),
 		"artifact_upsert": with(b.register),
 	}[params.Name]
 	if run == nil {
@@ -243,6 +260,24 @@ func (b Backend) spawn(ctx context.Context, sessionID string, a spawnArguments) 
 	return b.Manager.Spawn(ctx, sessionID, acp.SpawnRequest{
 		Prompt: a.Prompt, Target: a.Target, Model: a.Model, Effort: a.Effort, Title: a.Title, Wait: a.Wait == nil || *a.Wait,
 	})
+}
+
+type startArguments struct {
+	Prompt                string   `json:"prompt"`
+	Title                 string   `json:"title"`
+	Repository            string   `json:"repository"`
+	Worktree              string   `json:"worktree"`
+	NewWorktree           bool     `json:"newWorktree"`
+	AdditionalDirectories []string `json:"additionalDirectories"`
+	Handoff               bool     `json:"handoff"`
+	Target                string   `json:"target"`
+	Model                 string   `json:"model"`
+	Effort                string   `json:"effort"`
+	Mode                  string   `json:"mode"`
+}
+
+func (b Backend) start(ctx context.Context, sessionID string, a startArguments) (any, error) {
+	return b.Manager.StartSession(ctx, sessionID, acp.StartRequest(a))
 }
 
 type artifactArguments struct {

@@ -8,9 +8,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/shuymn/chaldea/internal/config"
+	"github.com/shuymn/chaldea/internal/store"
 )
 
 func fixedCommands(commands Commands) func(context.Context) (Commands, error) {
@@ -212,6 +214,57 @@ func TestResolveRejectsInvalidWorkspace(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMainRepositoryIsFoundFromAnyCheckout(t *testing.T) {
+	repo := repository(t)
+	linked := filepath.Join(filepath.Dir(repo), "linked")
+	nested := filepath.Join(linked, "nested")
+	git(t, repo, "worktree", "add", "-b", "topic", linked)
+	if err := os.Mkdir(nested, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	local := localRunner(t, t.TempDir(), nil)
+	for _, directory := range []string{repo, linked, nested} {
+		if got, err := local.MainRepository(t.Context(), directory); err != nil || got != repo {
+			t.Errorf("%s belongs to %q, %v", directory, got, err)
+		}
+	}
+
+	bare := filepath.Join(filepath.Dir(repo), "bare.git")
+	git(t, repo, "clone", "--bare", repo, bare)
+	for _, directory := range []string{t.TempDir(), "demo-app", bare} {
+		if got, err := local.MainRepository(t.Context(), directory); !errors.Is(err, ErrInvalidWorkspace) {
+			t.Errorf("%s belongs to %q, %v", directory, got, err)
+		}
+	}
+	checkout := filepath.Join(filepath.Dir(repo), "checkout")
+	git(t, bare, "worktree", "add", "-b", "checkout", checkout)
+	if got, err := local.MainRepository(t.Context(), checkout); err != nil || got != checkout {
+		t.Errorf("a checkout of a bare repository belongs to %q, %v", got, err)
+	}
+}
+
+func TestWorktreesAreCreatedOneAtATime(t *testing.T) {
+	repo := repository(t)
+	occupied := filepath.Join(t.TempDir(), "occupied")
+	runner := New(Options{DataDir: t.TempDir(), Commands: fixedCommands(Commands{Worktree: Command{
+		"sh", "-c", `mkdir "$1" && sleep 0.05 && git worktree add -b "$2" "$3" && rmdir "$1"`, "sh", occupied, "{branch}", "{path}",
+	}})})
+	var creating sync.WaitGroup
+	for range 4 {
+		creating.Go(func() {
+			host, err := runner.Host(t.Context(), store.LocalHost.ID)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if _, err := host.Resolve(t.Context(), Workspace{Repository: repo, NewWorktree: true}); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	creating.Wait()
 }
 
 func TestValidateWorktreeCommand(t *testing.T) {

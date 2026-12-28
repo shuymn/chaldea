@@ -31,7 +31,7 @@ const (
 	forwardTimeout  = 2 * time.Second
 
 	toolHint = "The chaldea MCP server provides history_search, history_read, and attachment_read for recorded sessions.\n" +
-		"It also provides subagent_spawn for subagent sessions and artifact_upsert for documents shown to the operator."
+		"It also provides subagent_spawn for subagent sessions, session_create for independent main sessions, and artifact_upsert for documents shown to the operator."
 )
 
 var allocatedPort = regexp.MustCompile(`Allocated port (\d+) for (?:mux )?remote forward`)

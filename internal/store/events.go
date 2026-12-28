@@ -118,6 +118,15 @@ func (t *Tx) LatestTurn(sessionID string) (string, error) {
 	return turnID, err
 }
 
+func (s *Store) LatestTurnSpawned(ctx context.Context, sessionID string) (bool, error) {
+	var spawned bool
+	err := s.reader.QueryRowContext(ctx, `
+		SELECT coalesce((SELECT payload_json ->> '$.spawnedBy' FROM events
+			WHERE session_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1), '') <> ''`,
+		sessionID, TurnStarted).Scan(&spawned)
+	return spawned, err
+}
+
 func (t *Tx) UnfinishedTurn(sessionID string) (string, error) {
 	turnID, err := t.LatestTurn(sessionID)
 	if err != nil {

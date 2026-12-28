@@ -191,3 +191,20 @@ func TestOnlyASuspendedTurnIsResumable(t *testing.T) {
 		})
 	}
 }
+
+func TestOnlyTheLatestTurnDecidesWhoStartedIt(t *testing.T) {
+	s := open(t, nil)
+	expect := func(want bool) {
+		t.Helper()
+		if spawned, err := s.LatestTurnSpawned(t.Context(), "session-1"); err != nil || spawned != want {
+			t.Errorf("spawned = %t, %v", spawned, err)
+		}
+	}
+	expect(false)
+	record(t, s, NewEvent{TurnID: "a", Kind: TurnStarted, Payload: map[string]string{"spawnedBy": "caller"}}, NewEvent{SessionID: "other", TurnID: "b", Kind: TurnStarted})
+	expect(true)
+	record(t, s, NewEvent{TurnID: "a", Kind: TurnSuspended}, NewEvent{TurnID: "a", Kind: TurnResumed}, NewEvent{TurnID: "a", Kind: TurnCompleted})
+	expect(true)
+	record(t, s, NewEvent{TurnID: "c", Kind: TurnStarted, Payload: map[string]string{"requestId": "human"}})
+	expect(false)
+}

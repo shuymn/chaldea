@@ -16,7 +16,15 @@ const (
 	compactCommand = "/compact"
 
 	endTurn = "end_turn"
+
+	operator = ""
 )
+
+type turnStart struct {
+	RequestID string       `json:"requestId"`
+	Status    store.Status `json:"status"`
+	SpawnedBy string       `json:"spawnedBy,omitempty"`
+}
 
 func compacts(prompt store.Prompt) bool {
 	if slices.ContainsFunc(prompt.Parts, func(part store.PromptPart) bool { return part.Quote != nil || part.Attachment != nil }) {
@@ -119,19 +127,23 @@ func (c *conversation) proceed(next continuation) {
 	}
 }
 
-func (c *conversation) prompt(ctx context.Context, requestID string, prompt store.Prompt) (started *turn, err error) {
+func (c *conversation) prompt(ctx context.Context, requestID string, prompt store.Prompt) (*turn, error) {
+	return c.promptFrom(ctx, requestID, prompt, operator)
+}
+
+func (c *conversation) promptFrom(ctx context.Context, requestID string, prompt store.Prompt, spawnedBy string) (started *turn, err error) {
 	err = c.submit(ctx, requestID, func(e *editor) (continuation, error) {
 		if c.turn != nil {
 			return continuation{}, ErrBusy
 		}
-		next, err := c.dispatch(e, requestID, prompt)
+		next, err := c.dispatch(e, requestID, prompt, spawnedBy)
 		started = next.turn
 		return next, err
 	})
 	return started, err
 }
 
-func (c *conversation) dispatch(e *editor, requestID string, prompt store.Prompt) (next continuation, err error) {
+func (c *conversation) dispatch(e *editor, requestID string, prompt store.Prompt, spawnedBy string) (next continuation, err error) {
 	command, rest := prompt.SplitCommand()
 	status := c.statusOver(store.StatusWorking)
 	if command == handoffCommand {
@@ -145,11 +157,11 @@ func (c *conversation) dispatch(e *editor, requestID string, prompt store.Prompt
 			return next, nil
 		}
 	}
-	next.turn, err = c.begin(e, requestID, prompt, status)
+	next.turn, err = c.begin(e, requestID, prompt, status, spawnedBy)
 	return next, err
 }
 
-func (c *conversation) begin(e *editor, requestID string, prompt store.Prompt, status store.Status) (*turn, error) {
+func (c *conversation) begin(e *editor, requestID string, prompt store.Prompt, status store.Status, spawnedBy string) (*turn, error) {
 	t := &turn{id: rand.Text(), prompt: prompt, startedAt: time.Now(), sent: make(chan struct{}), done: make(chan struct{})}
 	e.session.Status = status
 	e.touch()
@@ -157,7 +169,7 @@ func (c *conversation) begin(e *editor, requestID string, prompt store.Prompt, s
 		e.session.Title = firstLine(prompt.Summary())
 		e.announce(nil)
 	}
-	if err := e.append(store.TurnStarted, t.id, "", map[string]any{"requestId": requestID, "status": status}); err != nil {
+	if err := e.append(store.TurnStarted, t.id, "", turnStart{RequestID: requestID, Status: status, SpawnedBy: spawnedBy}); err != nil {
 		return nil, err
 	}
 	if e.session.PendingHandoffFrom != "" && e.session.PendingHandoffSession == "" {
@@ -276,7 +288,7 @@ func (c *conversation) drain(e *editor) (next continuation, err error) {
 	for len(queue) > 0 && next.turn == nil {
 		head := queue[0]
 		queue = queue[1:]
-		followed, err := c.dispatch(e, head.ID, head.Prompt)
+		followed, err := c.dispatch(e, head.ID, head.Prompt, operator)
 		if err != nil {
 			return next, err
 		}
@@ -292,7 +304,7 @@ func (c *conversation) enqueue(ctx context.Context, requestID string, prompt sto
 			return continuation{}, err
 		}
 		if c.turn == nil && len(queue) == 0 {
-			return c.dispatch(e, requestID, prompt)
+			return c.dispatch(e, requestID, prompt, operator)
 		}
 		queue = append(queue, store.QueueItem{ID: rand.Text(), Prompt: prompt})
 		if err := e.tx.ReplaceQueue(c.id, queue); err != nil || c.turn != nil {
@@ -327,7 +339,7 @@ func (c *conversation) steer(ctx context.Context, requestID, itemID string, prom
 				}
 			}
 			if c.turn == nil {
-				return c.dispatch(e, requestID, item.Prompt)
+				return c.dispatch(e, requestID, item.Prompt, operator)
 			}
 			return continuation{steer: &steer{item: item, sent: true}}, nil
 		}
