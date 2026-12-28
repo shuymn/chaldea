@@ -19,7 +19,10 @@ const (
 
 func isDefaultMode(id string) bool { return id == defaultMode }
 
-func isFullAccessMode(id string) bool { return modeIn(fullAccessModes, id) }
+func isFullAccessMode(id string) bool {
+	rank, known := knownRank(id)
+	return known && rank == rankFullAccess
+}
 
 func (o configOption) selectsMode() bool { return o.isMode() && o.Type != "boolean" }
 

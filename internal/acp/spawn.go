@@ -55,8 +55,8 @@ func (m *Manager) Spawn(ctx context.Context, parentID string, request SpawnReque
 		Host: parent.Host, Target: cmp.Or(request.Target, parent.Target),
 		Cwd: parent.Cwd, Branch: parent.Branch, AdditionalDirectories: parent.AdditionalDirectories,
 	}
-	if enabled := m.EnabledTargets(child.Host); !slices.Contains(enabled, child.Target) {
-		return Subagent{}, fmt.Errorf("%w: target %q is not enabled on this host; enabled targets: %s", ErrInvalid, child.Target, strings.Join(enabled, ", "))
+	if err := m.requireEnabledTarget(child); err != nil {
+		return Subagent{}, err
 	}
 	if err := m.configureChild(ctx, parent, &child, request); err != nil {
 		return Subagent{}, causeOf(ctx, err)
@@ -95,6 +95,13 @@ func (m *Manager) Spawn(ctx context.Context, parentID string, request SpawnReque
 	return c.outcome(context.WithoutCancel(ctx), t)
 }
 
+func (m *Manager) requireEnabledTarget(session NewSession) error {
+	if enabled := m.EnabledTargets(session.Host); !slices.Contains(enabled, session.Target) {
+		return fmt.Errorf("%w: target %q is not enabled on this host; enabled targets: %s", ErrInvalid, session.Target, strings.Join(enabled, ", "))
+	}
+	return nil
+}
+
 func causeOf(ctx context.Context, err error) error {
 	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 		return context.Cause(ctx)
@@ -109,15 +116,24 @@ func (m *Manager) configureChild(ctx context.Context, parent store.Session, chil
 	}
 	if child.Target == parent.Target {
 		child.ConfigOptions, child.ModeID = cfg.inherited()
+		if cfg.collaboratesInPlan() {
+			if err := m.confine(ctx, &cfg, child, true); err != nil {
+				return err
+			}
+		}
 	} else {
 		if err := m.ApplyHostDefaults(ctx, child); err != nil {
 			return err
 		}
-		if err := m.confine(ctx, cfg.mode(), child); err != nil {
+		if err := m.confine(ctx, &cfg, child, true); err != nil {
 			return err
 		}
 	}
-	if model := strings.TrimSpace(request.Model); model != "" {
+	return m.chooseModelAndEffort(ctx, child, request.Model, request.Effort)
+}
+
+func (m *Manager) chooseModelAndEffort(ctx context.Context, child *NewSession, model, effort string) error {
+	if model = strings.TrimSpace(model); model != "" {
 		offered, err := m.Probe(ctx, child.Host, child.Target, nil)
 		if err != nil {
 			return err
@@ -131,8 +147,7 @@ func (m *Manager) configureChild(ctx context.Context, parent store.Session, chil
 			return err
 		}
 	}
-	effort := strings.TrimSpace(request.Effort)
-	if effort == "" {
+	if effort = strings.TrimSpace(effort); effort == "" {
 		return nil
 	}
 	offered, err := m.Probe(ctx, child.Host, child.Target, child.ConfigOptions)
@@ -148,19 +163,26 @@ func (s *NewSession) selectOffered(offered TargetInfo, setting, wanted string, i
 	if index < 0 {
 		return fmt.Errorf("%w: %s offers no %s to choose", ErrInvalid, s.Target, setting)
 	}
-	choices := options[index].choices()
-	for _, matches := range append([]func(choice, string) bool{hasValue, isNamed}, looser...) {
+	value, err := chosenFrom(options[index].choices(), setting, wanted, append([]func(choice, string) bool{hasValue, isNamed}, looser...)...)
+	if err != nil {
+		return err
+	}
+	return s.selectOption(options[index].ID, value)
+}
+
+func chosenFrom(choices []choice, setting, wanted string, matchers ...func(choice, string) bool) (string, error) {
+	for _, matches := range matchers {
 		matching := slices.DeleteFunc(slices.Clone(choices), func(c choice) bool { return !matches(c, wanted) })
 		switch len(matching) {
 		case 0:
 			continue
 		case 1:
-			return s.selectOption(options[index].ID, *matching[0].Value)
+			return *matching[0].Value, nil
 		default:
-			return fmt.Errorf("%w: %s %q matches several choices: %s", ErrInvalid, setting, wanted, listed(matching))
+			return "", fmt.Errorf("%w: %s %q matches several choices: %s", ErrInvalid, setting, wanted, listed(matching))
 		}
 	}
-	return fmt.Errorf("%w: %s %q is not offered; available: %s", ErrInvalid, setting, wanted, listed(choices))
+	return "", fmt.Errorf("%w: %s %q is not offered; available: %s", ErrInvalid, setting, wanted, listed(choices))
 }
 
 func hasValue(c choice, wanted string) bool { return *c.Value == wanted }
