@@ -67,20 +67,20 @@ url_api = "https://api.github.com/repos/suzuki-shunsuke/ghalint/releases/assets/
 provenance = "cosign"
 
 [[tools."github:babarot/gh-infra"]]
-version = "0.26.1"
+version = "0.27.1"
 backend = "github:babarot/gh-infra"
 specifiers = ["0"]
 
 [tools."github:babarot/gh-infra"."platforms.linux-x64"]
-checksum = "sha256:3e5ac925220bba62d6f66217f541b5dd341737322657a549646bfe7760b736f0"
-url = "https://github.com/babarot/gh-infra/releases/download/v0.26.1/gh-infra_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/babarot/gh-infra/releases/assets/961730585"
+checksum = "sha256:901b10b0f7a1bd50a034a479d99663e7094a674e42139543c296ad8c553968c1"
+url = "https://github.com/babarot/gh-infra/releases/download/v0.27.1/gh-infra_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/babarot/gh-infra/releases/assets/966529620"
 provenance = "github-attestations"
 
 [tools."github:babarot/gh-infra"."platforms.macos-arm64"]
-checksum = "sha256:4d37ac55d02a98165d545f70f089f844722ee10ad8df723eb1c858a86d54e66e"
-url = "https://github.com/babarot/gh-infra/releases/download/v0.26.1/gh-infra_darwin_arm64.tar.gz"
-url_api = "https://api.github.com/repos/babarot/gh-infra/releases/assets/961730623"
+checksum = "sha256:ba8ec98dd3bf50c5e187c1dd6ea7a2796e13988b2a8e2998918a1210abc33413"
+url = "https://github.com/babarot/gh-infra/releases/download/v0.27.1/gh-infra_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/babarot/gh-infra/releases/assets/966529529"
 provenance = "github-attestations"
 
 [[tools.go]]
